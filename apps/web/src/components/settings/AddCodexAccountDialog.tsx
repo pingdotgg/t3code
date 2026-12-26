@@ -8,19 +8,20 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { randomUUID } from "../../lib/utils";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
-import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
+import { SettingsNote } from "./SettingsNote";
 import { SettingsRow } from "./settingsLayout";
 
 export function AddCodexAccountDialog({
@@ -38,6 +39,7 @@ export function AddCodexAccountDialog({
   readonly renderSetup: (instanceId: ProviderInstanceId, provider: ServerProvider) => ReactNode;
 }) {
   const gt = useGT();
+  const nameId = useId();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const m = useMessages();
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
@@ -105,7 +107,7 @@ export function AddCodexAccountDialog({
         if (!open && connected) onClose();
       }}
     >
-      <WizardPopup size="wide">
+      <WizardPopup size="wide" fixedHeight>
         <WizardHeader
           title={instanceId ? displayName : gt`Add ChatGPT account`}
           description={gt`T3 Code installs its own copy of Codex, then signs in with your browser.`}
@@ -126,33 +128,28 @@ export function AddCodexAccountDialog({
                 void createAccount();
               }}
             >
-              <SettingsRow
-                title={gt`Account name`}
-                description={gt`Shown in the provider list and model picker.`}
-                control={
-                  <Input
-                    aria-label={gt`Account name`}
-                    size="sm"
-                    autoFocus
-                    value={name}
-                    disabled={pending}
-                    onChange={(event) => setName(event.target.value)}
-                    placeholder={gt`e.g. Personal or Work`}
-                  />
-                }
-              />
+              <div className="grid gap-1.5">
+                <Label htmlFor={nameId}>
+                  <T>Account name</T>
+                </Label>
+                <Input
+                  id={nameId}
+                  autoFocus
+                  value={name}
+                  disabled={pending}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder={gt`e.g. Personal or Work`}
+                />
+                <p className="text-xs text-muted-foreground">
+                  <T>Shown in the provider list and model picker.</T>
+                </p>
+              </div>
               {canManageProviders ? null : (
-                <Alert variant="info" role="note">
-                  <AlertDescription>
-                    {gt`This session can view providers but can't change their settings.`}
-                  </AlertDescription>
-                </Alert>
+                <SettingsNote>
+                  {gt`This session can view providers but can't change their settings.`}
+                </SettingsNote>
               )}
-              {error ? (
-                <Alert variant="error">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              ) : null}
+              {error ? <SettingsNote tone="danger">{error}</SettingsNote> : null}
             </form>
           )}
         </WizardPanel>

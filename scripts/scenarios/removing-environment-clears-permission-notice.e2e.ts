@@ -11,7 +11,7 @@ const decodePairing = Schema.decodeEffect(
 test(
   "Removing a connection clears its permission update notice",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ t3, app, browser, screen }) => {
     await t3.project("demo");
     const server = startSecondServer(app.baseUrl ?? "");
     try {
@@ -23,7 +23,6 @@ test(
       const { credential } = await runPromise(decodePairing(issued.stdout));
 
       await t3.open("/settings/connections");
-      await screen.getByRole("button", "List", { exact: true }).tap();
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog");
       await dialog.getByPlaceholder("backend.example.com").fill(host);
@@ -32,7 +31,9 @@ test(
 
       const notice = screen.getByText("Permissions have changed for Scenario", { exact: true });
       await notice.waitFor({ timeout: 60_000 });
-      const actions = screen.getByRole("button", "More actions for Scenario");
+      const actions = browser
+        .locator("[data-settings-list-item]")
+        .getByRole("button", "More actions for Scenario");
       await actions.press("Enter");
       await screen.getByRole("menuitem", "Remove from this device…").press("Enter");
       await screen.getByRole("button", "Confirm").press("Enter");

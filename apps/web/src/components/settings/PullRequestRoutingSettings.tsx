@@ -5,7 +5,7 @@ import {
   pullRequestRoutingPermissionFor,
   type PullRequestRoutingPermission,
 } from "@t3tools/client-runtime/connection";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -14,8 +14,8 @@ import type { EnvironmentPresentation } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
-import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
-import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const options: ReadonlyArray<{ value: PullRequestRoutingPermission; label: string | Msg }> = [
@@ -69,9 +69,11 @@ export function PullRequestRoutingSettings({
 
   const { id, title } = searchableSetting("pull-request-routing");
   return (
-    <FoldedSettingsSection
+    <SettingsSection
       id={id}
       title={title}
+      collapsible
+      description={gt`Machines you trust here can read pull requests through each other's code host accounts, which may allow more than their own. Turn it on for both machines. This applies only to this device.`}
       summary={
         summarizePullRequestRouting(
           environments.map((environment) => ({
@@ -82,60 +84,60 @@ export function PullRequestRoutingSettings({
         ) ?? gt({ context: "pull request routing permission" })`Off`
       }
     >
-      <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
-        <T>
-          Machines you trust here can read PR data through each other's source control access.
-          Enable both machines. Read and act may use broader permissions than the machine that owns
-          them. This applies only to this device.
-        </T>
-      </p>
       {environments.map((environment) => (
-        <EnvironmentRow
+        <SettingsRow
           key={environment.environmentId}
-          kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-          label={environment.label}
-          subtitle={<EnvironmentTransportLabel environment={environment} />}
-        >
-          <Select
-            items={items}
-            value={pullRequestRoutingPermissionFor(environment.entry, permissions)}
-            disabled={
-              !catalog.isReady ||
-              saving ||
-              pullRequestRoutingConnectionKey(environment.entry) === null
-            }
-            onValueChange={(permission) => {
-              if (permission === null) return;
-              setSaving(true);
-              void update({ environmentId: environment.environmentId, permission }).then(
-                (result) => {
-                  setSaving(false);
-                  if (result._tag === "Failure")
-                    toastManager.add({
-                      type: "error",
-                      title: gt`Could not save pull request routing permission`,
-                    });
-                },
-              );
-            }}
-          >
-            <SelectTrigger
-              size="xs"
-              className="w-32"
-              aria-label={gt`${{ environment: environment.label }} pull request routing`}
+          title={
+            <span className="flex min-w-0 items-center gap-2">
+              <EnvironmentMachineIcon
+                aria-hidden
+                kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <span dir="auto">{environment.label}</span>
+            </span>
+          }
+          control={
+            <Select
+              items={items}
+              value={pullRequestRoutingPermissionFor(environment.entry, permissions)}
+              disabled={
+                !catalog.isReady ||
+                saving ||
+                pullRequestRoutingConnectionKey(environment.entry) === null
+              }
+              onValueChange={(permission) => {
+                if (permission === null) return;
+                setSaving(true);
+                void update({ environmentId: environment.environmentId, permission }).then(
+                  (result) => {
+                    setSaving(false);
+                    if (result._tag === "Failure")
+                      toastManager.add({
+                        type: "error",
+                        title: gt`Could not save pull request routing permission`,
+                      });
+                  },
+                );
+              }}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {items.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </EnvironmentRow>
+              <SelectTrigger
+                size="sm"
+                aria-label={gt`${{ environment: environment.label }} pull request routing`}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {items.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
       ))}
-    </FoldedSettingsSection>
+    </SettingsSection>
   );
 }

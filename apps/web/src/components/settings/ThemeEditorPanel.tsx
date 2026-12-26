@@ -3,6 +3,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import {
   MousePointer2Icon,
   PaintbrushIcon,
+  PanelRightIcon,
   PlusIcon,
   XIcon,
   ChevronDownIcon,
@@ -40,6 +41,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { getThemeRoleLabel, ThemeColorField } from "./ThemeColorPicker";
+import { SettingsNote } from "./SettingsNote";
 import { ThemeCssEditor } from "./ThemeCssEditor";
 import {
   clearThemeInspectorHover,
@@ -301,6 +303,9 @@ function getManagedEditorColors(
 const PANEL_MARGIN = 8;
 const PANEL_MIN_WIDTH = 280;
 const PANEL_MIN_HEIGHT = 220;
+const DOCKED_WIDTH = 384;
+const DOCK_MIN_VIEWPORT_WIDTH = 1100;
+const UNDOCK_DISTANCE = 6;
 
 /** Keeps the panel horizontally inside the viewport. Vertically only its header must stay
  * visible, so users can park the panel low to see the app behind it. */
@@ -390,7 +395,13 @@ export function ThemeEditorPanel({
     simpleColorsDirtyByAppearance: Record<ThemeAppearance, boolean>;
     shouldRegenerateGuidedColors: boolean;
   } | null>(null);
-  const dragOffsetRef = useRef<{ dx: number; dy: number; width: number } | null>(null);
+  const dragOffsetRef = useRef<{
+    dx: number;
+    dy: number;
+    width: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
   const resizeStartRef = useRef<{
     pointerX: number;
     pointerY: number;
@@ -398,6 +409,11 @@ export function ThemeEditorPanel({
     top: number;
     width: number;
     height: number;
+  } | null>(null);
+  const [seed, setSeed] = useState<{
+    colorsByAppearance: ThemeEditorColorsByAppearance;
+    appearance: ThemeAppearance;
+    css: string;
   } | null>(null);
   // Seed during render so the first open frame cannot preview the previous session's colors.
   const [seededOpen, setSeededOpen] = useState(false);
@@ -426,6 +442,11 @@ export function ThemeEditorPanel({
       setShouldRegenerateGuidedColors(sourceTheme !== null && sourceTheme.managed !== true);
       setColorsByAppearance(nextColors);
       setCss(sourceTheme?.css ?? "");
+      setSeed({
+        colorsByAppearance: nextColors,
+        appearance: nextAppearance,
+        css: sourceTheme?.css ?? "",
+      });
       setCssOpen(Boolean(sourceTheme?.css));
       setSelectedRole(null);
       setUsageCount(null);
@@ -482,24 +503,31 @@ export function ThemeEditorPanel({
     sourceTheme && getThemeColorsForMode(sourceTheme, activeAppearance)
       ? sourceTheme.syntax
       : undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the draft theme to the document while the editor is open
+  // Opening the editor leaves the app as it is; the first edit shows the draft.
+  const isPreviewing =
+    open &&
+    seed !== null &&
+    (colorsByAppearance !== seed.colorsByAppearance ||
+      activeAppearance !== seed.appearance ||
+      css !== seed.css);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the draft theme to the document once it differs from what the editor opened with
   useEffect(() => {
-    if (!open) return;
+    if (!isPreviewing) return;
     applyThemeColorPreview(
       colorsByAppearance[activeAppearance],
       activeAppearance,
       previewSyntax,
       cssForSave,
     );
-  }, [activeAppearance, colorsByAppearance, cssForSave, open, previewSyntax]);
+  }, [activeAppearance, colorsByAppearance, cssForSave, isPreviewing, previewSyntax]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the document theme when the editor closes or unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the document theme when the draft is undone or the editor closes
   useEffect(() => {
-    if (!open) return;
+    if (!isPreviewing) return;
     return () => {
       restoreTheme();
     };
-  }, [open, restoreTheme]);
+  }, [isPreviewing, restoreTheme]);
 
   const updateColor = (role: ThemeColorRole, value: string) => {
     setColorsByAppearance((current) => {
@@ -1022,37 +1050,19 @@ export function ThemeEditorPanel({
   );
 
   const renderColorsHeader = () => (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-start gap-3">
-      <div>
-        <h3 className="text-sm font-medium">
-          <T>Colors</T>
-        </h3>
-        {isAdvanced ? null : (
-          <p className="text-xs text-muted-foreground">
-            <T>Two colors, rest derived</T>
-          </p>
-        )}
-      </div>
-      <div className="flex min-w-0 items-start gap-3">
-        {isAdvanced ? (
-          <Input
-            aria-label={gt`Filter colors`}
-            className="min-w-0 flex-1"
-            onChange={(event) => setRoleQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || !roleQuery) return;
-              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-              event.preventDefault();
-              event.stopPropagation();
-              setRoleQuery("");
-            }}
-            placeholder={gt`Filter colors`}
-            size="sm"
-            value={roleQuery}
-          />
-        ) : null}
-        <label className="ml-auto flex shrink-0 cursor-pointer items-center gap-2 pt-0.5 text-sm font-medium">
+    <div className="space-y-2">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-medium">
+            <T>Colors</T>
+          </h3>
+          {isAdvanced ? null : (
+            <p className="text-xs text-muted-foreground">
+              <T>Two colors, rest derived</T>
+            </p>
+          )}
+        </div>
+        <label className="flex shrink-0 cursor-pointer items-center gap-2 pt-0.5 text-sm font-medium">
           <span>
             <T>Advanced</T>
           </span>
@@ -1063,6 +1073,23 @@ export function ThemeEditorPanel({
           />
         </label>
       </div>
+      {isAdvanced ? (
+        <Input
+          aria-label={gt`Filter colors`}
+          onChange={(event) => setRoleQuery(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || !roleQuery) return;
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setRoleQuery("");
+          }}
+          placeholder={gt`Filter colors`}
+          size="sm"
+          value={roleQuery}
+        />
+      ) : null}
     </div>
   );
 
@@ -1140,10 +1167,27 @@ export function ThemeEditorPanel({
   // Geometry is stored as the user left it and fitted to the current viewport here, so a
   // window that shrinks and grows back returns the panel to where it was.
   const viewport = useViewportSize();
-  const shownSize = size && {
-    width: Math.max(PANEL_MIN_WIDTH, Math.min(size.width, viewport.width - PANEL_MARGIN * 2)),
-    height: Math.max(PANEL_MIN_HEIGHT, Math.min(size.height, viewport.height - PANEL_MARGIN * 2)),
-  };
+  const canDock = viewport.width >= DOCK_MIN_VIEWPORT_WIDTH;
+  const isDocked = canDock && position === null && !isMinimized;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the app root lives outside React; it gives the docked editor its own column
+  useEffect(() => {
+    if (!open || !isDocked) return;
+    const root = document.getElementById("root");
+    if (!root) return;
+    root.style.paddingRight = `${DOCKED_WIDTH}px`;
+    return () => {
+      root.style.paddingRight = "";
+    };
+  }, [isDocked, open]);
+  const shownSize = isDocked
+    ? null
+    : size && {
+        width: Math.max(PANEL_MIN_WIDTH, Math.min(size.width, viewport.width - PANEL_MARGIN * 2)),
+        height: Math.max(
+          PANEL_MIN_HEIGHT,
+          Math.min(size.height, viewport.height - PANEL_MARGIN * 2),
+        ),
+      };
   const shownPosition =
     position &&
     clampPanelPosition(viewport, position.x, position.y, shownSize?.width ?? position.width);
@@ -1156,6 +1200,8 @@ export function ThemeEditorPanel({
       dx: event.clientX - rect.x,
       dy: event.clientY - rect.y,
       width: rect.width,
+      startX: event.clientX,
+      startY: event.clientY,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -1163,6 +1209,12 @@ export function ThemeEditorPanel({
   const handleDragPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const offset = dragOffsetRef.current;
     if (!offset) return;
+    if (
+      isDocked &&
+      Math.hypot(event.clientX - offset.startX, event.clientY - offset.startY) < UNDOCK_DISTANCE
+    ) {
+      return;
+    }
     const next = clampPanelPosition(
       readWindowViewport(),
       event.clientX - offset.dx,
@@ -1220,8 +1272,11 @@ export function ThemeEditorPanel({
     <div
       aria-label={isEditing ? gt`Edit theme` : gt`Create theme`}
       className={cn(
-        "dialog-glass fixed z-[110] flex max-h-[min(42rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border text-popover-foreground",
-        position === null && "bottom-4 right-4",
+        "fixed z-[110] flex flex-col overflow-hidden",
+        isDocked
+          ? "inset-y-0 right-0 border-l border-border bg-background text-foreground wco:pt-(--workspace-topbar-height)"
+          : "dialog-glass max-h-[min(42rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-2rem))] rounded-xl border text-popover-foreground",
+        !isDocked && position === null && "bottom-4 right-4",
         isMinimized && "max-h-none",
       )}
       data-theme-editor-panel
@@ -1237,6 +1292,7 @@ export function ThemeEditorPanel({
       ref={panelRef}
       role="dialog"
       style={{
+        ...(isDocked ? { width: DOCKED_WIDTH } : {}),
         ...(shownPosition ? { left: shownPosition.x, top: shownPosition.y } : {}),
         ...(shownSize ? { width: shownSize.width } : {}),
         ...(shownSize && !isMinimized
@@ -1258,7 +1314,7 @@ export function ThemeEditorPanel({
           {isMinimized ? null : (
             <p className="truncate text-xs text-muted-foreground">
               {isInspecting
-                ? gt`Select an element, Esc to cancel`
+                ? gt`Click any part of the app`
                 : selectedRole
                   ? gt`${{
                       label: isAdvanced
@@ -1271,7 +1327,7 @@ export function ThemeEditorPanel({
                         other: part`${{ count: usageCount ?? 0 }} uses`,
                       },
                     )}`
-                  : gt`Select a color below`}
+                  : null}
             </p>
           )}
         </div>
@@ -1302,6 +1358,25 @@ export function ThemeEditorPanel({
             {isInspecting ? gt`Cancel and clear the selection` : gt`Pick a color from the app`}
           </TooltipPopup>
         </Tooltip>
+        {canDock && position !== null ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                aria-label={gt`Dock the theme editor to the side`}
+                size="icon-xs"
+                variant="ghost"
+                onClick={() => {
+                  setPosition(null);
+                  setSize(null);
+                  setIsMinimized(false);
+                }}
+              >
+                <PanelRightIcon />
+              </Button>
+            }
+            label={gt`Dock to the side`}
+          />
+        ) : null}
         <Button
           aria-label={isMinimized ? gt`Expand the theme editor` : gt`Minimize the theme editor`}
           size="icon-xs"
@@ -1322,13 +1397,8 @@ export function ThemeEditorPanel({
 
       {isMinimized ? null : (
         <>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-3 pl-3 pr-1.5">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
             {renderNameField()}
-            {error ? (
-              <p aria-live="polite" className="text-sm text-destructive">
-                {error}
-              </p>
-            ) : null}
             {renderAppearanceButtons()}
             <div className="space-y-3">
               {renderColorsHeader()}
@@ -1357,6 +1427,11 @@ export function ThemeEditorPanel({
               ) : null}
             </div>
           </div>
+          {error ? (
+            <div className="px-3 pb-3">
+              <SettingsNote tone="danger">{error}</SettingsNote>
+            </div>
+          ) : null}
           <div className="flex items-center justify-end gap-2 border-t border-border/70 px-3 py-2">
             <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
               <T>Cancel</T>
@@ -1381,25 +1456,27 @@ export function ThemeEditorPanel({
               )}
             </Button>
           </div>
-          <div
-            aria-hidden
-            className="absolute bottom-0 right-0 z-10 flex size-5 cursor-se-resize touch-none select-none items-end justify-end p-1 text-muted-foreground/70"
-            onPointerCancel={endResize}
-            onPointerDown={handleResizePointerDown}
-            onPointerMove={handleResizePointerMove}
-            onPointerUp={endResize}
-          >
-            <svg
-              className="size-2.5"
-              fill="none"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeWidth="1.2"
-              viewBox="0 0 8 8"
+          {isDocked ? null : (
+            <div
+              aria-hidden
+              className="absolute bottom-0 right-0 z-10 flex size-5 cursor-se-resize touch-none select-none items-end justify-end p-1 text-muted-foreground"
+              onPointerCancel={endResize}
+              onPointerDown={handleResizePointerDown}
+              onPointerMove={handleResizePointerMove}
+              onPointerUp={endResize}
             >
-              <path d="M7 1 1 7M7 4.5 4.5 7" />
-            </svg>
-          </div>
+              <svg
+                className="size-2.5"
+                fill="none"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="1.2"
+                viewBox="0 0 8 8"
+              >
+                <path d="M7 1 1 7M7 4.5 4.5 7" />
+              </svg>
+            </div>
+          )}
         </>
       )}
     </div>

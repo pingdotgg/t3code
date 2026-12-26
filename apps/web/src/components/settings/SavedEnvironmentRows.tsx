@@ -2,13 +2,13 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import {
-  ChevronRightIcon,
-  ChevronsLeftRightEllipsisIcon,
-  EllipsisIcon,
+  CopyIcon,
+  MoreVerticalIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
-  RouteIcon,
+  PlusIcon,
+  ShieldIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -20,7 +20,6 @@ import {
 } from "@t3tools/contracts/environmentHttp";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
-  connectionRoutes,
   hasSavedBearerRoute,
   connectionErrorText,
   connectionStatusText,
@@ -29,30 +28,29 @@ import {
   type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
-import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { cn } from "../../lib/utils";
-import { SettingsRow } from "./settingsLayout";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { SETTINGS_DETAIL_ICON_CLASS_NAME, SettingsDetailHead } from "./SettingsDetailHead";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsItem } from "./SettingsItem";
+import { SettingsNote } from "./SettingsNote";
+import { SettingsStatusDot, type SettingsStatusTone } from "./SettingsStatusDot";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
-import {
-  ConnectionDiagnosisPanel,
-  ConnectionDiagnosisSummary,
-  useConnectionDiagnosis,
-} from "./ConnectionDiagnosisDetails";
+import { ConnectionDiagnosisPanel, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { usePreparedConnection } from "~/state/session";
-import { EnvironmentRow, environmentTransportLabel } from "./EnvironmentRow";
+import { environmentTransportLabel } from "./EnvironmentRow";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button, InlineButton } from "../ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import {
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
@@ -85,17 +83,6 @@ import {
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
-
-type SavedBackendListRowProps = {
-  environment: EnvironmentPresentation;
-  removingEnvironmentId: EnvironmentId | null;
-  onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
-  onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
-  onRemove: (environment: EnvironmentPresentation) => void;
-  onAddRoute: (environment: EnvironmentPresentation) => void;
-  /** The map's details open on a machine's routes; the list keeps them folded. */
-  initialRoutesOpen?: boolean;
-};
 
 export function savedBackendStatus(
   environment: EnvironmentPresentation,
@@ -165,66 +152,36 @@ function useCopyMcpUrl() {
   });
 }
 
-export function SavedBackendListRow({
-  environment,
-  removingEnvironmentId,
-  onSetEnabled,
-  onSetPinned,
-  onRemove,
-  onAddRoute,
-  initialRoutesOpen = false,
-}: SavedBackendListRowProps) {
+interface SavedEnvironmentProps {
+  readonly environment: EnvironmentPresentation;
+  readonly removing: boolean;
+  readonly onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
+  readonly onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
+  readonly onRemove: (environment: EnvironmentPresentation) => void;
+}
+
+function useSavedEnvironment(environment: EnvironmentPresentation) {
   const messages = useMessages();
   const gt = useGT();
-  const [routesOpen, setRoutesOpen] = useState(initialRoutesOpen);
-  const [permissionsOpen, setPermissionsOpen] = useState(false);
-  const [diagnosisOpen, setDiagnosisOpen] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
   const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
   const enabled = environment.entry.enabled && !unsupported;
   const isConnected = environment.connection.phase === "connected";
-  const isRemoving = removingEnvironmentId === environmentId;
-  const errorTraceId = environment.connection.traceId;
-  const { copyToClipboard: copyTraceIdToClipboard } = useCopyToClipboard<{ traceId: string }>({
-    target: {
-      target: "trace ID",
-      unavailableMessage: msg("Clipboard API is unavailable while copying trace ID."),
-      failureMessage: msg("Failed to copy trace ID to the clipboard."),
-    },
-    onError: (error) => {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not copy trace ID`,
-          description: thrownErrorMessage(error, messages),
-        }),
-      );
-    },
-  });
-  const copyTraceId = (traceId: string) => {
-    copyTraceIdToClipboard(traceId, { traceId });
-  };
-  const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
   const versionMismatch = resolveServerConfigVersionMismatch(environment.serverConfig, messages);
-  const serverUpdateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
-  const resumingServerUpdate =
-    serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
+  const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
+  const resumingServerUpdate = updateState.status === "running" && updateState.stage === "resuming";
   const status = savedBackendStatus(environment, messages);
   const serverVersion = environment.serverConfig?.environment.serverVersion ?? null;
   // Discovery empties its map on every refresh, so hold the last descriptor
   // seen or the glyph would blink back to the generic one each time.
-  const relayDiscovery = useRelayEnvironmentDiscovery();
-  const discoveredDescriptor = Option.getOrNull(
-    relayDiscovery.environments.get(environmentId)?.status ?? Option.none(),
-  )?.descriptor;
+  const discovered = useRelayEnvironmentDiscovery().environments.get(environmentId);
+  const discoveredDescriptor = Option.getOrNull(discovered?.status ?? Option.none())?.descriptor;
   const [lastDescriptor, setLastDescriptor] = useState(discoveredDescriptor);
   if (discoveredDescriptor !== undefined && discoveredDescriptor !== lastDescriptor) {
     setLastDescriptor(discoveredDescriptor);
   }
-  const discoveredRelayHttpBaseUrl =
-    relayDiscovery.environments.get(environmentId)?.environment.endpoint.httpBaseUrl;
+  const discoveredRelayHttpBaseUrl = discovered?.environment.endpoint.httpBaseUrl;
   const [lastRelayHttpBaseUrl, setLastRelayHttpBaseUrl] = useState(discoveredRelayHttpBaseUrl);
   if (
     discoveredRelayHttpBaseUrl !== undefined &&
@@ -232,7 +189,6 @@ export function SavedBackendListRow({
   ) {
     setLastRelayHttpBaseUrl(discoveredRelayHttpBaseUrl);
   }
-  const retryNow = useAtomCommand(environmentCatalog.retryNow);
   const {
     diagnosis: currentDiagnosis,
     state: connectionState,
@@ -250,293 +206,468 @@ export function SavedBackendListRow({
     environment.serverConfig ??
       (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
   );
-  const routeCount = connectionRoutes(environment.entry).length;
-  const subtitleText = [
-    environmentTransportLabel(environment, connectedTarget, messages),
-    // The headline below names the failure in full.
+  const tone: SettingsStatusTone = !enabled
+    ? "muted"
+    : isConnected
+      ? "success"
+      : diagnosis || (status.tone === "error" && !resumingServerUpdate)
+        ? "danger"
+        : environment.connection.phase === "connecting" ||
+            environment.connection.phase === "reconnecting"
+          ? "warning"
+          : "muted";
+  const summary = [
+    // The headline of a failure stands on its own line.
     diagnosis ? null : resumingServerUpdate ? gt`Restarting` : status.text,
-    enabled && versionMismatch ? serverVersion : null,
+    environmentTransportLabel(environment, connectedTarget, messages),
   ]
     .filter((value): value is string => value !== null)
     .join(", ");
+  return {
+    environmentId,
+    unsupported,
+    blocked,
+    enabled,
+    isConnected,
+    versionMismatch,
+    updateState,
+    serverVersion,
+    lastDescriptor,
+    diagnosis,
+    connectionState,
+    relayOnly,
+    mcpUrl,
+    machineKind,
+    tone,
+    summary,
+  };
+}
 
-  const showUpdateAction =
-    enabled &&
-    isConnected &&
+type SavedEnvironmentState = ReturnType<typeof useSavedEnvironment>;
+
+function SavedEnvironmentUpdate({
+  environment,
+  state,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly state: SavedEnvironmentState;
+}) {
+  const gt = useGT();
+  const { environmentId, updateState, versionMismatch } = state;
+  const serverLabel = gt({
+    context: "names a T3 server inside sentences such as {serverLabel} updated",
+  })`${{ label: environment.label }} server`;
+  const label = updateState.status === "failed" ? gt`Retry update` : gt`Update`;
+  if (state.unsupported) {
+    return environment.entry.serverUpdateRequired === true && updateState.status !== "running" ? (
+      <OutdatedServerUpdateAction
+        environmentId={environmentId}
+        serverLabel={serverLabel}
+        fromVersion={state.lastDescriptor?.serverVersion}
+        targetVersion={APP_VERSION}
+        switchedOn={environment.entry.enabled}
+        label={label}
+      />
+    ) : null;
+  }
+  return state.enabled &&
+    state.isConnected &&
     versionMismatch !== null &&
-    (serverUpdateState.status === "idle" || serverUpdateState.status === "failed");
+    (updateState.status === "idle" || updateState.status === "failed") ? (
+    <ServerUpdateAction
+      size="sm"
+      environmentId={environmentId}
+      serverLabel={serverLabel}
+      selfUpdate={resolveServerSelfUpdateCapability(environment.serverConfig)}
+      installation={environment.serverConfig?.environment.capabilities.serverInstallation}
+      desktopAppUpdate={supportsDesktopAppUpdate(environment.serverConfig)}
+      targetVersion={versionMismatch.clientVersion}
+      label={label}
+    />
+  ) : null;
+}
 
-  const statusTooltip = `${
-    unsupported
-      ? (connectionErrorText(environment.connection, messages) ??
-        connectionStatusText(environment.connection, messages))
-      : enabled
-        ? connectionStatusText(environment.connection, messages)
-        : gt`Switched off`
-  }${
-    versionMismatch
-      ? `\n${gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`}`
-      : ""
-  }`;
-
+function SavedEnvironmentSwitch({
+  environment,
+  state,
+  removing,
+  onSetEnabled,
+}: Pick<SavedEnvironmentProps, "environment" | "removing" | "onSetEnabled"> & {
+  readonly state: SavedEnvironmentState;
+}) {
+  const gt = useGT();
+  const { blocked, enabled } = state;
   return (
-    <EnvironmentRow
-      kind={machineKind}
-      label={environment.label}
-      dimmed={!enabled}
-      subtitle={
-        <span className="flex min-w-0 items-center gap-1">
-          <Tooltip>
-            {/* The status can change while the tooltip is open, and base-ui only
-                re-measures the popup when the trigger's payload changes. */}
-            <TooltipTrigger
-              payload={statusTooltip}
-              render={
-                <span
-                  className={cn(
-                    "min-w-0 truncate",
-                    enabled &&
-                      status.tone === "error" &&
-                      !resumingServerUpdate &&
-                      !diagnosis &&
-                      "text-destructive",
-                  )}
-                />
-              }
-            >
-              {subtitleText}
-            </TooltipTrigger>
-            <TooltipPopup side="top" className="whitespace-pre-wrap">
-              {statusTooltip}
-            </TooltipPopup>
-          </Tooltip>
-          <button
-            type="button"
-            aria-expanded={routesOpen}
-            onClick={() => setRoutesOpen((open) => !open)}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            {routeCount === 1
-              ? gt`Routes`
-              : gt`${plural(
-                  { count: routeCount },
-                  {
-                    one: part`${{ count: routeCount }} route`,
-                    other: part`${{ count: routeCount }} routes`,
-                  },
-                )}`}
-            <ChevronRightIcon
-              aria-hidden
-              className={cn(
-                "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                routesOpen && "rotate-90",
-              )}
-            />
-          </button>
-          <button
-            type="button"
-            aria-expanded={permissionsOpen}
-            aria-controls={`remote-permissions-${environmentId}`}
-            onClick={() => setPermissionsOpen((open) => !open)}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <T>Permissions</T>
-            <ChevronRightIcon
-              aria-hidden
-              className={cn(
-                "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                permissionsOpen && "rotate-90",
-              )}
-            />
-          </button>
-        </span>
+    <SharedTooltipTrigger
+      render={
+        <Switch
+          checked={enabled}
+          disabled={removing || blocked}
+          aria-label={
+            enabled
+              ? gt`Switch off ${{ label: environment.label }}`
+              : gt`Switch on ${{ label: environment.label }}`
+          }
+          onCheckedChange={(checked) => onSetEnabled(environment.environmentId, checked)}
+        />
       }
-      below={
+      label={blocked ? gt`Client not supported` : enabled ? gt`Switch off` : gt`Switch on`}
+    />
+  );
+}
+
+/** Pin, icon and name: what every machine's menu starts with. */
+export function EnvironmentIdentityMenuItems({
+  environment,
+  onSetPinned,
+  onRename,
+}: Pick<SavedEnvironmentProps, "environment" | "onSetPinned"> & {
+  readonly onRename: () => void;
+}) {
+  const gt = useGT();
+  const { environmentId, pinned } = environment;
+  return (
+    <>
+      <MenuItem onClick={() => onSetPinned(environmentId, !pinned)}>
+        {pinned ? <PinOffIcon /> : <PinIcon />}
+        {pinned
+          ? gt({ context: "verb, unpin an environment" })`Unpin`
+          : gt({ context: "verb, pin an environment" })`Pin`}
+      </MenuItem>
+      <EnvironmentIconMenu environmentId={environmentId} serverConfig={environment.serverConfig} />
+      <MenuItem onClick={onRename}>
+        <PencilIcon />
+        <T>Rename…</T>
+      </MenuItem>
+    </>
+  );
+}
+
+function SavedEnvironmentMenuItems({
+  environment,
+  state,
+  removing,
+  onSetPinned,
+  onRemove,
+  onRename,
+}: Omit<SavedEnvironmentProps, "onSetEnabled"> & {
+  readonly state: SavedEnvironmentState;
+  readonly onRename: () => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { copyToClipboard: copyMcpUrl } = useCopyMcpUrl();
+  const { copyToClipboard: copyTraceId } = useCopyToClipboard<{ traceId: string }>({
+    target: {
+      target: "trace ID",
+      unavailableMessage: msg("Clipboard API is unavailable while copying trace ID."),
+      failureMessage: msg("Failed to copy trace ID to the clipboard."),
+    },
+    onError: (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not copy trace ID`,
+          description: thrownErrorMessage(error, messages),
+        }),
+      );
+    },
+  });
+  const { mcpUrl } = state;
+  const { traceId } = environment.connection;
+  return (
+    <>
+      <EnvironmentIdentityMenuItems
+        environment={environment}
+        onSetPinned={onSetPinned}
+        onRename={onRename}
+      />
+      {mcpUrl ? (
+        <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
+          <CopyIcon />
+          <T>Copy MCP URL</T>
+        </MenuItem>
+      ) : null}
+      {traceId ? (
+        <MenuItem onClick={() => copyTraceId(traceId, { traceId })}>
+          <CopyIcon />
+          <T>Copy trace ID</T>
+        </MenuItem>
+      ) : null}
+      <MenuSeparator />
+      <MenuItem variant="destructive" disabled={removing} onClick={() => onRemove(environment)}>
+        {removing ? gt`Removing…` : gt`Remove from this device…`}
+      </MenuItem>
+    </>
+  );
+}
+
+function PinnedMark() {
+  const gt = useGT();
+  return (
+    <PinIcon
+      role="img"
+      aria-label={gt({ context: "environment state" })`Pinned`}
+      className="size-3 shrink-0 text-muted-foreground"
+    />
+  );
+}
+
+/** The machine that serves this app. It is reached directly, so it has no page of routes. */
+export function ThisEnvironmentItem({
+  environment,
+  onSetPinned,
+  onRename,
+  onOpenAccess,
+}: Pick<SavedEnvironmentProps, "environment" | "onSetPinned"> & {
+  readonly onRename: () => void;
+  readonly onOpenAccess: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const connected = environment.connection.phase === "connected";
+  return (
+    <SettingsItem
+      icon={
+        <EnvironmentMachineIcon
+          aria-hidden
+          kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+        />
+      }
+      name={environment.label}
+      badge={environment.pinned ? <PinnedMark /> : undefined}
+      status={{ tone: connected ? "success" : "muted" }}
+      detail={[
+        savedBackendStatus(environment, m).text,
+        gt`This machine`,
+        environment.serverConfig?.environment.serverVersion,
+      ]
+        .filter(Boolean)
+        .join(", ")}
+      menu={
         <>
-          {diagnosis ? (
-            <ConnectionDiagnosisSummary
-              diagnosis={diagnosis}
-              retryAt={connectionState.phase === "backoff" ? connectionState.retryAt : null}
-              attempt={connectionState.attempt}
-              expanded={diagnosisOpen}
-              onToggle={() => setDiagnosisOpen((open) => !open)}
-            />
-          ) : null}
-          {serverUpdateState.status !== "idle" ? (
-            <div className="mt-1 max-w-md">
-              <ServerUpdateProgress state={serverUpdateState} />
-            </div>
-          ) : null}
+          <EnvironmentIdentityMenuItems
+            environment={environment}
+            onSetPinned={onSetPinned}
+            onRename={onRename}
+          />
+          <MenuItem onClick={onOpenAccess}>
+            <ShieldIcon />
+            <T>Sharing & access</T>
+          </MenuItem>
         </>
       }
-      detail={
-        <>
-          {diagnosis && diagnosisOpen ? (
-            <ConnectionDiagnosisPanel
-              hostLabel={environment.label}
-              diagnosis={diagnosis}
-              onRetry={() => void retryNow(environmentId)}
-              reloadsToRetry={environment.connection.signInMissing === true}
-              onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
-            />
-          ) : null}
-          {routesOpen && (
-            <EnvironmentRoutesList
-              environment={environment}
-              onAddRoute={() => onAddRoute(environment)}
-            />
-          )}
-          {permissionsOpen && (
-            <div
-              id={`remote-permissions-${environmentId}`}
-              className="mt-2 border-t border-border/50"
-            >
-              <SessionPermissions
-                environmentId={environmentId}
-                connected={isConnected}
-                routeContext
-              />
-            </div>
-          )}
-        </>
-      }
-    >
-      {unsupported &&
-      environment.entry.serverUpdateRequired === true &&
-      serverUpdateState.status !== "running" ? (
-        <OutdatedServerUpdateAction
-          environmentId={environmentId}
-          serverLabel={gt({
-            context: "names a T3 server inside sentences such as {serverLabel} updated",
-          })`${{ label: environment.label }} server`}
-          fromVersion={lastDescriptor?.serverVersion}
-          targetVersion={APP_VERSION}
-          switchedOn={environment.entry.enabled}
-          label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
-        />
-      ) : null}
-      {showUpdateAction ? (
-        <ServerUpdateAction
-          environmentId={environmentId}
-          serverLabel={gt({
-            context: "names a T3 server inside sentences such as {serverLabel} updated",
-          })`${{ label: environment.label }} server`}
-          selfUpdate={resolveServerSelfUpdateCapability(environment.serverConfig)}
-          installation={environment.serverConfig?.environment.capabilities.serverInstallation}
-          desktopAppUpdate={supportsDesktopAppUpdate(environment.serverConfig)}
-          targetVersion={versionMismatch.clientVersion}
-          label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
-          appearance="icon"
-        />
-      ) : null}
-      <span className="group/pin inline-flex">
-        <SharedTooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost-muted"
-              size="icon-xs"
-              disabled={isRemoving}
-              aria-pressed={environment.pinned}
-              aria-label={
-                environment.pinned
-                  ? gt`Unpin ${{ label: environment.label }}`
-                  : gt`Pin ${{ label: environment.label }}`
-              }
-              onClick={() => onSetPinned(environmentId, !environment.pinned)}
-            />
-          }
-          label={
-            environment.pinned
-              ? gt({ context: "verb, unpin an environment" })`Unpin`
-              : gt({ context: "verb, pin an environment" })`Pin`
-          }
-        >
-          {environment.pinned ? (
-            <>
-              <PinIcon className="size-3.5 fill-current text-foreground group-hover/pin:hidden" />
-              <PinOffIcon className="hidden size-3.5 group-hover/pin:block" />
-            </>
-          ) : (
-            <PinIcon className="size-3.5 text-muted-foreground/55 group-hover/env-row:text-muted-foreground group-hover/pin:text-foreground" />
-          )}
-        </SharedTooltipTrigger>
-      </span>
-      <SharedTooltipTrigger
-        render={
-          <Switch
-            size="sm"
-            checked={enabled}
-            disabled={isRemoving || blocked}
-            aria-label={
-              enabled
-                ? gt`Switch off ${{ label: environment.label }}`
-                : gt`Switch on ${{ label: environment.label }}`
-            }
-            onCheckedChange={(checked) => onSetEnabled(environmentId, checked)}
+    />
+  );
+}
+
+/** A saved machine in the list. Opening it shows its routes and permissions. */
+export function SavedBackendListRow({
+  environment,
+  removing,
+  onSetEnabled,
+  onSetPinned,
+  onRemove,
+  onOpen,
+}: SavedEnvironmentProps & { readonly onOpen: () => void }) {
+  const state = useSavedEnvironment(environment);
+  const [renameOpen, setRenameOpen] = useState(false);
+  return (
+    <>
+      <SettingsItem
+        data-settings-list-item={environment.environmentId}
+        icon={<EnvironmentMachineIcon aria-hidden kind={state.machineKind} />}
+        name={environment.label}
+        badge={environment.pinned ? <PinnedMark /> : undefined}
+        muted={!state.enabled}
+        status={{ tone: state.tone }}
+        detail={state.summary}
+        problem={state.diagnosis?.headline}
+        onOpen={onOpen}
+        menu={
+          <SavedEnvironmentMenuItems
+            environment={environment}
+            state={state}
+            removing={removing}
+            onSetPinned={onSetPinned}
+            onRemove={onRemove}
+            onRename={() => setRenameOpen(true)}
           />
         }
-        label={blocked ? gt`Client not supported` : enabled ? gt`Switch off` : gt`Switch on`}
-      />
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost-muted"
-              size="icon-xs"
-              disabled={isRemoving}
-              aria-label={gt`More actions for ${{ label: environment.label }}`}
+        actions={
+          <>
+            <SavedEnvironmentUpdate environment={environment} state={state} />
+            <SavedEnvironmentSwitch
+              environment={environment}
+              state={state}
+              removing={removing}
+              onSetEnabled={onSetEnabled}
             />
-          }
-        >
-          <EllipsisIcon className="size-3.5" />
-        </MenuTrigger>
-        <MenuPopup align="end">
-          <MenuItem onClick={() => onSetPinned(environmentId, !environment.pinned)}>
-            {environment.pinned ? <PinOffIcon /> : <PinIcon />}
-            {environment.pinned
-              ? gt({ context: "verb, unpin an environment" })`Unpin`
-              : gt({ context: "verb, pin an environment" })`Pin`}
-          </MenuItem>
-          <EnvironmentIconMenu
-            environmentId={environmentId}
-            serverConfig={environment.serverConfig}
+          </>
+        }
+      >
+        {state.updateState.status === "idle" ? undefined : (
+          <ServerUpdateProgress state={state.updateState} />
+        )}
+      </SettingsItem>
+      <RenameEnvironmentDialog
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        target={{
+          environmentId: environment.environmentId,
+          label: environment.label,
+          serverConfig: state.isConnected ? environment.serverConfig : null,
+        }}
+      />
+    </>
+  );
+}
+
+/** One saved machine as its own page: what is wrong, how it is reached, what this app may do. */
+export function SavedEnvironmentDetail({
+  environment,
+  removing,
+  onSetEnabled,
+  onSetPinned,
+  onRemove,
+  onAddRoute,
+  onOpenAccess,
+}: SavedEnvironmentProps & {
+  readonly onOpenAccess: () => void;
+  readonly onAddRoute: (environment: EnvironmentPresentation) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const state = useSavedEnvironment(environment);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const retryNow = useAtomCommand(environmentCatalog.retryNow);
+  const { diagnosis, connectionState, environmentId, updateState, versionMismatch } = state;
+  const version = state.serverVersion ?? state.lastDescriptor?.serverVersion ?? null;
+  return (
+    <>
+      <SettingsDetailHead
+        icon={
+          <span className={SETTINGS_DETAIL_ICON_CLASS_NAME}>
+            <EnvironmentMachineIcon aria-hidden kind={state.machineKind} />
+          </span>
+        }
+        name={environment.label}
+        detail={
+          <>
+            <SettingsStatusDot tone={state.tone} />
+            <span aria-live="polite" className="min-w-0 truncate">
+              {state.summary}
+            </span>
+          </>
+        }
+        actions={
+          <>
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    aria-label={gt`More actions for ${{ label: environment.label }}`}
+                  />
+                }
+              >
+                <MoreVerticalIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <SavedEnvironmentMenuItems
+                  environment={environment}
+                  state={state}
+                  removing={removing}
+                  onSetPinned={onSetPinned}
+                  onRemove={onRemove}
+                  onRename={() => setRenameOpen(true)}
+                />
+              </MenuPopup>
+            </Menu>
+            <SavedEnvironmentSwitch
+              environment={environment}
+              state={state}
+              removing={removing}
+              onSetEnabled={onSetEnabled}
+            />
+          </>
+        }
+      />
+      {diagnosis ? (
+        <ConnectionDiagnosisPanel
+          hostLabel={environment.label}
+          diagnosis={diagnosis}
+          retryAt={connectionState.phase === "backoff" ? connectionState.retryAt : null}
+          attempt={connectionState.attempt}
+          onRetry={() => void retryNow(environmentId)}
+          reloadsToRetry={environment.connection.signInMissing === true}
+          onAddRoute={state.relayOnly ? () => onAddRoute(environment) : null}
+        />
+      ) : state.unsupported ? (
+        <SettingsNote tone="warning" title={gt`Client not supported`}>
+          {connectionErrorText(environment.connection, messages) ??
+            connectionStatusText(environment.connection, messages)}
+        </SettingsNote>
+      ) : null}
+      <SettingsSection
+        title={gt`Routes`}
+        description={gt`The ways to reach this machine. The first one that answers is used.`}
+        headerAction={
+          <Button size="sm" variant="outline" onClick={() => onAddRoute(environment)}>
+            <PlusIcon />
+            <T>Add route</T>
+          </Button>
+        }
+      >
+        <EnvironmentRoutesList environment={environment} />
+      </SettingsSection>
+      {version !== null || updateState.status !== "idle" || state.unsupported ? (
+        <SettingsSection title={gt`T3 Code on this machine`}>
+          <SettingsRow
+            title={gt`Version`}
+            description={
+              versionMismatch
+                ? gt`${{ serverVersion: versionMismatch.serverVersion }} is installed. This app is ${{ clientVersion: versionMismatch.clientVersion }}.`
+                : (version ?? undefined)
+            }
+            status={
+              updateState.status === "idle" ? null : <ServerUpdateProgress state={updateState} />
+            }
+            control={<SavedEnvironmentUpdate environment={environment} state={state} />}
           />
-          <MenuItem onClick={() => setRenameOpen(true)}>
-            <PencilIcon />
-            <T>Rename…</T>
-          </MenuItem>
-          <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
-            <RouteIcon />
-            {routesOpen ? gt`Hide routes` : gt`Routes`}
-          </MenuItem>
-          {mcpUrl ? (
-            <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
-              <T>Copy MCP URL</T>
-            </MenuItem>
-          ) : null}
-          {errorTraceId ? (
-            <MenuItem onClick={() => copyTraceId(errorTraceId)}>
-              <T>Copy trace ID</T>
-            </MenuItem>
-          ) : null}
-          <MenuSeparator />
-          <MenuItem variant="destructive" onClick={() => onRemove(environment)}>
-            {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
+        </SettingsSection>
+      ) : null}
+      {state.enabled ? (
+        <SettingsSection title={gt`Sharing & access`}>
+          <SettingsRow
+            title={gt`Who can connect`}
+            description={gt`Clients, pairing links and network access of this machine.`}
+            control={
+              <Button size="sm" variant="outline" onClick={onOpenAccess}>
+                <T>Open</T>
+              </Button>
+            }
+          />
+        </SettingsSection>
+      ) : null}
+      <SettingsSection title={gt`Your permissions`} collapsible>
+        <SessionPermissions
+          environmentId={environmentId}
+          connected={state.isConnected}
+          routeContext
+        />
+      </SettingsSection>
       <RenameEnvironmentDialog
         open={renameOpen}
         onOpenChange={setRenameOpen}
         target={{
           environmentId,
           label: environment.label,
-          serverConfig: isConnected ? environment.serverConfig : null,
+          serverConfig: state.isConnected ? environment.serverConfig : null,
         }}
       />
-    </EnvironmentRow>
+    </>
   );
 }
 
@@ -652,7 +783,7 @@ function T3ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | 
   return (
     <>
       {meter || showLimitAlert ? (
-        <div className="flex flex-col gap-3 pb-3">
+        <div className="flex flex-col gap-3 pt-3">
           {meter}
           {showLimitAlert ? (
             <TunnelLimitAlert
@@ -1011,23 +1142,16 @@ export function CloudLinkRow({
 }
 
 function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnabled?: boolean }) {
-  const gt = useGT();
   return (
-    <Empty className="min-h-52">
-      <EmptyMedia variant="icon">
-        <ChevronsLeftRightEllipsisIcon />
-      </EmptyMedia>
-      <EmptyHeader>
-        <EmptyTitle>
-          <T>No saved remote environments</T>
-        </EmptyTitle>
-        <EmptyDescription>
-          {cloudEnabled
-            ? gt`Click “Add environment” to pair another environment, or connect one from T3 Connect.`
-            : gt`Click “Add environment” to pair another environment.`}
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    <SettingsEmpty>
+      {cloudEnabled ? (
+        <T>
+          No other machines yet. Add one, or sign in to T3 Connect on it, to work there from here.
+        </T>
+      ) : (
+        <T>No other machines yet. Add one to work there from here.</T>
+      )}
+    </SettingsEmpty>
   );
 }
 

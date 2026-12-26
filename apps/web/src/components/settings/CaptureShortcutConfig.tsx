@@ -19,6 +19,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { shortcutToKeybindingInput } from "./KeybindingsSettings.logic";
+import { SettingsNote } from "./SettingsNote";
 import { useSnapShotShortcutRecorder } from "./useSnapShotShortcutRecorder";
 
 const DEFAULT_SHORTCUT = parseKeybindingShortcut("Ctrl+Shift+2")!;
@@ -235,11 +236,7 @@ export function CaptureShortcutConfig({
           </Button>
         </>
       )}
-      {error ? (
-        <p role="alert" className="text-destructive">
-          {error.message}
-        </p>
-      ) : null}
+      {error ? <SettingsNote tone="danger">{error.message}</SettingsNote> : null}
       {state.shortcutActionRegistered === false && state.shortcutMessage ? (
         <p role="status" className="text-muted-foreground">
           {state.shortcutPending
@@ -248,7 +245,7 @@ export function CaptureShortcutConfig({
         </p>
       ) : null}
       <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer">
+        <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           <T>Advanced</T>
         </summary>
         <div className="mt-3 space-y-3">
@@ -326,7 +323,7 @@ export function CaptureShortcutConfig({
               ? gt`Paste this inside ${{ block: "binds { … }" }} in your Niri config, then save. Change the keys if needed.`
               : gt`Add this binding to your Hyprland config, then save. Change the keys if needed.`}
           </p>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-muted/50 p-3">
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted/50 p-3">
             {state.shortcutBinding}
           </pre>
           <Button

@@ -103,7 +103,7 @@ test(
     });
 
     await t3.open(`/settings/source-control?machine=${encodeURIComponent(environment)}`);
-    await screen.getByRole("button", "Toggle GitHub details", { exact: true }).tap();
+    await browser.locator('[data-settings-list-item="github"]').getByRole("button").tap();
     const input = screen.getByRole("textbox", "GitHub token reference", { exact: true });
     const check = screen.getByRole("button", "Check GitHub token", { exact: true });
     const startCheck = async (count: number) => {

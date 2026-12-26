@@ -88,7 +88,7 @@ const HORIZON_DARK_COLORS: ThemeColors = {
   secondary: "#2f3134",
   secondaryForeground: "#e1e2e4",
   muted: "#16171a",
-  mutedForeground: "#7a7b7e",
+  mutedForeground: "#87898a",
   placeholder: "#76777a",
   secondaryLabel: "#7a7b7e",
   iconMuted: "#6b6d70",
@@ -132,6 +132,8 @@ const HORIZON_DARK_COLORS: ThemeColors = {
 
 const HORIZON_CSS = `
 :root {
+  --control-on: var(--app-theme-accent);
+  --control-on-foreground: var(--app-theme-accent-foreground);
   --horizon-composer-shadow: 0 0 0 1px #0c0d0f0f, 0 12px 34px -10px #0c0d0f24;
   --horizon-send: #55575b;
   --horizon-card-line: rgb(12 13 15 / 0.07);

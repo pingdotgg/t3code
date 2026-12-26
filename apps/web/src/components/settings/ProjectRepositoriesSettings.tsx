@@ -12,8 +12,8 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
-import { FolderIcon, PlusIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { CornerLeftUpIcon, FolderGitIcon, FolderIcon, PlusIcon } from "lucide-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useId, useState } from "react";
 
 import { checkProjectAccess, reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
@@ -28,7 +28,6 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { textDirection } from "../../textDirection";
 import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
 import { resolveTrackedFolderInput, trackedFolderDisplayPath } from "./trackedFolders.logic";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -41,16 +40,14 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsInset } from "./SettingsInset";
+import { SettingsItem } from "./SettingsItem";
+import { SettingsNote } from "./SettingsNote";
+import { SettingsSection } from "./settingsLayout";
 
 const NO_TRACKED_FOLDERS: ReadonlyArray<ProjectTrackedFolder> = [];
 const BROWSE_SUGGESTION_LIMIT = 100;
-
-const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string | Msg> = {
-  git: msg("Git repository"),
-  plain: msg({ context: "a plain folder that is not a Git repository" })`Folder`,
-  missing: msg({ context: "folder state: not found on disk" })`Missing`,
-};
 
 /** Tracked folder paths belong to one checkout's machine, so each checkout has its own list. */
 export function ProjectRepositoriesSettings({
@@ -61,6 +58,7 @@ export function ProjectRepositoriesSettings({
   const checkouts = members.filter((member) => !member.isScratch);
   const gt = useGT();
   if (checkouts.length === 0) return null;
+  if (checkouts.length === 1) return <CheckoutRepositories member={checkouts[0]!} alone />;
   return (
     <SettingsSection id="project-repositories" title={gt`Repositories`}>
       {checkouts.map((member) => (
@@ -70,7 +68,14 @@ export function ProjectRepositoriesSettings({
   );
 }
 
-function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember }) {
+function CheckoutRepositories({
+  member,
+  alone = false,
+}: {
+  member: SidebarProjectGroupMember;
+  /** The project's only checkout, so the section is about it and does not name it. */
+  alone?: boolean;
+}) {
   const environmentId = member.environmentId;
   const { environments } = useEnvironments();
   const environment = environments.find((entry) => entry.environmentId === environmentId);
@@ -140,94 +145,70 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
     setIsAddingFolder(false);
   };
 
-  return (
+  const addButton = (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={disabled || folders.length >= PROJECT_TRACKED_FOLDERS_MAX}
+      onClick={() => setIsAddingFolder(true)}
+    >
+      <PlusIcon />
+      <T>Add folder</T>
+    </Button>
+  );
+  const list = (
     <>
-      <SettingsRow
-        title={member.environmentLabel ?? gt`Environment`}
-        description={member.workspaceRoot}
-        control={
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={disabled || folders.length >= PROJECT_TRACKED_FOLDERS_MAX}
-            onClick={() => setIsAddingFolder(true)}
-          >
-            <PlusIcon className="size-3.5" />
-            <T>Add folder</T>
-          </Button>
-        }
-      />
-      {folders.length === 0 ? (
-        <p className="px-3 py-2 text-base text-muted-foreground sm:px-4 sm:text-sm">
-          <T>
-            Repositories inside this folder are part of the project as soon as they are there. Add a
-            folder to bring in one from somewhere else.
-          </T>
-        </p>
-      ) : (
-        folders.map((folder) => (
-          <SettingsRow
-            key={folder.path}
-            className="py-2"
-            title={
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 truncate" dir={textDirection(folder.name)}>
-                  {folder.name}
-                </span>
-                {folder.state ? (
-                  <Badge size="sm" variant={folder.state === "missing" ? "warning" : "outline"}>
-                    {m(FOLDER_STATE_LABELS[folder.state])}
-                  </Badge>
-                ) : null}
-              </span>
-            }
-            description={
-              <code className="block max-w-full truncate font-mono">
-                {trackedFolderDisplayPath(folder.path, member.workspaceRoot)}
-              </code>
-            }
-            control={
-              // A repository inside the project folder is there for as long as it is on disk.
-              folder.discovered === true ? null : (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={disabled}
-                  aria-label={gt`Remove ${{ name: folder.name }} from the project`}
-                  onClick={() => void save({ untrack: folder.path }, gt`Failed to remove folder`)}
-                >
-                  <T>Remove</T>
-                </Button>
-              )
-            }
-          />
-        ))
-      )}
-      {suggested.map((folder) => (
-        <SettingsRow
+      {folders.map((folder) => (
+        <SettingsItem
           key={folder.path}
-          className="py-2"
-          title={
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                className="min-w-0 truncate text-muted-foreground"
-                dir={textDirection(folder.name)}
-              >
-                {folder.name}
-              </span>
-              <Badge size="sm" variant="outline">
-                <T>In workspace file</T>
-              </Badge>
-            </span>
+          className={alone ? undefined : "px-3"}
+          icon={folder.state === "git" ? <FolderGitIcon /> : <FolderIcon />}
+          name={folder.name}
+          status={
+            folder.state === "missing"
+              ? {
+                  tone: "warning",
+                  label: gt({ context: "folder state: not found on disk" })`Missing`,
+                }
+              : undefined
           }
-          description={
-            <code className="block max-w-full truncate font-mono">
+          detail={
+            <code dir="ltr" className="font-mono">
               {trackedFolderDisplayPath(folder.path, member.workspaceRoot)}
             </code>
           }
-          control={
+          actions={
+            // A repository inside the project folder is there for as long as it is on disk.
+            folder.discovered === true ? null : (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={disabled}
+                aria-label={gt`Remove ${{ name: folder.name }} from the project`}
+                onClick={() => void save({ untrack: folder.path }, gt`Failed to remove folder`)}
+              >
+                <T>Remove</T>
+              </Button>
+            )
+          }
+        />
+      ))}
+      {suggested.map((folder) => (
+        <SettingsItem
+          key={folder.path}
+          className={alone ? undefined : "px-3"}
+          muted
+          icon={<FolderIcon />}
+          name={folder.name}
+          status={{ tone: "muted", label: <T>In the workspace file, not added</T> }}
+          detail={
+            <code dir="ltr" className="font-mono">
+              {trackedFolderDisplayPath(folder.path, member.workspaceRoot)}
+            </code>
+          }
+          actions={
             <Button
-              size="xs"
+              size="sm"
               variant="ghost"
               disabled={disabled}
               aria-label={gt`Add ${{ name: folder.name }} to the project`}
@@ -238,25 +219,54 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
           }
         />
       ))}
-      {listQuery.error ? (
-        <p role="alert" className="px-3 py-2 text-xs text-warning-foreground sm:px-4">
-          {listQuery.error}
-        </p>
-      ) : null}
-      {isAddingFolder ? (
-        <AddTrackedFolderDialog
-          environmentId={environmentId}
-          workspaceRoot={member.workspaceRoot}
-          platform={getEnvironmentBrowsePlatform(
-            environment?.serverConfig?.environment.platform.os,
-          )}
-          canBrowse={access.canReadFiles}
-          busy={isSaving || listQuery.isPending}
-          onAdd={(folder) => void addFolder(folder)}
-          onClose={() => setIsAddingFolder(false)}
-        />
-      ) : null}
     </>
+  );
+  const isEmpty = folders.length === 0 && suggested.length === 0;
+  const problem = listQuery.error ? (
+    <div className="py-3">
+      <SettingsNote tone="warning">{listQuery.error}</SettingsNote>
+    </div>
+  ) : null;
+  const dialog = isAddingFolder ? (
+    <AddTrackedFolderDialog
+      environmentId={environmentId}
+      workspaceRoot={member.workspaceRoot}
+      platform={getEnvironmentBrowsePlatform(environment?.serverConfig?.environment.platform.os)}
+      canBrowse={access.canReadFiles}
+      busy={isSaving || listQuery.isPending}
+      onAdd={(folder) => void addFolder(folder)}
+      onClose={() => setIsAddingFolder(false)}
+    />
+  ) : null;
+
+  if (alone) {
+    return (
+      <SettingsSection id="project-repositories" title={gt`Repositories`} headerAction={addButton}>
+        {isEmpty ? (
+          <SettingsEmpty>
+            <T>
+              Repositories inside the project folder are found on their own. Add a folder to bring
+              in one from somewhere else.
+            </T>
+          </SettingsEmpty>
+        ) : (
+          list
+        )}
+        {problem}
+        {dialog}
+      </SettingsSection>
+    );
+  }
+  return (
+    <SettingsItem
+      name={member.environmentLabel ?? gt`Environment`}
+      detail={<span dir="ltr">{member.workspaceRoot}</span>}
+      actions={addButton}
+    >
+      {isEmpty ? null : <SettingsInset divided>{list}</SettingsInset>}
+      {problem}
+      {dialog}
+    </SettingsItem>
   );
 }
 
@@ -297,7 +307,7 @@ function AddTrackedFolderDialog(props: {
   const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);
   const rowClassName =
-    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
+    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
   return (
     <Dialog
@@ -319,9 +329,9 @@ function AddTrackedFolderDialog(props: {
               <T>Add folder</T>
             </DialogTitle>
             <DialogDescription>
-              <T>Track a repository or folder anywhere on this project's machine.</T>
+              <T>A repository or folder anywhere on this project's machine.</T>
             </DialogDescription>
-            <div className="flex flex-col gap-2 pt-1">
+            <div className="flex flex-col gap-1.5 pt-2">
               <Label htmlFor={inputId}>
                 <T>Folder path</T>
               </Label>
@@ -337,11 +347,11 @@ function AddTrackedFolderDialog(props: {
             </div>
           </DialogHeader>
           <DialogPanel>
-            <div className="-mx-2 flex min-h-40 flex-col">
+            <div className="-mx-2 flex h-72 flex-col overflow-y-auto">
               {parentPath !== null ? (
                 <button type="button" className={rowClassName} onClick={() => setQuery(parentPath)}>
-                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-                  ..
+                  <CornerLeftUpIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <T>Folder above</T>
                 </button>
               ) : null}
               {visibleEntries.slice(0, BROWSE_SUGGESTION_LIMIT).map((entry) => (
@@ -381,7 +391,7 @@ function AddTrackedFolderDialog(props: {
             </div>
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={props.onClose}>
+            <Button type="button" variant="ghost" onClick={props.onClose}>
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={folder === null || props.busy}>

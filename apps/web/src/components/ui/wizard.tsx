@@ -10,13 +10,23 @@ import { ScrollArea } from "./scroll-area";
 export function WizardPopup({
   children,
   size = "default",
+  fixedHeight = false,
   ...props
 }: Omit<ComponentProps<typeof DialogPopup>, "className" | "style"> & {
   readonly size?: "default" | "wide";
+  /** Keeps one height for every step, and the panel scrolls. */
+  readonly fixedHeight?: boolean;
 }) {
   return (
     <DialogPopup {...props} className={size === "wide" ? "max-w-3xl" : "max-w-xl"}>
-      <div className="flex min-h-0 flex-col overflow-x-clip">{children}</div>
+      <div
+        className={cn(
+          "flex min-h-0 flex-col overflow-x-clip",
+          fixedHeight && "h-[40rem] max-h-full",
+        )}
+      >
+        {children}
+      </div>
     </DialogPopup>
   );
 }
@@ -148,7 +158,7 @@ export function WizardPanel({
   return (
     <div
       data-slot="dialog-panel"
-      className="flex min-h-0 min-w-0 flex-col bg-background/80 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5"
+      className="flex min-h-0 min-w-0 grow flex-col bg-background/80 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5"
     >
       <ScrollArea observeContent>
         <div className={cn("px-6 py-5", className)}>

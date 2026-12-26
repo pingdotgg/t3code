@@ -34,6 +34,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { useCloudRead } from "./CloudVoiceConfiguration";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
+import { SettingsNote } from "./SettingsNote";
 import { SecretInput } from "./SecretInput";
 import { SecretSourceSelect } from "./SecretSourceInput";
 
@@ -228,12 +229,12 @@ export function ReadAloudKeyDialog({
                     </div>
                   </div>
                   {draft.trim() && !credential ? (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {source?.invalidReferenceMessage ??
                         gt`Enter an API key, not a URL or secret reference.`}
                     </p>
                   ) : active ? (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {gt`Updating the key keeps read aloud on.`}
                     </p>
                   ) : null}
@@ -256,9 +257,9 @@ export function ReadAloudKeyDialog({
           </DialogPanel>
         )}
         {error && (
-          <p className="px-6 text-sm text-destructive" role="alert">
-            {error}
-          </p>
+          <div className="px-6 pb-4">
+            <SettingsNote tone="danger">{error}</SettingsNote>
+          </div>
         )}
         <DialogFooter>
           {connected && canManage && saved && active && !remove && (
@@ -274,7 +275,7 @@ export function ReadAloudKeyDialog({
               </Button>
             </div>
           )}
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={close}>
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>
             <T>Cancel</T>
           </Button>
           {connected &&

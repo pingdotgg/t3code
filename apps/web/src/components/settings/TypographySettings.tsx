@@ -12,10 +12,10 @@ import {
   MIN_TERMINAL_FONT_SIZE,
 } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
+import { useLocation } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
-import { isMacPlatform } from "../../lib/utils";
 import { Input } from "../ui/input";
 import {
   DEFAULT_CODE_FONT_STACK,
@@ -27,17 +27,11 @@ import {
   resolveTerminalFontSizePreference,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../../appearanceFonts";
-import { AdvancedSettings } from "./AdvancedSettings";
 import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./SettingsFontPreviews";
 import { discoverInstalledFonts, FontFamilyPicker, useFontEnumeration } from "./FontFamilyPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import {
-  SettingResetButton,
-  SettingsRow,
-  SettingsSection,
-  useSettingsSearchTargetId,
-} from "./settingsLayout";
+import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import {
   isAdvancedTypographyTarget,
   revealSettingsSearchTarget,
@@ -192,7 +186,7 @@ function TerminalFontRow() {
     <FontFamilySettingsRow
       {...searchableSetting("terminal-font")}
       resetLabel={gt`Reset terminal font to default`}
-      description={gt`Terminal output, independent from code blocks and diffs.`}
+      description={gt`Only the terminal.`}
       defaultFamily={defaults.code}
       defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal}
       value={settings.fontFamilyTerminal}
@@ -226,16 +220,15 @@ function TerminalFontRow() {
   );
 }
 
-function FontSmoothingRow() {
+export function FontSmoothingRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  if (!isMacPlatform(navigator.platform)) return null;
   return (
     <SettingsRow
       {...searchableSetting("font-smoothing")}
-      description={gt`Use thinner grayscale text smoothing instead of the macOS default.`}
+      description={gt`Thinner text than the macOS default.`}
       resetAction={
         settings.fontSmoothing !== DEFAULT_UNIFIED_SETTINGS.fontSmoothing ? (
           <SettingResetButton
@@ -257,34 +250,6 @@ function FontSmoothingRow() {
   );
 }
 
-function WordWrapRow() {
-  const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  return (
-    <SettingsRow
-      {...searchableSetting("word-wrap")}
-      description={gt`Wrap long lines in code blocks, diffs, and file previews by default.`}
-      resetAction={
-        settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset word wrapping to default`}
-            onClick={() => updateSettings({ wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap })}
-          />
-        ) : null
-      }
-      control={
-        <Switch
-          checked={settings.wordWrap}
-          onCheckedChange={(checked) => updateSettings({ wordWrap: Boolean(checked) })}
-          aria-label={gt`Wrap code, diffs, and file previews by default`}
-        />
-      }
-    />
-  );
-}
-
 function FontSettingsGroup() {
   return (
     <>
@@ -296,7 +261,7 @@ function FontSettingsGroup() {
   );
 }
 
-function SeparateFontsRow({
+export function SeparateFontsRow({
   checked,
   onCheckedChange,
 }: {
@@ -308,7 +273,7 @@ function SeparateFontsRow({
   return (
     <SettingsRow
       {...searchableSetting("separate-fonts")}
-      description={gt`Set the prompt, code, and terminal fonts separately instead of one monospace font.`}
+      description={gt`Choose the prompt, code and terminal fonts one by one.`}
       control={
         <Switch
           checked={checked}
@@ -352,34 +317,30 @@ function SimpleFontRows() {
   );
 }
 
-export function TypographySection() {
-  const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  const [advanced, setAdvanced] = useLocalStorage(
+/** Whether each kind of text has its own font. The terminal reads the same stored flag. */
+export function useSeparateFonts() {
+  const [stored, setEnabled] = useLocalStorage(
     TYPOGRAPHY_ADVANCED_STORAGE_KEY,
     false,
     Schema.Boolean,
   );
-  // A deep link or history step must persist the flag too: the terminal reads it, so advanced
+  // A deep link or history step must persist the flag too: the terminal reads it, so separate
   // rows without it would make terminal font edits do nothing. The rows follow the target
   // directly so its row mounts in the first commit; the target clears once handled.
-  const searchTargetId = useSettingsSearchTargetId();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the advanced typography flag to localStorage when a search target needs it
+  const targetId = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
+  const targeted = isAdvancedTypographyTarget(targetId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the separate fonts flag to localStorage when a search target needs it
   useEffect(() => {
-    if (searchTargetId !== null) revealSettingsSearchTarget(searchTargetId);
-  }, [searchTargetId]);
-  const showAdvanced =
-    advanced || (searchTargetId !== null && isAdvancedTypographyTarget(searchTargetId));
+    if (targeted) revealSettingsSearchTarget(targetId);
+  }, [targeted, targetId]);
+  return { enabled: stored || targeted, setEnabled };
+}
+
+export function TypographySection({ separate }: { readonly separate: boolean }) {
+  const gt = useGT();
   return (
     <SettingsSection id="typography" title={gt`Typography`}>
-      {showAdvanced ? <FontSettingsGroup /> : <SimpleFontRows />}
-      <WordWrapRow />
-      <AdvancedSettings
-        targetIds={[searchableSetting("separate-fonts").id, searchableSetting("font-smoothing").id]}
-      >
-        <SeparateFontsRow checked={showAdvanced} onCheckedChange={setAdvanced} />
-        <FontSmoothingRow />
-      </AdvancedSettings>
+      {separate ? <FontSettingsGroup /> : <SimpleFontRows />}
     </SettingsSection>
   );
 }
@@ -538,8 +499,8 @@ function FontFamilySettingsRow({
       />
     );
   const control = (
-    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
-      <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">{familyControl}</div>
+    <div className="grid w-full grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-2 @min-[32rem]/settings-row:w-72 [&_[data-slot=select-trigger]]:w-full! [&_[data-slot=select-trigger]]:min-w-0!">
+      <div className="flex min-w-0">{familyControl}</div>
       <Select
         value={String(size.value)}
         onValueChange={(next) => {
@@ -550,7 +511,7 @@ function FontFamilySettingsRow({
           }
         }}
       >
-        <SelectTrigger size="sm" className="w-22 shrink-0" aria-label={size.label}>
+        <SelectTrigger size="sm" aria-label={size.label}>
           <SelectValue>{size.value} px</SelectValue>
         </SelectTrigger>
         <SelectPopup align="end" alignItemWithTrigger={false}>

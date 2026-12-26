@@ -19,8 +19,7 @@ test(
     await NodeFSP.mkdir(NodePath.join(project, "..", "shared"));
 
     await t3.open("/settings/projects");
-    await screen.getByRole("button", "Project scope: All projects").tap();
-    await screen.getByRole("menuitemradio", /^Workspace imports/).tap();
+    await screen.getByRole("button", "Open Workspace imports", { exact: true }).tap();
     await screen.getByRole("button", "Add folder", { exact: true }).waitFor();
     try {
       await expect(screen.getByRole("button", "Add Shared docs to the project")).toBeVisible();

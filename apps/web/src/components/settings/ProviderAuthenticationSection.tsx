@@ -511,7 +511,7 @@ export function ProviderAuthenticationSection({
           ) : null}
           {url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
             <form
-              className="grid gap-2 py-2 text-sm leading-normal"
+              className="grid max-w-md gap-3 py-2 text-sm leading-normal"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!auth?.flowId || !values.callback?.trim()) return;
@@ -525,7 +525,7 @@ export function ProviderAuthenticationSection({
                 });
               }}
             >
-              <label className="grid gap-1">
+              <label className="grid gap-1.5">
                 {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
                 {provider.driver === "claudeAgent" ? (
                   gt`Paste the code`
@@ -823,7 +823,7 @@ export function ProviderAuthCredentialsForm({
   const [submitting, setSubmitting] = useState(false);
   return (
     <form
-      className="grid gap-2 py-2 text-sm leading-normal"
+      className="grid max-w-md gap-3 py-2 text-sm leading-normal"
       onSubmit={(event) => {
         event.preventDefault();
         setSubmitting(true);
@@ -834,7 +834,7 @@ export function ProviderAuthCredentialsForm({
       }}
     >
       {fields.map((field) => (
-        <label key={field.name} className="grid gap-1">
+        <label key={field.name} className="grid gap-1.5">
           {field.label}
           <Input
             size="sm"

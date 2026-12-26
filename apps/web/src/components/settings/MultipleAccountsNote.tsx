@@ -6,12 +6,12 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { T, Var } from "gt-react";
-import { ExternalLinkIcon, InfoIcon } from "lucide-react";
+import { ExternalLinkIcon } from "lucide-react";
 
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
-import { Alert, AlertDescription } from "../ui/alert";
 import { InlineButton } from "../ui/button";
 import { providerClients } from "./providerDriverMeta";
+import { SettingsNote } from "./SettingsNote";
 
 /** Shown while adding a Claude or Codex account when the environment already has one signed in. */
 export function MultipleAccountsNote({
@@ -26,22 +26,19 @@ export function MultipleAccountsNote({
   );
   if (!show) return null;
   return (
-    <Alert variant="info" role="note">
-      <InfoIcon aria-hidden />
-      <AlertDescription>
-        <p>
-          <T>
-            We do not recommend managing multiple{" "}
-            <Var>{providerClients.get(driver)?.label ?? driver}</Var> accounts in T3 Code.{" "}
-            <InlineButton
-              render={<a href={MULTIPLE_ACCOUNTS_FAQ_URL} target="_blank" rel="noreferrer" />}
-            >
-              More info
-              <ExternalLinkIcon aria-hidden className="size-3" />
-            </InlineButton>
-          </T>
-        </p>
-      </AlertDescription>
-    </Alert>
+    <SettingsNote>
+      <p>
+        <T>
+          We do not recommend managing multiple{" "}
+          <Var>{providerClients.get(driver)?.label ?? driver}</Var> accounts in T3 Code.{" "}
+          <InlineButton
+            render={<a href={MULTIPLE_ACCOUNTS_FAQ_URL} target="_blank" rel="noreferrer" />}
+          >
+            More info
+            <ExternalLinkIcon aria-hidden className="size-3" />
+          </InlineButton>
+        </T>
+      </p>
+    </SettingsNote>
   );
 }

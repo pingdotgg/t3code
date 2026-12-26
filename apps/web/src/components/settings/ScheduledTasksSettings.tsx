@@ -7,9 +7,6 @@ import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
-  AlarmClockIcon,
-  ArrowRightIcon,
-  CalendarClockIcon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -20,7 +17,6 @@ import {
   PackageIcon,
   PencilIcon,
   PlayIcon,
-  GitBranchIcon,
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -128,7 +124,8 @@ import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsItem } from "./SettingsItem";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
@@ -524,25 +521,23 @@ export function ScheduledTasksSettings(target: {
         setEditor({ environmentId: creationEnvironment.environmentId, task: null, template })
     : undefined;
   return (
-    <SettingsPageContainer>
-      <SettingsSection
-        {...section}
-        variant="plain"
-        headerAction={
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={!creationEnvironment}
-            onClick={() =>
-              creationEnvironment &&
-              setEditor({ environmentId: creationEnvironment.environmentId, task: null })
-            }
-          >
-            <PlusIcon className="size-3" />
-            <T>New task</T>
-          </Button>
-        }
-      >
+    <SettingsPageContainer
+      action={
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!creationEnvironment}
+          onClick={() =>
+            creationEnvironment &&
+            setEditor({ environmentId: creationEnvironment.environmentId, task: null })
+          }
+        >
+          <PlusIcon />
+          <T>New task</T>
+        </Button>
+      }
+    >
+      <SettingsSection {...section} hideTitle variant="plain">
         {scope.kind === "unavailable" ? (
           <SettingsSection title={gt`Unavailable selection`}>
             <SettingsRow title={scope.message} />
@@ -751,7 +746,6 @@ function ScheduledTaskEnvironmentList({
       {empty && !hiddenBySelection && onUseTemplate ? (
         <ScheduledTaskTemplates onUseTemplate={onUseTemplate} />
       ) : null}
-      {empty && !hiddenBySelection ? <ScheduledTaskRunTiles /> : null}
     </>
   );
 }
@@ -841,12 +835,11 @@ function ScheduledTaskEnvironmentSection({
                 description={gt`No tasks match this environment and project selection.`}
               />
             ) : tasks.length === 0 ? (
-              <PageEmptyState
-                className="py-8"
-                icon={<CalendarClockIcon />}
-                title={gt`No scheduled tasks yet`}
-                description={gt`A task runs a prompt on a schedule, in a project checkout or a new worktree, and shows up in the sidebar as a thread when it runs.`}
-              />
+              <SettingsEmpty>
+                <T>
+                  Schedule a prompt to run in a project or a new worktree. Each run opens a thread.
+                </T>
+              </SettingsEmpty>
             ) : (
               tasks.map((task) => (
                 <ScheduledTaskRow
@@ -864,9 +857,6 @@ function ScheduledTaskEnvironmentSection({
       {connected && !tasksQuery.error && tasks?.length === 0 && !hasAnyTask && onUseTemplate ? (
         <ScheduledTaskTemplates onUseTemplate={onUseTemplate} />
       ) : null}
-      {connected && !tasksQuery.error && tasks?.length === 0 && !hasAnyTask ? (
-        <ScheduledTaskRunTiles />
-      ) : null}
     </>
   );
 }
@@ -879,55 +869,28 @@ function ScheduledTaskTemplates({
   const gt = useGT();
   const messages = useMessages();
   return (
-    <PageEmptyTiles title={gt`Start from an example`} wide>
+    <SettingsSection title={gt`Start from an example`}>
       {SCHEDULED_TASK_TEMPLATES.map((template) => (
-        <PageEmptyTile
+        <SettingsItem
           key={template.id}
           icon={TASK_TEMPLATE_ICONS[template.id]}
-          title={messages(template.title)}
-          description={messages(template.description)}
-          aside={<Badge variant="secondary">{messages(template.badge)}</Badge>}
-        >
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() =>
-              onUseTemplate({
-                ...templateDraft(template),
-                title: messages(template.title),
-                prompt: template.description,
-              })
-            }
-          >
-            <T>Use template</T>
-            <ArrowRightIcon />
-          </Button>
-        </PageEmptyTile>
+          name={messages(template.title)}
+          detail={messages(template.description)}
+          actions={
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {messages(template.badge)}
+            </span>
+          }
+          onOpen={() =>
+            onUseTemplate({
+              ...templateDraft(template),
+              title: messages(template.title),
+              prompt: template.description,
+            })
+          }
+        />
       ))}
-    </PageEmptyTiles>
-  );
-}
-
-function ScheduledTaskRunTiles() {
-  const gt = useGT();
-  return (
-    <PageEmptyTiles title={gt`How a run works`} wide>
-      <PageEmptyTile
-        icon={<AlarmClockIcon />}
-        title={gt`On schedule`}
-        description={gt`The task starts at its time as long as the environment is running.`}
-      />
-      <PageEmptyTile
-        icon={<GitBranchIcon />}
-        title={gt`In its workspace`}
-        description={gt`A project checkout or a fresh worktree, with the model you chose.`}
-      />
-      <PageEmptyTile
-        icon={<MessageSquareIcon />}
-        title={gt`As a thread`}
-        description={gt`It lands in the sidebar as a thread, like any other run.`}
-      />
-    </PageEmptyTiles>
+    </SettingsSection>
   );
 }
 

@@ -1,5 +1,6 @@
 import { type MessageResolver } from "../../i18n/messages";
 import {
+  canManageProviderAccount,
   isProviderSwitchFixed,
   managedProviderEnableDenial,
   providerInstanceName,
@@ -20,7 +21,7 @@ import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react";
-import { CheckIcon, DownloadIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, LayersIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
@@ -77,7 +78,24 @@ export function providerInstanceView(
   };
 }
 
-export function ProviderTitleIcon({ instance }: { readonly instance: ProviderInstanceConfig }) {
+/** What the account rows offer next, or null when nothing is missing. */
+export function providerSetupStep(
+  provider: ServerProvider | undefined,
+): "install" | "signIn" | null {
+  if (provider === undefined) return null;
+  if (!provider.installed) return provider.setup?.canInstall === true ? "install" : null;
+  return provider.auth.status === "unauthenticated" && canManageProviderAccount(provider)
+    ? "signIn"
+    : null;
+}
+
+export function ProviderTitleIcon({
+  instance,
+  large = false,
+}: {
+  readonly instance: ProviderInstanceConfig;
+  readonly large?: boolean;
+}) {
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const local = readProviderConfigText(instance.config, "source") === "local";
   return (
@@ -94,9 +112,10 @@ export function ProviderTitleIcon({ instance }: { readonly instance: ProviderIns
           : (readProviderConfigText(instance.config, "registryIconUrl") ?? undefined)
       }
       showBadge={Boolean(accentColor)}
-      className="h-5 min-w-5"
+      indicatorBackground="var(--background)"
+      className={large ? "size-7" : "h-5 min-w-5"}
       size="compact"
-      iconClassName="size-4 text-foreground"
+      iconClassName={cn("text-foreground", large ? "size-7" : "size-4.5")}
     />
   );
 }
@@ -116,13 +135,13 @@ export function ProviderUpdateButton({
   const button = (
     <Button
       type="button"
-      size="xs"
+      size="sm"
       variant="outline"
       aria-busy={isUpdating}
       disabled={isUpdating}
       onClick={onRun}
     >
-      {isUpdating ? <Spinner /> : <DownloadIcon />}
+      {isUpdating ? <Spinner /> : null}
       {isUpdating ? gt`Updating` : label}
     </Button>
   );
@@ -170,11 +189,7 @@ function ProjectOverrideInheritance({
             }
           />
         }
-        label={
-          <>
-            <T>Overridden for this project</T>
-          </>
-        }
+        label={<T>Overridden for this project</T>}
       >
         <LayersIcon className="size-3 text-foreground" />
       </SharedTooltipTrigger>

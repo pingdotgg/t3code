@@ -5,7 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
@@ -65,7 +65,11 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
   );
 }
 
-function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
+function useResolvedSettingsScope(
+  rawSearch: SettingsScopeSearch,
+  singleEnvironment: boolean,
+  includes: ((environment: EnvironmentPresentation) => boolean) | undefined,
+) {
   const groups = useSettingsProjectGroups();
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
   const { environments: orderedEnvironments } = useEnvironments();
@@ -76,10 +80,11 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
   const catalogOrderedEnvironments = [...catalogEntries.keys()]
     .map((id) => environmentById.get(id))
     .filter((environment): environment is EnvironmentPresentation => environment !== undefined);
-  const availableEnvironments =
+  const knownEnvironments =
     catalogOrderedEnvironments.length === orderedEnvironments.length
       ? catalogOrderedEnvironments
       : orderedEnvironments;
+  const availableEnvironments = includes ? knownEnvironments.filter(includes) : knownEnvironments;
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const m = useMessages();
   const search = singleEnvironment
@@ -107,7 +112,7 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     targets.find((candidate) => candidate.environmentId === selected.environment?.environmentId) ??
     targets[0] ??
     null;
-  return { scope, groups, search, ...selected, targets, target };
+  return { scope, groups, search, availableEnvironments, ...selected, targets, target };
 }
 
 const SettingsScopeContext = createContext<
@@ -134,8 +139,28 @@ export function SettingsScopeProvider({
   onChange: (next: SettingsScopeSearch) => void;
   children: ReactNode;
 }) {
-  const resolved = useResolvedSettingsScope(search, singleEnvironment);
+  const resolved = useResolvedSettingsScope(search, singleEnvironment, undefined);
   const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
+  return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
+}
+
+/** Server controls embedded in a device page choose their machine independently of the project. */
+export function EmbeddedEnvironmentScope({
+  includes,
+  children,
+}: {
+  /** Leaves out environments, such as ones whose server lacks the setting. */
+  includes?: ((environment: EnvironmentPresentation) => boolean) | undefined;
+  children: ReactNode;
+}) {
+  const [search, setSearch] = useState<SettingsScopeSearch>({});
+  const resolved = useResolvedSettingsScope(search, false, includes);
+  const value = {
+    ...resolved,
+    singleEnvironment: false,
+    deviceOnly: false,
+    selectScope: setSearch,
+  };
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
 }
 

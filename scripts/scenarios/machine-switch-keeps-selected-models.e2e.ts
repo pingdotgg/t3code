@@ -54,11 +54,11 @@ test(
       await dialog.getByPlaceholder("backend.example.com").fill(host);
       await dialog.getByPlaceholder("PAIRCODE").fill(token);
       await dialog.getByRole("button", "Add environment").tap();
-      // The map is the default view; its rows carry no actions menu.
-      await screen.getByRole("button", "List", { exact: true }).tap();
-      await expect(screen.getByRole("button", "More actions for Scenario")).toBeVisible({
-        timeout: 60_000,
-      });
+      await expect(
+        browser
+          .locator("[data-settings-list-item]")
+          .getByRole("button", "More actions for Scenario"),
+      ).toBeVisible({ timeout: 60_000 });
       await app.open("/");
       // Shift adds a model to the draft instead of replacing it.
       await screen.getByRole("button", "Showcase", { exact: false }).first().tap();

@@ -154,7 +154,7 @@ function LocalSpeechModel({
       ? 0
       : Math.min(100, (install.downloaded / install.size) * 100);
   return (
-    <div className="px-3 py-3">
+    <div className="py-3.5">
       <div className="flex flex-col gap-2.5 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-start @min-[28rem]/voice-models:gap-4">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -182,7 +182,7 @@ function LocalSpeechModel({
             <span>{formatSize(install.size)}</span>
           </div>
           {install.linkedFrom && (
-            <p className="mt-0.5 break-all text-2xs text-muted-foreground">
+            <p className="mt-0.5 break-all text-xs text-muted-foreground">
               <T>
                 Using your file at <Var>{install.linkedFrom}</Var>
               </T>
@@ -203,7 +203,7 @@ function LocalSpeechModel({
                   style={{ width: `${progress}%` }}
                 />
               </div>
-              <p className="mt-1 text-2xs text-muted-foreground">
+              <p className="mt-1 text-xs text-muted-foreground">
                 {install.state === "verifying"
                   ? gt`Verifying download…`
                   : gt`${{ percent: Math.round(progress) }}% downloaded`}
@@ -238,10 +238,10 @@ function LocalSpeechModel({
               <T>Download</T>
             </Button>
           ) : selected ? (
-            <Button size="sm" variant="secondary" disabled>
-              <CheckIcon />
+            <span className="flex h-7 items-center gap-1.5 px-2 text-sm text-muted-foreground">
+              <CheckIcon aria-hidden className="size-3.5" />
               <T>Selected</T>
-            </Button>
+            </span>
           ) : selectLock === undefined ? (
             <Button size="sm" variant="outline" onClick={onSelect}>
               <T>Use model</T>
@@ -343,7 +343,7 @@ function WordTimingRow({
             gt`${{ percent: Math.round(progress) }}% downloaded`
           )
         ) : (
-          gt`Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only.`
+          gt`Highlights each word exactly as it is spoken. For non-commercial use only.`
         )
       }
       control={
@@ -405,7 +405,7 @@ function LocalSpeechModelLink({
   if (!canManage || !canReadFiles) return null;
   return (
     <form
-      className="mb-2 flex flex-col items-start gap-2 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-center"
+      className="flex flex-col items-start gap-2 border-t border-border/60 pt-3.5 @min-[28rem]/voice-models:flex-row @min-[28rem]/voice-models:items-center"
       onSubmit={(event) => {
         event.preventDefault();
         setLinking(true);
@@ -429,7 +429,7 @@ function LocalSpeechModelLink({
     >
       <div className="w-full min-w-0 flex-1">
         <Input
-          size="compact"
+          size="sm"
           aria-label={gt`Path to a model file or folder already on this environment`}
           placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
           dir="ltr"
@@ -510,7 +510,7 @@ function LocalSpeechModelBrowser({
   return (
     <SettingsRow
       title={gt`Models`}
-      description={gt`Downloaded once to the selected environment, which reads replies without the text leaving it.`}
+      description={gt`Run on the environment, so the text never leaves it.`}
       className="@container/voice-models"
     >
       <ModelCatalogToolbar
@@ -527,13 +527,12 @@ function LocalSpeechModelBrowser({
         onDownloadedOnly={setDownloadedOnly}
       />
       <div
-        className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60"
+        className="mt-1 divide-y divide-border/60"
         role="region"
         aria-label={gt`Read-aloud models`}
-        tabIndex={0}
       >
         {shown.length === 0 && (
-          <p className="px-3 py-3 text-sm text-muted-foreground">
+          <p className="py-3.5 text-sm text-muted-foreground">
             <T>No models match.</T>
           </p>
         )}
@@ -701,7 +700,7 @@ export function ReadAloudSettingsSection() {
             ) : remote && error ? (
               <span className="text-destructive">{error}</span>
             ) : (
-              gt`Read completed replies with the play button beside Copy. Hosted providers receive the response text through the selected environment; a local model runs on it.`
+              gt`Adds a play button beside Copy on replies. Cloud providers receive the reply’s text.`
             )
           }
           control={
@@ -734,11 +733,7 @@ export function ReadAloudSettingsSection() {
                     }
                   }}
                 >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label={gt`Read-aloud provider`}
-                    className="w-auto min-w-0 max-w-72"
-                  >
+                  <SelectTrigger size="sm" aria-label={gt`Read-aloud provider`}>
                     <SelectValue>
                       <span className="flex min-w-0 items-center gap-2">
                         {settings.provider === "local" ? (
@@ -897,23 +892,13 @@ export function ReadAloudSettingsSection() {
       )}
       {settings.provider === "off" ? null : (
         <>
-          {prepared && localModels.length > 0 && (
-            <LocalSpeechModelBrowser
-              prepared={prepared}
-              models={localModels}
-              selectedModel={model}
-              refreshing={catalogState.version !== catalogVersion}
-              onSelect={(id) => change({ model: id, voice: "" })}
-              onChanged={refreshCatalog}
-            />
-          )}
           {cloudProvider && catalog.supportsModelSelection && catalog.models.length > 0 && (
             <SettingsRow
               title={gt({ context: "text-to-speech model setting" })`Model`}
               devicePreference
               description={gt`The ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[cloudProvider] }} model that reads replies aloud.`}
               control={
-                <div className="w-64 max-w-full">
+                <div className="w-full @min-[32rem]/settings-row:w-52">
                   <CatalogCombobox
                     items={catalog.models}
                     value={model}
@@ -933,9 +918,8 @@ export function ReadAloudSettingsSection() {
             <SettingsRow
               title={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
               devicePreference
-              description={gt`An empty value uses the provider’s default voice.`}
               control={
-                <div className="w-64 max-w-full">
+                <div className="w-full @min-[32rem]/settings-row:w-52">
                   {voices.length ? (
                     <CatalogCombobox
                       items={[
@@ -953,6 +937,7 @@ export function ReadAloudSettingsSection() {
                     />
                   ) : (
                     <Input
+                      size="sm"
                       aria-label={gt`Read-aloud voice`}
                       placeholder={gt`Default voice`}
                       value={settings.voice}
@@ -966,7 +951,6 @@ export function ReadAloudSettingsSection() {
           <SettingsRow
             title={gt`Speed`}
             devicePreference
-            description={gt`Playback speed.`}
             control={
               <Select
                 value={String(settings.speed)}
@@ -987,32 +971,12 @@ export function ReadAloudSettingsSection() {
               </Select>
             }
           />
-          {prepared && catalog.wordTimingModel && (
-            <WordTimingRow
-              prepared={prepared}
-              install={catalog.wordTimingModel}
-              refreshing={catalogState.version !== catalogVersion}
-              onChanged={refreshCatalog}
-            />
-          )}
-          <SettingsRow
-            title={gt`Skip code blocks`}
-            devicePreference
-            description={gt`Read the prose and inline identifiers without narrating fenced code blocks.`}
-            control={
-              <Switch
-                aria-label={gt`Skip code blocks when reading`}
-                checked={settings.skipCodeBlocks}
-                onCheckedChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
-              />
-            }
-          />
           <SettingsRow
             title={gt({ context: "noun, a sample of the voice" })`Preview`}
             description={
               state.id === "read-aloud-preview" && state.error
                 ? state.error
-                : gt`Play a short sample using the selected speech provider.`
+                : gt`Hear a short sample.`
             }
             control={
               <Button
@@ -1034,6 +998,36 @@ export function ReadAloudSettingsSection() {
               </Button>
             }
           />
+          {prepared && catalog.wordTimingModel && (
+            <WordTimingRow
+              prepared={prepared}
+              install={catalog.wordTimingModel}
+              refreshing={catalogState.version !== catalogVersion}
+              onChanged={refreshCatalog}
+            />
+          )}
+          <SettingsRow
+            title={gt`Skip code blocks`}
+            devicePreference
+            description={gt`Reads only the text around them.`}
+            control={
+              <Switch
+                aria-label={gt`Skip code blocks when reading`}
+                checked={settings.skipCodeBlocks}
+                onCheckedChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
+              />
+            }
+          />
+          {prepared && localModels.length > 0 && (
+            <LocalSpeechModelBrowser
+              prepared={prepared}
+              models={localModels}
+              selectedModel={model}
+              refreshing={catalogState.version !== catalogVersion}
+              onSelect={(id) => change({ model: id, voice: "" })}
+              onChanged={refreshCatalog}
+            />
+          )}
         </>
       )}
     </SettingsSection>

@@ -40,8 +40,7 @@ test(
       await dialog.getByPlaceholder("PAIRCODE").fill(token);
       await dialog.getByRole("button", "Add environment").tap();
 
-      await screen.getByRole("switch", "Automatically balance load").tap();
-      await screen.getByRole("button", /^Load balancing/).tap();
+      await screen.getByRole("switch", "Balance new threads across machines").tap();
       await screen.getByRole("combobox", "Scenario load preference").first().tap();
       await screen.getByRole("option", "Manual only", { exact: true }).tap();
 

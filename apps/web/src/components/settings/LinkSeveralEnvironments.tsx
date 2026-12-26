@@ -38,26 +38,6 @@ import { LinkAccessPicker } from "./LinkAccessPicker";
 const NO_MACHINES: ReadonlySet<EnvironmentId> = new Set();
 const NO_OUTCOMES: ReadonlyMap<EnvironmentId, LinkBatchOutcome> = new Map();
 
-export function LinkSeveralEnvironmentsAction({
-  environmentId,
-}: {
-  readonly environmentId: EnvironmentId;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
-        <T>Link several…</T>
-      </Button>
-      <LinkSeveralEnvironmentsDialog
-        environmentId={environmentId}
-        open={open}
-        onOpenChange={setOpen}
-      />
-    </>
-  );
-}
-
 /**
  * Links the machines this app already reaches in one go. Each pairing code is
  * minted on its machine and passed straight to the linking environment; none
@@ -214,9 +194,8 @@ export function LinkSeveralEnvironmentsDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              Agents here can then launch, message and wait on threads on each machine you pick.
-              Each appears under Authorized clients in that machine's Sharing & access, where it can
-              be revoked.
+              Agents here can then launch, message and wait on threads on each machine you pick. You
+              can revoke each under Clients in that machine's Sharing & access.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -245,7 +224,7 @@ export function LinkSeveralEnvironmentsDialog({
                   </span>
                   <Button
                     type="button"
-                    size="xs"
+                    size="sm"
                     variant="ghost-muted"
                     disabled={busy || selectable.length === 0}
                     onClick={() =>
@@ -275,7 +254,7 @@ export function LinkSeveralEnvironmentsDialog({
                         </span>
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant="outline"
                           disabled={links.isPending}
                           onClick={links.refresh}
@@ -286,7 +265,7 @@ export function LinkSeveralEnvironmentsDialog({
                     )}
                   </div>
                 )}
-                <ul className="max-h-72 divide-y overflow-y-auto rounded-lg border">
+                <ul className="max-h-72 divide-y divide-border/50 overflow-y-auto rounded-lg border border-border/60">
                   {candidates.map(({ machine, blocked }) => {
                     const id = machine.environmentId;
                     const outcome = outcomes.get(id);
@@ -418,8 +397,8 @@ export function LinkSeveralEnvironmentsDialog({
             ) : null}
           </form>
         </DialogPanel>
-        <DialogFooter variant="bare">
-          <DialogClose disabled={busy} render={<Button variant="outline" type="button" />}>
+        <DialogFooter>
+          <DialogClose disabled={busy} render={<Button variant="ghost" type="button" />}>
             {outcomes.size > 0 ? gt`Done` : gt`Cancel`}
           </DialogClose>
           {outcomes.size > 0 && !busy && chosen.length === 0 ? null : (

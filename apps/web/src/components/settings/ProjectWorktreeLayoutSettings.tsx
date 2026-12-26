@@ -15,11 +15,13 @@ import { useManagedPolicy } from "../../state/managedPolicy";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { WORKTREE_LAYOUT_COMMAND_LABELS } from "../WorktreeLayoutApprovalDialogHost";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsInset } from "./SettingsInset";
+import { SettingsItem } from "./SettingsItem";
+import { SettingsNote } from "./SettingsNote";
+import { SettingsSection } from "./settingsLayout";
 
 const COMMAND_TITLES: Record<WorktreeLayoutCommandKind, string> = {
   create: msg("Create command"),
@@ -77,15 +79,19 @@ function CheckoutWorktreeLayout({
   if (query.data === null && query.error !== null) {
     return (
       <SettingsSection id="project-worktree-layout" title={gt`Worktree layout`}>
-        <SettingsRow
-          title={gt`Could not load the worktree layout commands`}
-          description={query.error}
-          control={
-            <Button size="xs" variant="outline" onClick={query.refresh}>
-              <T>Retry</T>
-            </Button>
-          }
-        />
+        <div className="py-3">
+          <SettingsNote
+            tone="danger"
+            title={gt`Could not load the worktree layout commands`}
+            action={
+              <Button size="sm" variant="outline" onClick={query.refresh}>
+                <T>Try again</T>
+              </Button>
+            }
+          >
+            {query.error}
+          </SettingsNote>
+        </div>
       </SettingsSection>
     );
   }
@@ -115,46 +121,42 @@ function CheckoutWorktreeLayout({
   };
 
   return (
-    <SettingsSection id="project-worktree-layout" title={gt`Worktree layout`}>
-      <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
-        {policyDenial ?? (
-          <T>
-            This project's <code>t3.json</code> sets up worktree threads with its own commands. They
-            run on this environment's machine with your permissions, and only as approved here: a
-            command whose text changes needs approval again.
-          </T>
-        )}
-        {showCheckout ? (
-          <span dir="ltr" className="mt-1 block truncate">
-            {member.environmentLabel ?? gt`Environment`}, {member.workspaceRoot}
-          </span>
-        ) : null}
-      </p>
-      {commands.map((command) => (
-        <SettingsRow
-          key={command.kind}
-          title={
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 truncate">{m(COMMAND_TITLES[command.kind])}</span>
-              {policyDenial !== undefined ? (
-                <Badge size="sm" variant="outline">
-                  <T>Off</T>
-                </Badge>
-              ) : command.approved ? (
-                <Badge size="sm" variant="success">
-                  <T>Approved</T>
-                </Badge>
-              ) : (
-                <Badge size="sm" variant="warning">
-                  <T>Needs approval</T>
-                </Badge>
-              )}
+    <SettingsSection
+      id="project-worktree-layout"
+      title={gt`Worktree layout`}
+      description={
+        <>
+          {policyDenial ?? (
+            <T>
+              This project's t3.json sets up its worktrees with its own commands. They run on this
+              machine with your permissions, only once approved, and need approval again when their
+              text changes.
+            </T>
+          )}
+          {showCheckout ? (
+            <span className="mt-1 block [overflow-wrap:anywhere]">
+              {member.environmentLabel ?? gt`Environment`},{" "}
+              <span dir="ltr">{member.workspaceRoot}</span>
             </span>
+          ) : null}
+        </>
+      }
+    >
+      {commands.map((command) => (
+        <SettingsItem
+          key={command.kind}
+          name={m(COMMAND_TITLES[command.kind])}
+          status={
+            policyDenial !== undefined
+              ? { tone: "muted", label: <T context="commands turned off by a policy">Off</T> }
+              : command.approved
+                ? { tone: "success", label: <T>Approved</T> }
+                : { tone: "warning", label: <T>Needs approval</T> }
           }
-          description={m(WORKTREE_LAYOUT_COMMAND_LABELS[command.kind])}
-          control={
+          detail={m(WORKTREE_LAYOUT_COMMAND_LABELS[command.kind])}
+          actions={
             <Button
-              size="xs"
+              size="sm"
               variant={command.approved ? "ghost" : "outline"}
               disabled={
                 !canApprove ||
@@ -174,20 +176,24 @@ function CheckoutWorktreeLayout({
             </Button>
           }
         >
-          <pre className="mb-2 max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs">
-            {command.command}
-          </pre>
-        </SettingsRow>
+          <SettingsInset>
+            <pre dir="ltr" className="font-mono text-xs whitespace-pre-wrap wrap-anywhere">
+              {command.command}
+            </pre>
+          </SettingsInset>
+        </SettingsItem>
       ))}
-      {!canApprove ? (
-        <p className="px-3 py-2 text-xs text-muted-foreground sm:px-4">
-          <T>This connection cannot approve commands. Use a client that can use the terminal.</T>
-        </p>
-      ) : null}
-      {query.error ? (
-        <p role="alert" className="px-3 py-2 text-xs text-warning-foreground sm:px-4">
-          {query.error}
-        </p>
+      {!canApprove || query.error ? (
+        <div className="space-y-2 py-3">
+          {canApprove ? null : (
+            <SettingsNote>
+              <T>
+                This connection cannot approve commands. Use a client that can use the terminal.
+              </T>
+            </SettingsNote>
+          )}
+          {query.error ? <SettingsNote tone="warning">{query.error}</SettingsNote> : null}
+        </div>
       ) : null}
     </SettingsSection>
   );

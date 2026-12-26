@@ -19,6 +19,9 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: vi.fn(() => vi.fn()) as never,
 }));
+vi.mock(import("./useRenderedSettingsPathname"), () => ({
+  useRenderedSettingsPathname: () => "/settings/keybindings",
+}));
 const settingsScope = vi.hoisted(() => ({ kind: "environment" }));
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
@@ -68,6 +71,7 @@ it("unassigns a default shortcut and restores its condition when one is assigned
     async () => {
       await using screen = await render(<KeybindingsSettingsPanel />);
 
+      await screen.getByRole("button", { name: "Composer" }).click();
       await screen.getByRole("button", { name: "Actions for Sidebar: Toggle" }).click();
       await screen.getByRole("menuitem", { name: "Unassign" }).click();
       expect(mutate).toHaveBeenLastCalledWith({
@@ -140,12 +144,13 @@ it("finds a command with no shortcut in search and assigns one", async () => {
   );
 });
 
-it("re-enables Save when a When editor closes on an expression it could not parse", async () => {
+it("drops an expression it could not parse when the When editor closes", async () => {
   await using screen = await render(
     <RegistryProvider>
       <KeybindingsSettingsPanel />
     </RegistryProvider>,
   );
+  await screen.getByRole("button", { name: "Terminal" }).click();
   const whenTrigger = screen.getByRole("button", { name: "Edit when clause for Terminal: Toggle" });
   const expression = screen.getByRole("textbox", { name: "When expression" });
 
@@ -155,19 +160,22 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
   await userEvent.keyboard("{Escape}");
+  await expect.element(expression).not.toBeInTheDocument();
   await whenTrigger.click();
 
-  await expect.element(expression).toHaveValue("terminalFocus");
+  await expect.element(expression).toHaveValue("");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
 
 it("records and resets a device-local region shortcut", async () => {
   await using screen = await render(<KeybindingsSettingsPanel />);
-  await screen.getByPlaceholder("Search keybindings").fill("region");
+  await screen.getByRole("searchbox", { name: "Search keybindings" }).fill("region");
   const change = screen.getByRole("button", { name: "Change region shortcut" });
   await change.click();
   await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
+  await screen.getByRole("button", { name: "Save" }).click();
   expect(change.element().textContent).toMatch(/j/i);
-  await screen.getByRole("button", { name: "Reset", exact: true }).click();
+  await screen.getByRole("button", { name: "Actions for commenting on a region" }).click();
+  await screen.getByRole("menuitem", { name: "Reset to default" }).click();
   expect(change.element().textContent).toMatch(/c/i);
 });

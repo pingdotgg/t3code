@@ -68,7 +68,11 @@ import {
   useSaveEnvironmentSettings,
 } from "./SettingsItemRow";
 import { useSearchableSetting } from "./settingsSearch";
-import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
+import { ChoiceTile, ChoiceTileGroup } from "./ChoiceTile";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsInset } from "./SettingsInset";
+import { SettingsNote } from "./SettingsNote";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsSection } from "./settingsLayout";
 
 const decodeTextGenerator = Schema.decodeUnknownOption(TextGeneratorConfig);
 
@@ -109,17 +113,21 @@ export function TextGeneratorsSettings({
     <>
       <SettingsSection
         {...setting("text-generators")}
-        description={gt`Model APIs that write thread titles, commit messages, and other short text without starting a coding agent.`}
+        description={gt`Model APIs that write titles, commit messages and other short text.`}
         headerAction={
           !readOnly ? (
-            <Button size="xs" variant="outline" onClick={() => setEditing("new")}>
-              <PlusIcon className="size-3" aria-hidden />
+            <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
+              <PlusIcon aria-hidden />
               <T>Add generator</T>
             </Button>
           ) : null
         }
       >
-        {generators.length === 0 ? <SettingsRow title={gt`No text generators yet`} /> : null}
+        {generators.length === 0 ? (
+          <SettingsEmpty>
+            <T>No generators yet. Your providers write these texts.</T>
+          </SettingsEmpty>
+        ) : null}
         {generators.map(([id, config]) => {
           const name = textGeneratorDisplayName(config, messages);
           return (
@@ -340,7 +348,7 @@ function TextGeneratorWizard({
               ? gt`Edit ${{ name: textGeneratorDisplayName(existing, messages) }}`
               : gt`Add a text generator`
           }
-          description={gt`Writes thread titles, commit messages, and other short text without starting a coding agent. Your API key is stored on this environment.`}
+          description={gt`Your API key is stored on this environment.`}
         >
           {existing?.enabled === false ? null : (
             <WizardSteps
@@ -368,45 +376,38 @@ function TextGeneratorWizard({
                     <span className="text-sm font-medium">
                       <T>Service</T>
                     </span>
-                    <div
-                      role="radiogroup"
-                      aria-label={gt`Service`}
-                      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                    <ChoiceTileGroup
+                      label={gt`Service`}
+                      value={preset.id}
+                      disabled={checking}
+                      onValueChange={(id) => {
+                        const candidate = TEXT_GENERATOR_PRESETS.find((entry) => entry.id === id);
+                        if (!candidate) return;
+                        setPreset(candidate);
+                        setBaseUrl(candidate.baseUrl);
+                        setCheckError(null);
+                        setAttempted(false);
+                      }}
                     >
-                      {TEXT_GENERATOR_PRESETS.map((candidate) => {
-                        const selected = candidate.id === preset.id;
-                        return (
-                          <button
-                            key={candidate.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            className={
-                              selected
-                                ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-primary/5 px-2 py-3 text-sm font-medium text-foreground ring-1 ring-primary ring-inset outline-none focus-visible:ring-2 focus-visible:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:outline-double forced-colors:focus-visible:-outline-offset-4"
-                                : "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2"
-                            }
-                            onClick={() => {
-                              setPreset(candidate);
-                              setBaseUrl(candidate.baseUrl);
-                              setCheckError(null);
-                              setAttempted(false);
-                            }}
-                          >
-                            {candidate.id === "custom" ? (
-                              <ServerIcon className="size-5" aria-hidden />
+                      {TEXT_GENERATOR_PRESETS.map((candidate) => (
+                        <ChoiceTile
+                          key={candidate.id}
+                          value={candidate.id}
+                          icon={
+                            candidate.id === "custom" ? (
+                              <ServerIcon aria-hidden />
                             ) : (
                               <ProviderInstanceIcon
                                 driverKind={textGeneratorBrand(candidate)}
                                 displayName={candidate.label}
                                 badgeContent="none"
                               />
-                            )}
-                            {candidate.id === "custom" ? gt`Custom` : candidate.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                            )
+                          }
+                          title={candidate.id === "custom" ? gt`Custom` : candidate.label}
+                        />
+                      ))}
+                    </ChoiceTileGroup>
                   </div>
                 ) : null}
                 {showBaseUrl ? (
@@ -477,9 +478,11 @@ function TextGeneratorWizard({
                     onChange={(event) => setLabel(event.target.value)}
                   />
                 </div>
-                <FieldProblem>
-                  {removed ? gt`This text generator no longer exists.` : checkError}
-                </FieldProblem>
+                {removed || checkError ? (
+                  <SettingsNote tone="danger">
+                    {removed ? gt`This text generator no longer exists.` : checkError}
+                  </SettingsNote>
+                ) : null}
               </fieldset>
             </form>
           ) : (
@@ -635,7 +638,7 @@ function TextGenerationTaskPicker({
       <div className="justify-self-end">
         {testable ? (
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
             aria-busy={testing}
             disabled={testing}
@@ -697,13 +700,13 @@ function TextGeneratorModelList({
           }}
         />
       ) : null}
-      <div className="max-h-80 overflow-y-auto rounded-lg border divide-y divide-border/60">
+      <SettingsInset divided scroll>
         {shown.length === 0 ? (
           <p className="px-3 py-2 text-sm text-muted-foreground">
             <T>No models match.</T>
           </p>
         ) : (
-          <ul role="list" aria-label={gt`Models`}>
+          <ul role="list" aria-label={gt`Models`} className="divide-y divide-border/50">
             {shown.map((model) => (
               <li key={model.id}>
                 <div className="flex items-center gap-2 px-3 py-2 text-sm">
@@ -720,7 +723,7 @@ function TextGeneratorModelList({
             ))}
           </ul>
         )}
-      </div>
+      </SettingsInset>
     </div>
   );
 }
@@ -781,9 +784,7 @@ function TextGeneratorModelsDialog({
         </DialogHeader>
         <DialogPanel>
           {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
+            <SettingsNote tone="danger">{error}</SettingsNote>
           ) : models === null ? (
             <Spinner tone="muted" />
           ) : (

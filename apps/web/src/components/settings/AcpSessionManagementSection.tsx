@@ -35,6 +35,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
+import { SettingsInset } from "./SettingsInset";
+import { SettingsItem } from "./SettingsItem";
 import { SettingsRow } from "./settingsLayout";
 
 interface AcpSessionProject {
@@ -354,58 +356,43 @@ function InstanceSessionManagement(
     reportFailure(gt`Could not log out of ACP agent`, result, m);
   };
 
+  const projectSelect = (label: string) => (
+    <Select
+      value={projectId ?? ""}
+      disabled={!canRead || projectOperationPending}
+      onValueChange={(value) => {
+        if (value === null) return;
+        props.onProjectChange(value as ProjectId);
+      }}
+    >
+      <SelectTrigger aria-label={label} size="sm">
+        <SelectValue dir={selectedProject ? textDirection(selectedProject.title) : undefined}>
+          {selectedProject?.title}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectPopup>
+        {props.projects.map((project) => (
+          <SelectItem key={project.id} value={project.id} label={project.title}>
+            <span dir={textDirection(project.title)}>{project.title}</span>
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+
   return (
-    <div className="grid gap-3">
-      <SettingsRow
-        title={gt`Native sessions`}
-        description={gt`Resume agent-owned conversations as T3 threads.`}
-        status={
-          canList && props.projects.length === 0
-            ? gt`Add a project before importing sessions.`
-            : undefined
-        }
-        control={
-          <div className="flex flex-wrap items-center gap-2">
-            {canLogout ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={props.readOnly || loggingOut}
-                onClick={() => void logoutProvider()}
-              >
-                {loggingOut ? gt`Logging out` : gt`Log out`}
-              </Button>
-            ) : null}
-            {canList && props.projects.length > 0 ? (
+    <>
+      {canList ? (
+        <SettingsRow
+          title={gt`Sessions kept by the agent`}
+          description={gt`Import a conversation to go on with it as a thread.`}
+          status={
+            props.projects.length === 0 ? gt`Add a project before importing sessions.` : undefined
+          }
+          control={
+            props.projects.length > 0 ? (
               <>
-                <Select
-                  value={projectId ?? ""}
-                  disabled={!canRead || projectOperationPending}
-                  onValueChange={(value) => {
-                    if (value === null) return;
-                    props.onProjectChange(value as ProjectId);
-                  }}
-                >
-                  <SelectTrigger
-                    aria-label={gt`Project for ACP sessions`}
-                    className="w-40"
-                    size="sm"
-                  >
-                    <SelectValue
-                      dir={selectedProject ? textDirection(selectedProject.title) : undefined}
-                    >
-                      {selectedProject?.title}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {props.projects.map((project) => (
-                      <SelectItem key={project.id} value={project.id} label={project.title}>
-                        <span dir={textDirection(project.title)}>{project.title}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
+                {projectSelect(gt`Project for ACP sessions`)}
                 <Button
                   type="button"
                   size="sm"
@@ -416,32 +403,40 @@ function InstanceSessionManagement(
                   {loading ? gt`Loading` : sessions.length === 0 ? gt`List sessions` : gt`Refresh`}
                 </Button>
               </>
-            ) : null}
-          </div>
-        }
-      >
-        {canList && (sessions.length > 0 || nextCursor !== null) ? (
-          <>
-            {sessions.length > 0 ? (
-              <div className="divide-y divide-border/60 border-y border-border/60">
-                {sessions.map((session) => (
-                  <div
-                    key={session.sessionId}
-                    className="flex min-w-0 items-center justify-between gap-3 py-2"
-                  >
-                    <div className="min-w-0">
-                      <p dir="auto" className="truncate text-xs text-foreground">
-                        {session.title ?? session.sessionId}
-                      </p>
-                      <code className="block truncate text-3xs text-muted-foreground">
-                        {session.sessionId}
-                      </code>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
+            ) : undefined
+          }
+        >
+          {sessions.length > 0 || nextCursor !== null ? (
+            <SettingsInset divided className="mt-3 mb-3">
+              {sessions.map((session) => (
+                <SettingsItem
+                  key={session.sessionId}
+                  className="px-3"
+                  name={session.title ?? session.sessionId}
+                  detail={
+                    session.title ? <code className="font-mono">{session.sessionId}</code> : null
+                  }
+                  actions={
+                    <>
+                      {canDelete ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost-muted"
+                          disabled={
+                            !canOperate || session.importedThreadId !== null || deletingId !== null
+                          }
+                          onClick={() => void deleteNativeSession(session)}
+                        >
+                          {deletingId === session.sessionId
+                            ? gt`Deleting`
+                            : gt({ context: "verb, deletes a session" })`Delete`}
+                        </Button>
+                      ) : null}
                       <Button
                         type="button"
-                        size="xs"
-                        variant="ghost-muted"
+                        size="sm"
+                        variant="outline"
                         disabled={
                           !canOperate ||
                           !canImport ||
@@ -456,103 +451,57 @@ function InstanceSessionManagement(
                             ? gt`Importing`
                             : gt({ context: "verb" })`Import`}
                       </Button>
-                      {canDelete ? (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost-muted"
-                          disabled={
-                            !canOperate || session.importedThreadId !== null || deletingId !== null
-                          }
-                          onClick={() => void deleteNativeSession(session)}
-                        >
-                          {deletingId === session.sessionId
-                            ? gt`Deleting`
-                            : gt({ context: "verb, deletes a session" })`Delete`}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {nextCursor !== null ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost-muted"
-                className="w-fit"
-                disabled={!canRead || loading}
-                onClick={() => void loadSessions(nextCursor)}
-              >
-                {loading ? gt`Loading` : gt`Load more`}
-              </Button>
-            ) : null}
-          </>
-        ) : null}
-      </SettingsRow>
+                    </>
+                  }
+                />
+              ))}
+              {nextCursor !== null ? (
+                <div className="p-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost-muted"
+                    disabled={!canRead || loading}
+                    onClick={() => void loadSessions(nextCursor)}
+                  >
+                    {loading ? gt`Loading` : gt`Load more`}
+                  </Button>
+                </div>
+              ) : null}
+            </SettingsInset>
+          ) : null}
+        </SettingsRow>
+      ) : null}
 
       {canConfigureProviders ? (
-        <div className="grid gap-3 border-t border-border/60 px-3 py-3 sm:px-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-medium text-foreground">
-                <T>Agent providers</T>
-              </p>
-              <p className="text-xs text-muted-foreground">
-                <T>Configure non-secret routing. Headers are write-only.</T>
-              </p>
-            </div>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={
-                !canRead || loadingProviders || savingProviderId !== null || projectId === null
-              }
-              onClick={() => void loadProviders()}
-            >
-              {loadingProviders
-                ? gt`Loading`
-                : providers.length === 0
-                  ? gt`List providers`
-                  : gt`Refresh`}
-            </Button>
-          </div>
-
-          {!canList && props.projects.length > 1 ? (
-            <Select
-              value={projectId ?? ""}
-              disabled={!canRead || projectOperationPending}
-              onValueChange={(value) => {
-                if (value === null) return;
-                props.onProjectChange(value as ProjectId);
-              }}
-            >
-              <SelectTrigger
-                aria-label={gt`Project for ACP providers`}
-                className="min-w-48"
-                size="xs"
+        <SettingsRow
+          title={gt`Model services of this agent`}
+          description={gt`Where the agent sends its requests. Saved headers are not shown again.`}
+          control={
+            <>
+              {!canList && props.projects.length > 1
+                ? projectSelect(gt`Project for ACP providers`)
+                : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={
+                  !canRead || loadingProviders || savingProviderId !== null || projectId === null
+                }
+                onClick={() => void loadProviders()}
               >
-                <SelectValue
-                  dir={selectedProject ? textDirection(selectedProject.title) : undefined}
-                >
-                  {selectedProject?.title}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {props.projects.map((project) => (
-                  <SelectItem key={project.id} value={project.id} label={project.title}>
-                    <span dir={textDirection(project.title)}>{project.title}</span>
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          ) : null}
-
+                {loadingProviders
+                  ? gt`Loading`
+                  : providers.length === 0
+                    ? gt`List providers`
+                    : gt`Refresh`}
+              </Button>
+            </>
+          }
+        >
           {providers.length > 0 ? (
-            <div className="divide-y divide-border/60 border-y border-border/60">
+            <SettingsInset divided className="mt-3 mb-3">
               {providers.map((provider) => {
                 const draft = providerDrafts[provider.providerId] ?? {
                   apiType: provider.current?.apiType ?? provider.supported[0] ?? "",
@@ -565,23 +514,35 @@ function InstanceSessionManagement(
                     [provider.providerId]: { ...draft, ...update },
                   }));
                 return (
-                  <div key={provider.providerId} className="grid gap-2 py-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-medium text-foreground">
-                          {provider.providerId}
-                        </p>
-                        <p className="text-3xs text-muted-foreground">
-                          {provider.current === null
-                            ? gt({ context: "ACP provider status" })`Disabled`
-                            : gt`Configured`}
-                          {provider.required ? `, ${gt`Required`}` : ""}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1">
+                  <SettingsItem
+                    key={provider.providerId}
+                    className="px-3"
+                    name={provider.providerId}
+                    status={{
+                      tone: provider.current === null ? "muted" : "success",
+                      label:
+                        provider.current === null
+                          ? gt({ context: "ACP provider status" })`Disabled`
+                          : gt`Configured`,
+                    }}
+                    actions={
+                      <>
+                        {!provider.required && provider.current !== null ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost-muted"
+                            disabled={
+                              props.readOnly || savingProviderId !== null || loadingProviders
+                            }
+                            onClick={() => void disableConfiguredProvider(provider)}
+                          >
+                            <T>Disable</T>
+                          </Button>
+                        ) : null}
                         <Button
                           type="button"
-                          size="xs"
+                          size="sm"
                           variant="outline"
                           disabled={
                             props.readOnly ||
@@ -596,69 +557,76 @@ function InstanceSessionManagement(
                             ? gt`Saving`
                             : gt({ context: "verb" })`Save`}
                         </Button>
-                        {!provider.required && provider.current !== null ? (
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="ghost-muted"
-                            disabled={
-                              props.readOnly || savingProviderId !== null || loadingProviders
-                            }
-                            onClick={() => void disableConfiguredProvider(provider)}
-                          >
-                            <T>Disable</T>
-                          </Button>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
-                      <Select
-                        value={draft.apiType}
-                        disabled={props.readOnly || savingProviderId !== null}
-                        onValueChange={(value) => {
-                          if (value !== null) updateDraft({ apiType: value });
-                        }}
-                      >
-                        <SelectTrigger
-                          aria-label={gt`${{ provider: provider.providerId }} protocol`}
-                          size="sm"
+                      </>
+                    }
+                  >
+                    <div className="grid gap-2">
+                      <div className="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                        <Select
+                          value={draft.apiType}
+                          disabled={props.readOnly || savingProviderId !== null}
+                          onValueChange={(value) => {
+                            if (value !== null) updateDraft({ apiType: value });
+                          }}
                         >
-                          <SelectValue>{draft.apiType}</SelectValue>
-                        </SelectTrigger>
-                        <SelectPopup>
-                          {provider.supported.map((protocol) => (
-                            <SelectItem key={protocol} value={protocol}>
-                              {protocol}
-                            </SelectItem>
-                          ))}
-                        </SelectPopup>
-                      </Select>
+                          <SelectTrigger
+                            aria-label={gt`${{ provider: provider.providerId }} protocol`}
+                            size="sm"
+                          >
+                            <SelectValue>{draft.apiType}</SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup>
+                            {provider.supported.map((protocol) => (
+                              <SelectItem key={protocol} value={protocol}>
+                                {protocol}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                        <Input
+                          size="sm"
+                          type="url"
+                          aria-label={gt`${{ provider: provider.providerId }} base URL`}
+                          placeholder="https://api.example.com"
+                          value={draft.baseUrl}
+                          disabled={props.readOnly || savingProviderId !== null}
+                          onValueChange={(value) => updateDraft({ baseUrl: value })}
+                        />
+                      </div>
                       <Input
                         size="sm"
-                        type="url"
-                        aria-label={gt`${{ provider: provider.providerId }} base URL`}
-                        placeholder="https://api.example.com"
-                        value={draft.baseUrl}
+                        type="password"
+                        aria-label={gt`${{ provider: provider.providerId }} write-only headers JSON`}
+                        placeholder={gt`Headers as JSON, e.g. ${{ example: '{"Authorization":"Bearer …"}' }}`}
+                        value={draft.headers}
                         disabled={props.readOnly || savingProviderId !== null}
-                        onValueChange={(value) => updateDraft({ baseUrl: value })}
+                        onValueChange={(value) => updateDraft({ headers: value })}
                       />
                     </div>
-                    <Input
-                      size="sm"
-                      type="password"
-                      aria-label={gt`${{ provider: provider.providerId }} write-only headers JSON`}
-                      placeholder={gt`Write-only headers JSON, e.g. ${{ example: '{"Authorization":"Bearer …"}' }}`}
-                      value={draft.headers}
-                      disabled={props.readOnly || savingProviderId !== null}
-                      onValueChange={(value) => updateDraft({ headers: value })}
-                    />
-                  </div>
+                  </SettingsItem>
                 );
               })}
-            </div>
+            </SettingsInset>
           ) : null}
-        </div>
+        </SettingsRow>
       ) : null}
-    </div>
+
+      {canLogout ? (
+        <SettingsRow
+          title={gt`Sign out of this agent`}
+          control={
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={props.readOnly || loggingOut}
+              onClick={() => void logoutProvider()}
+            >
+              {loggingOut ? gt`Logging out` : gt`Log out`}
+            </Button>
+          }
+        />
+      ) : null}
+    </>
   );
 }

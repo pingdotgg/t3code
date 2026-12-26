@@ -18,7 +18,7 @@ Git-backed projects show branch and worktree controls below the composer before 
 
 ## Math
 
-Turn on **Settings → Appearance → Render math** (per device) to render LaTeX in agent replies and Markdown previews on web, desktop, and mobile.
+Turn on **Render math** in **Settings → Chat** on web and desktop or **Settings → Appearance** on mobile. This renders LaTeX in agent replies and Markdown previews on that device.
 
 - Supports `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and fenced `math` blocks outside of code.
 - Currency like `$5 and $10` stays plain text; use `\$` to escape other literal dollar signs.
@@ -26,11 +26,11 @@ Turn on **Settings → Appearance → Render math** (per device) to render LaTeX
 
 ## Motion
 
-Sidebars, the right panel, and the terminal drawer open immediately by default. Adjust **Settings → Appearance → Panel animations** (0–400 ms) to enable transitions, unless OS reduced motion is enabled.
+Sidebars, the right panel, and the terminal drawer open immediately by default. Adjust **Settings → Appearance → Advanced → Panel animations** (0–400 ms) to enable transitions, unless OS reduced motion is enabled.
 
 ## Custom themes
 
-On web and desktop, choose **Create theme** in **Settings → Appearance** to edit a palette, import a T3 Code or VS Code theme, or export your theme as JSON. An imported VS Code theme also colors code with its syntax colors.
+On web and desktop, choose **Add theme** in **Settings → Appearance** to create or import a theme. Open a theme’s menu to edit or export it as JSON. An imported VS Code theme also colors code with its syntax colors.
 
 ### Custom CSS
 

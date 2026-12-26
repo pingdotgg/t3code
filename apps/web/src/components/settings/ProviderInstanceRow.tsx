@@ -1,119 +1,104 @@
-import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { useMessages } from "gt-react";
-import { ArrowUpCircleIcon } from "lucide-react";
+import { T, useMessages } from "gt-react";
 
-import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
+import { InlineCodeText } from "./InlineCodeText";
 import {
   type ProjectOverrideControl,
+  ProviderEnableControl,
   providerInstanceView,
+  providerSetupStep,
   ProviderTitleIcon,
+  ProviderUpdateButton,
 } from "./ProviderInstanceParts";
+import { SettingsItem } from "./SettingsItem";
 
-/** A link can open a provider whose row is scrolled out of the list. Leaves the page where it is. */
-function scrollIntoList(row: HTMLElement | null) {
-  const list = row?.closest<HTMLElement>("[data-slot=scroll-area-viewport]");
-  if (!row || !list) return;
-  const bounds = list.getBoundingClientRect();
-  const { left, right, top, bottom } = row.getBoundingClientRect();
-  if (left < bounds.left || right > bounds.right) list.scrollLeft += left - bounds.left - 24;
-  if (top < bounds.top || bottom > bounds.bottom) list.scrollTop += top - bounds.top - 24;
-}
-
-const DOT_CLASS_NAMES = {
-  success: "bg-success",
-  warning: "bg-warning",
-  danger: "bg-destructive",
-  muted: "bg-muted-foreground/50",
-} as const;
-
-/** A provider beside the open one: its version, and whether it is signed in and working. */
+/** A provider in the list: how it is doing, its switch, and the next step when there is one. */
 export function ProviderInstanceRow({
+  environmentId,
+  instanceId,
   instance,
   provider,
   projectOverride,
   isUpdateDispatching,
-  selected,
-  onSelect,
+  readOnly,
+  onOpen,
+  onUpdate,
+  onRunUpdate,
 }: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
   readonly provider: ServerProvider | undefined;
-  readonly projectOverride: Pick<ProjectOverrideControl, "effectiveEnabled" | "mixed"> | undefined;
+  readonly projectOverride: ProjectOverrideControl | undefined;
   readonly isUpdateDispatching: boolean;
-  readonly selected: boolean;
-  readonly onSelect: () => void;
+  readonly readOnly: boolean;
+  readonly onOpen: () => void;
+  readonly onUpdate: (next: ProviderInstanceConfig) => Promise<boolean>;
+  /** Undefined where this session can't change the provider. */
+  readonly onRunUpdate: ((targetVersion: string | undefined) => void) | undefined;
 }) {
   const m = useMessages();
-  const { name, enabled, tone, summary, version, versionLabel, hasCompatibilityWarning } =
-    providerInstanceView({ instance, provider, projectOverride, isUpdateDispatching }, m);
-  // Next to a green dot, the plan alone says it is signed in.
-  const plan = version.progress === null ? summary.account : undefined;
-  const versionWarning = version.problem !== null || hasCompatibilityWarning;
-  const versionNotice = version.problem ?? version.advisory?.title;
+  const { name, enabled, tone, summary, version, versionLabel } = providerInstanceView(
+    { instance, provider, projectOverride, isUpdateDispatching },
+    m,
+  );
+  const step = enabled ? providerSetupStep(provider) : null;
+  const { run } = version;
+  const headline = version.progress ?? summary.headline;
+  // An account's own name need not say which provider it is, and only a plan says it as well.
+  const brand = providerClients.get(instance.driver)?.label;
+  const showsBrand = brand !== undefined && summary.account === undefined && !name.includes(brand);
+  const reason =
+    version.progress !== null || step !== null
+      ? null
+      : (version.problem ?? (tone === "warning" || tone === "danger" ? summary.detail : null));
+  const detail = [
+    headline,
+    ...(showsBrand ? [brand] : []),
+    ...(run !== null && versionLabel ? [versionLabel] : []),
+    ...(reason === null ? [] : [reason]),
+  ].join(", ");
 
   return (
-    <button
-      ref={selected ? scrollIntoList : undefined}
-      type="button"
-      aria-current={selected ? "true" : undefined}
-      onClick={onSelect}
-      className={cn(
-        "flex w-56 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[48rem]/providers:w-full",
-        selected
-          ? "bg-foreground/[0.08] forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-          : "hover:bg-foreground/[0.04]",
-      )}
-    >
-      {/* As wide as an icon with its initials badge, so every name starts at the same place. */}
-      <span className={cn("flex w-8 shrink-0 justify-center", !enabled && "opacity-50")}>
-        <ProviderTitleIcon instance={instance} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2">
-          <span
-            dir="auto"
-            className={cn(
-              "min-w-0 truncate text-sm font-medium",
-              enabled ? "text-foreground" : "text-muted-foreground",
-            )}
-          >
-            {name}
-          </span>
-          {versionLabel ? (
-            <span className="max-w-24 shrink-0 truncate text-xs text-muted-foreground tabular-nums">
-              {versionLabel}
-            </span>
+    <SettingsItem
+      data-settings-list-item={instanceId}
+      icon={<ProviderTitleIcon instance={instance} />}
+      name={name}
+      muted={!enabled}
+      status={{ tone }}
+      detail={<InlineCodeText>{detail}</InlineCodeText>}
+      onOpen={onOpen}
+      actions={
+        <>
+          {run !== null && onRunUpdate ? (
+            <ProviderUpdateButton
+              label={run.label}
+              tooltip={version.advisory?.title}
+              isUpdating={version.isUpdating}
+              onRun={() => onRunUpdate(run.targetVersion)}
+            />
           ) : null}
-          {versionNotice ? (
-            <>
-              <ArrowUpCircleIcon
-                aria-hidden
-                className={cn(
-                  "size-3.5 shrink-0 self-center",
-                  versionWarning ? "text-warning" : "text-muted-foreground",
-                )}
-              />
-              <span className="sr-only">{versionNotice}</span>
-            </>
+          {step !== null && !readOnly ? (
+            <Button size="sm" variant="outline" onClick={onOpen}>
+              {step === "install" ? <T>Install</T> : <T>Sign in</T>}
+            </Button>
           ) : null}
-        </span>
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span
-            aria-hidden
-            className={cn("size-1.5 shrink-0 rounded-full", DOT_CLASS_NAMES[tone])}
+          <ProviderEnableControl
+            environmentId={environmentId}
+            instance={instance}
+            projectOverride={projectOverride}
+            readOnly={readOnly}
+            onUpdate={onUpdate}
           />
-          {plan ? (
-            <>
-              <span aria-hidden className="min-w-0 truncate">
-                {plan}
-              </span>
-              <span className="sr-only">{summary.headline}</span>
-            </>
-          ) : (
-            <span className="min-w-0 truncate">{version.progress ?? summary.headline}</span>
-          )}
-        </span>
-      </span>
-    </button>
+        </>
+      }
+    />
   );
 }

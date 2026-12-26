@@ -27,13 +27,14 @@ import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsNote } from "./SettingsNote";
 
 function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && error.message.trim()
@@ -249,23 +250,26 @@ export function AcpRegistrySearchStep({
       </div>
 
       {search.error ? (
-        <Alert variant="error" role="status" aria-live="polite">
-          <AlertDescription>{search.error}</AlertDescription>
-          <AlertAction>
+        <SettingsNote
+          tone="danger"
+          role="status"
+          action={
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
               disabled={search.isPending}
               onClick={search.refresh}
             >
               <T>Try again</T>
             </Button>
-          </AlertAction>
-        </Alert>
+          }
+        >
+          {search.error}
+        </SettingsNote>
       ) : null}
 
       {isInitialSearch ? (
-        <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
+        <div className="flex min-h-14 items-center gap-2 text-sm text-muted-foreground">
           <Spinner aria-hidden size="sm" />
           <T>Loading agents…</T>
         </div>
@@ -273,16 +277,11 @@ export function AcpRegistrySearchStep({
 
       {results ? (
         results.length === 0 ? (
-          <div className="flex min-h-28 flex-col items-center justify-center rounded-2xl border border-dashed px-4 text-center">
-            <p className="text-sm font-medium">
-              <T>No compatible agents found</T>
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              <T>Try a broader search.</T>
-            </p>
-          </div>
+          <SettingsEmpty>
+            <T>No compatible agents found. Try a broader search.</T>
+          </SettingsEmpty>
         ) : (
-          <div>
+          <div className="divide-y divide-border/50">
             {results.map((agent) => (
               <AcpRegistryAgentRow
                 agent={agent}

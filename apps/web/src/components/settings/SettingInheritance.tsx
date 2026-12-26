@@ -46,7 +46,7 @@ interface InheritanceLayer {
 }
 
 const WRITING_STYLE_LABELS: Record<string, string> = {
-  repo_conventions: msg("Repository conventions"),
+  repo_conventions: msg("Repository style"),
   conventional_commits: msg("Conventional Commits"),
   custom: msg("Custom instructions"),
 };

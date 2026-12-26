@@ -26,6 +26,7 @@ import type { CustomModelDefinition } from "@t3tools/shared/model";
 
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
@@ -129,7 +130,7 @@ export function CustomModelEditor({
         className="min-w-24 flex-1"
         aria-label={gt`Choice label`}
       />
-      <label className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+      <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
         <Switch
           size="sm"
           checked={choice.isDefault}
@@ -161,12 +162,9 @@ export function CustomModelEditor({
   );
 
   const renderDescriptor = (descriptor: EditorDescriptor, index: number) => (
-    <div
-      key={descriptor.key}
-      className="flex flex-col gap-2 rounded-md border border-border/60 bg-background/40 p-2.5"
-    >
+    <div key={descriptor.key} className="flex flex-col gap-2 border-t border-border/60 pt-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="w-14 shrink-0 text-2xs text-muted-foreground">
+        <span className="w-14 shrink-0 text-xs text-muted-foreground">
           {gt`Option ${{ number: index + 1 }}`}
         </span>
         {presets.length > 0 ? (
@@ -274,7 +272,7 @@ export function CustomModelEditor({
 
   return (
     <div
-      className="mx-2 mt-1 mb-2 flex flex-col gap-3 rounded-md border border-border bg-muted/20 p-3"
+      className="mx-2 mt-1 mb-2 flex flex-col gap-4 rounded-lg border border-border/60 p-3 sm:p-4"
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
@@ -288,10 +286,10 @@ export function CustomModelEditor({
         void handleSave();
       }}
     >
-      <div className="flex flex-col gap-1">
-        <label htmlFor={domId("name")} className="text-xs text-muted-foreground">
+      <div className="grid gap-1.5">
+        <Label htmlFor={domId("name")}>
           <T>Display name</T>
-        </label>
+        </Label>
         <Input
           id={domId("name")}
           size="sm"
@@ -306,7 +304,7 @@ export function CustomModelEditor({
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">
+          <span className="text-sm font-medium">
             <T>Options shown in the composer</T>
           </span>
           {startFromCandidates.length > 0 ? (

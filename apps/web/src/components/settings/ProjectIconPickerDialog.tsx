@@ -20,7 +20,6 @@ import { ProjectIconGlyph } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import {
   Dialog,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
@@ -236,7 +235,7 @@ function EmojiPane({
   );
   return (
     <div className="space-y-3">
-      <div className="h-56">
+      <div className="h-72">
         <ScrollArea scrollFade>
           <div className="space-y-3 p-0.5">
             {PROJECT_EMOJI_CATEGORIES.map((category) => (
@@ -360,74 +359,77 @@ export function ProjectIconPicker({
         </Toggle>
       </ToggleGroup>
 
-      {draft.mode !== "emoji" ? (
-        <div>
-          <PickerSectionLabel>
-            <T>Color</T>
-          </PickerSectionLabel>
-          <div className="flex flex-wrap" role="group" aria-label={gt`Icon color`}>
-            {PROJECT_ICON_COLORS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                aria-label={m(option.label)}
-                aria-pressed={draft.color === option.value}
-                className="flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={() => onDraftChange({ ...draft, color: option.value })}
-              >
-                <span
-                  className={cn(
-                    "size-3.5 rounded-full",
-                    option.swatchClassName,
-                    draft.color === option.value &&
-                      "ring-2 ring-foreground/80 ring-offset-2 ring-offset-popover",
-                  )}
-                />
-              </button>
-            ))}
+      {/* As tall as the icon grid, so the dialog keeps its size between the tabs. */}
+      <div className="min-h-90.5 space-y-4">
+        {draft.mode !== "emoji" ? (
+          <div>
+            <PickerSectionLabel>
+              <T>Color</T>
+            </PickerSectionLabel>
+            <div className="flex flex-wrap" role="group" aria-label={gt`Icon color`}>
+              {PROJECT_ICON_COLORS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-label={m(option.label)}
+                  aria-pressed={draft.color === option.value}
+                  className="flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  onClick={() => onDraftChange({ ...draft, color: option.value })}
+                >
+                  <span
+                    className={cn(
+                      "size-3.5 rounded-full",
+                      option.swatchClassName,
+                      draft.color === option.value &&
+                        "ring-2 ring-foreground/80 ring-offset-2 ring-offset-popover",
+                    )}
+                  />
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {draft.mode === "lucide" ? (
-        <LucideIconPane draft={draft} savedIcon={savedIcon} onDraftChange={onDraftChange} />
-      ) : draft.mode === "emoji" ? (
-        <EmojiPane
-          draft={draft}
-          pickedEmoji={pickedEmoji}
-          onDraftChange={onDraftChange}
-          onPickedEmojiChange={setPickedEmoji}
-          onKeyDown={enterKeyDown}
-        />
-      ) : (
-        <div className="space-y-1.5">
-          <label
-            htmlFor="project-monogram"
-            className="block text-xs font-medium text-muted-foreground"
-          >
-            <T>Letters</T>
-          </label>
-          <Input
-            id="project-monogram"
-            value={draft.letters}
-            className="w-28"
-            onChange={(event) => onDraftChange({ ...draft, letters: event.currentTarget.value })}
+        {draft.mode === "lucide" ? (
+          <LucideIconPane draft={draft} savedIcon={savedIcon} onDraftChange={onDraftChange} />
+        ) : draft.mode === "emoji" ? (
+          <EmojiPane
+            draft={draft}
+            pickedEmoji={pickedEmoji}
+            onDraftChange={onDraftChange}
+            onPickedEmojiChange={setPickedEmoji}
             onKeyDown={enterKeyDown}
-            aria-describedby="project-monogram-hint"
-            aria-invalid={!validMonogram}
-            autoComplete="off"
           />
-          <p
-            id="project-monogram-hint"
-            className={cn(
-              "text-xs",
-              validMonogram ? "text-muted-foreground" : "text-destructive-foreground",
-            )}
-          >
-            <T>One or two letters or numbers.</T>
-          </p>
-        </div>
-      )}
+        ) : (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="project-monogram"
+              className="block text-xs font-medium text-muted-foreground"
+            >
+              <T>Letters</T>
+            </label>
+            <Input
+              id="project-monogram"
+              value={draft.letters}
+              className="w-28"
+              onChange={(event) => onDraftChange({ ...draft, letters: event.currentTarget.value })}
+              onKeyDown={enterKeyDown}
+              aria-describedby="project-monogram-hint"
+              aria-invalid={!validMonogram}
+              autoComplete="off"
+            />
+            <p
+              id="project-monogram-hint"
+              className={cn(
+                "text-xs",
+                validMonogram ? "text-muted-foreground" : "text-destructive",
+              )}
+            >
+              <T>One or two letters or numbers.</T>
+            </p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -491,9 +493,6 @@ function ProjectIconPickerBody({
         <DialogTitle>
           <T>Choose project icon</T>
         </DialogTitle>
-        <DialogDescription>
-          <T>Choose an icon, emoji, or monogram.</T>
-        </DialogDescription>
       </DialogHeader>
       <DialogPanel>
         <ProjectIconPicker
@@ -502,8 +501,8 @@ function ProjectIconPickerBody({
           onDraftChange={setDraft}
           onEnter={save}
           preview={
-            <div className="flex items-center gap-3 rounded-xl border bg-muted/40 p-3">
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-lg border bg-background">
+            <div className="flex items-center gap-3">
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-border/60">
                 <ProjectIconGlyph
                   icon={shown}
                   className={shown.kind === "monogram" ? "size-8" : "size-6"}
@@ -526,7 +525,7 @@ function ProjectIconPickerBody({
         />
       </DialogPanel>
       <DialogFooter>
-        <Button variant="outline" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           <T>Cancel</T>
         </Button>
         <Button onClick={save} disabled={!icon}>

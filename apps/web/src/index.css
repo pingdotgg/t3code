@@ -321,6 +321,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-control-on: var(--control-on);
+  --color-control-on-foreground: var(--control-on-foreground);
   --color-popover-foreground: var(--contrast-popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--contrast-card-foreground);
@@ -1181,7 +1183,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     border-radius: 9999px;
     background: linear-gradient(
       to right,
-      var(--primary) 0 var(--settings-slider-fill-position),
+      var(--control-on) 0 var(--settings-slider-fill-position),
       color-mix(in srgb, var(--contrast-muted-foreground) 22%, transparent)
         var(--settings-slider-fill-position) 100%
     );
@@ -1198,7 +1200,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   .settings-slider::-moz-range-progress {
     height: 0.375rem;
     border-radius: 9999px;
-    background: var(--primary);
+    background: var(--control-on);
   }
 
   .settings-slider::-webkit-slider-thumb {
@@ -1206,7 +1208,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     width: 1rem;
     height: 1rem;
     margin-top: -0.3125rem;
-    border: 2px solid var(--primary);
+    border: 2px solid var(--control-on);
     border-radius: 9999px;
     background: var(--background);
     box-shadow: 0 1px 2px color-mix(in srgb, var(--contrast-foreground) 12%, transparent);
@@ -1218,7 +1220,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   .settings-slider::-moz-range-thumb {
     width: 1rem;
     height: 1rem;
-    border: 2px solid var(--primary);
+    border: 2px solid var(--control-on);
     border-radius: 9999px;
     background: var(--background);
     box-shadow: 0 1px 2px color-mix(in srgb, var(--contrast-foreground) 12%, transparent);
@@ -1331,6 +1333,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --card-foreground: var(--color-zinc-900);
   --popover: var(--color-white);
   --popover-foreground: var(--color-zinc-900);
+  /* The filled state of switches, checkboxes, radios and sliders. */
+  --control-on: var(--primary);
+  --control-on-foreground: var(--primary-foreground);
   --primary: oklch(0.488 0.217 264);
   --primary-foreground: var(--color-white);
   --secondary: var(--color-zinc-50);

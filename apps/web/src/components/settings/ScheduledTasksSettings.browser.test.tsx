@@ -22,6 +22,10 @@ import { act, render } from "../../../test/render";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
+vi.mock(import("./useRenderedSettingsPathname"), () => ({
+  useRenderedSettingsPathname: () => "/settings/scheduled-tasks",
+}));
+
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
 const task: ScheduledTask = {

@@ -77,8 +77,8 @@ export function SecretProviderDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              Provider variables on <Var>{environmentLabel}</Var> can read values from it by name.
-              Values are read with the op CLI on that server when a provider starts.
+              Provider variables on <Var>{environmentLabel}</Var> read from it with the op CLI
+              installed there.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -151,8 +151,8 @@ export function SecretProviderDialog({
             </div>
           </form>
         </DialogPanel>
-        <DialogFooter variant="bare">
-          <Button variant="outline" onClick={onClose}>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
             <T>Cancel</T>
           </Button>
           <Button

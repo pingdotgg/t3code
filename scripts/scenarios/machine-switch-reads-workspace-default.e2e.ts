@@ -35,8 +35,10 @@ test(
       await dialog.getByPlaceholder("backend.example.com").fill(host);
       await dialog.getByPlaceholder("PAIRCODE").fill(token);
       await dialog.getByRole("button", "Add environment").tap();
-      await screen.getByRole("button", "List", { exact: true }).tap();
-      await screen.getByRole("button", "More actions for Scenario").waitFor({ timeout: 60_000 });
+      await browser
+        .locator("[data-settings-list-item]")
+        .getByRole("button", "More actions for Scenario")
+        .waitFor({ timeout: 60_000 });
       await app.open(draftPath);
 
       const runOn = screen.getByRole("combobox", "Run on", { exact: true });

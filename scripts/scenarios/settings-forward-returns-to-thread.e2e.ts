@@ -4,7 +4,7 @@ import { expect } from "e2e";
 import { test, WEB } from "./t3.ts";
 
 test(
-  "Settings closed on a directly opened thread stays closed through Back and Forward",
+  "Leaving Settings on a directly opened thread returns to it, also after Back and Forward",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
@@ -18,9 +18,11 @@ test(
     const secondPath = await browser.evaluate(() => location.pathname);
 
     await screen.getByRole("button", "Settings").tap();
-    await browser.locator("[role=dialog]").waitFor();
+    const settings = screen.getByRole("navigation", "Settings sections");
+    await settings.waitFor();
     await browser.keyboard.press("Escape");
-    await browser.locator("[role=dialog]").waitFor({ state: "detached" });
+    await settings.waitFor({ state: "detached" });
+    await expect.poll(() => browser.evaluate(() => location.pathname)).toBe(secondPath);
 
     await browser.evaluate(() => {
       history.back();
@@ -32,14 +34,15 @@ test(
       return null;
     });
     await screen.getByText("Second start", { exact: true }).waitFor({ timeout: 30_000 });
-    await browser.evaluate(
-      () =>
-        new Promise<null>((resolve) => {
-          addEventListener("popstate", () => resolve(null), { once: true });
-          history.forward();
-        }),
-    );
+    // Settings is a page of its own, so Forward may show it again. Leaving it must still work.
+    await browser.evaluate(() => {
+      history.forward();
+      return null;
+    });
+    await settings.waitFor();
+    await browser.keyboard.press("Escape");
+    await settings.waitFor({ state: "detached" });
+    await app.screenshot("after-leaving-settings-reached-by-forward");
     await expect.poll(() => browser.evaluate(() => location.pathname)).toBe(secondPath);
-    await app.screenshot("after-forward-onto-closed-settings");
   },
 );

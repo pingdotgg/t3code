@@ -158,7 +158,7 @@ export function PullRequestGuideTab({
             gt`Written before the latest push.`
           ) : (
             <>
-              {gt`Could not rewrite this guide. Check the review guide model in Settings → Source control.`}
+              {gt`Could not rewrite this guide. Check the review guide model in Settings → Diffs & pull requests.`}
               <FailureDetails detail={failure} />
             </>
           )}
@@ -192,7 +192,7 @@ export function PullRequestGuideTab({
   );
 }
 
-const FAILURE_HINT = msg("Check the review guide model in Settings → Source control & issues.");
+const FAILURE_HINT = msg("Check the review guide model in Settings → Diffs & pull requests.");
 
 function FailureDetails({ detail }: { detail: string }) {
   return (

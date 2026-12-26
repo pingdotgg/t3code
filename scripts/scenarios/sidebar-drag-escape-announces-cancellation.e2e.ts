@@ -8,9 +8,9 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     await t3.project("demo");
-    await t3.open("/settings/appearance");
+    await t3.open("/settings/sidebar");
     await screen.getByRole("button", "Customize", { exact: true }).tap();
-    const dialog = screen.getByRole("dialog", "Sidebar thread rows");
+    const dialog = screen.getByRole("dialog", "Thread rows");
     await dialog.getByRole("button", "Move Thread title", { exact: true }).waitFor();
 
     const start = await browser.evaluate(async () => {

@@ -158,10 +158,10 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       title={gt`Model`}
       description={
         isProjectScope
-          ? gt`Model for new threads in this project.`
+          ? undefined
           : !unavailable && modelSource !== "project" && automaticModel
-            ? gt`Default model for new threads, selected automatically. Projects can override it.`
-            : gt`Default model for new threads. Projects can override it.`
+            ? gt`Selected automatically.`
+            : undefined
       }
       status={
         mixedModel
@@ -242,8 +242,8 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       title={gt`Workspace`}
       description={
         isProjectScope
-          ? gt`Where new threads in this project start.`
-          : gt`Where new threads start. Projects and their t3.json can override it.`
+          ? gt`Where new threads start.`
+          : gt`Where new threads start. A project's t3.json can override it.`
       }
       resetAction={
         !isProjectScope && settings.defaultThreadEnvMode !== null ? (
@@ -365,7 +365,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   return (
     <SettingsSection
       id={category === "source-control" ? "source-control-defaults" : "project-defaults"}
-      title={category === "source-control" ? gt`Repositories` : gt`New threads`}
+      title={category === "source-control" ? gt`Merging and pulling` : gt`New threads`}
     >
       {category === "project" ? (
         <>
@@ -383,9 +383,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             mixed={mixedPermissions}
             {...searchableSetting("default-permissions")}
             description={
-              isProjectScope
-                ? gt`Permissions for new threads in this project.`
-                : gt`Default permissions for new threads. Projects can override them.`
+              isProjectScope ? gt`Permissions for new threads in this project.` : undefined
             }
             resetAction={
               settings.defaultRuntimeMode !== DEFAULT_SERVER_SETTINGS.defaultRuntimeMode ? (
@@ -465,61 +463,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             : null}
           <SettingsRow
             serverScoped
-            settingKeys={["defaultAutoPull"]}
-            mixed={mixedAutoPull}
-            id="automatic-pull"
-            title={gt`Automatically pull`}
-            description={
-              isProjectScope
-                ? gt`Keeps this project's default branch current when the checkout has no local changes or commits.`
-                : gt`Keeps the default branch current when the checkout has no local changes or commits. Projects can override it.`
-            }
-            resetAction={
-              settings.defaultAutoPull ? (
-                <SettingResetButton
-                  ariaLabel={gt`Reset default automatic pull to default`}
-                  tooltip={gt`Reset automatic pull to off`}
-                  onClick={() => updateSettings({ defaultAutoPull: false })}
-                />
-              ) : null
-            }
-            control={
-              <Switch
-                aria-label={gt`Default automatic pull`}
-                mixed={mixedAutoPull}
-                checked={mixedAutoPull ? false : settings.defaultAutoPull}
-                onCheckedChange={(enabled) => updateSettings({ defaultAutoPull: enabled })}
-              />
-            }
-          />
-          <SettingsRow
-            serverScoped
-            settingKeys={["removeAgentCreditsOnMerge"]}
-            mixed={mixedAgentCredits}
-            {...searchableSetting("remove-agent-credits-on-merge")}
-            description={gt`Remove recognized agent credit lines from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.`}
-            resetAction={
-              settings.removeAgentCreditsOnMerge ? (
-                <SettingResetButton
-                  ariaLabel={gt`Reset agent credit removal to default`}
-                  tooltip={gt`Keep agent credits`}
-                  onClick={() => updateSettings({ removeAgentCreditsOnMerge: false })}
-                />
-              ) : null
-            }
-            control={
-              <Switch
-                aria-label={gt`Remove agent credits when merging`}
-                mixed={mixedAgentCredits}
-                checked={mixedAgentCredits ? false : settings.removeAgentCreditsOnMerge}
-                onCheckedChange={(enabled) =>
-                  updateSettings({ removeAgentCreditsOnMerge: enabled })
-                }
-              />
-            }
-          />
-          <SettingsRow
-            serverScoped
             settingKeys={["pullRequestMergeMethod"]}
             mixed={mixedMergeMethod}
             {...searchableSetting("pull-request-merge-method")}
@@ -570,6 +513,61 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                   </SelectItem>
                 </SelectPopup>
               </Select>
+            }
+          />
+          <SettingsRow
+            serverScoped
+            settingKeys={["removeAgentCreditsOnMerge"]}
+            mixed={mixedAgentCredits}
+            {...searchableSetting("remove-agent-credits-on-merge")}
+            description={gt`Leaves agents out of merge and squash messages where the host allows it. People stay credited. Merge queues and stack merges are not changed.`}
+            resetAction={
+              settings.removeAgentCreditsOnMerge ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset agent credit removal to default`}
+                  tooltip={gt`Keep agent credits`}
+                  onClick={() => updateSettings({ removeAgentCreditsOnMerge: false })}
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                aria-label={gt`Remove agent credits when merging`}
+                mixed={mixedAgentCredits}
+                checked={mixedAgentCredits ? false : settings.removeAgentCreditsOnMerge}
+                onCheckedChange={(enabled) =>
+                  updateSettings({ removeAgentCreditsOnMerge: enabled })
+                }
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
+            settingKeys={["defaultAutoPull"]}
+            mixed={mixedAutoPull}
+            id="automatic-pull"
+            title={gt`Automatically pull`}
+            description={
+              isProjectScope
+                ? gt`Keeps this project's default branch current when the checkout has no local changes or commits.`
+                : gt`Keeps the default branch current when the checkout has no local changes or commits. Projects can override it.`
+            }
+            resetAction={
+              settings.defaultAutoPull ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset default automatic pull to default`}
+                  tooltip={gt`Reset automatic pull to off`}
+                  onClick={() => updateSettings({ defaultAutoPull: false })}
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                aria-label={gt`Default automatic pull`}
+                mixed={mixedAutoPull}
+                checked={mixedAutoPull ? false : settings.defaultAutoPull}
+                onCheckedChange={(enabled) => updateSettings({ defaultAutoPull: enabled })}
+              />
             }
           />
         </>

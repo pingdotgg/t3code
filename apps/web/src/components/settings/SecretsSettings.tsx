@@ -1,8 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { SecretProviderConfig } from "@t3tools/contracts/settings";
-import { PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { KeyRoundIcon, PencilIcon, PlusIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -19,6 +19,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { MenuItem, MenuSeparator } from "../ui/menu";
 import { SecretProviderDialog } from "./SecretProviderDialog";
 import { classifySecretProvider } from "./SecretProviderDialog.logic";
 import { secretProviderUses } from "./SecretsSettings.logic";
@@ -28,13 +29,11 @@ import {
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsItem } from "./SettingsItem";
+import { SettingsNote } from "./SettingsNote";
 import { useSearchableSetting } from "./settingsSearch";
-import {
-  SettingsLoadingNotice,
-  SettingsPageContainer,
-  SettingsRow,
-  SettingsSection,
-} from "./settingsLayout";
+import { SettingsLoadingNotice, SettingsPageContainer, SettingsSection } from "./settingsLayout";
 
 const SECRET_PROVIDER_KINDS: Readonly<
   Record<string, { readonly name: string; readonly icon: Icon }>
@@ -43,43 +42,56 @@ const SECRET_PROVIDER_KINDS: Readonly<
 };
 
 export function SecretsSettingsPanel() {
-  const setting = useSearchableSetting();
   const { scope, environment, configPending } = useSettingsScope();
   const connected = environment?.connection.phase === "connected";
+  if (
+    connected &&
+    (environment.serverConfig === null || environment.serverConfig.secretProviderSettings === true)
+  ) {
+    return (
+      <EnvironmentSecretProviders
+        key={environment.environmentId}
+        environment={environment}
+        projectScoped={scope.kind === "project" || scope.kind === "checkout"}
+      />
+    );
+  }
   return (
-    <SettingsPageContainer>
-      {connected &&
-      environment.serverConfig !== null &&
-      environment.serverConfig.secretProviderSettings !== true ? (
-        <SettingsSection {...setting("secret-providers")}>
-          <p className="px-4 py-3 text-sm text-muted-foreground">
-            <T>
-              Update T3 Code on <Var>{environment.label}</Var> to manage its secret providers.
-            </T>
-          </p>
-        </SettingsSection>
-      ) : connected ? (
-        <EnvironmentSecretProviders
-          key={environment.environmentId}
-          environment={environment}
-          projectScoped={scope.kind === "project" || scope.kind === "checkout"}
-        />
+    <SecretProvidersPage>
+      {connected ? (
+        <SettingsEmpty>
+          <T>
+            Update T3 Code on <Var>{environment.label}</Var> to manage its secret providers.
+          </T>
+        </SettingsEmpty>
       ) : configPending ? (
-        <SettingsSection {...setting("secret-providers")}>
-          <div className="px-4 py-3">
-            <SettingsLoadingNotice />
-          </div>
-        </SettingsSection>
+        <div className="py-3.5">
+          <SettingsLoadingNotice />
+        </div>
       ) : (
-        <SettingsSection {...setting("secret-providers")}>
-          <p className="px-4 py-3 text-sm text-muted-foreground">
-            <T>
-              Connect an environment to manage the secret providers its provider variables read
-              from.
-            </T>
-          </p>
-        </SettingsSection>
+        <SettingsEmpty>
+          <T>Connect an environment to manage its secret providers.</T>
+        </SettingsEmpty>
       )}
+    </SecretProvidersPage>
+  );
+}
+
+function SecretProvidersPage({
+  action,
+  banner,
+  children,
+}: {
+  readonly action?: ReactNode;
+  readonly banner?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const setting = useSearchableSetting();
+  return (
+    <SettingsPageContainer action={action} banner={banner}>
+      <SettingsSection {...setting("secret-providers")} hideTitle>
+        {children}
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }
@@ -91,7 +103,6 @@ function EnvironmentSecretProviders({
   readonly environment: EnvironmentPresentation;
   readonly projectScoped: boolean;
 }) {
-  const setting = useSearchableSetting();
   const gt = useGT();
   const environmentId = environment.environmentId;
   const sessionState = useEnvironmentSessionState(environmentId);
@@ -111,6 +122,10 @@ function EnvironmentSecretProviders({
   const [dialog, setDialog] = useState<
     null | { readonly mode: "add" } | { readonly mode: "edit"; readonly id: SecretProviderId }
   >(null);
+  const [removing, setRemoving] = useState<{
+    readonly id: SecretProviderId;
+    readonly label: string;
+  } | null>(null);
   const entries = Object.entries(providers) as Array<[SecretProviderId, SecretProviderConfig]>;
   const editingConfig = dialog?.mode === "edit" ? providers[dialog.id] : undefined;
   const editing =
@@ -118,88 +133,88 @@ function EnvironmentSecretProviders({
       ? { id: dialog.id, config: editingConfig }
       : undefined;
   return (
-    <>
-      <SettingsSection
-        {...setting("secret-providers")}
-        headerAction={
-          !readOnly ? (
-            <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "add" })}>
-              <PlusIcon className="size-3" aria-hidden />
-              <T>Add provider</T>
-            </Button>
-          ) : null
-        }
-      >
-        {projectScoped ? (
-          <p className="px-4 pt-3 text-xs text-muted-foreground">
+    <SecretProvidersPage
+      action={
+        readOnly ? undefined : (
+          <Button size="sm" variant="outline" onClick={() => setDialog({ mode: "add" })}>
+            <PlusIcon aria-hidden />
+            <T>Add provider</T>
+          </Button>
+        )
+      }
+      banner={
+        projectScoped ? (
+          <SettingsNote>
             <T>Environment-wide setting. Select All projects to change it.</T>
-          </p>
-        ) : null}
-        {entries.length === 0 ? (
-          <SettingsRow
-            title={gt`No secret providers configured.`}
-            description={gt`Add a 1Password account, then pick it as the source of a provider variable.`}
-          />
-        ) : (
-          entries.map(([id, config]) => {
-            const classified = classifySecretProvider(config);
-            const kind =
-              classified.kind === "unsupported"
-                ? undefined
-                : SECRET_PROVIDER_KINDS[classified.kind];
-            return (
-              <SettingsRow
-                key={id}
-                title={
-                  <span className="flex min-w-0 items-center gap-2">
-                    {kind ? (
-                      <kind.icon className="size-4.5 shrink-0 text-foreground/80" aria-hidden />
-                    ) : null}
-                    <span className="min-w-0 wrap-anywhere">{config.label}</span>
+          </SettingsNote>
+        ) : access.kind === "read-only" ? (
+          <SettingsNote>
+            <T>
+              Your session on <Var>{environment.label}</Var> can view secret providers, not change
+              them.
+            </T>
+          </SettingsNote>
+        ) : undefined
+      }
+    >
+      {entries.length === 0 ? (
+        <SettingsEmpty>
+          <T>
+            No secret providers yet. Add a 1Password account, then pick it as the source of a
+            provider variable.
+          </T>
+        </SettingsEmpty>
+      ) : (
+        entries.map(([id, config]) => {
+          const classified = classifySecretProvider(config);
+          const kind =
+            classified.kind === "unsupported" ? undefined : SECRET_PROVIDER_KINDS[classified.kind];
+          return (
+            <SettingsItem
+              key={id}
+              icon={kind ? <kind.icon aria-hidden /> : <KeyRoundIcon aria-hidden />}
+              name={config.label}
+              detail={
+                classified.kind === "one_password" && kind ? (
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="shrink-0">{kind.name},</span>
+                    <RedactedSensitiveText
+                      value={classified.account}
+                      ariaLabel={gt`Toggle account visibility`}
+                      revealTooltip={gt`Click to reveal account`}
+                      hideTooltip={gt`Click to hide account`}
+                      className="max-w-full truncate"
+                    />
                   </span>
-                }
-                description={
-                  classified.kind === "one_password" && kind ? (
-                    <span className="flex min-w-0 items-center gap-1">
-                      <span className="shrink-0">{kind.name},</span>
-                      <RedactedSensitiveText
-                        value={classified.account}
-                        ariaLabel={gt`Toggle account visibility`}
-                        revealTooltip={gt`Click to reveal account`}
-                        hideTooltip={gt`Click to hide account`}
-                        className="max-w-full truncate"
-                      />
-                    </span>
-                  ) : (
-                    gt`Unsupported provider (${{ kind: config.kind }})`
-                  )
-                }
-                control={
-                  !readOnly ? (
-                    <div className="flex items-center gap-1">
-                      {kind ? (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          onClick={() => setDialog({ mode: "edit", id })}
-                        >
-                          <T>Edit</T>
-                        </Button>
-                      ) : null}
-                      <RemoveSecretProviderButton
-                        environmentId={environmentId}
-                        id={id}
-                        label={config.label}
-                        onConfirm={() => updateSettings({ secretProviders: { [id]: null } })}
-                      />
-                    </div>
-                  ) : null
-                }
-              />
-            );
-          })
-        )}
-      </SettingsSection>
+                ) : (
+                  gt`Unsupported provider (${{ kind: config.kind }})`
+                )
+              }
+              menu={
+                readOnly ? undefined : (
+                  <>
+                    {kind ? (
+                      <>
+                        <MenuItem onClick={() => setDialog({ mode: "edit", id })}>
+                          <PencilIcon />
+                          <T>Edit…</T>
+                        </MenuItem>
+                        <MenuSeparator />
+                      </>
+                    ) : null}
+                    <MenuItem
+                      variant="destructive"
+                      onClick={() => setRemoving({ id, label: config.label })}
+                    >
+                      <T>Remove…</T>
+                    </MenuItem>
+                  </>
+                )
+              }
+            />
+          );
+        })
+      )}
       {dialog !== null && !readOnly && (dialog.mode === "add" || editing !== undefined) ? (
         <SecretProviderDialog
           onClose={() => setDialog(null)}
@@ -209,54 +224,44 @@ function EnvironmentSecretProviders({
           {...(editing === undefined ? {} : { existing: editing })}
         />
       ) : null}
-    </>
-  );
-}
-
-function RemoveSecretProviderButton({
-  environmentId,
-  id,
-  label,
-  onConfirm,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly id: SecretProviderId;
-  readonly label: string;
-  readonly onConfirm: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>
-        <T>Remove</T>
-      </Button>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              <T>
-                Remove <Var>{label}</Var>?
-              </T>
-            </AlertDialogTitle>
-            <SecretProviderUses environmentId={environmentId} id={id} label={label} />
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              <T>Cancel</T>
-            </AlertDialogClose>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                setOpen(false);
-                onConfirm();
-              }}
-            >
-              <T>Remove provider</T>
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
+      <AlertDialog
+        open={removing !== null && !readOnly}
+        onOpenChange={(open) => {
+          if (!open) setRemoving(null);
+        }}
+      >
+        {removing === null ? null : (
+          <AlertDialogPopup>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                <T>
+                  Remove <Var>{removing.label}</Var>?
+                </T>
+              </AlertDialogTitle>
+              <SecretProviderUses
+                environmentId={environmentId}
+                id={removing.id}
+                label={removing.label}
+              />
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogClose render={<Button variant="ghost" />}>
+                <T>Cancel</T>
+              </AlertDialogClose>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  setRemoving(null);
+                  updateSettings({ secretProviders: { [removing.id]: null } });
+                }}
+              >
+                <T>Remove provider</T>
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        )}
       </AlertDialog>
-    </>
+    </SecretProvidersPage>
   );
 }
 

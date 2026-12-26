@@ -48,11 +48,10 @@ test(
         }),
       );
 
-      await t3.open("/settings/maintenance");
+      await t3.open("/settings/worktrees");
       const runCleanup = screen.getByRole("button", "Delete now", { exact: true });
       await runCleanup.tap();
-      await screen.getByRole("button", /^Last run/).tap();
-      await screen.getByText(/^8\.\d{2} MB$/).waitFor();
+      await screen.getByRole("button", "Last cleanup", { exact: true }).tap();
       const orphanRow = browser
         .locator('#storage-cleanup-last-run [data-slot="settings-row"]')
         .filter({ has: screen.getByText(worktree, { exact: true }) });
@@ -66,7 +65,7 @@ test(
       );
       await runCleanup.tap();
       await runCleanup.waitFor();
-      await screen.getByText("No thread uses this worktree", { exact: true }).scrollIntoView();
+      await orphanRow.getByText("No thread uses this worktree", { exact: true }).scrollIntoView();
       try {
         await expect(orphanRow.getByText(/^\d+(?:\.\d+)? KB$/)).toBeVisible();
         await expect(browser.locator("#storage-cleanup-last-run")).toContainText(

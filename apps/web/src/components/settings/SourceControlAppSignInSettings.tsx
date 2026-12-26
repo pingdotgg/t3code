@@ -15,7 +15,6 @@ import { useState, type ReactNode } from "react";
 import { T3AppIcon } from "~/components/T3AppIcon";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
-import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -23,6 +22,9 @@ import { formatShortTimestamp } from "../../timestampFormat";
 import { Button, InlineButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
+import { SettingsInset } from "./SettingsInset";
+import { SettingsItem } from "./SettingsItem";
+import { SettingsNote } from "./SettingsNote";
 
 type SignInState =
   | { readonly status: "idle" }
@@ -44,19 +46,6 @@ function ExternalLink(props: { readonly href: string; readonly children: ReactNo
   );
 }
 
-function AppMark(props: { readonly signedIn: boolean }) {
-  return (
-    <div className="relative size-10 shrink-0">
-      <T3AppIcon className="size-full" />
-      {props.signedIn ? (
-        <span className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-success text-white ring-2 ring-card">
-          <CheckIcon aria-hidden className="size-2.5" strokeWidth={3} />
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
 /** The device code, one cell per character, as GitHub prints it. */
 function DeviceCode(props: { readonly code: string }) {
   return (
@@ -71,7 +60,7 @@ function DeviceCode(props: { readonly code: string }) {
           <span
             key={index}
             aria-hidden
-            className="grid h-10 w-8 place-items-center rounded-md border border-border bg-background shadow-xs"
+            className="grid h-10 w-8 place-items-center rounded-md border border-border/60"
           >
             {char}
           </span>
@@ -181,12 +170,12 @@ export function SourceControlAppSignInSettings({
           </T>
         </span>
       ) : tokenOverrides ? (
-        gt`Signed in, but the token saved below is used while it can be read.`
+        gt`Signed in, but the access token below is used instead.`
       ) : (
         gt`Signed in`
       );
     action = (
-      <Button size="xs" variant="outline" disabled={!canSignIn} onClick={() => void signOut()}>
+      <Button size="sm" variant="ghost" disabled={!canSignIn} onClick={() => void signOut()}>
         <T>Sign out</T>
       </Button>
     );
@@ -194,7 +183,7 @@ export function SourceControlAppSignInSettings({
     subtitle = gt`Approve the app on GitHub to finish signing in.`;
     action = (
       <Button
-        size="xs"
+        size="sm"
         variant="ghost"
         onClick={() => {
           setState({ status: "idle" });
@@ -205,10 +194,10 @@ export function SourceControlAppSignInSettings({
       </Button>
     );
   } else {
-    subtitle = gt`A far higher GitHub API rate limit than a personal token or gh login.`;
+    subtitle = gt`Recommended. GitHub allows it far more requests than a token or the gh login.`;
     action = (
       <Button
-        size="xs"
+        size="sm"
         disabled={!canSignIn || state.status === "starting"}
         onClick={() => void signIn()}
       >
@@ -219,32 +208,24 @@ export function SourceControlAppSignInSettings({
   }
 
   return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-xl border bg-card",
-        state.status === "failed" && !signedIn ? "border-destructive/40" : "border-border",
-      )}
+    <SettingsItem
+      icon={<T3AppIcon className="size-5" />}
+      name={appSignIn.appName}
+      status={signedIn ? { tone: tokenOverrides ? "warning" : "success" } : undefined}
+      detail={subtitle}
+      actions={action}
     >
-      <div className="flex items-center gap-3 p-3">
-        <AppMark signedIn={signedIn} />
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="text-sm font-medium text-foreground">{appSignIn.appName}</p>
-          <div className="text-xs text-muted-foreground">{subtitle}</div>
-        </div>
-        <div className="shrink-0">{action}</div>
-      </div>
-
       {waiting !== null ? (
-        <div className="grid gap-4 border-t border-border bg-muted/40 px-3 py-4 sm:grid-cols-[auto_1fr] sm:items-center sm:gap-6">
+        <SettingsInset className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 space-y-0">
           <div className="flex items-center gap-2">
             <DeviceCode code={waiting.userCode} />
             <Button
-              size="icon-xs"
-              variant="ghost"
+              size="icon-sm"
+              variant="ghost-muted"
               aria-label={isCopied ? gt`Copied` : gt`Copy code`}
               onClick={() => copyToClipboard(waiting.userCode, undefined)}
             >
-              {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+              {isCopied ? <CheckIcon /> : <CopyIcon />}
             </Button>
           </div>
           <div className="grid gap-2 sm:justify-items-end">
@@ -255,23 +236,21 @@ export function SourceControlAppSignInSettings({
               }
               onClick={() => copyToClipboard(waiting.userCode, undefined)}
             >
-              <T>Copy code & open GitHub</T>
-              <ExternalLinkIcon aria-hidden className="size-3.5" />
+              <T>Copy code and open GitHub</T>
+              <ExternalLinkIcon aria-hidden />
             </Button>
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+            <p role="status" className="text-xs text-muted-foreground">
               <T>
-                Waiting for approval, code expires at <Var>{expiryTime(waiting.expiresAt)}</Var>
+                Waiting for approval. The code expires at <Var>{expiryTime(waiting.expiresAt)}</Var>
+                .
               </T>
             </p>
           </div>
-        </div>
-      ) : null}
-
-      {signedIn ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1">
-            <T>Reaches repositories in accounts and organizations that installed the app.</T>
+        </SettingsInset>
+      ) : signedIn ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <span>
+            <T>Works in accounts and organizations that installed the app.</T>
           </span>
           <ExternalLink href={appSignIn.installUrl}>
             <T>Install on an organization</T>
@@ -280,16 +259,9 @@ export function SourceControlAppSignInSettings({
             <T>Manage on GitHub</T>
           </ExternalLink>
         </div>
+      ) : state.status === "failed" ? (
+        <SettingsNote tone="danger">{state.message}</SettingsNote>
       ) : null}
-
-      {state.status === "failed" && !signedIn ? (
-        <p
-          role="alert"
-          className="border-t border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive"
-        >
-          {state.message}
-        </p>
-      ) : null}
-    </div>
+    </SettingsItem>
   );
 }

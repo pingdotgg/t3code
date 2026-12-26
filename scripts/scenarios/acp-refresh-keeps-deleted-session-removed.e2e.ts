@@ -110,6 +110,7 @@ test(
         }).pipe(Effect.scoped),
       );
       await t3.open(`/settings/providers?instanceId=${instanceId}`);
+      await screen.getByRole("button", "Advanced", { exact: true }).tap();
       await screen.getByRole("button", "List sessions", { exact: true }).tap({ timeout: 60_000 });
       const entry = screen.getByText(SESSION_TITLE, { exact: true });
       await entry.waitFor();

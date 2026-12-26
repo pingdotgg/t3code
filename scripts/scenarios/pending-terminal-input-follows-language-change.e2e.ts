@@ -8,7 +8,22 @@ test(
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
     const thread = await t3.thread({ project, title: "Terminal work", messages: ["Start"] });
+    await t3.open("/settings/general");
+    await screen.getByLabel("Language", { exact: true }).tap();
+    await screen.getByRole("option", "System default", { exact: true }).tap();
+    await screen.getByRole("listbox").waitFor({ state: "hidden" });
     await t3.open(thread);
+
+    // Settings replaces the thread, so the language has to change under the open terminal instead.
+    const setBrowserLanguage = (language: string) =>
+      browser.evaluate((language) => {
+        Object.defineProperty(navigator, "languages", {
+          configurable: true,
+          value: [language],
+        });
+        window.dispatchEvent(new Event("languagechange"));
+        return null;
+      }, language);
 
     await browser.evaluate(() => {
       const load = FontFace.prototype.load;
@@ -31,27 +46,23 @@ test(
       return null;
     });
 
-    await screen.getByRole("button", "Settings", { exact: true }).tap();
-    await screen.getByLabel("Language", { exact: true }).tap();
-    await screen.getByText("日本語", { exact: true }).tap();
-    await screen.getByLabel("言語", { exact: true }).waitFor();
+    await setBrowserLanguage("ja");
 
     const originalInput = browser.locator(
       ".t3-ghostty-input[data-original-terminal]:not([data-workspace-focus-default])",
     );
-    await app.screenshot("pending-terminal-input-after-language-change");
-    await expect(originalInput).toHaveAttribute("aria-label", "ターミナルの入力");
+    try {
+      await expect(originalInput).toHaveAttribute("aria-label", "ターミナルの入力");
+    } finally {
+      await app.screenshot("pending-terminal-input-after-language-change");
+    }
     await browser.evaluate(() => window.dispatchEvent(new Event("release-terminal-font")));
 
     const readyInput = browser.locator(
       ".t3-ghostty-input[data-original-terminal][data-workspace-focus-default]",
     );
     await expect(readyInput).toHaveAttribute("aria-label", "ターミナルの入力");
-    await screen.getByLabel("言語", { exact: true }).tap();
-    await screen.getByText("English", { exact: true }).tap();
-    await screen.getByLabel("Language", { exact: true }).waitFor();
-    await browser.keyboard.press("Escape");
-
+    await setBrowserLanguage("en");
     await expect(readyInput).toHaveAttribute("aria-label", "Terminal input");
   },
 );

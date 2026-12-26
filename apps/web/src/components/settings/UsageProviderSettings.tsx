@@ -10,10 +10,15 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { LinkIcon, NetworkIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import {
+  updateClientSettings,
+  useClientSettings,
+  useUpdateEnvironmentSettings,
+} from "../../hooks/useSettings";
 import { useServerConfigs } from "../../state/entities";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Switch } from "../ui/switch";
 import { UsageLimitSourceDialog, type UsageSourceTarget } from "./AddUsageLimitSourceDialog";
 import {
   RemoveSettingsItemDialog,
@@ -21,6 +26,7 @@ import {
   useSaveEnvironmentSettings,
 } from "./SettingsItemRow";
 import { useSearchableSetting } from "./settingsSearch";
+import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const KIND_ICONS = { cliproxy: NetworkIcon, http: LinkIcon };
@@ -57,12 +63,12 @@ export function UsageProviderSettings({
     <>
       <SettingsSection
         {...searchableSetting("usage-providers")}
-        description={gt`Other places to read subscription limits from. They show in Usage → Limits.`}
+        description={gt`Other places to read subscription limits from, shown in Usage.`}
         headerAction={
           !readOnly ? (
             <Menu>
-              <MenuTrigger render={<Button size="xs" variant="outline" />}>
-                <PlusIcon className="size-3" aria-hidden />
+              <MenuTrigger render={<Button size="sm" variant="outline" />}>
+                <PlusIcon aria-hidden />
                 <T>Add source</T>
               </MenuTrigger>
               <MenuPopup align="end">
@@ -84,7 +90,9 @@ export function UsageProviderSettings({
         }
       >
         {Object.keys(sources).length === 0 ? (
-          <SettingsRow title={gt`No usage sources yet`} />
+          <SettingsEmpty>
+            <T>No sources yet. Signed-in accounts report their limits on their own.</T>
+          </SettingsEmpty>
         ) : null}
         {Object.entries(sources).map(([key, source]) => {
           const id = UsageLimitSourceId.make(key);
@@ -140,5 +148,27 @@ export function UsageProviderSettings({
         />
       ) : null}
     </>
+  );
+}
+
+/** Which way the limit bars fill, on this device. */
+export function UsageShownRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  return (
+    <SettingsRow
+      {...searchableSetting("usage-limits-show-used")}
+      description={gt`Limit bars fill up as you use them, instead of draining.`}
+      control={
+        <Switch
+          checked={showUsed}
+          onCheckedChange={(checked) =>
+            void updateClientSettings({ usageLimitsShowUsed: Boolean(checked) })
+          }
+          aria-label={gt`Show usage consumed`}
+        />
+      }
+    />
   );
 }

@@ -82,6 +82,7 @@ describe("settings scope navigation", () => {
   it.each([
     ["/settings", "/settings/general"],
     ["/settings/", "/settings/general"],
+    ["/settings/notifications", "/settings/general"],
     ["/settings/integrations/", "/settings/browser"],
   ])("redirects %s to %s", (pathname, to) => {
     const location = { pathname, hash: "" } as ParsedLocation;

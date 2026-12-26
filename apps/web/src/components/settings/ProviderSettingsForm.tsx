@@ -242,7 +242,7 @@ function ProviderSettingsTextInput({
     <div
       className={`flex flex-col gap-1 ${
         field.short
-          ? "w-full min-w-0 @min-[32rem]/settings-row:w-56"
+          ? "w-full min-w-0 @min-[32rem]/settings-row:w-52"
           : WIDE_SETTINGS_CONTROL_CLASSNAME
       }`}
     >
@@ -261,7 +261,7 @@ function ProviderSettingsTextInput({
         spellCheck={false}
       />
       {invalid ? (
-        <p role="alert" className="text-2xs text-destructive">
+        <p role="alert" className="text-xs text-destructive">
           <T>Enter a valid value. It was not saved.</T>
         </p>
       ) : null}
@@ -348,7 +348,7 @@ function ProviderSettingsFieldRow({
         value={value}
         inputId={inputId}
         size="sm"
-        className="w-full max-w-full @min-[32rem]/settings-row:w-56"
+        className="w-full max-w-full"
         onChange={change}
       />
     ) : field.control === "textarea" ? (

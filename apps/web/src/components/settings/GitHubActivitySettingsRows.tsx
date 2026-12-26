@@ -33,7 +33,7 @@ export function GitHubActivitySettingsRows() {
     <>
       <SettingsRow
         {...searchableSetting("github-activity")}
-        description={gt`Show your GitHub contribution graph at the bottom of the sidebar.`}
+        description={gt`Your contribution graph, at the bottom of the sidebar.`}
         resetAction={
           enabled !== DEFAULT_GITHUB_ACTIVITY_ENABLED ? (
             <SettingResetButton
@@ -53,7 +53,6 @@ export function GitHubActivitySettingsRows() {
       {enabled ? (
         <SettingsRow
           {...searchableSetting("github-activity-colors")}
-          description={gt`Match the graph to your theme, or use GitHub's green.`}
           resetAction={
             palette !== DEFAULT_GITHUB_ACTIVITY_PALETTE ? (
               <SettingResetButton

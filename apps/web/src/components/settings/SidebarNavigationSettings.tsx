@@ -3,12 +3,12 @@ import {
   OPTIONAL_NAVIGATION_ENTRIES,
 } from "@t3tools/client-runtime/navigation-entries";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
+import { ChartNoAxesColumnIcon } from "lucide-react";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { Button } from "../ui/button";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { SelectButton } from "../ui/select";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -30,12 +30,7 @@ export function SidebarNavigationSettings() {
     <SettingsRow
       {...setting("navigation-entries")}
       devicePreference
-      description={
-        <T>
-          Choose which links appear in the sidebar. Settings always stays visible. Saved on this
-          device.
-        </T>
-      }
+      description={gt`Links in the sidebar. Settings always stays.`}
       resetAction={
         hidden.length > 0 ? (
           <SettingResetButton
@@ -48,10 +43,9 @@ export function SidebarNavigationSettings() {
         <Menu>
           <MenuTrigger
             render={
-              <Button
-                variant="outline"
+              <SelectButton
                 size="sm"
-                className="w-full justify-between sm:w-44"
+                className="w-full @min-[32rem]/settings-row:w-52"
                 aria-label={gt`Navigation entries: ${{ enabled: visibleCount }} of ${{ total: OPTIONAL_NAVIGATION_ENTRIES.length }} on`}
               />
             }
@@ -59,7 +53,6 @@ export function SidebarNavigationSettings() {
             <T>
               <Var>{visibleCount}</Var> of <Var>{OPTIONAL_NAVIGATION_ENTRIES.length}</Var> on
             </T>
-            <ChevronDownIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">
             {OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {

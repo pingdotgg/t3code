@@ -1,163 +1,230 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
-import { FolderOpenIcon, FolderPlusIcon, LayersIcon, Trash2Icon } from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import { EmptyMedia } from "../ui/empty";
+import { FolderOpenIcon, PinIcon, PlusIcon } from "lucide-react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
-import { useEnvironmentsWithScope } from "../../state/session";
-import { PageEmptyState } from "../PageEmptyState";
+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { useEnvironments } from "../../state/environments";
+import { ProjectFavicon } from "../ProjectFavicon";
+import { StartTruncatedPath } from "../StartTruncatedPath";
 import { Button } from "../ui/button";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
+import { NewProjectRows } from "./NewProjectSettings";
+import { ProjectMenuItems } from "./ProjectMenuItems";
+import { projectOverridesByPage } from "./projectOverrides";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
-import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsItem } from "./SettingsItem";
+import { SettingsEnvironmentPicker } from "./SettingsScopeSentence";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { rememberSettingsListRow, settingsListRowRef } from "./settingsListReturn";
 import {
   ALL_ENVIRONMENTS_VALUE,
-  projectScopeMenuGroups,
+  ALL_PROJECTS_VALUE,
   selectEnvironmentAxis,
+  selectProjectAxis,
+  settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
-import { textDirection } from "~/textDirection";
 
 export function ProjectsSettings() {
-  const gt = useGT();
-  const { search: value, scope, selectScope, groups } = useSettingsScope();
+  const { search: value, scope, selectScope } = useSettingsScope();
+  const projectMissing =
+    scope.kind === "unavailable" &&
+    (scope.reason === "project-missing" || scope.reason === "checkout-missing");
   const unavailable =
     scope.kind === "unavailable" ? (
       <SettingsPageContainer>
-        <div className="flex flex-col items-start gap-3">
-          <p className="text-sm text-muted-foreground">{scope.message}</p>
-          {value.machine || value.checkout ? (
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() => selectScope(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
-            >
-              <LayersIcon />
-              <T>Show all environments</T>
-            </Button>
-          ) : null}
-        </div>
-        <ImportProjectsSection />
+        <SettingsEmpty
+          action={
+            value.project ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => selectScope(selectProjectAxis(value, ALL_PROJECTS_VALUE))}
+              >
+                <T>Show all projects</T>
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => selectScope(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
+              >
+                <T>Show all environments</T>
+              </Button>
+            )
+          }
+        >
+          {scope.message}
+        </SettingsEmpty>
       </SettingsPageContainer>
     ) : null;
   // Keep the panel mounted so it can follow members when regrouping changes the project key.
-  const projectScope =
-    scope.kind === "project" ||
-    scope.kind === "checkout" ||
-    (scope.kind === "unavailable" &&
-      (scope.reason === "project-missing" || scope.reason === "checkout-missing"));
+  if (value.project && (scope.kind === "project" || scope.kind === "checkout" || projectMissing)) {
+    return (
+      <ProjectSettingsPanel
+        projectKey={value.project}
+        environmentId={value.machine ? EnvironmentId.make(value.machine) : null}
+        checkoutKey={value.checkout ?? null}
+        unavailable={unavailable}
+      />
+    );
+  }
+  if (unavailable) return unavailable;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {value.project && projectScope ? (
-        <ProjectSettingsPanel
-          projectKey={value.project}
-          environmentId={value.machine ? EnvironmentId.make(value.machine) : null}
-          checkoutKey={value.checkout ?? null}
-          unavailable={unavailable}
-        />
-      ) : unavailable ? (
-        unavailable
-      ) : (
-        <SettingsPageContainer className="min-h-full">
-          <div className="flex flex-1 flex-col justify-center gap-4">
-            <PageEmptyState
-              icon={<FolderOpenIcon />}
-              title={gt`Choose a project`}
-              description={gt`Choose a project to manage its name, icon, checkouts and actions.`}
-            >
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => openCommandPalette({ open: "add-project" })}
-              >
-                <FolderPlusIcon />
-                <T>Add project</T>
-              </Button>
-            </PageEmptyState>
-            <ImportProjectsSection />
-            {projectScopeMenuGroups(groups, value).length > 0 ? (
-              <SettingsSection title={gt`Your projects`} variant="plain">
-                <ProjectList />
-              </SettingsSection>
-            ) : null}
-            <ProjectActionsSettings />
-          </div>
-        </SettingsPageContainer>
-      )}
-    </div>
+    <SettingsPageContainer
+      action={
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => openCommandPalette({ open: "add-project" })}
+        >
+          <PlusIcon />
+          <T>Add project</T>
+        </Button>
+      }
+    >
+      <div className="flex items-center gap-4 py-1">
+        <EmptyMedia variant="icon" className="mb-0">
+          <FolderOpenIcon />
+        </EmptyMedia>
+        <div>
+          <h2 className="text-sm font-medium">
+            <T>Choose a project</T>
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            <T>Manage its name, icon, checkouts and actions.</T>
+          </p>
+        </div>
+      </div>
+      <ProjectList />
+      <ProjectActionsSettings />
+      <NewProjectsSection />
+    </SettingsPageContainer>
   );
 }
 
-function ProjectList() {
-  const gt = useGT();
-  const { search, groups } = useSettingsScope();
-  const removeProjectMembers = useRemoveProjectMembers();
-  const editableIds = useEnvironmentsWithScope(
-    groups.flatMap((group) => group.memberProjects),
-    AuthOrchestrationOperateScope,
-  );
-  return (
-    <SettingsScopeNotice
-      inline
-      target="project"
-      renderProjectAction={(group) => {
-        const members = group.memberProjects.filter(
-          (member) => search.machine === undefined || member.environmentId === search.machine,
-        );
-        if (!members.every((member) => editableIds.has(member.environmentId))) return null;
-        const scopedGroup = scopeProjectSettingsGroup(group, members);
-        return (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost-destructive"
-                aria-label={gt`Remove ${{ name: scopedGroup.displayName }}`}
-                onClick={() =>
-                  void removeProjectMembers(members, scopedGroup, group.memberProjects)
-                }
-              />
-            }
-            label={
-              members.length < group.memberProjects.length
-                ? gt`Remove checkout`
-                : gt`Remove project`
-            }
-          >
-            <Trash2Icon />
-          </SharedTooltipTrigger>
-        );
-      }}
-    />
-  );
-}
-
-/** Environment-wide, so it follows each page state's own content. */
-function ImportProjectsSection() {
+function NewProjectsSection() {
   const gt = useGT();
   const { environment } = useSettingsScope();
   if (!environment) return null;
-  const title = gt`Import projects and their threads`;
   return (
-    <SettingsSection title={title} hideTitle>
+    <SettingsSection
+      id="new-projects"
+      title={gt`New projects`}
+      headerAction={<SettingsEnvironmentPicker offerAll />}
+    >
+      <NewProjectRows />
       <SettingsRow
-        title={title}
-        description={<span dir={textDirection(environment.label)}>{environment.label}</span>}
+        title={gt`Import projects and their threads`}
+        description={gt`Bring in what other coding agents already did on ${{ environment: environment.label }}.`}
         control={
           <Button
             size="sm"
             variant="outline"
             render={<Link to="/welcome" hash={`projects:${environment.environmentId}`} />}
           >
-            <T context="verb, opens a page">Open</T>
+            <T context="verb, imports projects">Import</T>
           </Button>
         }
       />
     </SettingsSection>
+  );
+}
+
+function ProjectList() {
+  const gt = useGT();
+  const { groups } = useSettingsScope();
+  const ordered = [
+    ...groups.filter((group) => group.pinned && !group.archived),
+    ...groups.filter((group) => !group.pinned && !group.archived),
+    ...groups.filter((group) => group.archived),
+  ];
+  return (
+    <SettingsSection title={gt`Your projects`} hideTitle>
+      {ordered.length === 0 ? (
+        <SettingsEmpty>
+          <T>No projects yet. Add a folder or clone a repository to start.</T>
+        </SettingsEmpty>
+      ) : (
+        ordered.map((group) => (
+          <ProjectListItem key={group.projectKey} group={group} defer={ordered.length > 6} />
+        ))
+      )}
+    </SettingsSection>
+  );
+}
+
+function ProjectListItem({
+  group,
+  defer,
+}: {
+  readonly group: SidebarProjectSnapshot;
+  readonly defer: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { selectScope } = useSettingsScope();
+  const { environments } = useEnvironments();
+  const removeProjectMembers = useRemoveProjectMembers();
+  const members = group.memberProjects;
+  const settingsOf = (id: EnvironmentId): ServerSettings | undefined =>
+    environments.find((entry) => entry.environmentId === id)?.serverConfig?.settings;
+  const changed = projectOverridesByPage(members, settingsOf, m).flatMap((page) => page.changed);
+  const machines = settingsScopeProjectMachines(group, environments).join(", ");
+  const place =
+    members.length > 1
+      ? gt`${{ count: members.length }} checkouts on ${{ machines }}`
+      : environments.length > 1
+        ? `${machines}, ${members[0]!.workspaceRoot}`
+        : members[0]!.workspaceRoot;
+  return (
+    <div>
+      {/* The bleed keeps the row's hover fill inside what content-visibility paints. */}
+      <SettingsItem
+        ref={settingsListRowRef(group.projectKey)}
+        className="-mx-3 px-3 [contain-intrinsic-block-size:auto_56px] [content-visibility:auto]"
+        icon={<ProjectFavicon project={group} className="size-5" defer={defer} />}
+        name={group.displayName}
+        muted={group.archived}
+        badge={
+          group.archived ? (
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {gt({ context: "project state" })`Archived`}
+            </span>
+          ) : group.pinned ? (
+            <PinIcon
+              role="img"
+              aria-label={gt({ context: "project state" })`Pinned`}
+              className="size-3 shrink-0 text-muted-foreground"
+            />
+          ) : undefined
+        }
+        detail={members.length > 1 ? place : <StartTruncatedPath path={place} className="block" />}
+        onOpen={() => {
+          rememberSettingsListRow(group.projectKey);
+          selectScope({ project: group.projectKey });
+        }}
+        menu={
+          <ProjectMenuItems
+            group={group}
+            allMembers={members}
+            onRemove={() => void removeProjectMembers(members, group, members)}
+          />
+        }
+        actions={
+          changed.length > 0 ? (
+            <span className="pointer-events-none order-first max-w-56 truncate text-xs text-muted-foreground max-sm:hidden">
+              {gt`Changed: ${{ settings: changed.join(", ") }}`}
+            </span>
+          ) : undefined
+        }
+      />
+    </div>
   );
 }

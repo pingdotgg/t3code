@@ -45,17 +45,16 @@ import {
   LinkIcon,
   type LucideIcon,
   MonitorIcon,
-  PlugIcon,
+  MoreVerticalIcon,
   PlusIcon,
   SmartphoneIcon,
   TabletIcon,
 } from "lucide-react";
-import { type CSSProperties, type ReactNode, useState } from "react";
+import { Fragment, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { cn } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { authEnvironment } from "../../state/auth";
 import { useEnvironments } from "../../state/environments";
@@ -73,8 +72,6 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import {
   AccessRevokeDialog,
   deviceRevokeRun,
@@ -84,13 +81,15 @@ import {
   sessionRevokeRun,
 } from "./AccessRevokeDialog";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
-import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
 import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
 import { accessEnvironmentsAtom } from "./accessEnvironments";
 import { SettingsGroup } from "./SettingsGroup";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsItem } from "./SettingsItem";
+import { SettingsNote } from "./SettingsNote";
+import { SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 
 export const ALL_CLIENTS_SECTION_ID = "all-clients";
@@ -130,14 +129,38 @@ function useAccessClients(environmentId: EnvironmentId | null) {
   };
 }
 
+/** Asks which environment a new link is for, where the page covers several. */
+export function CreateLinkMenu({
+  onCreateLink,
+}: {
+  readonly onCreateLink: (environmentId: EnvironmentId) => void;
+}) {
+  const { environments } = useAccessClients(null);
+  const linkable = environments.filter(({ online, canCreateLink }) => online && canCreateLink);
+  if (linkable.length === 0) return null;
+  return (
+    <Menu>
+      <MenuTrigger render={<Button size="sm" variant="outline" />}>
+        <PlusIcon aria-hidden />
+        <T>Create link</T>
+      </MenuTrigger>
+      <MenuPopup align="end">
+        {linkable.map(({ environmentId, label, machine }) => (
+          <MenuItem key={environmentId} onClick={() => onCreateLink(environmentId)}>
+            <EnvironmentMachineIcon aria-hidden kind={machine} />
+            <span dir={textDirection(label)}>{label}</span>
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 /** Every client once, with where it can connect, for one environment or for all of them. */
 export function AccessClientsSettings(props: {
   readonly environmentId: EnvironmentId | null;
   /** Shows the environment a device waits on, where it can be approved. */
   readonly onOpenRequest: (environmentId: EnvironmentId) => void;
-  /** Asks which environment a new link is for. One environment brings its own `createLink`. */
-  readonly onCreateLink: (environmentId: EnvironmentId) => void;
-  readonly createLink?: ReactNode;
   /** What this page knows about sharing the links it created. */
   readonly sharing?: PairingLinkSharing;
 }) {
@@ -157,9 +180,12 @@ export function AccessClientsSettings(props: {
   const columns = accessColumns(environments);
   const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
   const revocable = otherClientsTargets(environments, access.deviceKey);
-  const linkable = environments.filter(({ online, canCreateLink }) => online && canCreateLink);
-  const single = props.environmentId;
   const unread = environments.filter(({ failure }) => failure !== null);
+  const links = rows.filter(({ kind }) => kind === "link");
+  // One environment's page lists what waits for approval above, with the buttons to answer it.
+  const clients = rows.filter(
+    ({ kind }) => kind !== "link" && (kind !== "request" || props.environmentId === null),
+  );
   const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
   const empty = emptyNote === null ? null : m(emptyNote);
   const notes = [
@@ -179,70 +205,55 @@ export function AccessClientsSettings(props: {
       <SettingsSection
         id={ALL_CLIENTS_SECTION_ID}
         title={gt`Clients`}
-        description={gt`Every device and browser that can connect, and when each environment last saw it.`}
         headerAction={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {single === null ? null : (
-              <Button size="xs" variant="outline" onClick={() => openUseInAnotherApp(single)}>
-                <PlugIcon aria-hidden className="size-3" />
-                <T>Use in another app (MCP)</T>
-              </Button>
-            )}
-            {revocable.length === 0 ? null : (
-              <Button
-                size="xs"
-                variant="destructive-outline"
-                onClick={() =>
-                  setRevokeStep({
-                    ...otherClientsRevocationCopy(revocable, m),
-                    ...offerApproval(
-                      revocable,
-                      revocable.some(({ lists }) => revokesConnectDevices(lists)),
-                      m,
-                    ),
-                    confirm: gt`Sign out all other clients`,
-                    failed: false,
-                    run: otherClientsRevokeRun(revocable, m),
-                  })
+          revocable.length === 0 ? null : (
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    aria-label={gt`More actions for clients`}
+                  />
                 }
               >
-                {gt`Sign out all other clients`}
-              </Button>
-            )}
-            {single !== null ? (
-              props.createLink
-            ) : linkable.length === 0 ? null : (
-              <Menu>
-                <MenuTrigger render={<Button size="xs" />}>
-                  <PlusIcon aria-hidden className="size-3" />
-                  <T>Create link</T>
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  {linkable.map(({ environmentId, label, machine }) => (
-                    <MenuItem key={environmentId} onClick={() => props.onCreateLink(environmentId)}>
-                      <EnvironmentMachineIcon aria-hidden kind={machine} className="size-3.5" />
-                      <span dir={textDirection(label)}>{label}</span>
-                    </MenuItem>
-                  ))}
-                </MenuPopup>
-              </Menu>
-            )}
-          </div>
+                <MoreVerticalIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem
+                  variant="destructive"
+                  onClick={() =>
+                    setRevokeStep({
+                      ...otherClientsRevocationCopy(revocable, m),
+                      ...offerApproval(
+                        revocable,
+                        revocable.some(({ lists }) => revokesConnectDevices(lists)),
+                        m,
+                      ),
+                      confirm: gt`Sign out all other clients`,
+                      failed: false,
+                      run: otherClientsRevokeRun(revocable, m),
+                    })
+                  }
+                >
+                  {gt`Sign out all other clients…`}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          )
         }
       >
-        {unread.map(({ environmentId, label, failure, retrying }) => (
-          <SettingsRow
+        {unread.map(({ environmentId, label, machine, failure, retrying }) => (
+          <SettingsItem
             key={environmentId}
-            title={label}
-            description={gt`Couldn't check who has access`}
-            status={
-              <span className="block text-destructive">
-                {errorDisplayMessage(failure?.error, m) ?? gt`The environment request failed.`}
-              </span>
-            }
-            control={
+            icon={<EnvironmentMachineIcon aria-hidden kind={machine} />}
+            name={label}
+            status={{ tone: "danger" }}
+            detail={gt`Couldn't check who has access`}
+            problem={errorDisplayMessage(failure?.error, m) ?? gt`The environment request failed.`}
+            actions={
               <Button
-                size="xs"
+                size="sm"
                 variant="outline"
                 disabled={retrying}
                 onClick={() =>
@@ -256,22 +267,28 @@ export function AccessClientsSettings(props: {
             }
           />
         ))}
-        {rows.length > 0 ? (
-          <ClientsTable rows={rows} environments={columns} onOpen={open} />
-        ) : empty === null ? null : (
-          <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4" dir={textDirection(empty)}>
-            {empty}
-          </p>
+        {clients.map((row) => (
+          <ClientItem key={row.key} row={row} environments={columns} onOpen={() => open(row)} />
+        ))}
+        {clients.length > 0 || unread.length > 0 ? null : (
+          <SettingsEmpty>{empty ?? gt`No clients yet.`}</SettingsEmpty>
         )}
       </SettingsSection>
+      {links.length > 0 ? (
+        <SettingsSection title={gt`Pairing links`}>
+          {links.map((row) => (
+            <ClientItem key={row.key} row={row} environments={columns} onOpen={() => open(row)} />
+          ))}
+        </SettingsSection>
+      ) : null}
       {notes.length > 0 ? (
-        <div className="-mt-3.5 space-y-1 px-3 text-xs text-muted-foreground sm:px-4">
+        <SettingsNote>
           {notes.map((note) => (
             <p key={note} dir={textDirection(note)}>
               {note}
             </p>
           ))}
-        </div>
+        </SettingsNote>
       ) : null}
       <AccessRevokeDialog step={revokeStep} onStep={setRevokeStep} />
       <Dialog open={openKey !== null} onOpenChange={(next) => next || setOpenKey(null)}>
@@ -291,203 +308,74 @@ export function AccessClientsSettings(props: {
   );
 }
 
-function ClientsTable(props: {
-  readonly rows: ReadonlyArray<AccessClientRow>;
+function ClientItem({
+  row,
+  environments,
+  onOpen,
+}: {
+  readonly row: AccessClientRow;
   readonly environments: ReadonlyArray<AccessEnvironment>;
-  readonly onOpen: (row: AccessClientRow) => void;
+  readonly onOpen: () => void;
 }) {
   const gt = useGT();
-  const { environments } = props;
-  const groups = [
-    {
-      title: gt`Devices`,
-      rows: props.rows.filter(({ kind }) => kind !== "sessions" && kind !== "link"),
-    },
-    {
-      title: gt`Other clients`,
-      rows: props.rows.filter(({ kind }) => kind === "sessions"),
-    },
-    {
-      title: gt`Pairing links`,
-      rows: props.rows.filter(({ kind }) => kind === "link"),
-    },
-  ].filter(({ rows }) => rows.length > 0);
-  return (
-    <div
-      className="overflow-hidden rounded-[inherit] [--table-min-width:calc(10rem+var(--environments)*8rem)] sm:[--table-min-width:calc(18rem+var(--environments)*8rem)]"
-      style={{ "--environments": environments.length } as CSSProperties}
-    >
-      <Table layout="fixed" aria-label={gt`Clients`}>
-        <colgroup>
-          <col className="w-40 sm:w-72" />
-          {environments.map(({ environmentId }) => (
-            <col key={environmentId} />
-          ))}
-        </colgroup>
-        <TableHeader>
-          <TableRow>
-            <StickyCell header>{gt`Client`}</StickyCell>
-            {environments.map((environment) => (
-              <TableHead key={environment.environmentId} scope="col">
-                <SharedTooltipTrigger
-                  render={
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <EnvironmentMachineIcon
-                        aria-hidden
-                        kind={environment.machine}
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                      <span className="min-w-0 truncate" dir={textDirection(environment.label)}>
-                        {environment.label}
-                      </span>
-                    </span>
-                  }
-                  label={environment.label}
-                />
-              </TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        {groups.map(({ title, rows }, index) => (
-          <TableBody key={title} data-broadcast-private>
-            {groups.length > 1 ? (
-              <tr className={cn("border-b bg-muted/20", index > 0 && "border-t")}>
-                <th
-                  scope="rowgroup"
-                  colSpan={environments.length + 1}
-                  className="py-1.5 text-left font-medium text-muted-foreground"
-                >
-                  <span className="sticky left-0 px-3 sm:px-4">{title}</span>
-                </th>
-              </tr>
-            ) : null}
-            {rows.map((row) => (
-              // The name's button is what keyboards and screen readers use; its click lands here.
-              <TableRow
-                key={row.key}
-                className="group/row cursor-pointer"
-                onClick={() => props.onOpen(row)}
-              >
-                <StickyCell>
-                  <ClientName row={row} />
-                </StickyCell>
-                {environments.map((environment) => (
-                  <TableCell key={environment.environmentId}>
-                    <AccessState row={row} environment={environment} />
-                  </TableCell>
-                ))}
-              </TableRow>
-            ))}
-          </TableBody>
-        ))}
-      </Table>
-    </div>
-  );
-}
-
-/** Stays put while the environments scroll under it, so it paints the card's own background. */
-function StickyCell(props: { readonly header?: boolean; readonly children: ReactNode }) {
-  const Cell = props.header ? "th" : "td";
-  return (
-    <Cell
-      {...(props.header ? { scope: "col" } : {})}
-      className="sticky left-0 z-10 h-10 bg-background p-0 text-left align-middle font-medium text-foreground before:absolute before:inset-0 before:bg-card/40 after:absolute after:inset-0 group-hover/row:after:bg-muted/50"
-    >
-      <div className="relative z-10 px-3 py-2 sm:px-4">{props.children}</div>
-    </Cell>
-  );
-}
-
-function ClientName({ row }: { readonly row: AccessClientRow }) {
-  const Icon = row.kind === "link" ? LinkIcon : CLIENT_ICONS[row.deviceType];
-  return (
-    <span className="flex min-w-0 items-center gap-2.5">
-      {row.machine === null ? (
-        <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      ) : (
-        <EnvironmentMachineIcon
-          aria-hidden
-          kind={row.machine}
-          className="size-4 shrink-0 text-muted-foreground"
-        />
-      )}
-      <span className="min-w-0 flex-1">
-        <button
-          type="button"
-          aria-haspopup={row.kind === "request" ? undefined : "dialog"}
-          className="-mx-1 block max-w-full cursor-pointer truncate rounded-sm px-1 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          dir={textDirection(row.name)}
-        >
-          {row.name}
-        </button>
-        {row.detail === undefined ? null : (
-          <span
-            className={
-              row.detailTone === "warning"
-                ? "block truncate font-normal text-warning-foreground"
-                : "block truncate font-normal text-muted-foreground"
-            }
-          >
-            {row.detail}
-          </span>
-        )}
-      </span>
-    </span>
-  );
-}
-
-function AccessState(props: {
-  readonly row: AccessClientRow;
-  readonly environment: AccessEnvironment;
-}) {
   const m = useMessages();
-  const state = matrixState(props.row, props.environment);
-  const label = m(matrixStateLabel(state));
-  if (props.row.kind === "link" && props.row.link !== null && state.kind === "time") {
-    return (
-      <LinkTimeLeft
-        environmentId={props.environment.environmentId}
-        expiresAt={props.row.link.expiresAt}
-      />
-    );
-  }
-  if (state.kind === "none") {
-    return (
-      <span className="text-muted-foreground/60">
-        <span aria-hidden>–</span>
-        <span className="sr-only">{label}</span>
-      </span>
-    );
-  }
-  if (state.kind === "time" && state.now) {
-    return (
-      <span className="inline-flex items-center gap-1.5 font-medium">
-        <span aria-hidden className="size-1.5 rounded-full bg-success" />
-        {label}
-      </span>
-    );
-  }
+  const Icon = row.kind === "link" ? LinkIcon : CLIENT_ICONS[row.deviceType];
+  const states = environments.flatMap((environment) => {
+    const state = matrixState(row, environment);
+    return state.kind === "none" ? [] : [{ environment, state }];
+  });
+  const connected = states.some(({ state }) => state.kind === "time" && state.now);
+  const waiting = row.kind === "request" || row.detailTone === "warning";
   return (
-    <span
-      className={state.kind === "waiting" ? "text-warning-foreground" : "text-muted-foreground"}
-    >
-      {label}
-    </span>
+    <SettingsItem
+      data-broadcast-private
+      icon={
+        row.machine === null ? (
+          <Icon aria-hidden />
+        ) : (
+          <EnvironmentMachineIcon aria-hidden kind={row.machine} />
+        )
+      }
+      name={row.name}
+      status={{ tone: waiting ? "warning" : connected ? "success" : "muted" }}
+      detail={
+        <>
+          {row.detail === undefined ? null : row.detail}
+          {states.map(({ environment, state }, index) => (
+            <Fragment key={environment.environmentId}>
+              {index > 0 || row.detail !== undefined ? ", " : null}
+              {environments.length > 1 ? (
+                <>
+                  <span dir={textDirection(environment.label)}>{environment.label}</span>
+                  {": "}
+                </>
+              ) : null}
+              {row.kind === "link" && row.link !== null && state.kind === "time" ? (
+                <LinkTimeLeft
+                  environmentId={environment.environmentId}
+                  expiresAt={row.link.expiresAt}
+                />
+              ) : (
+                m(matrixStateLabel(state))
+              )}
+            </Fragment>
+          ))}
+        </>
+      }
+      onOpen={onOpen}
+      {...(row.kind === "request" ? { openLabel: gt`Review ${{ name: row.name }}` } : {})}
+    />
   );
 }
 
-/** Counts down by itself, so the table doesn't redraw every second. */
+/** Counts down by itself, so the list doesn't redraw every second. */
 function LinkTimeLeft(props: {
   readonly environmentId: EnvironmentId;
   readonly expiresAt: string;
 }) {
   const m = useMessages();
   const nowMs = toServerClock(props.environmentId, useNowSecond());
-  return (
-    <span className="text-muted-foreground">
-      {m(openLinkLeft(Date.parse(props.expiresAt) - nowMs))}
-    </span>
-  );
+  return m(openLinkLeft(Date.parse(props.expiresAt) - nowMs));
 }
 
 export interface PairingLinkSharing {
@@ -684,7 +572,7 @@ function ClientDetails(props: {
         </SettingsGroup>
         {note === null ? null : (
           <p
-            className="px-3 text-xs whitespace-pre-line text-muted-foreground sm:px-4"
+            className="text-xs whitespace-pre-line text-muted-foreground"
             dir={textDirection(note)}
           >
             {note}
@@ -716,7 +604,7 @@ function PlaceRow(props: {
   const gt = useGT();
   const { environment } = props;
   return (
-    <div className="flex items-center gap-3 px-3 py-3 sm:px-4">
+    <div className="flex min-h-14 items-center gap-3 py-2.5">
       <EnvironmentMachineIcon
         aria-hidden
         kind={environment.machine}
@@ -742,7 +630,7 @@ function PlaceRow(props: {
       <span className="shrink-0 text-xs text-muted-foreground">{props.state}</span>
       {props.onRevoke === undefined ? null : (
         <Button
-          size="xs"
+          size="sm"
           variant="destructive-outline"
           aria-label={gt`Revoke on ${{ environment: environment.label }}`}
           onClick={props.onRevoke}

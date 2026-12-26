@@ -26,16 +26,17 @@ test(
         messages: ["first"],
       });
 
-      await t3.open("/settings/general");
+      await t3.open("/settings/notifications");
       await screen.getByRole("switch", "In-app notifications").check();
       await app.open("/settings/connections");
-      await screen.getByRole("button", "List", { exact: true }).tap();
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog");
       await dialog.getByPlaceholder("backend.example.com").fill(host);
       await dialog.getByPlaceholder("PAIRCODE").fill(token);
       await dialog.getByRole("button", "Add environment").tap();
-      const moreActions = screen.getByRole("button", "More actions for Scenario");
+      const moreActions = browser
+        .locator("[data-settings-list-item]")
+        .getByRole("button", "More actions for Scenario");
       await expect(moreActions).toBeVisible({ timeout: 60_000 });
 
       // The client announces only a change it saw happen, so it must hold the thread first.

@@ -4,7 +4,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
 import {
   handleHighlightedPinKeyDown,
@@ -66,6 +66,7 @@ import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
   "/settings/appearance",
+  "/settings/sidebar",
   "/settings/chat",
   "/settings/diffs",
   "/settings/snap-shot",
@@ -83,12 +84,21 @@ interface SettingsScopeMenuProps {
   readonly onChange: (next: SettingsScopeSearch) => void;
 }
 
-export function SettingsScopeSentence() {
-  const scope = useOptionalSettingsScope();
+/** Which project and machine the page's settings apply to, under its title. */
+export function SettingsScopeControls() {
   const pathname = useRenderedSettingsPathname();
+  if (pathname === "/settings/access") return <AccessScopeControls />;
+  // The list on Projects is how a project is picked.
+  if (pathname === "/settings/projects") return null;
+  if (/^\/settings\/?$/.test(pathname) || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  return <SettingsScopePicker />;
+}
+
+/** The same picker for one section, on a page that is otherwise about this device. */
+export function SettingsScopePicker() {
+  const scope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
-  if (pathname === "/settings/access") return <AccessScopeSentence />;
-  if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  if (scope === null) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
     singleEnvironment: scope.singleEnvironment,
@@ -96,82 +106,56 @@ export function SettingsScopeSentence() {
     environments,
     onChange: scope.selectScope,
   };
-  const group = scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
-  const hasCheckouts = group ? settingsScopeCheckoutChoices(group, scope.search).length > 0 : false;
-  const project = <ProjectScopeMenu {...props} />;
-  const environment = <EnvironmentScopeMenu {...props} />;
-  const checkout = <CheckoutScopeMenu {...props} />;
-  const onEnvironment = scope.search.machine || scope.scope.kind === "checkout";
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
-      {onEnvironment && hasCheckouts ? (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">on</span>
-            <Var>{environment}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">in</span>
-            <Var>{checkout}</Var>
-          </span>
-        </T>
-      ) : onEnvironment ? (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">on</span>
-            <Var>{environment}</Var>
-          </span>
-        </T>
-      ) : hasCheckouts ? (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">across</span>
-            <Var>{environment}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">in</span>
-            <Var>{checkout}</Var>
-          </span>
-        </T>
-      ) : (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">across</span>
-            <Var>{environment}</Var>
-          </span>
-        </T>
-      )}
-    </p>
+    <ScopeGroup label={<T>Applies to</T>}>
+      <ProjectScopeMenu {...props} />
+      <EnvironmentScopeMenu {...props} />
+      <CheckoutScopeMenu {...props} />
+    </ScopeGroup>
+  );
+}
+
+/** Only the environment, for a section that sets one environment at a time. */
+export function SettingsEnvironmentPicker({
+  offerAll = false,
+}: {
+  /** Also offers every environment at once. */
+  readonly offerAll?: boolean;
+}) {
+  const { search, availableEnvironments: environments, selectScope } = useSettingsScope();
+  if (
+    environments.length < 2 &&
+    (!search.machine || search.machine === environments[0]?.environmentId)
+  )
+    return null;
+  return (
+    <EnvironmentScopeMenu
+      value={{ machine: search.machine }}
+      groups={[]}
+      environments={environments}
+      singleEnvironment={!offerAll}
+      onChange={selectScope}
+    />
+  );
+}
+
+function ScopeGroup({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-0.5 gap-y-1">
+      <span className="shrink-0 pe-1 text-xs text-muted-foreground">{label}</span>
+      {children}
+    </div>
   );
 }
 
 /** Access has no projects, so a picked one is left alone and not shown. */
-function AccessScopeSentence() {
+function AccessScopeControls() {
   const { search, selectScope } = useSettingsScope();
   const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
   const { candidates } = useAccessEnvironment(machine);
   if (candidates.length < 2) return null;
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-1.5 px-3 text-sm text-muted-foreground sm:px-4">
-      <span className="shrink-0">
-        <T>Showing access for</T>
-      </span>
+    <ScopeGroup label={<T>Showing access for</T>}>
       <EnvironmentScopeMenu
         value={{ machine: search.machine }}
         groups={[]}
@@ -179,7 +163,7 @@ function AccessScopeSentence() {
         singleEnvironment={false}
         onChange={(next) => selectScope({ ...search, machine: next.machine })}
       />
-    </p>
+    </ScopeGroup>
   );
 }
 
@@ -286,10 +270,10 @@ function ScopeMenu({
   const trigger = (
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
-      render={<Button variant="outline" size="sm" />}
+      render={<Button variant="ghost" size="xs" />}
       // A percentage max-width is ignored when sizing the wrapping group, so the group would
       // reserve the full label width. A fixed cap plus shrink keeps narrow rows inside the page.
-      className="min-w-0 max-w-72 shrink"
+      className="min-w-0 max-w-80 shrink"
     >
       {icon}
       <span className="min-w-0 truncate" dir={textDirection(label)}>

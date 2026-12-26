@@ -1,14 +1,9 @@
-import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { RotateCcwIcon } from "lucide-react";
-import { Button } from "../components/ui/button";
-import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
-import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
-import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
-import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
+import { SettingsOverview } from "../components/settings/SettingsOverview";
+import { SettingsPageShell } from "../components/settings/SettingsPageShell";
 import {
   SettingsScopeProvider,
   useSettingsScope,
@@ -32,55 +27,22 @@ import {
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
 
-function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
-  const { changedSettingLabels, restoreDefaults } = useSettingsRestore(onRestored);
-  return (
-    <Button
-      size="xs"
-      variant="ghost"
-      disabled={changedSettingLabels.length === 0}
-      onClick={() => void restoreDefaults()}
-    >
-      <RotateCcwIcon className="size-3.5" />
-      <span className="max-sm:sr-only">
-        <T>Restore device defaults</T>
-      </span>
-    </Button>
-  );
-}
-
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
   const { scope, connectedEnvironments, configPending } = useSettingsScope();
   const { environments } = useEnvironments();
   const gt = useGT();
   const m = useMessages();
+
   // A pending navigation's hash targets the page still loading, not the one on screen.
   const hash = useLocation({
     select: (location) => (location.pathname === pathname ? location.hash : ""),
   });
   const searchTarget = getSettingsSearchTargetScope(hash);
-  const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
-    ? {
-        eligibleEnvironmentIds: environments
-          .filter(
-            (environment) =>
-              environment.connection.phase === "connected" &&
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
-          )
-          .map((environment) => environment.environmentId),
-        isTargetAvailable:
-          connectedEnvironments.length > 0 &&
-          connectedEnvironments.every(
-            (environment) =>
-              environment.serverConfig?.environment.capabilities.agentFeedback === true,
-          ),
-      }
+  const targetAvailability = searchTarget?.requiresThreadAutoSettlement
+    ? getThreadAutoSettlementSearchAvailability(environments, scope)
     : null;
-  const targetAvailability =
-    agentFeedbackAvailability ??
-    (searchTarget?.requiresThreadAutoSettlement
-      ? getThreadAutoSettlementSearchAvailability(environments, scope)
-      : null);
+  // Rows on these pages save to this device, or bring their own environments.
+  if (SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return children;
   if (
     scope.kind !== "unavailable" &&
     !configPending &&
@@ -118,11 +80,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     );
   }
   // Scheduled tasks shows disconnected machines itself and must keep an open editor's draft.
-  if (
-    SETTINGS_DEVICE_ONLY_PATHS.has(pathname) ||
-    pathname === "/settings/projects" ||
-    pathname === "/settings/scheduled-tasks"
-  ) {
+  if (pathname === "/settings/projects" || pathname === "/settings/scheduled-tasks") {
     return children;
   }
   if (scope.kind === "unavailable")
@@ -153,8 +111,6 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
 }
 
 function SettingsContentLayout() {
-  const gt = useGT();
-  const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
   const { search, environment } = useSettingsScope();
@@ -164,32 +120,19 @@ function SettingsContentLayout() {
     pathname === "/settings/tools"
       ? environment?.environmentId
       : JSON.stringify(search);
-  const [restoreSignal, setRestoreSignal] = useState(0);
 
   return (
-    <AppRouteModal label={gt`Settings`}>
-      <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={navPathname} />
-        <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
-            <SettingsBreadcrumb pathname={pathname} />
-            <div className="ms-auto flex shrink-0 items-center gap-1">
-              {pathname === "/settings/general" ? (
-                <RestoreDeviceDefaultsButton
-                  onRestored={() => setRestoreSignal((value) => value + 1)}
-                />
-              ) : null}
-              <AppRouteModalClose />
-            </div>
-          </header>
-          <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
-            <SettingsScopeBoundary pathname={pathname}>
-              <Outlet />
-            </SettingsScopeBoundary>
-          </div>
+    <SettingsPageShell pathname={pathname} navPathname={navPathname}>
+      {/^\/settings\/?$/.test(pathname) ? (
+        <SettingsOverview />
+      ) : (
+        <div key={contentScopeKey} className="flex min-h-0 flex-1 flex-col">
+          <SettingsScopeBoundary pathname={pathname}>
+            <Outlet />
+          </SettingsScopeBoundary>
         </div>
-      </div>
-    </AppRouteModal>
+      )}
+    </SettingsPageShell>
   );
 }
 

@@ -1,8 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { LinkIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import {
@@ -15,7 +15,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 
-import { cn } from "../../lib/utils";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
 import { Input } from "../ui/input";
 import { CommandShortcut } from "../ui/command";
@@ -29,15 +28,15 @@ import {
 } from "../ui/autocomplete";
 import {
   Dialog,
+  DialogClose,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogPanel,
   DialogPopup,
   DialogTitle,
-  DialogTrigger,
 } from "../ui/dialog";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { environmentCatalog } from "~/connection/catalog";
@@ -63,7 +62,8 @@ import {
   parseRemotePairingFields,
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ChoiceTile, ChoiceTileGroup } from "./ChoiceTile";
+import { SettingsNote } from "./SettingsNote";
 
 const SSH_PROTOCOL_NAME = "SSH";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
@@ -129,6 +129,7 @@ export function AddEnvironmentDialog({
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
+  const remoteFormId = useId();
   const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
     isSshDiscoveryActive ? desktopSshHostsStateAtom : null,
@@ -242,13 +243,6 @@ export function AddEnvironmentDialog({
           ? (thrownErrorMessage(error, m) ?? error.message)
           : gt`Failed to add backend.`;
       onErrorChange(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not add backend`,
-          description: message,
-        }),
-      );
       setIsAddingSavedBackend(false);
       return;
     }
@@ -265,14 +259,17 @@ export function AddEnvironmentDialog({
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
             : gt`Failed to add backend.`;
-        onErrorChange(message);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not add backend`,
-            description: message,
-          }),
-        );
+        if (session === savedBackendSessionRef.current) {
+          onErrorChange(message);
+        } else {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Could not add backend`,
+              description: message,
+            }),
+          );
+        }
       }
       setIsAddingSavedBackend(false);
       return;
@@ -382,53 +379,15 @@ export function AddEnvironmentDialog({
     }
     setSavedBackendHost(value);
   };
-  const renderConnectionModeCard = (input: {
-    readonly mode: "remote" | "ssh";
-    readonly title: string;
-    readonly description: string;
-    readonly icon?: ReactNode;
-  }) => {
-    const selected = savedBackendMode === input.mode;
-    return (
-      <button
-        type="button"
-        aria-pressed={selected}
-        className={cn(
-          "group flex min-h-24 items-start gap-3 rounded-lg border p-4 text-left",
-          selected
-            ? "border-primary/50 bg-primary/5 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:-outline-offset-4"
-            : "border-border/60 hover:bg-muted/40",
-        )}
-        disabled={isAddingSavedBackend}
-        onClick={() => {
-          if (!selected) onErrorChange(null);
-          setSavedBackendMode(input.mode);
-        }}
-      >
-        {input.icon ? (
-          <span
-            className={cn(
-              "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border",
-              selected
-                ? "border-primary/30 bg-primary/10 text-primary"
-                : "border-border/70 bg-background text-muted-foreground group-hover:text-foreground",
-            )}
-          >
-            {input.icon}
-          </span>
-        ) : null}
-        <span className="min-w-0">
-          <span className="block text-sm font-medium text-foreground">{input.title}</span>
-          <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
-            {input.description}
-          </span>
-        </span>
-      </button>
-    );
-  };
-
   const renderRemoteFields = () => (
-    <div className="space-y-3">
+    <form
+      id={remoteFormId}
+      className="space-y-1.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!isAddingSavedBackend) void handleAddSavedBackend();
+      }}
+    >
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-foreground">
@@ -457,12 +416,10 @@ export function AddEnvironmentDialog({
           />
         </label>
       </div>
-      <div>
-        <span className="mt-1 block text-2xs text-muted-foreground">
-          <T>Paste a full pairing URL here to fill both fields automatically.</T>
-        </span>
-      </div>
-    </div>
+      <p className="text-xs text-muted-foreground">
+        <T>Paste a full pairing URL as the host to fill in both.</T>
+      </p>
+    </form>
   );
   const relayRouteOffer =
     routeTarget !== null &&
@@ -503,31 +460,22 @@ export function AddEnvironmentDialog({
   const renderRemoteModeBody = () => (
     <div className="space-y-4">
       {relayRouteOffer !== null ? (
-        <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
-          <p className="text-xs text-muted-foreground">
-            <T>This machine is on your T3 Connect account. Use it as a fallback route.</T>
-          </p>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={isAddingSavedBackend}
-            onClick={() => void addRelayRoute()}
-          >
-            <T>Add T3 Connect</T>
-          </Button>
-        </div>
+        <SettingsNote
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isAddingSavedBackend}
+              onClick={() => void addRelayRoute()}
+            >
+              <T>Add T3 Connect</T>
+            </Button>
+          }
+        >
+          <T>This machine is on your T3 Connect account. Use it as a fallback route.</T>
+        </SettingsNote>
       ) : null}
       {renderRemoteFields()}
-      {error ? <p className="text-xs text-destructive">{error}</p> : null}
-      <Button
-        variant="outline"
-        className="w-full"
-        disabled={isAddingSavedBackend}
-        onClick={() => void handleAddSavedBackend()}
-      >
-        <PlusIcon className="size-3.5" />
-        {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
-      </Button>
     </div>
   );
   const renderSshFields = () => (
@@ -645,46 +593,15 @@ export function AddEnvironmentDialog({
             />
           </label>
         </div>
-        {error || discoveredSshHostsError ? (
-          <Alert variant="error">
-            <AlertDescription>{error ?? discoveredSshHostsError}</AlertDescription>
-          </Alert>
-        ) : null}
-        <Button
-          variant="outline"
-          className="w-full"
-          disabled={isAddingSavedBackend}
-          onClick={() => void handleAddSavedBackend()}
-        >
-          <PlusIcon className="size-3.5" />
-          {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
-        </Button>
       </div>
     </div>
   );
 
+  const shownError = error ?? (savedBackendMode === "ssh" ? discoveredSshHostsError : null);
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <SharedTooltipTrigger
-        render={
-          <DialogTrigger
-            render={
-              <Button size="xs" variant="ghost-muted" aria-label={gt`Add environment`}>
-                <PlusIcon className="size-3" />
-                <span>
-                  <T>Add environment</T>
-                </span>
-              </Button>
-            }
-          />
-        }
-        label={
-          <>
-            <T>Add environment</T>
-          </>
-        }
-      />
-      <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
+      <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
             {routeTarget
@@ -695,35 +612,61 @@ export function AddEnvironmentDialog({
           </DialogTitle>
           <DialogDescription>
             {routeTarget
-              ? gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
+              ? gt`Pair this machine again over another address, such as its Tailscale name.`
               : prefill
                 ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                : gt`Pair another environment to this client.`}
+                : gt`Create a pairing link on the other machine, then enter it here.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              {renderConnectionModeCard({
-                mode: "remote",
-                title: gt`Remote link`,
-                description: gt`Enter a backend host and pairing code.`,
-                icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
-              })}
-              {desktopBridge
-                ? renderConnectionModeCard({
-                    mode: "ssh",
-                    title: SSH_PROTOCOL_NAME,
-                    description: gt`Use local SSH config, agent, and tunnels for the backend.`,
-                    icon: <TerminalIcon aria-hidden className="size-4" />,
-                  })
-                : null}
-            </div>
+            {desktopBridge ? (
+              <ChoiceTileGroup
+                label={gt`How to connect`}
+                value={savedBackendMode}
+                disabled={isAddingSavedBackend}
+                onValueChange={(mode) => {
+                  onErrorChange(null);
+                  setSavedBackendMode(mode);
+                }}
+              >
+                <ChoiceTile
+                  value="remote"
+                  icon={<LinkIcon aria-hidden />}
+                  title={gt`Remote link`}
+                  detail={gt`A host and a pairing code.`}
+                />
+                <ChoiceTile
+                  value="ssh"
+                  icon={<TerminalIcon aria-hidden />}
+                  title={SSH_PROTOCOL_NAME}
+                  detail={gt`Your SSH config, agent and tunnels.`}
+                />
+              </ChoiceTileGroup>
+            ) : null}
             <AnimatedHeight>
               {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
             </AnimatedHeight>
+            {shownError ? (
+              <SettingsNote tone="danger">
+                <p>{shownError}</p>
+              </SettingsNote>
+            ) : null}
           </div>
         </DialogPanel>
+        <DialogFooter>
+          <DialogClose render={<Button type="button" variant="ghost" />}>
+            <T>Cancel</T>
+          </DialogClose>
+          <Button
+            disabled={isAddingSavedBackend}
+            {...(savedBackendMode === "ssh"
+              ? { type: "button" as const, onClick: () => void handleAddSavedBackend() }
+              : { type: "submit" as const, form: remoteFormId })}
+          >
+            {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
+          </Button>
+        </DialogFooter>
       </DialogPopup>
     </Dialog>
   );

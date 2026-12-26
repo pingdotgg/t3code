@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { acpRegistryAgentConfig } from "@t3tools/client-runtime/acp-agents";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -30,7 +29,7 @@ import {
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { CheckIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
@@ -43,17 +42,16 @@ import { useManagedPolicy } from "../../state/managedPolicy";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { Alert, AlertDescription } from "../ui/alert";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { Radio, RadioGroup } from "../ui/radio-group";
+import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
+import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
+import { ChoiceTile, ChoiceTileButton, ChoiceTileGroup } from "./ChoiceTile";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
@@ -62,7 +60,9 @@ import { ProviderEnvironmentSection } from "./ProviderEnvironmentSection";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { useSecretSources } from "./SecretSourceInput";
+import { useSignInPlace } from "./ProviderAuthenticationSection";
 import { SettingsGroup } from "./SettingsGroup";
+import { SettingsNote } from "./SettingsNote";
 import { SettingsRow } from "./settingsLayout";
 
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -124,60 +124,39 @@ const newDraft = (choice: Choice): Draft => ({
 function ProviderOptionGrid({
   options,
   added,
-  value,
   disabled,
-  onValueChange,
+  onChoose,
 }: {
   readonly options: ReadonlyArray<ProviderClientDefinition>;
   readonly added: ReadonlySet<string>;
-  readonly value: ProviderDriverKind | null;
   readonly disabled: boolean;
-  readonly onValueChange: (value: string) => void;
+  readonly onChoose: (driver: ProviderDriverKind) => void;
 }) {
   const gt = useGT();
   return (
-    <RadioGroup
-      aria-label={gt({ context: "wizard step" })`Provider`}
-      disabled={disabled}
-      value={value}
-      onValueChange={(next) => {
-        if (next !== null) onValueChange(next);
-      }}
-      className="grid grid-cols-1 sm:grid-cols-2"
-    >
+    <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
       {options.map((option) => (
-        <RadioPrimitive.Root
+        <ChoiceTileButton
           key={option.driverKind}
-          value={option.driverKind}
-          className="relative flex min-h-11 cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-2 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
-        >
-          <ProviderInstanceIcon
-            driverKind={option.driverKind}
-            displayName={option.label}
-            iconClassName="size-4 text-foreground"
-          />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-            {option.label}
-          </span>
-          {option.badgeLabel ? (
-            <Badge variant="warning" size="sm">
-              {option.badgeLabel}
-            </Badge>
-          ) : null}
-          {added.has(option.driverKind) ? (
-            <span className="text-xs text-muted-foreground">
-              {gt({ context: "provider is already set up" })`Added`}
-            </span>
-          ) : null}
-          <RadioPrimitive.Indicator
-            className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"
-            aria-hidden
-          >
-            <CheckIcon className="size-3.5 shrink-0" />
-          </RadioPrimitive.Indicator>
-        </RadioPrimitive.Root>
+          data-provider-choice={option.driverKind}
+          disabled={disabled}
+          onClick={() => onChoose(option.driverKind)}
+          icon={
+            <ProviderInstanceIcon
+              driverKind={option.driverKind}
+              displayName={option.label}
+              iconClassName="size-4.5 text-foreground"
+            />
+          }
+          title={option.label}
+          detail={
+            added.has(option.driverKind)
+              ? gt({ context: "provider is already set up" })`Added`
+              : option.badgeLabel
+          }
+        />
       ))}
-    </RadioGroup>
+    </div>
   );
 }
 
@@ -191,38 +170,19 @@ function CodexAccountChoice({
   readonly onChange: (value: "cli" | "chatgpt") => void;
 }) {
   const gt = useGT();
-  const options = [
-    {
-      value: "cli",
-      title: gt`Codex CLI`,
-      description: gt`Uses the Codex CLI on ${{ environment: environmentLabel }} and its sign-in.`,
-    },
-    {
-      value: "chatgpt",
-      title: gt`ChatGPT account`,
-      description: gt`T3 Code installs its own copy of Codex and signs it in with your browser.`,
-    },
-  ] as const;
   return (
-    <RadioGroup
-      aria-label={gt`How to run Codex`}
-      value={value}
-      onValueChange={(next) => onChange(next === "chatgpt" ? "chatgpt" : "cli")}
-      className="grid grid-cols-1 sm:grid-cols-2"
-    >
-      {options.map((option) => (
-        <label
-          key={option.value}
-          className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/60 bg-card/40 p-3 has-data-checked:border-primary has-data-checked:bg-primary/8"
-        >
-          <Radio value={option.value} className="mt-0.5" />
-          <span className="min-w-0">
-            <span className="block text-sm font-medium text-foreground">{option.title}</span>
-            <span className="mt-0.5 block text-xs text-muted-foreground">{option.description}</span>
-          </span>
-        </label>
-      ))}
-    </RadioGroup>
+    <ChoiceTileGroup label={gt`How to run Codex`} value={value} onValueChange={onChange}>
+      <ChoiceTile
+        value="cli"
+        title={gt`Codex CLI`}
+        detail={gt`Uses the Codex CLI on ${{ environment: environmentLabel }} and its sign-in.`}
+      />
+      <ChoiceTile
+        value="chatgpt"
+        title={gt`ChatGPT account`}
+        detail={gt`T3 Code installs its own copy of Codex and signs it in with your browser.`}
+      />
+    </ChoiceTileGroup>
   );
 }
 
@@ -313,14 +273,8 @@ export function AddProviderInstanceDialog({
   const [step, setStep] = useState(0);
   const [choice, setChoice] = useState<Choice>(() => ({
     kind: "provider",
-    driver:
-      (options.find((option) => !addedDrivers.has(option.driverKind)) ?? options[0])?.driverKind ??
-      CODEX_DRIVER_KIND,
+    driver: options[0]?.driverKind ?? CODEX_DRIVER_KIND,
   }));
-  // The tile Back returns to after an agent was opened from the list below the tiles.
-  const [selectedDriver, setSelectedDriver] = useState(
-    choice.kind === "provider" ? choice.driver : CODEX_DRIVER_KIND,
-  );
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [codexAccount, setCodexAccount] = useState<"cli" | "chatgpt">("cli");
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
@@ -333,6 +287,7 @@ export function AddProviderInstanceDialog({
     readonly name: string;
   } | null>(null);
 
+  const place = useSignInPlace(environmentId);
   const popupRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -425,7 +380,12 @@ export function AddProviderInstanceDialog({
 
   const goBack = () => {
     if (isSaving) return;
-    setStep(0);
+    flushSync(() => setStep(0));
+    const chosen = choice.kind === "provider" ? choice.driver : null;
+    (chosen === null
+      ? searchRef.current
+      : popupRef.current?.querySelector<HTMLElement>(`[data-provider-choice="${chosen}"]`)
+    )?.focus();
   };
 
   const handleSave = async () => {
@@ -536,13 +496,11 @@ export function AddProviderInstanceDialog({
       <WizardPopup
         ref={popupRef}
         size="wide"
+        fixedHeight
         initialFocus={(openType) =>
           openType === "touch"
             ? popupRef.current
-            : ((showMoreProviders
-                ? searchRef.current
-                : popupRef.current?.querySelector<HTMLElement>('[role="radio"][data-checked]')) ??
-              true)
+            : ((showMoreProviders ? searchRef.current : null) ?? true)
         }
       >
         {created ? (
@@ -558,31 +516,15 @@ export function AddProviderInstanceDialog({
         ) : (
           <>
             <WizardHeader
-              title={gt`Add provider`}
+              title={step === 0 ? gt`Add provider` : gt`Add ${{ provider: choiceName }}`}
               description={
-                <T>
-                  Add an account or configure a provider on <Var>{environmentLabel}</Var>.
-                </T>
+                place === null ? undefined : (
+                  <T>
+                    It runs on <Var>{place}</Var>.
+                  </T>
+                )
               }
-            >
-              <WizardSteps
-                steps={[
-                  gt({ context: "wizard step" })`Provider`,
-                  gt({ context: "wizard step" })`Details`,
-                ]}
-                currentStep={step}
-                summaries={[choiceName, null]}
-                showSummaries
-                isStepDisabled={(index) =>
-                  isSaving || isPreparingAgent || (index === 1 && options.length === 0)
-                }
-                onStepChange={(next) => {
-                  if (next === step) return;
-                  if (next === 0) goBack();
-                  else openDetails({ kind: "provider", driver: selectedDriver });
-                }}
-              />
-            </WizardHeader>
+            />
 
             <WizardPanel>
               {step === 0 ? (
@@ -591,9 +533,8 @@ export function AddProviderInstanceDialog({
                     <ProviderOptionGrid
                       options={options}
                       added={addedDrivers}
-                      value={selectedDriver}
                       disabled={isPreparingAgent}
-                      onValueChange={(value) => setSelectedDriver(ProviderDriverKind.make(value))}
+                      onChoose={(next) => openDetails({ kind: "provider", driver: next })}
                     />
                   ) : null}
                   {agentsAllowed ? (
@@ -616,7 +557,7 @@ export function AddProviderInstanceDialog({
                 id={formId}
                 ref={formRef}
                 noValidate
-                className={cn("grid scroll-mt-5 gap-4", step === 0 && "hidden")}
+                className={cn("grid scroll-mt-5 gap-5", step === 0 && "hidden")}
                 onSubmit={handleSubmit}
                 onKeyDown={handleFormKeyDown}
               >
@@ -646,46 +587,50 @@ export function AddProviderInstanceDialog({
 
                 {usesChatGpt ? null : (
                   <>
-                    <SettingsGroup>
-                      <SettingsRow
-                        title={
-                          <label htmlFor="add-provider-label">
-                            {gt({ context: "noun, display name" })`Name`}
-                          </label>
-                        }
-                        status={
-                          shownNameProblem ? (
-                            <span
-                              id="add-provider-label-error"
-                              role="alert"
-                              className="text-destructive"
-                            >
-                              {shownNameProblem}
-                            </span>
-                          ) : undefined
-                        }
-                        control={
-                          <Input
-                            ref={nameRef}
-                            id="add-provider-label"
-                            aria-describedby={
-                              shownNameProblem ? "add-provider-label-error" : undefined
-                            }
-                            aria-invalid={shownNameProblem !== null}
-                            size="sm"
-                            className="w-full @min-[32rem]/settings-row:w-56"
-                            placeholder={gt`e.g. Work`}
-                            value={label}
-                            onChange={(event) => updateDraft({ label: event.target.value })}
-                          />
-                        }
-                      />
-                      {choice.kind === "command" || choice.kind === "agentId" ? (
-                        // The problem goes under the command, above its arguments.
-                        <div
-                          data-required
-                          className="flex flex-col [&>[data-slot=settings-row]:nth-child(2)]:order-2 [&>[data-slot=settings-row]:nth-child(2)]:border-t [&>[data-slot=settings-row]:nth-child(2)]:border-border/50"
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="add-provider-label">
+                        {gt({ context: "noun, display name" })`Name`}
+                      </Label>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          ref={nameRef}
+                          id="add-provider-label"
+                          aria-describedby={
+                            shownNameProblem
+                              ? "add-provider-label-error"
+                              : "add-provider-label-help"
+                          }
+                          aria-invalid={shownNameProblem !== null}
+                          size="sm"
+                          className="min-w-0 flex-1"
+                          placeholder={gt`e.g. Work`}
+                          value={label}
+                          onChange={(event) => updateDraft({ label: event.target.value })}
+                        />
+                        <ProviderAccentColorPicker
+                          displayName={label || definition.label}
+                          value={draft.accentColor || undefined}
+                          onCommit={(accentColor) => updateDraft({ accentColor })}
+                          layout="inline"
+                        />
+                      </div>
+                      {shownNameProblem ? (
+                        <p
+                          id="add-provider-label-error"
+                          role="alert"
+                          className="text-xs text-destructive"
                         >
+                          {shownNameProblem}
+                        </p>
+                      ) : (
+                        <p id="add-provider-label-help" className="text-xs text-muted-foreground">
+                          <T>The name and color tell this account apart in the model picker.</T>
+                        </p>
+                      )}
+                    </div>
+                    {choice.kind === "command" || choice.kind === "agentId" ? (
+                      <div>
+                        <SettingsGroup data-required>
                           <ProviderSettingsForm
                             definition={choice.kind === "command" ? ACP_COMMAND_FORM : ACP_ID_FORM}
                             value={draft.config}
@@ -693,29 +638,14 @@ export function AddProviderInstanceDialog({
                             onChange={setConfig}
                             environmentId={environmentId}
                           />
-                          {attempted && requiredProblem ? (
-                            <p
-                              role="alert"
-                              className="order-1 px-3 pb-3 text-xs text-destructive sm:px-4"
-                            >
-                              {requiredProblem}
-                            </p>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      <SettingsRow
-                        title={gt`Accent color`}
-                        description={gt`Optional marker shown in the picker.`}
-                        control={
-                          <ProviderAccentColorPicker
-                            displayName={label || definition.label}
-                            value={draft.accentColor || undefined}
-                            onCommit={(accentColor) => updateDraft({ accentColor })}
-                            layout="inline"
-                          />
-                        }
-                      />
-                    </SettingsGroup>
+                        </SettingsGroup>
+                        {attempted && requiredProblem ? (
+                          <p role="alert" className="text-xs text-destructive">
+                            {requiredProblem}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
 
                     <Collapsible
                       data-advanced
@@ -723,7 +653,7 @@ export function AddProviderInstanceDialog({
                       onOpenChange={(next) => setAdvancedOpen(next)}
                     >
                       <CollapsibleTrigger
-                        render={<Button size="sm" variant="ghost" className="w-fit" />}
+                        render={<Button size="sm" variant="ghost" className="-ms-3 w-fit" />}
                       >
                         <ChevronRightIcon
                           aria-hidden
@@ -770,7 +700,7 @@ export function AddProviderInstanceDialog({
                                 }
                                 aria-invalid={shownIdProblem !== null}
                                 size="sm"
-                                className="w-full @min-[32rem]/settings-row:w-56"
+                                className="w-full @min-[32rem]/settings-row:w-52"
                                 spellCheck={false}
                                 value={instanceId}
                                 onChange={(event) =>
@@ -818,15 +748,11 @@ export function AddProviderInstanceDialog({
             {saveError !== null || !canManageProviders ? (
               <div className="px-6 pt-4">
                 {saveError !== null ? (
-                  <Alert variant="error">
-                    <AlertDescription>{saveError}</AlertDescription>
-                  </Alert>
+                  <SettingsNote tone="danger">{saveError}</SettingsNote>
                 ) : (
-                  <Alert variant="info" role="note">
-                    <AlertDescription>
-                      {gt`This session can view providers but can't change their settings.`}
-                    </AlertDescription>
-                  </Alert>
+                  <SettingsNote>
+                    {gt`This session can view providers but can't change their settings.`}
+                  </SettingsNote>
                 )}
               </div>
             ) : null}
@@ -857,15 +783,6 @@ export function AddProviderInstanceDialog({
                   ) : (
                     <T>Add provider</T>
                   )}
-                </Button>
-              ) : options.length > 0 ? (
-                <Button
-                  key="next"
-                  size="sm"
-                  disabled={isPreparingAgent}
-                  onClick={() => openDetails({ kind: "provider", driver: selectedDriver })}
-                >
-                  <T>Next</T>
                 </Button>
               ) : null}
             </WizardFooter>

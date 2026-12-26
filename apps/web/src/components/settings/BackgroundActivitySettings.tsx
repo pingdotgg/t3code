@@ -1,8 +1,8 @@
 import { backgroundActivityOverrideSettings } from "@t3tools/client-runtime/provider-advanced";
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { SettingsIcon } from "lucide-react";
-import { msg, plural, T, useGT, useMessages, type Msg } from "gt-react";
-import { useRef, useState } from "react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { type ReactNode, useRef, useState } from "react";
 import {
   type BackgroundActivityProfile,
   DEFAULT_UNIFIED_SETTINGS,
@@ -35,7 +35,8 @@ import {
   resolveBackgroundActivityProfileOption,
 } from "./SettingsPanels.logic";
 import { IntervalSecondsField } from "./IntervalSecondsField";
-import { PolicyTooltip, SettingResetButton, SettingsRow } from "./settingsLayout";
+import { SettingsGroup } from "./SettingsGroup";
+import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -52,15 +53,13 @@ const BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS: Record<
   string | Msg
 > = {
   ...BACKGROUND_ACTIVITY_PROFILE_LABELS,
-  advanced: msg({ context: "background activity power profile" })`Advanced`,
+  advanced: msg({ context: "background activity power profile" })`Custom`,
 };
 
 const BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS: Record<BackgroundActivityProfile, string> = {
-  balanced: msg("Pauses probes for idle clients, locked hosts, or low power mode."),
-  performance: msg(
-    "Allows scoped background probes while any subscribed client remains connected.",
-  ),
-  "battery-saver": msg("Also pauses background probes when the host or client is on battery."),
+  balanced: msg("Checks Git and providers, and pauses when you are away or on low power."),
+  performance: msg("Keeps checking Git and providers while any app is connected."),
+  "battery-saver": msg("Like Balanced, and also pauses on battery."),
 };
 
 const BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES: ReadonlyArray<{
@@ -71,11 +70,19 @@ const BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES: ReadonlyArray<{
     | "pauseWhenOnBattery";
   readonly label: string;
 }> = [
-  { key: "pauseWhenHostLocked", label: msg("Pause when host is locked") },
-  { key: "pauseWhenHostLowPower", label: msg("Pause on host low power") },
-  { key: "pauseWhenClientLowPower", label: msg("Pause on client low power") },
-  { key: "pauseWhenOnBattery", label: msg("Pause on battery") },
+  { key: "pauseWhenHostLocked", label: msg("This machine is locked") },
+  { key: "pauseWhenHostLowPower", label: msg("This machine is in low power mode") },
+  { key: "pauseWhenClientLowPower", label: msg("Your device is in low power mode") },
+  { key: "pauseWhenOnBattery", label: msg("Running on battery") },
 ];
+
+const BACKGROUND_ACTIVITY_PROFILES = ["balanced", "performance", "battery-saver"] as const;
+
+type BackgroundInterval =
+  | "automaticGitFetchInterval"
+  | "providerHealthRefreshInterval"
+  | "hostPowerMonitorActiveInterval"
+  | "hostPowerMonitorIdleInterval";
 
 function resetBackgroundActivitySettings() {
   return {
@@ -102,7 +109,6 @@ function BackgroundActivityAdvancedDialog({
   readonly onOpenChange: (open: boolean) => void;
   readonly finalFocus: () => HTMLElement | null;
 }) {
-  const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
   const canWriteSettings = useScopedSettingsWriteAllowed();
@@ -110,17 +116,19 @@ function BackgroundActivityAdvancedDialog({
   const updateSettings = useUpdateScopedSettings();
   const resolvedBackgroundActivity = resolveServerBackgroundActivitySettings(settings);
   const activeProfile = resolvedBackgroundActivity.profile;
-  const automaticGitFetchIntervalSeconds = durationToSeconds(
-    resolvedBackgroundActivity.automaticGitFetchInterval,
-  );
-  const providerHealthRefreshIntervalSeconds = durationToSeconds(
-    resolvedBackgroundActivity.providerHealthRefreshInterval,
-  );
-  const hostPowerMonitorActiveIntervalSeconds = durationToSeconds(
-    resolvedBackgroundActivity.hostPowerMonitorActiveInterval,
-  );
-  const hostPowerMonitorIdleIntervalSeconds = durationToSeconds(
-    resolvedBackgroundActivity.hostPowerMonitorIdleInterval,
+  const commitInterval =
+    (key: BackgroundInterval) => (seconds: number, options: { onFailed: () => void }) =>
+      updateSettings(
+        backgroundActivityOverrideSettings(
+          settings.backgroundActivity,
+          resolvedBackgroundActivity,
+          { [key]: Duration.seconds(seconds) },
+        ),
+        options,
+      );
+  const canReset = !Equal.equals(
+    settings.backgroundActivity,
+    DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
   );
 
   return (
@@ -128,239 +136,168 @@ function BackgroundActivityAdvancedDialog({
       <DialogPopup className="max-w-xl" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>
-            <T>Background Activity</T>
+            <T>Background activity</T>
           </DialogTitle>
           <DialogDescription>
-            <T>Tune the shared power policy and the background intervals that feed it.</T>
+            <T>How often this machine checks for changes, and when it stops.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <fieldset
-            disabled={!canWriteSettings}
-            className="min-w-0 overflow-hidden rounded-xl border bg-card text-card-foreground"
-          >
-            <div className="flex flex-col gap-3 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 space-y-1">
-                <div className="text-sm font-medium">
-                  <T>Shared policy</T>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  <T>Controls whether background work may run after a subscribed interval fires.</T>
-                </p>
-              </div>
-              <Select
-                value={activeProfile}
-                onValueChange={(value) => {
-                  if (
-                    value === "balanced" ||
-                    value === "performance" ||
-                    value === "battery-saver"
-                  ) {
-                    updateSettings({
-                      backgroundActivity: backgroundActivitySharedPolicySettings(settings, value),
-                    });
-                  }
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full shrink-0 sm:w-auto"
-                  aria-label={gt`Shared background policy`}
-                >
-                  <SelectValue>{m(BACKGROUND_ACTIVITY_PROFILE_LABELS[activeProfile])}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem hideIndicator value="balanced">
-                    {m(BACKGROUND_ACTIVITY_PROFILE_LABELS.balanced)}
-                  </SelectItem>
-                  <SelectItem hideIndicator value="performance">
-                    {m(BACKGROUND_ACTIVITY_PROFILE_LABELS.performance)}
-                  </SelectItem>
-                  <SelectItem hideIndicator value="battery-saver">
-                    {m(BACKGROUND_ACTIVITY_PROFILE_LABELS["battery-saver"])}
-                  </SelectItem>
-                </SelectPopup>
-              </Select>
-            </div>
-
-            <div className="flex flex-col gap-3 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 space-y-1">
-                <div className="text-sm font-medium">
-                  {searchableSetting("git-fetch-interval").title}
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  <T>Refresh remote branch status in the background.</T>
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <IntervalSecondsField
-                  labels={{
-                    decrease: gt`Decrease Git fetch interval`,
-                    input: gt`Git fetch interval in seconds`,
-                    increase: gt`Increase Git fetch interval`,
-                  }}
-                  value={automaticGitFetchIntervalSeconds}
-                  min={0}
-                  step={5}
-                  onCommit={(seconds, options) =>
-                    updateSettings(
-                      backgroundActivityOverrideSettings(
-                        settings.backgroundActivity,
-                        resolvedBackgroundActivity,
-                        { automaticGitFetchInterval: Duration.seconds(seconds) },
-                      ),
-                      options,
-                    )
+          <div className="flex flex-col gap-6">
+            <SettingsGroup variant="plain">
+              <DialogRow
+                title={<T>Start from</T>}
+                control={
+                  <Select
+                    value={activeProfile}
+                    onValueChange={(value) => {
+                      if (
+                        value === "balanced" ||
+                        value === "performance" ||
+                        value === "battery-saver"
+                      ) {
+                        updateSettings({
+                          backgroundActivity: backgroundActivitySharedPolicySettings(
+                            settings,
+                            value,
+                          ),
+                        });
+                      }
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label={gt`Shared background policy`}>
+                      <SelectValue>
+                        {m(BACKGROUND_ACTIVITY_PROFILE_LABELS[activeProfile])}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      {BACKGROUND_ACTIVITY_PROFILES.map((profile) => (
+                        <SelectItem key={profile} value={profile}>
+                          {m(BACKGROUND_ACTIVITY_PROFILE_LABELS[profile])}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                }
+              />
+            </SettingsGroup>
+            <section className="flex flex-col gap-1">
+              <h3 className="text-sm font-medium">
+                <T>Check every, in seconds</T>
+              </h3>
+              <SettingsGroup>
+                <DialogRow
+                  title={<T>Git</T>}
+                  description={<T>Remote branches.</T>}
+                  control={
+                    <IntervalSecondsField
+                      labels={{
+                        decrease: gt`Decrease Git fetch interval`,
+                        input: gt`Git fetch interval in seconds`,
+                        increase: gt`Increase Git fetch interval`,
+                      }}
+                      value={durationToSeconds(
+                        resolvedBackgroundActivity.automaticGitFetchInterval,
+                      )}
+                      min={0}
+                      step={5}
+                      onCommit={commitInterval("automaticGitFetchInterval")}
+                    />
                   }
                 />
-                <span className="text-xs text-muted-foreground">
-                  {gt`${plural({ count: automaticGitFetchIntervalSeconds }, { one: "second", other: "seconds" })}`}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 space-y-1">
-                <div className="text-sm font-medium">
-                  <T>Provider health interval</T>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  <T>
-                    Refresh provider availability, versions, and auth state. Model catalog updates
-                    follow Provider update checks.
-                  </T>
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <IntervalSecondsField
-                  labels={{
-                    decrease: gt`Decrease provider health interval`,
-                    input: gt`Provider health interval in seconds`,
-                    increase: gt`Increase provider health interval`,
-                  }}
-                  value={providerHealthRefreshIntervalSeconds}
-                  min={0}
-                  step={PROVIDER_HEALTH_INTERVAL_STEP_SECONDS}
-                  onCommit={(seconds, options) =>
-                    updateSettings(
-                      backgroundActivityOverrideSettings(
-                        settings.backgroundActivity,
-                        resolvedBackgroundActivity,
-                        { providerHealthRefreshInterval: Duration.seconds(seconds) },
-                      ),
-                      options,
-                    )
+                <DialogRow
+                  title={<T>Providers</T>}
+                  description={<T>Whether they work, their version and sign-in.</T>}
+                  control={
+                    <IntervalSecondsField
+                      labels={{
+                        decrease: gt`Decrease provider health interval`,
+                        input: gt`Provider health interval in seconds`,
+                        increase: gt`Increase provider health interval`,
+                      }}
+                      value={durationToSeconds(
+                        resolvedBackgroundActivity.providerHealthRefreshInterval,
+                      )}
+                      min={0}
+                      step={PROVIDER_HEALTH_INTERVAL_STEP_SECONDS}
+                      onCommit={commitInterval("providerHealthRefreshInterval")}
+                    />
                   }
                 />
-                <span className="text-xs text-muted-foreground">
-                  {gt`${plural({ count: providerHealthRefreshIntervalSeconds }, { one: "second", other: "seconds" })}`}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 space-y-1">
-                <div className="text-sm font-medium">
-                  <T>Host power monitor</T>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  <T>Poll host power state while clients are active.</T>
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <IntervalSecondsField
-                  labels={{
-                    decrease: gt`Decrease active host power interval`,
-                    input: gt`Active host power interval in seconds`,
-                    increase: gt`Increase active host power interval`,
-                  }}
-                  value={hostPowerMonitorActiveIntervalSeconds}
-                  min={5}
-                  step={5}
-                  onCommit={(seconds, options) =>
-                    updateSettings(
-                      backgroundActivityOverrideSettings(
-                        settings.backgroundActivity,
-                        resolvedBackgroundActivity,
-                        { hostPowerMonitorActiveInterval: Duration.seconds(seconds) },
-                      ),
-                      options,
-                    )
+                <DialogRow
+                  title={<T>Power state</T>}
+                  description={<T>While you use T3 Code.</T>}
+                  control={
+                    <IntervalSecondsField
+                      labels={{
+                        decrease: gt`Decrease active host power interval`,
+                        input: gt`Active host power interval in seconds`,
+                        increase: gt`Increase active host power interval`,
+                      }}
+                      value={durationToSeconds(
+                        resolvedBackgroundActivity.hostPowerMonitorActiveInterval,
+                      )}
+                      min={5}
+                      step={5}
+                      onCommit={commitInterval("hostPowerMonitorActiveInterval")}
+                    />
                   }
                 />
-                <span className="text-xs text-muted-foreground">
-                  {gt`${plural({ count: hostPowerMonitorActiveIntervalSeconds }, { one: "second", other: "seconds" })}`}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 space-y-1">
-                <div className="text-sm font-medium">
-                  <T>Idle host monitor</T>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  <T>Poll host power state when no foreground client is active.</T>
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <IntervalSecondsField
-                  labels={{
-                    decrease: gt`Decrease idle host power interval`,
-                    input: gt`Idle host power interval in seconds`,
-                    increase: gt`Increase idle host power interval`,
-                  }}
-                  value={hostPowerMonitorIdleIntervalSeconds}
-                  min={5}
-                  step={30}
-                  onCommit={(seconds, options) =>
-                    updateSettings(
-                      backgroundActivityOverrideSettings(
-                        settings.backgroundActivity,
-                        resolvedBackgroundActivity,
-                        { hostPowerMonitorIdleInterval: Duration.seconds(seconds) },
-                      ),
-                      options,
-                    )
+                <DialogRow
+                  title={<T>Power state when idle</T>}
+                  description={<T>While nobody uses T3 Code.</T>}
+                  control={
+                    <IntervalSecondsField
+                      labels={{
+                        decrease: gt`Decrease idle host power interval`,
+                        input: gt`Idle host power interval in seconds`,
+                        increase: gt`Increase idle host power interval`,
+                      }}
+                      value={durationToSeconds(
+                        resolvedBackgroundActivity.hostPowerMonitorIdleInterval,
+                      )}
+                      min={5}
+                      step={30}
+                      onCommit={commitInterval("hostPowerMonitorIdleInterval")}
+                    />
                   }
                 />
-                <span className="text-xs text-muted-foreground">
-                  {gt`${plural({ count: hostPowerMonitorIdleIntervalSeconds }, { one: "second", other: "seconds" })}`}
-                </span>
-              </div>
-            </div>
-
-            <div className="grid gap-0 border-t sm:grid-cols-2">
-              {BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES.map(({ key, label }) => (
-                <label
-                  key={key}
-                  className="flex items-center justify-between gap-3 border-b px-4 py-3 last:border-b-0 sm:border-r sm:even:border-r-0 sm:nth-last-2:odd:border-b-0"
-                >
-                  <span className="text-sm font-medium">{m(label)}</span>
-                  <Switch
-                    checked={resolvedBackgroundActivity[key]}
-                    onCheckedChange={(checked) =>
-                      updateSettings(
-                        backgroundActivityOverrideSettings(
-                          settings.backgroundActivity,
-                          resolvedBackgroundActivity,
-                          {
-                            [key]: Boolean(checked),
-                          },
-                        ),
-                      )
+              </SettingsGroup>
+            </section>
+            <section className="flex flex-col gap-1">
+              <h3 className="text-sm font-medium">
+                <T>Pause when</T>
+              </h3>
+              <SettingsGroup>
+                {BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES.map(({ key, label }) => (
+                  <DialogRow
+                    key={key}
+                    title={m(label)}
+                    control={
+                      <Switch
+                        checked={resolvedBackgroundActivity[key]}
+                        onCheckedChange={(checked) =>
+                          updateSettings(
+                            backgroundActivityOverrideSettings(
+                              settings.backgroundActivity,
+                              resolvedBackgroundActivity,
+                              { [key]: Boolean(checked) },
+                            ),
+                          )
+                        }
+                        aria-label={m(label)}
+                      />
                     }
-                    aria-label={m(label)}
                   />
-                </label>
-              ))}
-            </div>
-          </fieldset>
+                ))}
+              </SettingsGroup>
+            </section>
+          </div>
         </DialogPanel>
         <DialogFooter>
           <Button
-            variant="outline"
-            disabled={!canWriteSettings}
+            variant="ghost"
+            disabled={!canReset}
             onClick={() => updateSettings(resetBackgroundActivitySettings())}
           >
             <T>Reset all</T>
@@ -371,6 +308,26 @@ function BackgroundActivityAdvancedDialog({
         </DialogFooter>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function DialogRow({
+  title,
+  description,
+  control,
+}: {
+  readonly title: ReactNode;
+  readonly description?: ReactNode;
+  readonly control: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-12 items-center justify-between gap-4 py-2">
+      <div className="min-w-0">
+        <div className="text-sm">{title}</div>
+        {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
+      </div>
+      <div className="flex shrink-0 items-center">{control}</div>
+    </div>
   );
 }
 
@@ -392,7 +349,7 @@ export function BackgroundActivitySettingsRow() {
   const backgroundActivityProfileOption = resolveBackgroundActivityProfileOption(settings);
   const backgroundActivityDescription =
     backgroundActivityProfileOption === "advanced"
-      ? gt`Uses custom intervals. Shared policy: ${{ profile: m(BACKGROUND_ACTIVITY_PROFILE_LABELS[activeBackgroundActivityProfile]) }}.`
+      ? gt`Your own intervals, starting from ${{ profile: m(BACKGROUND_ACTIVITY_PROFILE_LABELS[activeBackgroundActivityProfile]) }}.`
       : m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[resolvedBackgroundActivity.profile]);
   const canResetBackgroundActivity = !Equal.equals(
     settings.backgroundActivity,
@@ -404,14 +361,7 @@ export function BackgroundActivitySettingsRow() {
       serverScoped
       settingKeys={["backgroundActivity"]}
       id={searchableSetting("background-activity").id}
-      title={
-        <span className="inline-flex items-center gap-1.5">
-          {searchableSetting("background-activity").title}
-          <PolicyTooltip>
-            {gt`This shared policy gates background work such as Git refreshes and provider health probes after their individual intervals elapse.`}
-          </PolicyTooltip>
-        </span>
-      }
+      title={searchableSetting("background-activity").title}
       description={backgroundActivityDescription}
       resetAction={
         canResetBackgroundActivity ? (
@@ -438,7 +388,6 @@ export function BackgroundActivitySettingsRow() {
             <SelectTrigger
               ref={profileTriggerRef}
               size="sm"
-              className="w-full sm:w-auto sm:min-w-40"
               aria-label={gt`Background activity profile`}
             >
               <SelectValue>
@@ -450,19 +399,15 @@ export function BackgroundActivitySettingsRow() {
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              <SelectItem hideIndicator value="balanced">
-                {m(BACKGROUND_ACTIVITY_PROFILE_LABELS.balanced)}
-              </SelectItem>
-              <SelectItem hideIndicator value="performance">
-                {m(BACKGROUND_ACTIVITY_PROFILE_LABELS.performance)}
-              </SelectItem>
-              <SelectItem hideIndicator value="battery-saver">
-                {m(BACKGROUND_ACTIVITY_PROFILE_LABELS["battery-saver"])}
-              </SelectItem>
-              <SelectItem hideIndicator value="advanced" disabled={!isEnvironmentScope}>
+              {BACKGROUND_ACTIVITY_PROFILES.map((profile) => (
+                <SelectItem key={profile} value={profile}>
+                  {m(BACKGROUND_ACTIVITY_PROFILE_LABELS[profile])}
+                </SelectItem>
+              ))}
+              <SelectItem value="advanced" disabled={!isEnvironmentScope}>
                 {isEnvironmentScope
                   ? m(BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS.advanced)
-                  : gt`Advanced (one environment)`}
+                  : gt`Custom (one environment)`}
               </SelectItem>
             </SelectPopup>
           </Select>
@@ -472,7 +417,7 @@ export function BackgroundActivitySettingsRow() {
                 <Button
                   ref={configureButtonRef}
                   size="icon-sm"
-                  variant="outline"
+                  variant="ghost-muted"
                   aria-label={gt`Configure advanced background activity`}
                   onClick={() => setBackgroundActivityDialogOpen(true)}
                 >

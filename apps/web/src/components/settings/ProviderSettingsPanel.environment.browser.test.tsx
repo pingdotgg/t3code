@@ -206,15 +206,13 @@ function panel(options?: {
 }) {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
-      <div className="@container/providers">
-        <EnvironmentProviderSettings
-          environmentId={environmentId}
-          environmentLabel="Remote device"
-          {...(options?.readOnly === undefined ? {} : { readOnly: options.readOnly })}
-          openInstanceId={options?.openInstanceId}
-          onOpenInstance={state.openInstance}
-        />
-      </div>
+      <EnvironmentProviderSettings
+        environmentId={environmentId}
+        environmentLabel="Remote device"
+        {...(options?.readOnly === undefined ? {} : { readOnly: options.readOnly })}
+        openInstanceId={options?.openInstanceId}
+        onOpenInstance={state.openInstance}
+      />
     </RegistryContext.Provider>
   );
 }
@@ -337,7 +335,7 @@ describe("EnvironmentProviderSettings routing", () => {
       },
     ]);
     await using _screen = await render(panel());
-    const rows = page.getByRole("navigation").getByRole("button", { name: /Antigravity/ });
+    const rows = page.getByRole("button", { name: "Open Antigravity" });
     await expect.element(rows.first()).toBeVisible();
 
     expect(rows.elements()).toHaveLength(1);
@@ -458,7 +456,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     );
     await using _screen = await render(panel({ openInstanceId: customId }));
 
-    await userEvent.fill(page.getByRole("textbox", { name: "Display name" }), "Home");
+    await userEvent.fill(page.getByRole("textbox", { name: "Name", exact: true }), "Home");
     await userEvent.click(page.getByRole("switch", { name: /in Usage/ }));
     await vi.waitFor(() => expect(finish).toHaveLength(1));
     finish[0]!();

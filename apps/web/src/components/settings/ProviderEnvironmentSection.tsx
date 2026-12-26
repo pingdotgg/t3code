@@ -268,7 +268,7 @@ function EnvironmentVariableRow({
           id={messageId}
           role={problem === null ? undefined : "alert"}
           className={
-            problem === null ? "text-2xs text-muted-foreground" : "text-2xs text-destructive"
+            problem === null ? "text-xs text-muted-foreground" : "text-xs text-destructive"
           }
         >
           {hint}

@@ -14,10 +14,12 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
-import { useSettingsScope } from "./SettingsScopeContext";
+import { SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettings } from "./useScopedSettings";
 import { SettingsSection } from "./settingsLayout";
-import { SettingsScopeNotice } from "./SettingsScopeNotice";
+import type { SettingsScopeSearch } from "./settingsScope";
+import { SettingsEnvironmentPicker } from "./SettingsScopeSentence";
+import { SettingsNote } from "./SettingsNote";
 
 const SIGNALS = [
   {
@@ -74,11 +76,11 @@ function endpointStatus(
   if (url === "") {
     return {
       label: resolve(msg({ context: "export disabled" })`Off`),
-      dot: "bg-muted-foreground/40",
+      dot: "bg-muted-foreground",
     };
   }
   if (check?.url !== url) {
-    return { label: resolve(msg("Not checked")), dot: "bg-muted-foreground/40" };
+    return { label: resolve(msg("Not checked")), dot: "bg-muted-foreground" };
   }
   const { result } = check;
   if (result === null) return { label: resolve(msg("Checking…")), dot: "bg-warning" };
@@ -101,19 +103,37 @@ function endpointStatus(
   }
 }
 
+/** One environment's exports. The section picks its own environment, since its page has none. */
 export function TelemetryExportSettings() {
+  const [search, setSearch] = useState<SettingsScopeSearch>({});
+  return (
+    <SettingsScopeProvider search={search} onChange={setSearch} singleEnvironment>
+      <TelemetryExportSection />
+    </SettingsScopeProvider>
+  );
+}
+
+function TelemetryExportSection() {
   const gt = useGT();
   const { environment, scope } = useSettingsScope();
-  if (scope.kind !== "environment" || !environment) {
-    return (
-      <SettingsSection title={gt`OpenTelemetry export`} id="telemetry-export">
-        <SettingsScopeNotice target="environment">
-          {gt`Choose one environment to configure its telemetry exports.`}
-        </SettingsScopeNotice>
-      </SettingsSection>
-    );
-  }
-  return <TelemetryExportForm key={environment.environmentId} />;
+  const running = environment?.serverConfig?.observability;
+  if (scope.kind !== "environment" || !environment) return null;
+  const count = SIGNALS.filter(({ key }) => running?.[key]).length;
+  return (
+    <SettingsSection
+      id="telemetry-export"
+      title={gt`OpenTelemetry export`}
+      collapsible
+      summary={
+        count === 0
+          ? gt({ context: "export disabled" })`Off`
+          : gt`${{ count }} of ${{ total: SIGNALS.length }} on`
+      }
+      headerAction={<SettingsEnvironmentPicker />}
+    >
+      <TelemetryExportForm key={environment.environmentId} />
+    </SettingsSection>
+  );
 }
 
 function TelemetryExportForm() {
@@ -178,156 +198,154 @@ function TelemetryExportForm() {
   }, [canCheck]);
 
   return (
-    <SettingsSection title={gt`OpenTelemetry export`} id="telemetry-export">
-      <form
-        className="grid gap-4 px-4 py-4 sm:px-5"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (!environment || saving) return;
-          setSaving(true);
-          setMessage(null);
-          const result = await updateSettings({
-            environmentId: environment.environmentId,
-            input: {
-              patch: {
-                observability: Object.fromEntries(
-                  changedSignals.map(({ key }) => [key, values[key]]),
-                ),
-              },
+    <form
+      className="grid gap-4 py-4"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (!environment || saving) return;
+        setSaving(true);
+        setMessage(null);
+        const result = await updateSettings({
+          environmentId: environment.environmentId,
+          input: {
+            patch: {
+              observability: Object.fromEntries(
+                changedSignals.map(({ key }) => [key, values[key]]),
+              ),
             },
-          });
-          setSaving(false);
-          if (result._tag === "Success") {
-            setDraft({});
-            setMessage(gt`Saved. Restart the server to apply.`);
-          }
-        }}
-      >
-        <p className="text-xs text-muted-foreground">
-          <T>
-            Send traces, metrics, and logs to an OTLP HTTP receiver. Restart the server to apply.
-            Environment variables override these settings.
-          </T>
-        </p>
-        {!canEdit && (
-          <p className="text-xs text-muted-foreground">
-            {environment
-              ? gt`This connection lacks permission to change settings on ${{ environment: environment.label }}.`
-              : gt`This connection lacks permission to change settings on the selected environment.`}
-          </p>
-        )}
-        {SIGNALS.map((descriptor) => {
-          const { key, label, signal } = descriptor;
-          const override = runningOverride(running, descriptor, messages);
-          const url = override?.url ?? values[key].trim();
-          const check = canCheck ? endpointStatus(url, checks[key], messages) : null;
-          const status = override
-            ? {
-                label: check ? `${override.label}, ${check.label}` : override.label,
-                dot: check?.dot ?? "bg-muted-foreground/40",
-              }
-            : check;
-          return (
-            <div key={key} className="grid gap-1.5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-1.5">
-                  {status && <ConnectionStatusDot dotClassName={status.dot} />}
-                  <Label htmlFor={key}>{messages(label)}</Label>
-                </div>
-                {status && <span className="text-xs text-muted-foreground">{status.label}</span>}
+          },
+        });
+        setSaving(false);
+        if (result._tag === "Success") {
+          setDraft({});
+          setMessage(gt`Saved. Restart the server to apply.`);
+        }
+      }}
+    >
+      <p className="text-xs text-muted-foreground">
+        <T>
+          Send traces, metrics, and logs to your own OTLP HTTP receiver. Changes apply after the
+          server restarts. Environment variables win over these.
+        </T>
+      </p>
+      {!canEdit && (
+        <SettingsNote>
+          {environment
+            ? gt`This connection lacks permission to change settings on ${{ environment: environment.label }}.`
+            : gt`This connection lacks permission to change settings on the selected environment.`}
+        </SettingsNote>
+      )}
+      {SIGNALS.map((descriptor) => {
+        const { key, label, signal } = descriptor;
+        const override = runningOverride(running, descriptor, messages);
+        const url = override?.url ?? values[key].trim();
+        const check = canCheck ? endpointStatus(url, checks[key], messages) : null;
+        const status = override
+          ? {
+              label: check ? `${override.label}, ${check.label}` : override.label,
+              dot: check?.dot ?? "bg-muted-foreground",
+            }
+          : check;
+        return (
+          <div key={key} className="grid gap-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5">
+                {status && <ConnectionStatusDot dotClassName={status.dot} />}
+                <Label htmlFor={key}>{messages(label)}</Label>
               </div>
-              <div className="flex gap-2">
-                <Input
-                  id={key}
+              {status && <span className="text-xs text-muted-foreground">{status.label}</span>}
+            </div>
+            <div className="flex gap-2">
+              <Input
+                id={key}
+                size="sm"
+                type="url"
+                pattern="[Hh][Tt][Tt][Pp][Ss]?://.*"
+                title={gt`Enter an HTTP or HTTPS endpoint, or leave empty to disable export.`}
+                placeholder={`http://localhost:4318/v1/${signal}`}
+                value={values[key]}
+                disabled={saving || !canEdit}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  // Clear restored drafts so later saves cannot overwrite another client's changes.
+                  setDraft((previous) => {
+                    const next = { ...previous, [key]: value };
+                    if (value.trim() === saved[key]) delete next[key];
+                    return next;
+                  });
+                  setMessage(null);
+                }}
+              />
+              {canCheck && (
+                <Button
+                  type="button"
                   size="sm"
-                  type="url"
-                  pattern="[Hh][Tt][Tt][Pp][Ss]?://.*"
-                  title={gt`Enter an HTTP or HTTPS endpoint, or leave empty to disable export.`}
-                  placeholder={`http://localhost:4318/v1/${signal}`}
-                  value={values[key]}
-                  disabled={saving || !canEdit}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    // Clear restored drafts so later saves cannot overwrite another client's changes.
-                    setDraft((previous) => {
-                      const next = { ...previous, [key]: value };
-                      if (value.trim() === saved[key]) delete next[key];
-                      return next;
-                    });
-                    setMessage(null);
-                  }}
-                />
-                {canCheck && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={
-                      !isHttpUrl(url) || (checks[key]?.url === url && checks[key].result === null)
-                    }
-                    onClick={() => void checkEndpoint(key, signal, url)}
-                  >
-                    <T>Test</T>
-                  </Button>
-                )}
-              </div>
-              {(saved[key] !== (running?.[key] ?? "") || override?.variable) && (
-                <p className="break-all text-xs text-muted-foreground">
-                  {override?.variable ? (
-                    running?.[key] ? (
-                      <T>
-                        Running: <Var>{running[key]}</Var> from{" "}
-                        <code className="font-mono">
-                          <Var>{override.variable}</Var>
-                        </code>
-                      </T>
-                    ) : (
-                      <T>
-                        Running: Disabled from{" "}
-                        <code className="font-mono">
-                          <Var>{override.variable}</Var>
-                        </code>
-                      </T>
-                    )
-                  ) : running?.[key] ? (
-                    gt`Running: ${{ url: running[key] }}`
-                  ) : (
-                    gt`Running: Disabled`
-                  )}
-                </p>
+                  variant="outline"
+                  disabled={
+                    !isHttpUrl(url) || (checks[key]?.url === url && checks[key].result === null)
+                  }
+                  onClick={() => void checkEndpoint(key, signal, url)}
+                >
+                  <T>Test</T>
+                </Button>
               )}
             </div>
-          );
-        })}
-        <div className="flex items-center justify-between gap-3">
-          <p role="status" className="text-xs text-muted-foreground">
-            {message}
-          </p>
-          <div className="flex shrink-0 gap-2">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={!changed || saving || !canEdit}
-              onClick={() => {
-                setDraft({});
-                setMessage(null);
-                if (!canCheck) return;
-                for (const descriptor of SIGNALS) {
-                  const { key, signal } = descriptor;
-                  if (runningOverride(running, descriptor, messages)) continue;
-                  if (checks[key]?.url !== saved[key]) checkEndpoint(key, signal, saved[key]);
-                }
-              }}
-            >
-              <T>Discard</T>
-            </Button>
-            <Button type="submit" size="xs" disabled={!changed || saving || !canEdit}>
-              {saving ? gt`Saving…` : gt`Save`}
-            </Button>
+            {(saved[key] !== (running?.[key] ?? "") || override?.variable) && (
+              <p className="break-all text-xs text-muted-foreground">
+                {override?.variable ? (
+                  running?.[key] ? (
+                    <T>
+                      Running: <Var>{running[key]}</Var> from{" "}
+                      <code className="font-mono">
+                        <Var>{override.variable}</Var>
+                      </code>
+                    </T>
+                  ) : (
+                    <T>
+                      Running: Disabled from{" "}
+                      <code className="font-mono">
+                        <Var>{override.variable}</Var>
+                      </code>
+                    </T>
+                  )
+                ) : running?.[key] ? (
+                  gt`Running: ${{ url: running[key] }}`
+                ) : (
+                  gt`Running: Disabled`
+                )}
+              </p>
+            )}
           </div>
+        );
+      })}
+      <div className="flex items-center justify-between gap-3">
+        <p role="status" className="text-xs text-muted-foreground">
+          {message}
+        </p>
+        <div className="flex shrink-0 gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={!changed || saving || !canEdit}
+            onClick={() => {
+              setDraft({});
+              setMessage(null);
+              if (!canCheck) return;
+              for (const descriptor of SIGNALS) {
+                const { key, signal } = descriptor;
+                if (runningOverride(running, descriptor, messages)) continue;
+                if (checks[key]?.url !== saved[key]) checkEndpoint(key, signal, saved[key]);
+              }
+            }}
+          >
+            <T>Discard</T>
+          </Button>
+          <Button type="submit" size="sm" disabled={!changed || saving || !canEdit}>
+            {saving ? gt`Saving…` : gt`Save`}
+          </Button>
         </div>
-      </form>
-    </SettingsSection>
+      </div>
+    </form>
   );
 }

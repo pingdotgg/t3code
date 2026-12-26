@@ -84,13 +84,15 @@ test(
 
       await stubIssueDetail(browser);
       await t3.open("/settings/connections");
-      await screen.getByRole("button", "List", { exact: true }).tap();
       await screen.getByRole("button", "Add environment").tap();
       const pairing = screen.getByRole("dialog");
       await pairing.getByPlaceholder("backend.example.com").fill(host);
       await pairing.getByPlaceholder("PAIRCODE").fill(token);
       await pairing.getByRole("button", "Add environment").tap();
-      await screen.getByRole("button", "More actions for Scenario").waitFor({ timeout: 60_000 });
+      await browser
+        .locator("[data-settings-list-item]")
+        .getByRole("button", "More actions for Scenario")
+        .waitFor({ timeout: 60_000 });
 
       await t3.open(
         `/issues?selectedEnvironmentId=${localEnvironmentId}&selectedProjectId=${localProjectId}&tracker=github&scope=example/demo&key=42`,

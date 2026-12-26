@@ -161,9 +161,131 @@ export function parseWhenExpressionDraft(
 }
 
 export const KEYBINDING_SOURCE_LABELS = {
-  Custom: msg({ context: "keybinding source badge" })`Custom`,
+  Custom: msg({ context: "keybinding source badge" })`Changed`,
   Project: msg({ context: "keybinding source badge" })`Project`,
 };
+
+/** Each condition as people would say it, when it holds and when it must not. */
+const WHEN_WORDS: Readonly<Record<string, readonly [holds: string, not: string]>> = {
+  terminalFocus: [msg("in the terminal"), msg("outside the terminal")],
+  terminalOpen: [msg("with the terminal open"), msg("with the terminal closed")],
+  previewFocus: [msg("in the browser preview"), msg("outside the browser preview")],
+  previewOpen: [msg("with the preview open"), msg("with the preview closed")],
+  composerFocus: [msg("in the composer"), msg("outside the composer")],
+  composerEmpty: [msg("with an empty composer"), msg("with text in the composer")],
+  editableFocus: [msg("in a text field"), msg("outside text fields")],
+  draftThreadRoute: [msg("in a new thread"), msg("in a thread that has started")],
+  turnRunning: [msg("while the agent works"), msg("while the agent is idle")],
+  modelPickerOpen: [msg("with the model picker open"), msg("with the model picker closed")],
+  rightPanelOpen: [msg("with the side panel open"), msg("with the side panel closed")],
+  usagePageOpen: [msg("on the Usage page"), msg("outside the Usage page")],
+  isDesktop: [msg("in the desktop app"), msg("in the browser")],
+  isWeb: [msg("in the browser"), msg("in the desktop app")],
+  isMac: [msg("on a Mac"), msg("on Windows and Linux")],
+  true: [msg("anywhere"), msg("never")],
+  false: [msg("never"), msg("anywhere")],
+};
+
+/** Settles the parts of a condition that this computer already answers. */
+function settleWhen(node: KeybindingWhenNode, platform: string): KeybindingWhenNode | boolean {
+  switch (node.type) {
+    case "identifier":
+      if (node.name === "isMac") return isMacPlatform(platform);
+      return node.name === "true" ? true : node.name === "false" ? false : node;
+    case "not": {
+      const inner = settleWhen(node.node, platform);
+      return typeof inner === "boolean" ? !inner : { type: "not", node: inner };
+    }
+    case "and":
+    case "or": {
+      const left = settleWhen(node.left, platform);
+      const right = settleWhen(node.right, platform);
+      const decides = node.type === "or";
+      if (left === decides || right === decides) return decides;
+      if (typeof left === "boolean") return right;
+      if (typeof right === "boolean") return left;
+      return { type: node.type, left, right };
+    }
+  }
+}
+
+function whenPhrase(node: KeybindingWhenNode, negated: boolean, resolve: MessageResolver): string {
+  if (node.type === "not") return whenPhrase(node.node, !negated, resolve);
+  if (node.type === "identifier") {
+    const words = WHEN_WORDS[node.name];
+    if (words) return resolve(words[negated ? 1 : 0]);
+    return negated ? resolve(msg`not ${{ condition: node.name }}`) : node.name;
+  }
+  const left = whenPhrase(node.left, negated, resolve);
+  const right = whenPhrase(node.right, negated, resolve);
+  return (node.type === "and") === negated
+    ? resolve(msg`${{ left }} or ${{ right }}`)
+    : resolve(msg`${{ left }}, ${{ right }}`);
+}
+
+/** Where a shortcut works, in words, leaving out what is always true on this computer. */
+export function whenInWords(
+  node: KeybindingWhenNode | undefined,
+  resolve: MessageResolver = mSource,
+  platform = navigator.platform,
+): string {
+  const settled = node === undefined ? true : settleWhen(node, platform);
+  const phrase =
+    typeof settled === "boolean"
+      ? resolve(WHEN_WORDS[String(settled)]![0])
+      : whenPhrase(settled, false, resolve);
+  return phrase.slice(0, 1).toLocaleUpperCase() + phrase.slice(1);
+}
+
+export function whenVariableInWords(name: string, resolve: MessageResolver = mSource): string {
+  const words = WHEN_WORDS[name];
+  return words ? resolve(words[0]) : name;
+}
+
+/** A default made for the other platform, such as Ctrl+Shift+C in a Linux terminal. */
+export function isForOtherPlatform(row: KeybindingRow, platform = navigator.platform): boolean {
+  return (
+    row.source === "Default" &&
+    row.when !== "false" &&
+    row.binding?.whenAst !== undefined &&
+    settleWhen(row.binding.whenAst, platform) === false
+  );
+}
+
+export type KeybindingFilter = "all" | "changed" | "conflicts" | "unassigned";
+
+export function keybindingRowPassesFilter(row: KeybindingRow, filter: KeybindingFilter): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "changed":
+      return row.source === "Custom";
+    case "conflicts":
+      return row.conflicts.length > 0;
+    case "unassigned":
+      return row.isUnassigned;
+  }
+}
+
+const JUMP_COMMAND = /^(thread|modelPicker)\.jump\.(\d+)$/;
+
+/** The numbered jump shortcuts share one line until one of them is changed. */
+export function foldJumpRows(
+  rows: ReadonlyArray<KeybindingRow>,
+): ReadonlyArray<KeybindingRow | ReadonlyArray<KeybindingRow>> {
+  const folded: Array<KeybindingRow | KeybindingRow[]> = [];
+  for (const row of rows) {
+    const family = JUMP_COMMAND.exec(row.command)?.[1];
+    if (!family || row.source !== "Default" || row.isUnassigned || row.conflicts.length > 0) {
+      folded.push(row);
+      continue;
+    }
+    const last = folded.at(-1);
+    if (Array.isArray(last) && last[0]?.command.startsWith(`${family}.`)) last.push(row);
+    else folded.push([row]);
+  }
+  return folded.flatMap((entry) => (Array.isArray(entry) && entry.length < 3 ? entry : [entry]));
+}
 
 function sourceForBinding(binding: ResolvedKeybindingRule): KeybindingSource {
   if (String(binding.command).startsWith("script.")) {
@@ -305,6 +427,10 @@ function keybindingGroupFor(command: KeybindingCommand): { id: string; title: st
   );
 }
 
+export function keybindingGroupId(command: KeybindingCommand): string {
+  return keybindingGroupFor(command).id;
+}
+
 export function groupKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
 ): ReadonlyArray<KeybindingGroup> {
@@ -391,9 +517,11 @@ export function buildKeybindingRows(
   }
   const rows = [...rowsById.values()];
 
+  // Defaults that share keys do so on purpose, such as next thread and next terminal.
+  const changedRows = rows.filter((row) => row.source !== "Default");
   const rowsWithConflicts = rows.map((row) => {
     const conflicts = keybindingConflictLabels(
-      rows,
+      row.source === "Default" ? changedRows : rows,
       {
         rowId: row.id,
         key: row.key,
@@ -490,6 +618,7 @@ export function filterKeybindingRows(
         (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
           shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
       matches(row.when) ||
+      (row.binding !== null && matches(whenInWords(row.binding.whenAst, resolve, platform))) ||
       (!row.isUnassigned && !row.when && matchesAlways) ||
       matches(row.source) ||
       (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source])))

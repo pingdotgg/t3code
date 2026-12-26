@@ -1,7 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { ExternalLinkIcon, PackagePlusIcon, PaletteIcon, SearchIcon } from "lucide-react";
+import { ExternalLinkIcon, PaletteIcon, SearchIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
   importOpenVsxThemeExtension,
@@ -25,11 +24,13 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
-import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsNote } from "./SettingsNote";
 import { getMessages, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 
@@ -312,14 +313,9 @@ export function ThemeSearchSection({
 
   return (
     <section className="space-y-3" aria-labelledby="theme-search-heading">
-      <div>
-        <h3 className="text-sm font-medium" id="theme-search-heading">
-          <T>Search community themes</T>
-        </h3>
-        <p className="mt-0.5 text-muted-foreground text-xs">
-          <T>Find open-source themes from Open VSX.</T>
-        </p>
-      </div>
+      <h3 className="sr-only" id="theme-search-heading">
+        <T>Open VSX library</T>
+      </h3>
       <InputGroup>
         <InputGroupAddon>
           {isSearching ? <Spinner aria-hidden /> : <SearchIcon aria-hidden />}
@@ -339,69 +335,51 @@ export function ThemeSearchSection({
             if (event.key === "Enter" && !isSearching && installingId === null)
               themeSearch.searchNow();
           }}
-          placeholder={gt`Search themes...`}
+          placeholder={gt`Search themes`}
           role="searchbox"
-          size="lg"
           type="text"
           value={query}
         />
       </InputGroup>
 
-      {!isSearching || results !== null ? (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <p className="text-muted-foreground text-xs">
-              <T>Popular</T>
-            </p>
-            {SUGGESTED_SEARCHES.map((suggestion) => (
-              <Button
-                key={suggestion}
-                disabled={installingId !== null}
-                size="xs"
-                variant="ghost"
-                onClick={() => {
-                  if (query.trim() === suggestion) {
-                    themeSearch.searchNow();
-                  } else {
-                    changeQuery(suggestion);
-                  }
-                }}
-              >
-                {suggestion}
-              </Button>
-            ))}
-          </div>
-          {results && results.length > 0 ? (
-            <div className="flex shrink-0 items-center justify-end gap-2">
-              <p className="text-muted-foreground text-xs">
-                <T>Sort</T>
-              </p>
-              <Select
-                disabled={installingId !== null}
-                value={sortBy}
-                onValueChange={handleSortChange}
-              >
-                <SelectTrigger size="sm" className="w-40" aria-label={gt`Sort themes`}>
-                  <SelectValue>
-                    {messages(SORT_OPTIONS.find((option) => option.value === sortBy)?.label ?? "")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {SORT_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} hideIndicator value={option.value}>
-                      {messages(option.label)}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </div>
-          ) : null}
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {SUGGESTED_SEARCHES.map((suggestion) => (
+            <Button
+              key={suggestion}
+              disabled={installingId !== null}
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                if (query.trim() === suggestion) themeSearch.searchNow();
+                else changeQuery(suggestion);
+              }}
+            >
+              {suggestion}
+            </Button>
+          ))}
         </div>
-      ) : null}
+        {results && results.length > 0 ? (
+          <Select disabled={installingId !== null} value={sortBy} onValueChange={handleSortChange}>
+            <SelectTrigger size="xs" variant="ghost" aria-label={gt`Sort themes`}>
+              <SelectValue>
+                {messages(SORT_OPTIONS.find((option) => option.value === sortBy)?.label ?? "")}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {SORT_OPTIONS.map((option) => (
+                <SelectItem key={option.value} hideIndicator value={option.value}>
+                  {messages(option.label)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        ) : null}
+      </div>
 
       <div className="sr-only" role="status">
         {isSearching
-          ? gt`Searching themes...`
+          ? gt`Searching themes…`
           : results
             ? gt`${plural(
                 { count: results.length },
@@ -413,108 +391,90 @@ export function ThemeSearchSection({
             : ""}
       </div>
 
-      {error ? (
-        <Alert variant="error" role="status" aria-live="polite">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <SettingsNote tone="danger">{error}</SettingsNote> : null}
 
       {isSearching && results === null ? (
-        <div className="flex min-h-20 items-center justify-center gap-2 text-muted-foreground text-sm">
-          <Spinner /> <T>Searching themes...</T>
+        <div aria-hidden className="divide-y divide-border/60">
+          {[0, 1, 2, 3].map((row) => (
+            <div className="flex items-center gap-3 py-2.5" key={row}>
+              <Skeleton className="size-10" shape="card" />
+              <div className="flex-1 space-y-2">
+                <Skeleton className="h-3.5 w-40" />
+                <Skeleton className="h-3 w-64 max-w-full" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : null}
 
-      {results ? (
-        results.length === 0 ? (
-          <div className="flex min-h-40 flex-col items-center justify-center rounded-2xl border border-dashed text-center">
-            <p className="text-sm font-medium">
-              <T>No supported open-source themes found</T>
-            </p>
-            <p className="mt-1 text-muted-foreground text-xs">
-              <T>Try a broader search.</T>
-            </p>
-          </div>
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {results.map((extension) => {
-              const isInstalling = installingId === extension.id;
-              const isInstalled = getCustomThemes().some(
-                (theme) => theme.collection?.id === extension.collectionId,
-              );
-              const action = isInstalled ? gt`Update` : gt`Install`;
-              return (
-                <article
-                  className="group flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card/60 p-3 transition-colors hover:bg-accent/20"
-                  key={extension.id}
-                >
-                  <div className="flex min-w-0 gap-3">
-                    <ThemeExtensionIcon key={extension.iconUrl} extension={extension} />
-                    <div className="min-w-0 flex-1">
-                      <h4 dir="auto" className="truncate text-sm font-medium">
-                        {extension.name}
-                      </h4>
-                      <p className="truncate text-muted-foreground text-xs">
-                        {extension.publisher},{" "}
-                        {gt`${plural(
-                          { count: extension.downloadCount },
-                          {
-                            one: part`${{ formatted: downloadFormat.format(extension.downloadCount) }} download`,
-                            other: part`${{ formatted: downloadFormat.format(extension.downloadCount) }} downloads`,
-                          },
-                        )}`}
-                      </p>
-                    </div>
-                  </div>
-                  <p
-                    dir="auto"
-                    className="line-clamp-2 min-h-8 text-muted-foreground text-xs leading-4"
-                  >
-                    {extension.description || gt`A community color theme for your editor.`}
+      {results?.length === 0 ? (
+        <SettingsEmpty>
+          <T>No themes found. Try a broader search.</T>
+        </SettingsEmpty>
+      ) : null}
+
+      {results && results.length > 0 ? (
+        <div className="divide-y divide-border/60">
+          {results.map((extension) => {
+            const isInstalling = installingId === extension.id;
+            const isInstalled = getCustomThemes().some(
+              (theme) => theme.collection?.id === extension.collectionId,
+            );
+            return (
+              <article className="flex min-w-0 items-center gap-3 py-2.5" key={extension.id}>
+                <ThemeExtensionIcon key={extension.iconUrl} extension={extension} />
+                <div className="min-w-0 flex-1">
+                  <h4 dir="auto" className="truncate text-sm font-medium">
+                    {extension.name}
+                  </h4>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {extension.publisher},{" "}
+                    {gt`${plural(
+                      { count: extension.downloadCount },
+                      {
+                        one: part`${{ formatted: downloadFormat.format(extension.downloadCount) }} download`,
+                        other: part`${{ formatted: downloadFormat.format(extension.downloadCount) }} downloads`,
+                      },
+                    )}`}
                   </p>
-                  <div className="mt-auto flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      {extension.sourceUrl ? (
-                        <Button
-                          aria-label={gt`View source for ${{ name: extension.name }}`}
-                          render={<a href={extension.sourceUrl} rel="noreferrer" target="_blank" />}
-                          size="icon-micro"
-                          variant="ghost-muted"
-                        >
-                          {sourceLinkIcon(extension.sourceUrl)}
-                        </Button>
-                      ) : null}
-                    </div>
-                    <Button
-                      aria-label={
-                        isInstalled
-                          ? isInstalling
-                            ? gt`Updating ${{ name: extension.name }}`
-                            : gt`Update ${{ name: extension.name }}`
-                          : isInstalling
-                            ? gt`Installing ${{ name: extension.name }}`
-                            : gt`Install ${{ name: extension.name }}`
-                      }
-                      disabled={installingId !== null}
-                      size="xs"
-                      variant="outline"
-                      onClick={() => void handleInstall(extension, false)}
-                    >
-                      {isInstalling ? (
-                        <Spinner />
-                      ) : isInstalled ? (
-                        <RefreshIcon />
-                      ) : (
-                        <PackagePlusIcon />
-                      )}
-                      {isInstalling ? (isInstalled ? gt`Updating...` : gt`Installing...`) : action}
-                    </Button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )
+                  {extension.description ? (
+                    <p dir="auto" className="truncate text-xs text-muted-foreground">
+                      {extension.description}
+                    </p>
+                  ) : null}
+                </div>
+                {extension.sourceUrl ? (
+                  <Button
+                    aria-label={gt`View source for ${{ name: extension.name }}`}
+                    render={<a href={extension.sourceUrl} rel="noreferrer" target="_blank" />}
+                    size="icon-sm"
+                    variant="ghost-muted"
+                  >
+                    {sourceLinkIcon(extension.sourceUrl)}
+                  </Button>
+                ) : null}
+                <Button
+                  aria-label={
+                    isInstalled
+                      ? isInstalling
+                        ? gt`Updating ${{ name: extension.name }}`
+                        : gt`Update ${{ name: extension.name }}`
+                      : isInstalling
+                        ? gt`Installing ${{ name: extension.name }}`
+                        : gt`Install ${{ name: extension.name }}`
+                  }
+                  disabled={installingId !== null}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleInstall(extension, false)}
+                >
+                  {isInstalling ? <Spinner /> : null}
+                  {isInstalled ? gt`Update` : gt`Install`}
+                </Button>
+              </article>
+            );
+          })}
+        </div>
       ) : null}
 
       <AlertDialog
@@ -538,7 +498,7 @@ export function ThemeSearchSection({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
+            <AlertDialogClose render={<Button variant="ghost" />}>
               <T>Cancel</T>
             </AlertDialogClose>
             <Button

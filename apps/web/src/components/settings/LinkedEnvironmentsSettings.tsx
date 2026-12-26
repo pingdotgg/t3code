@@ -23,9 +23,9 @@ import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/sta
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { PlusIcon } from "lucide-react";
+import { PlusIcon, ServerIcon } from "lucide-react";
 import { getMessages, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { textDirection } from "../../textDirection";
 
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -46,7 +46,6 @@ import {
 } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
-import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -58,15 +57,16 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
-  DialogTrigger,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkAddressWarning, LinkMachineSelect, LinkPairingWait } from "./LinkMachineSelect";
-import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { LinkSeveralEnvironmentsDialog } from "./LinkSeveralEnvironments";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsItem } from "./SettingsItem";
+import { SettingsLoadingNotice, SettingsSection } from "./settingsLayout";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -109,10 +109,8 @@ export function LinkedEnvironmentsSettings({
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const links = useEnvironmentQuery(
-    peerLinkEnvironment.list({ environmentId, input: {} }),
-    useMessages(),
-  );
+  const m = useMessages();
+  const links = useEnvironmentQuery(peerLinkEnvironment.list({ environmentId, input: {} }), m);
   // Links made outside this client bump nothing the shared list reads, so showing the panel
   // asks again. Listing probes every linked environment, too costly for a timer nobody asked for.
   // A list still loading counts as read now, so the next return to the window asks again.
@@ -128,6 +126,7 @@ export function LinkedEnvironmentsSettings({
   );
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const search = searchableSetting("linked-environments");
+  const [linking, setLinking] = useState<"one" | "several" | null>(null);
   // A batch needs at least two other machines this app has saved.
   const otherMachines = useEnvironments().environments.length - 1;
   return (
@@ -146,24 +145,51 @@ export function LinkedEnvironmentsSettings({
       }
       headerAction={
         canLink ? (
-          <div className="flex items-center gap-2">
-            {otherMachines > 1 ? (
-              <LinkSeveralEnvironmentsAction environmentId={environmentId} />
-            ) : null}
-            <LinkEnvironmentAction environmentId={environmentId} />
-          </div>
+          otherMachines > 1 ? (
+            <Menu>
+              <MenuTrigger render={<Button size="sm" variant="outline" />}>
+                <PlusIcon />
+                {gt({ context: "verb, links an environment" })`Link`}
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem onClick={() => setLinking("one")}>
+                  <T>One machine…</T>
+                </MenuItem>
+                <MenuItem onClick={() => setLinking("several")}>
+                  <T>Several machines…</T>
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => setLinking("one")}>
+              <PlusIcon />
+              {gt({ context: "verb, links an environment" })`Link`}
+            </Button>
+          )
         ) : null
       }
     >
       {links.error ? (
-        <SettingsRow title={gt`Could not load linked environments`} description={links.error} />
+        <SettingsEmpty
+          action={
+            <Button size="sm" variant="outline" disabled={links.isPending} onClick={links.refresh}>
+              <T>Try again</T>
+            </Button>
+          }
+        >
+          {gt`Could not load linked environments: ${{ error: links.error }}`}
+        </SettingsEmpty>
       ) : !links.data ? (
-        <SettingsRow title={gt`Loading linked environments…`} role="status" />
+        <div className="py-3.5">
+          <SettingsLoadingNotice />
+        </div>
       ) : links.data.links.length === 0 ? (
-        <SettingsRow
-          title={gt`No linked environments`}
-          description={gt`Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.`}
-        />
+        <SettingsEmpty>
+          <T>
+            Nothing linked yet. Link another machine running T3 Code so agents here can start and
+            follow threads there.
+          </T>
+        </SettingsEmpty>
       ) : (
         links.data.links.map((link) => (
           <LinkedEnvironmentRow
@@ -173,6 +199,16 @@ export function LinkedEnvironmentsSettings({
           />
         ))
       )}
+      <LinkEnvironmentDialog
+        environmentId={environmentId}
+        open={linking === "one"}
+        onOpenChange={(open) => setLinking(open ? "one" : null)}
+      />
+      <LinkSeveralEnvironmentsDialog
+        environmentId={environmentId}
+        open={linking === "several"}
+        onOpenChange={(open) => setLinking(open ? "several" : null)}
+      />
     </SettingsSection>
   );
 }
@@ -191,67 +227,30 @@ function LinkedEnvironmentRow({
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
   const status = peerLinkStatusText(health, gt);
+  const failed = health.kind === "expired" || health.kind === "failing";
   return (
-    <div className={ITEM_ROW_CLASSNAME}>
-      <div className={ITEM_ROW_INNER_CLASSNAME}>
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex min-h-5 items-center gap-1.5">
-            <ConnectionStatusDot
-              tooltipText={status}
-              dotClassName={
-                health.kind === "reachable"
-                  ? health.expiresInDays === null
-                    ? "bg-success"
-                    : "bg-warning"
-                  : health.kind === "expired" || health.kind === "failing"
-                    ? "bg-destructive"
-                    : "bg-muted-foreground/30"
-              }
-              pingClassName={null}
-            />
-            <h3 className="text-sm font-medium text-foreground" dir={textDirection(link.label)}>
-              {link.label}
-            </h3>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {m(accessConfig[link.access].label)}, {status}
-          </p>
-          <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
-        </div>
-        {canUnlink ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-            <Button
-              size="xs"
-              variant="destructive-outline"
-              disabled={busy}
-              onClick={() => void forget()}
-            >
-              {busy ? gt`Forgetting…` : gt`Forget`}
-            </Button>
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function LinkEnvironmentAction({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const [open, setOpen] = useState(false);
-  return (
-    <LinkEnvironmentDialog
-      environmentId={environmentId}
-      open={open}
-      onOpenChange={setOpen}
-      trigger={
-        <DialogTrigger
-          render={
-            <Button size="xs" variant="default">
-              <PlusIcon className="size-3" />
-              {gt({ context: "verb, links an environment" })`Link`}
-            </Button>
-          }
-        />
+    <SettingsItem
+      icon={<ServerIcon aria-hidden />}
+      name={link.label}
+      status={{
+        tone: failed
+          ? "danger"
+          : health.kind !== "reachable"
+            ? "muted"
+            : health.expiresInDays === null
+              ? "success"
+              : "warning",
+      }}
+      detail={[...(failed ? [] : [status]), m(accessConfig[link.access].label), ...link.urls].join(
+        ", ",
+      )}
+      problem={failed ? status : undefined}
+      menu={
+        canUnlink ? (
+          <MenuItem variant="destructive" disabled={busy} onClick={() => void forget()}>
+            {busy ? gt`Forgetting…` : gt`Forget…`}
+          </MenuItem>
+        ) : undefined
       }
     />
   );
@@ -287,13 +286,11 @@ export function LinkEnvironmentDialog({
   environmentId,
   open,
   onOpenChange,
-  trigger = null,
   prefill,
 }: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly trigger?: ReactNode;
   readonly prefill?: LinkEnvironmentPrefill;
 }) {
   const gt = useGT();
@@ -568,7 +565,6 @@ export function LinkEnvironmentDialog({
         handleOpenChange(next);
       }}
     >
-      {trigger}
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>
@@ -584,8 +580,8 @@ export function LinkEnvironmentDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              Agents here can then launch, message and wait on threads there. It appears under
-              Authorized clients in that environment's Sharing & access, where it can be revoked.
+              Agents here can then launch, message and wait on threads there. You can revoke it
+              under Clients in that environment's Sharing & access.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -690,7 +686,7 @@ export function LinkEnvironmentDialog({
                   <span className="block text-xs text-muted-foreground">
                     <T>
                       Create a link on <Var>{machine.label}</Var>: Settings → Sharing & access →
-                      Authorized clients → Create link, then paste its code here.
+                      Create link, then paste its code here.
                     </T>
                   </span>
                 ) : null}
@@ -724,8 +720,8 @@ export function LinkEnvironmentDialog({
             ) : null}
           </form>
         </DialogPanel>
-        <DialogFooter variant="bare">
-          <DialogClose disabled={busy} render={<Button variant="outline" type="button" />}>
+        <DialogFooter>
+          <DialogClose disabled={busy} render={<Button variant="ghost" type="button" />}>
             <T>Cancel</T>
           </DialogClose>
           <Button form={formId} type="submit" disabled={busy || !ready}>

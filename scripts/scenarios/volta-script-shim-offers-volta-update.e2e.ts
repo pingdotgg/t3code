@@ -54,26 +54,23 @@ const installVoltaOpenCode = Effect.gen(function* () {
 test(
   "OpenCode installed through a Volta script shim offers a Volta update",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ t3, app, browser }) => {
     await browser.emulateMedia({ colorScheme: "dark" });
     await t3.project("demo");
     await runPromise(installVoltaOpenCode);
     await t3.open("/settings/providers?instanceId=opencode");
 
-    // The list row and the detail header both carry the button; take the header's.
-    const details = screen.getByRole("button", /view details/).last();
-    await expect(details).toBeVisible({ timeout: 60_000 });
-    await details.tap();
-    await expect(screen.getByRole("dialog", "Update available")).toBeVisible();
-    // Capture the settled popover, not its fade-in.
-    await browser.evaluate(() => {
-      const popover = document.querySelector('[role="dialog"][aria-label="Update available"]');
-      for (const animation of popover?.getAnimations({ subtree: true }) ?? []) {
-        if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
-      }
-      return null;
-    });
-    await app.screenshot("update-details");
-    await expect(screen.getByText("volta install @opencode/cli@latest")).toBeVisible();
+    // Only an install with a proven owner offers the button. The page names the command once the
+    // update fails, and the fake `volta` refuses every install.
+    const page = browser.locator("[data-settings-page-scroll]");
+    const update = page.getByRole("button", "Update now", { exact: true });
+    await expect(update).toBeVisible({ timeout: 60_000 });
+    await update.tap();
+    const command = page.getByText("volta install @opencode/cli@latest", { exact: true });
+    try {
+      await expect(command).toBeVisible({ timeout: 60_000 });
+    } finally {
+      await app.screenshot("update-details");
+    }
   },
 );

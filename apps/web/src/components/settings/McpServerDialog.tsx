@@ -42,10 +42,12 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { ArgumentRows } from "./ArgumentRows";
+import { SettingsNote } from "./SettingsNote";
 
 /** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
 export function useMcpServerDialog(options: {
@@ -183,7 +185,8 @@ function McpServerForm({
           )}
         </DialogDescription>
       </DialogHeader>
-      <DialogPanel>
+      {/* As tall as either kind of server needs, so switching between them moves nothing. */}
+      <DialogPanel className="min-h-116">
         <form
           id={formId}
           className="grid gap-4"
@@ -204,21 +207,26 @@ function McpServerForm({
             />
           </Field>
           {mode.kind === "add" ? (
-            <ToggleGroup
-              aria-label={gt`How T3 Code reaches it`}
-              value={[draft.kind]}
-              onValueChange={(values) => {
-                const kind = values[0];
-                if (kind === "stdio" || kind === "http") update({ kind });
-              }}
-            >
-              <ToggleGroupItem value="stdio">
-                <T>Command</T>
-              </ToggleGroupItem>
-              <ToggleGroupItem value="http">
-                <T>URL</T>
-              </ToggleGroupItem>
-            </ToggleGroup>
+            <div className="grid justify-items-start gap-1.5">
+              <Label render={<span />}>
+                <T>Runs as</T>
+              </Label>
+              <ToggleGroup
+                aria-label={gt`Runs as`}
+                value={[draft.kind]}
+                onValueChange={(values) => {
+                  const kind = values[0];
+                  if (kind === "stdio" || kind === "http") update({ kind });
+                }}
+              >
+                <ToggleGroupItem value="stdio">
+                  <T>Command on this machine</T>
+                </ToggleGroupItem>
+                <ToggleGroupItem value="http">
+                  <T>Web address</T>
+                </ToggleGroupItem>
+              </ToggleGroup>
+            </div>
           ) : null}
           {http ? (
             <Field label={<T>URL</T>} problem={problem?.field === "url" ? problem : undefined}>
@@ -317,10 +325,10 @@ function McpServerForm({
             <div className="grid gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label render={<span />}>
-                  <T>Client registration</T>
+                  <T>Sign-in app</T>
                 </Label>
                 <ToggleGroup
-                  aria-label={gt`Client registration`}
+                  aria-label={gt`Sign-in app`}
                   value={[draft.oauth.manual ? "manual" : "automatic"]}
                   onValueChange={(values) => {
                     const choice = values[0];
@@ -339,15 +347,9 @@ function McpServerForm({
               </div>
               <p className="text-xs text-muted-foreground">
                 {draft.oauth.manual ? (
-                  <T>
-                    Use a client you registered with the server, for servers such as Google's that
-                    don't let T3 Code register one.
-                  </T>
+                  <T>Use an OAuth app you registered yourself. Google and some others need this.</T>
                 ) : (
-                  <T>
-                    T3 Code registers a client itself when the server signs in with OAuth and allows
-                    it.
-                  </T>
+                  <T>T3 Code sets up the sign-in itself. This works for most servers.</T>
                 )}
               </p>
               {draft.oauth.manual ? (
@@ -419,27 +421,28 @@ function McpServerForm({
             </div>
           ) : null}
           {mode.kind === "import" && mode.server.dropped.length > 0 ? (
-            <p className="text-xs text-muted-foreground">
-              {gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
-            </p>
+            <SettingsNote>
+              {gt`T3 Code can't copy these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
+            </SettingsNote>
           ) : null}
           {removed ? (
-            <p role="alert" className="text-sm text-destructive-foreground">
+            <SettingsNote tone="danger">
               <T>This MCP server no longer exists.</T>
-            </p>
+            </SettingsNote>
           ) : null}
           {failure !== null ? (
-            <p role="alert" className="text-sm text-destructive-foreground">
+            <SettingsNote tone="danger" title={<T>Not saved</T>}>
               {failure}
-            </p>
+            </SettingsNote>
           ) : null}
         </form>
       </DialogPanel>
-      <DialogFooter variant="bare">
-        <Button variant="outline" onClick={onClose}>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose}>
           <T>Cancel</T>
         </Button>
         <Button type="submit" form={formId} disabled={saving || removed} aria-busy={saving}>
+          {saving ? <Spinner size="xs" /> : null}
           {mode.kind === "edit" ? <T>Save</T> : <T>Add server</T>}
         </Button>
       </DialogFooter>
@@ -468,7 +471,7 @@ function Field({
 function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
   const m = useMessages();
   return (
-    <span role="alert" className="text-xs text-destructive-foreground">
+    <span role="alert" className="text-xs text-destructive">
       {m(draftProblemCopy(problem))}
     </span>
   );
