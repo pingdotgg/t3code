@@ -350,11 +350,11 @@ export const make = Effect.gen(function* () {
         let snapshot: UsageLimitSourceSnapshot;
         if (last?.accounts.some(({ id }) => id === input.accountId)) {
           // Only the redeemed account is stale; the hub's other accounts were just read.
-          const { accounts } = yield* readSource(input.sourceId, config, input.accountId);
+          const partial = yield* readSource(input.sourceId, config, input.accountId);
           snapshot = {
-            ...last,
+            ...partial,
             accounts: last.accounts.map(
-              (account) => accounts.find(({ id }) => id === account.id) ?? account,
+              (account) => partial.accounts.find(({ id }) => id === account.id) ?? account,
             ),
           };
         } else {

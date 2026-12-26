@@ -1,6 +1,7 @@
 /** Instances sharing a login directory share credits; serialize redemptions on that directory. */
 import type { ProviderConsumeResetCreditOutcome } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -87,21 +88,30 @@ export const refreshAfterRedemption = Effect.fn("resetCreditCoordinator.refreshA
     readonly getSnapshot: Effect.Effect<UsageSnapshot>;
     readonly refresh: Effect.Effect<UsageSnapshot, never, R>;
   }) {
-    // A failed read republishes this snapshot, which may already hold a live update.
-    const published = (yield* input.getSnapshot).usageLimits?.checkedAt;
+    // A tick can advance checkedAt during a failed refresh without a new probe.
+    const published = usageProbeTime(yield* input.getSnapshot);
     const usedBefore =
       input.before.usageLimits?.windows.filter((window) => window.usedPercent > 0) ?? [];
-    const confirmed = ({ usageLimits }: UsageSnapshot) =>
-      input.outcome !== "reset" ||
-      (usageLimits !== undefined &&
-        usageLimits.checkedAt !== published &&
-        usageLimits.unavailable?.reason !== "probeFailed" &&
-        // Some resets refill a single window, so one drop is enough.
-        (usedBefore.length === 0 ||
-          usedBefore.some(({ id, usedPercent }) => {
-            const after = usageLimits.windows.find((window) => window.id === id);
-            return after === undefined || after.usedPercent < usedPercent;
-          })));
+    const confirmed = (snapshot: UsageSnapshot) => {
+      if (input.outcome !== "reset") return true;
+      const { usageLimits } = snapshot;
+      const probed = usageProbeTime(snapshot);
+      if (
+        !usageLimits ||
+        usageLimits.unavailable?.reason === "probeFailed" ||
+        probed === undefined ||
+        probed === published
+      )
+        return false;
+      // Some resets refill a single window, so one drop is enough.
+      return (
+        usedBefore.length === 0 ||
+        usedBefore.some(({ id, usedPercent }) => {
+          const after = usageLimits.windows.find((window) => window.id === id);
+          return after === undefined || after.usedPercent < usedPercent;
+        })
+      );
+    };
     return yield* input.refresh.pipe(
       Effect.map(confirmed),
       Effect.repeat({

@@ -67,7 +67,10 @@ export const workspaceUsage = new WeakMap<ServerProviderUsageLimits, ServerProvi
 export type UsageReport = ServerProvider & { readonly partial?: boolean };
 
 // A probe can confirm a streamed refill without changing any displayed field.
-export function usageProbeTime(provider: ServerProvider, field: "usage" | "workspace" = "usage") {
+export function usageProbeTime(
+  provider: Pick<ServerProvider, "usageLimits">,
+  field: "usage" | "workspace" = "usage",
+) {
   const limits = provider.usageLimits;
   if (!limits) return;
   const original = probes.get(limits.windows);

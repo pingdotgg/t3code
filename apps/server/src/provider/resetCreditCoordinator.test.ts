@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -87,13 +88,24 @@ describe("ResetCreditCoordinator", () => {
           windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent }],
         },
       });
-      const live = limits("live", 0);
+      const live = limits("live", 40);
+      const duringRetry = {
+        usageLimits: applyUsageLimitsUpdate({
+          previous: live.usageLimits,
+          update: limits("tick", 0).usageLimits,
+          checkedAt: "tick",
+        }),
+      };
       const run = (freshFrom: number) =>
         Effect.gen(function* () {
           const probes = yield* Ref.make(0);
           const refresh = Ref.updateAndGet(probes, (n) => n + 1).pipe(
-            // The first read fails and republishes a live update; later ones succeed with the old usage.
-            Effect.map((n) => (n === 1 ? live : limits(`t${n}`, n >= freshFrom ? 0 : 80))),
+            // Failed reads republish a live update, including one received during the retry loop.
+            Effect.map((n) => {
+              if (n === 1) return live;
+              if (n === 2) return duringRetry;
+              return limits(`t${n}`, n >= freshFrom ? 0 : 80);
+            }),
           );
           const fiber = yield* ResetCreditCoordinator.refreshAfterRedemption({
             outcome: "reset",
@@ -105,7 +117,7 @@ describe("ResetCreditCoordinator", () => {
           return { confirmed: yield* Fiber.join(fiber), probes: yield* Ref.get(probes) };
         });
 
-      assert.deepStrictEqual(yield* run(3), { confirmed: true, probes: 3 });
+      assert.deepStrictEqual(yield* run(4), { confirmed: true, probes: 4 });
       assert.deepStrictEqual(yield* run(Infinity), { confirmed: false, probes: 4 });
     }),
   );
