@@ -166,4 +166,32 @@ describe("Arrange threads drops", () => {
     });
     expect(result?.kind === "plan" ? result.planned.plan.kind : result?.kind).toBe("move-active");
   });
+
+  it("keeps a Pinned thread dropped on the Active header out of Active's groups", () => {
+    const grouped = {
+      ...pinned("x", key1, true),
+      pinnedAt: null,
+      pinOrderKey: null,
+      activeOrderKey: key1,
+    };
+    const loose = { ...pinned("y", key2), pinnedAt: null, pinOrderKey: null, activeOrderKey: key2 };
+    const pin = pinned("p", key3);
+    const model = threadArrangementDropModel({
+      sections: { pinned: [pin], active: [grouped, loose], snoozed: null, settled: [] },
+      activeGrouped: true,
+      allThreads: [pin, grouped, loose],
+    });
+    const result = resolveThreadArrangementDrop({
+      model,
+      activeKey: "env:p",
+      overKey: "active",
+      activeAutoSorted: false,
+      activeGrouped: true,
+      reorderableKeys: new Set(["env:p", "env:x", "env:y"]),
+      configLoaded: () => true,
+      groupsEnabled: () => true,
+    });
+    expect(result?.section).toBe("active");
+    expect(result?.group ?? null).toBe(null);
+  });
 });
