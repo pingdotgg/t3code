@@ -3580,6 +3580,27 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       const resume = controller.requests().find((r) => r.method === "thread/resume");
       const params = resume?.params as { readonly sandbox?: string } | undefined;
       assert.equal(params?.sandbox, "danger-full-access");
+
+      const firstTurn = makeSourceTurn({
+        id: "provider-turn-first",
+        ordinal: 1,
+        nativeId: "native-turn-first",
+        providerThreadId: thread.currentProviderThread().id,
+        now: yield* DateTime.now,
+      });
+      yield* thread.fork({
+        sourceProviderTurns: [firstTurn],
+        providerTurnId: firstTurn.id,
+        targetThreadId: ThreadId.make("thread-sandbox-fork"),
+        runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, runtimeMode: "full-access" },
+      });
+      const fork = controller.requests().find((r) => r.method === "thread/fork");
+      assert.propertyVal(fork?.params, "sandbox", "danger-full-access");
+
+      // A sandbox mode would replace the user's own permission profile and its read denials.
+      yield* thread.resume({ runtimePolicy: { runtimeMode: "auto-accept-edits" } });
+      const restricted = controller.requests().findLast((r) => r.method === "thread/resume");
+      assert.notProperty(restricted?.params, "sandbox");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

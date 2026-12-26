@@ -2547,6 +2547,40 @@ export const layer: Layer.Layer<
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
+      let resumeFailureNotice: OrchestrationV2TurnItem | undefined;
+      const makeResumeFailureNotice = Effect.fn("ProviderTurnStartService.makeResumeFailureNotice")(
+        function* (error: ProviderAdapter.ProviderAdapterError) {
+          const id = idAllocator.derive.runSignalTurnItem({ runId, signal: "resume-fallback" });
+          const reason = makeProviderFailure({
+            cause: error,
+            message: startFailureMessage(error),
+          }).message;
+          const now = yield* DateTime.now;
+          return {
+            id,
+            threadId: projection.thread.id,
+            runId,
+            nodeId: rootNode.id,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: yield* turnItemPositions.allocate({
+              threadId: projection.thread.id,
+              turnItemId: id,
+              runId,
+              runOrdinal: run.ordinal,
+            }),
+            status: "completed",
+            title: "Native resume failed",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "system_notice",
+            message: `Could not resume the conversation natively (${reason}). Started a fresh session with a summary of its history.`,
+          } satisfies OrchestrationV2TurnItem;
+        },
+      );
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
       const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
         if (rewoundHandoff !== undefined)
@@ -3177,6 +3211,16 @@ export const layer: Layer.Layer<
         effectiveHandoffs = withRecoveryHandoff(handoff);
         resumeFellBack = true;
         recoveryTurnItem = handoffTurnItem;
+        // The other fallbacks ask for no resume, or for one of a session a rollback left empty.
+        if (
+          resumed._tag === "Failure" &&
+          handoff !== undefined &&
+          !uncertainDelivery &&
+          !nativeSessionLacksKeptTurns &&
+          !rejectedHistory
+        ) {
+          resumeFailureNotice = yield* makeResumeFailureNotice(resumed.failure);
+        }
         return replacement;
       });
       const loadedProviderThread = yield* loadProviderThread;
@@ -3382,19 +3426,22 @@ export const layer: Layer.Layer<
               },
             ]),
         // Shown only once the replacement session commits with the running transition.
-        ...(recoveryTurnItem === undefined
-          ? []
-          : [
-              {
-                id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
-                type: "turn-item.updated" as const,
+        ...(yield* Effect.forEach(
+          [recoveryTurnItem, resumeFailureNotice].filter((item) => item !== undefined),
+          (payload) =>
+            Effect.map(
+              idAllocator.allocate.event({ threadId: projection.thread.id }),
+              (id): OrchestrationV2DomainEvent => ({
+                id,
+                type: "turn-item.updated",
                 threadId: projection.thread.id,
                 runId: run.id,
                 providerInstanceId: run.providerInstanceId,
                 occurredAt: now,
-                payload: recoveryTurnItem,
-              },
-            ]),
+                payload,
+              }),
+            ),
+        )),
         {
           id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
           type: "run.updated",
@@ -3780,6 +3827,7 @@ export const layer: Layer.Layer<
             updatedAt: yield* DateTime.now,
           };
           const { handoff, turnItem, events: recoveryEventList } = yield* recoveryRecords();
+          const notice = handoff === undefined ? undefined : yield* makeResumeFailureNotice(error);
           const recoveryWrite = yield* eventSink.writeIfRunCurrent({
             threadId: projection.thread.id,
             runId: run.id,
@@ -3789,9 +3837,9 @@ export const layer: Layer.Layer<
               ...recoveryEventList,
               ...(yield* Effect.forEach(
                 [
-                  ...(turnItem === undefined
-                    ? []
-                    : [{ type: "turn-item.updated" as const, payload: turnItem }]),
+                  ...[turnItem, notice]
+                    .filter((item) => item !== undefined)
+                    .map((payload) => ({ type: "turn-item.updated" as const, payload })),
                   { type: "provider-thread.updated" as const, payload: recoveredThread },
                   {
                     type: "run-attempt.updated" as const,

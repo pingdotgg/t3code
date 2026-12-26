@@ -967,6 +967,20 @@ const codexLoadPermissions = Effect.fnUntraced(function* (
   };
 });
 
+/**
+ * The sandbox for loading a stored thread, so the user's default profile cannot break a Full access
+ * load. Other modes send none: a sandbox mode would replace the user's own permission profile.
+ */
+const codexFullAccessLoadSandbox = Effect.fnUntraced(function* (
+  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
+) {
+  if (runtimePolicy === undefined) return {};
+  const { sandboxPolicy } = yield* codexTurnPermissions(runtimePolicy);
+  return sandboxPolicy?.type === "dangerFullAccess"
+    ? { sandbox: "danger-full-access" as const }
+    : {};
+});
+
 const isCodexCyberAccessProgram = Schema.is(CodexSchema.V2CyberAccessProgram);
 
 function codexCyberAccess(
@@ -9548,6 +9562,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   mcpServerNames,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
+                ...(yield* codexFullAccessLoadSandbox(turnInput.runtimePolicy)),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
@@ -10320,7 +10335,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
                 ...(threadInput.restartContinuationRunId === undefined ||
                 threadInput.runtimePolicy === undefined
-                  ? {}
+                  ? yield* codexFullAccessLoadSandbox(threadInput.runtimePolicy)
                   : yield* codexLoadPermissions(threadInput.runtimePolicy)),
               });
               // Codex resumes an active goal's turns right after the response; own them before it.
@@ -11777,6 +11792,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ? {}
                     : { runtimePolicy: threadInput.runtimePolicy }),
                 }),
+                ...(yield* codexFullAccessLoadSandbox(threadInput.runtimePolicy)),
               });
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(

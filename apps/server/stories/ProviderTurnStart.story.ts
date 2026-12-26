@@ -383,15 +383,22 @@ describe("Regressions: Provider turn startup", () => {
               driver,
               providerThreadId,
               providerSessionId: ProviderSessionId.make("missing"),
+              cause: new Error("failed to load AGENTS.md: token=private"),
             }),
         ),
         Story.turnStarts(
           thread,
           /Keep the first decision[\s\S]*Keep the second decision[\s\S]*Continue here/,
         ),
-        Story.projection(thread, ({ contextHandoffs }) => {
+        Story.projection(thread, ({ contextHandoffs, turnItems }) => {
           assert.equal(contextHandoffs.at(-1)?.strategy, "full_thread_summary");
           assert.deepEqual(contextHandoffs.at(-1)?.coveredRunOrdinals, { from: 1, to: 2 });
+          assert.deepEqual(
+            turnItems.flatMap((item) => (item.type === "system_notice" ? [item.message] : [])),
+            [
+              "Could not resume the conversation natively (failed to load AGENTS.md: token=[REDACTED]). Started a fresh session with a summary of its history.",
+            ],
+          );
         }),
       );
     },
