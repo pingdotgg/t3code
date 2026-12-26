@@ -1,3 +1,4 @@
+import { isFolderThreadListVariant } from "@t3tools/client-runtime/state/thread-list";
 import { useRef } from "react";
 import type { ThreadListRowItem } from "./threadList";
 import type { ThreadListShelfSpacerItem } from "./thread-list-shelf-anchor";
@@ -70,7 +71,7 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
     } else if (
       seenShelf ||
       item.type !== "list-thread" ||
-      (item.item.variant !== "card" && item.item.variant !== "folder") ||
+      (item.item.variant !== "card" && !isFolderThreadListVariant(item.item.variant)) ||
       item.item.pinned ||
       item.item.snoozed
     ) {

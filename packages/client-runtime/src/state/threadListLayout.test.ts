@@ -476,3 +476,56 @@ describe("buildThreadListRowItems time labels", () => {
     expect(invalidatedRows(before, after)).toBe(2);
   });
 });
+
+describe("project folders multiline", () => {
+  it("emits folder-multiline variants without group headings and invalidates row equality", () => {
+    const group = { id: "group-1", name: "Group" };
+    const threads = [
+      { ...active!, group },
+      { ...working!, id: ThreadId.make("active-sibling"), projectId: active!.projectId, group },
+    ];
+    const baseFolders = {
+      groups: [
+        {
+          key: "project-a",
+          memberProjectRefs: [
+            { environmentId: active!.environmentId, projectId: active!.projectId },
+          ],
+        },
+      ],
+      collapsedKeys: new Set<string>(),
+      showAllKeys: new Set<string>(),
+    };
+    const single = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: { ...baseFolders, multiline: false },
+    });
+    const multi = buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: { ...baseFolders, multiline: true },
+    });
+    expect(single.items.map((item) => item.variant)).toEqual(["folder", "folder"]);
+    expect(multi.items.map((item) => item.variant)).toEqual([
+      "folder-multiline",
+      "folder-multiline",
+    ]);
+    expect(multi.groupHeadings).toEqual([]);
+    const singleRows = buildThreadListRowItems({
+      items: single.items,
+      pendingTasks: [],
+      projectFolders: single.projectFolders,
+    });
+    const multiRows = buildThreadListRowItems({
+      items: multi.items,
+      pendingTasks: [],
+      projectFolders: multi.projectFolders,
+    });
+    expect(threadListRowsAreEqual(singleRows[1]!, multiRows[1]!)).toBe(false);
+  });
+});

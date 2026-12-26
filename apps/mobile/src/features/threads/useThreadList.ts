@@ -428,6 +428,7 @@ const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();
 
 export function useThreadListProjectFolders(input: {
   readonly enabled: boolean;
+  readonly multiline?: boolean;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly filterScope: HomeProjectScope | null;
@@ -435,6 +436,7 @@ export function useThreadListProjectFolders(input: {
   readonly selectedThreadKey: string | null;
 }) {
   const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
+  const multiline = input.multiline === true;
   const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
   const scopeByKey = useMemo(() => {
     if (!enabled) return EMPTY_PROJECT_SCOPES;
@@ -448,8 +450,9 @@ export function useThreadListProjectFolders(input: {
       groups: toProjectFolderGroups(scopes, filterScope !== null),
       collapsedKeys,
       showAllKeys,
+      multiline,
     };
-  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
+  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys, multiline]);
   const selectedThread =
     selectedThreadKey === null
       ? undefined

@@ -263,6 +263,68 @@ export function withoutSidebarRowItem(
   return moveSidebarRowToken(layout, id, "hidden", Number.POSITIVE_INFINITY);
 }
 
+const FOLDER_MULTILINE_CACHE = new WeakMap<SidebarRowLayout, SidebarRowLayout>();
+const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
+const EMPTY_ROW_TOKENS: ReadonlyArray<SidebarRowToken> = [];
+const FOLDER_TIME_TOKEN: SidebarRowToken = { id: "time", form: null, key: "time" };
+const KEEP_BOTTOM_ONLY: ReadonlyArray<SidebarRowCollapsibleLine> = ["bottom"];
+const KEEP_NO_LINES: ReadonlyArray<SidebarRowCollapsibleLine> = [];
+
+function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>): SidebarRowToken[] {
+  const result: SidebarRowToken[] = [];
+  for (const token of tokens) {
+    if (token.id === "spacer" && (result.length === 0 || result.at(-1)?.id === "spacer")) continue;
+    result.push(token);
+  }
+  while (result.at(-1)?.id === "spacer") result.pop();
+  return result;
+}
+
+/**
+ * Collapses a card row layout into a two-line project folder layout: line 1 keeps the title
+ * (truncated to one line) and its sibling items plus trailing status/time; line 2 merges the
+ * remaining lines' items, excluding project icon/name and stray spacers.
+ */
+export function folderMultilineRowLayout(layout: SidebarRowLayout): SidebarRowLayout {
+  const cached = FOLDER_MULTILINE_CACHE.get(layout);
+  if (cached !== undefined) return cached;
+  const titleLine =
+    VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ??
+    "middle";
+  const withoutProjectAndTime = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    tokens.filter(
+      (token) => token.id !== "projectIcon" && token.id !== "projectName" && token.id !== "time",
+    );
+  const rawTitleLine = withoutProjectAndTime(layout[titleLine]).map((token) =>
+    token.id === "title" ? { ...token, form: "truncate" as const } : token,
+  );
+  // Drop a redundant trailing spacer when the title is the only non-spacer item before time.
+  const hasTitleSibling = rawTitleLine.some(
+    (token) => token.id !== "title" && token.id !== "spacer",
+  );
+  const topTokens = hasTitleSibling
+    ? withoutStraySpacers([...rawTitleLine, FOLDER_TIME_TOKEN])
+    : [...withoutStraySpacers(rawTitleLine), FOLDER_TIME_TOKEN];
+  const bottomTokens = withoutStraySpacers(
+    VISIBLE_ROW_LINES.filter((line) => line !== titleLine).flatMap((line) =>
+      withoutProjectAndTime(layout[line]).filter((token) => token.id !== "title"),
+    ),
+  );
+  const projectTokens = VISIBLE_ROW_LINES.flatMap((line) => layout[line]).filter(
+    (token) => token.id === "projectIcon" || token.id === "projectName",
+  );
+  const hidden = [...layout.hidden.filter((token) => token.id !== "time"), ...projectTokens];
+  const result: SidebarRowLayout = {
+    top: topTokens,
+    middle: EMPTY_ROW_TOKENS,
+    bottom: bottomTokens,
+    hidden,
+    keepLines: layout.keepLines.length > 0 ? KEEP_BOTTOM_ONLY : KEEP_NO_LINES,
+  };
+  FOLDER_MULTILINE_CACHE.set(layout, result);
+  return result;
+}
+
 export type SidebarRowVisibleLine = Exclude<SidebarRowLine, "hidden">;
 
 /**

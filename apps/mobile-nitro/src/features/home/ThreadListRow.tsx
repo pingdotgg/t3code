@@ -17,6 +17,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  isFolderThreadListVariant,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderDrivers,
   resolveThreadListRowStatus,
@@ -51,6 +52,7 @@ import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
+  folderMultilineRowLayout,
   isDefaultSidebarRowLayout,
   MOBILE_DEFAULT_STORED_LAYOUT,
   type SidebarRowLayout,
@@ -216,6 +218,24 @@ const SIDEBAR_FOLDER_ROW_LAYOUT = {
   paddingLeft: 38.5,
   paddingRight: 10.5,
 } as const;
+const FOLDER_MULTILINE_ROW_LAYOUT = {
+  minHeight: Platform.OS === "android" ? 48 : 44,
+  justifyContent: "center" as const,
+  paddingLeft: 48,
+  paddingRight: 20,
+  paddingTop: 6,
+  paddingBottom: 6,
+} as const;
+const SIDEBAR_FOLDER_MULTILINE_ROW_LAYOUT = {
+  minHeight: Platform.OS === "android" ? 48 : 44,
+  justifyContent: "center" as const,
+  paddingLeft: 38.5,
+  paddingRight: 10.5,
+  paddingTop: 6,
+  paddingBottom: 6,
+} as const;
+const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
+
 const TOP_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
@@ -746,6 +766,8 @@ interface ThreadCardProps {
   readonly hasQueuedMessages: boolean;
   readonly timeLabel: string;
   readonly context: CardContext;
+  /** Overrides `context.rowLayout` without cloning the row context (e.g. multiline folder rows). */
+  readonly rowLayout?: SidebarRowLayout;
   /** Set for a thread in a group: the row shows only what differs from its siblings. */
   readonly outline?: ThreadGroupRow | undefined;
   /** The card's colors on its surface; the screen's when omitted. */
@@ -842,11 +864,24 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+  const baseLayout = props.rowLayout ?? context.rowLayout;
+  const effectiveLayout = outline
+    ? threadGroupRowLayout(outline.differences, baseLayout)
+    : baseLayout;
+  let insetSearch = false;
+  if (context.searchMatch !== undefined && project !== null) {
+    const titleLine =
+      VISIBLE_ROW_LINES.find((line) =>
+        effectiveLayout[line].some((token) => token.id === "title"),
+      ) ?? "top";
+    const lineTokens = effectiveLayout[titleLine];
+    const titleIndex = lineTokens.findIndex((token) => token.id === "title");
+    const projectIconIndex = lineTokens.findIndex((token) => token.id === "projectIcon");
+    insetSearch = projectIconIndex >= 0 && projectIconIndex < titleIndex;
+  }
   return (
     <ThreadRowLines
-      layout={
-        outline ? threadGroupRowLayout(outline.differences, context.rowLayout) : context.rowLayout
-      }
+      layout={effectiveLayout}
       projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
@@ -948,7 +983,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       error={threadCardError(thread, card.status, theme, tone)}
       belowTitle={
         context.searchMatch === undefined ? undefined : (
-          <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
+          <View layout={insetSearch ? SEARCH_INSET_LAYOUT : SEARCH_FLUSH_LAYOUT}>
             <SearchMatchExcerpt
               match={context.searchMatch}
               query={context.searchQuery}
@@ -970,7 +1005,7 @@ function renderStatusControl(input: {
   readonly tone: ThreadRowTone;
   readonly theme: Theme;
   readonly m: MessageResolver;
-  readonly onAcknowledgeWoke: () => void;
+  readonly onAcknowledgeWoke?: (() => void) | undefined;
 }) {
   const { card, theme, tone, m } = input;
   const hasStatus = card.showsWoke || card.entry !== undefined;
@@ -978,11 +1013,12 @@ function renderStatusControl(input: {
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
+  const canAcknowledgeWoke = card.showsWoke && input.onAcknowledgeWoke !== undefined;
   return (
     <Pressable
-      isUserInteractionEnabled={card.showsWoke}
+      isUserInteractionEnabled={canAcknowledgeWoke}
       onPress={() => {
-        if (card.showsWoke) input.onAcknowledgeWoke();
+        if (canAcknowledgeWoke) input.onAcknowledgeWoke?.();
       }}
       layout={ROW_CENTER_LAYOUT}
     >
@@ -1657,8 +1693,10 @@ function ThreadListRowView(props: ThreadRowData) {
       ? rowStyles.sidebarSelectedTone
       : rowStyles.sidebarTone;
   preloadRowIcons(theme, tone);
-  const inFolder = variant === "folder";
-  const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
+  const isFolderMultiline = variant === "folder-multiline";
+  const inFolder = isFolderThreadListVariant(variant);
+  const folderCard =
+    variant === "folder" ? threadCardStatus(thread, item.item.wokeAt, context) : null;
   const syncDimmed =
     context.syncing === true &&
     (folderCard?.syncDimmed ?? resolveThreadListRowStatus(thread) === "ready");
@@ -1668,11 +1706,11 @@ function ThreadListRowView(props: ThreadRowData) {
     !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
   const showsSlimIssues =
     variant !== "card" &&
+    !isFolderMultiline &&
     firstIssue !== undefined &&
     !context.rowLayout.hidden.some((token) => token.id === "issues");
-  const showsSlimProjectIcon = !context.rowLayout.hidden.some(
-    (token) => token.id === "projectIcon",
-  );
+  const showsSlimProjectIcon =
+    variant === "slim" && !context.rowLayout.hidden.some((token) => token.id === "projectIcon");
   const grouped = outline !== undefined;
   const replacesProjectIcon =
     selectionMode &&
@@ -1680,7 +1718,7 @@ function ThreadListRowView(props: ThreadRowData) {
     project !== null &&
     (variant === "card"
       ? !usesCustomLayout ||
-        (["top", "middle", "bottom"] as const).some((line) =>
+        VISIBLE_ROW_LINES.some((line) =>
           context.rowLayout[line].some((token) => token.id === "projectIcon"),
         )
       : !inFolder);
@@ -1689,11 +1727,15 @@ function ThreadListRowView(props: ThreadRowData) {
     ? sidebarPane
       ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
       : GROUP_CARD_CONTAINER_LAYOUT
-    : variant === "card"
+    : isFolderMultiline
       ? sidebarPane
-        ? SIDEBAR_CARD_CONTAINER_LAYOUT
-        : CARD_CONTAINER_LAYOUT
-      : null;
+        ? SIDEBAR_FOLDER_MULTILINE_ROW_LAYOUT
+        : FOLDER_MULTILINE_ROW_LAYOUT
+      : variant === "card"
+        ? sidebarPane
+          ? SIDEBAR_CARD_CONTAINER_LAYOUT
+          : CARD_CONTAINER_LAYOUT
+        : null;
   const body =
     cardLayout !== null ? (
       grouped ? (
@@ -1719,6 +1761,22 @@ function ThreadListRowView(props: ThreadRowData) {
             </Text>
           ) : null}
         </View>
+      ) : isFolderMultiline ? (
+        threadCardLines(
+          {
+            thread,
+            wokeAt: item.item.wokeAt,
+            pinned: item.item.pinned,
+            hasQueuedMessages: item.hasQueuedMessages,
+            timeLabel: item.timeLabel,
+            context,
+            rowLayout: folderMultilineRowLayout(context.rowLayout),
+            tone,
+            live,
+          },
+          theme,
+          m,
+        )
       ) : (
         (usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
@@ -1926,7 +1984,7 @@ function ThreadListRowView(props: ThreadRowData) {
     <SwipeActions
       actions={swipeActionSpecs}
       hasActions={canSwipe}
-      compact={variant !== "card"}
+      compact={variant !== "card" && !isFolderMultiline}
       resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${customButtons?.primary}:${customButtons?.secondary}`}
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen

@@ -178,12 +178,20 @@ describe("mobile connection storage", () => {
     Effect.gen(function* () {
       const navigationTabOrder = ["usage", "threads", "pullRequests"];
       const hiddenNavigationTabs = ["issues", "home"];
-      yield* savePreferencesPatch({ navigationTabOrder, hiddenNavigationTabs });
+      yield* savePreferencesPatch({
+        navigationTabOrder,
+        hiddenNavigationTabs,
+        boringSidebarMultilineRows: true,
+      });
       yield* savePreferencesPatch({ baseFontSize: 19 });
       expect(yield* loadPreferences).toEqual({
         navigationTabOrder,
         hiddenNavigationTabs,
+        boringSidebarMultilineRows: true,
         baseFontSize: 19,
+      });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toMatchObject({
+        boringSidebarMultilineRows: true,
       });
     }).pipe(Effect.provide(PreferencesLayer)),
   );
@@ -232,6 +240,7 @@ describe("mobile connection storage", () => {
         mocks.setPreferencesJson(
           JSON.stringify({
             baseFontSize: 17,
+            boringSidebarMultilineRows: "yes",
             pullRequestSavedViews: [
               validView,
               {

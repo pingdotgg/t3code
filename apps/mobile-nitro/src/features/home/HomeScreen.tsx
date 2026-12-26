@@ -224,6 +224,7 @@ type Rows = {
   thread: ThreadRowData;
   threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
+  threadFolderMultiline: ThreadRowData;
   pending: {
     readonly task: PendingTask;
     readonly showDivider: boolean;
@@ -279,6 +280,7 @@ const chatRenderers: ListRenderers<Rows> = {
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
+  threadFolderMultiline: ({ item }) => <ThreadListRow {...item.data} />,
   pending: ({ item }) => (
     <PendingTaskRow
       task={item.data.task}
@@ -369,6 +371,7 @@ function measureChatRows(
     thread: measured("thread"),
     threadGroup: measured("threadGroup"),
     threadSlim: measured("threadSlim"),
+    threadFolderMultiline: measured("threadFolderMultiline"),
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
     projectFolderMore: measured("projectFolderMore"),
@@ -392,9 +395,10 @@ const sameThreadRow = (left: { data: ThreadRowData }, right: { data: ThreadRowDa
 
 function threadRowCellType(
   item: ThreadListThreadRow["item"],
-): "thread" | "threadGroup" | "threadSlim" {
+): "thread" | "threadGroup" | "threadSlim" | "threadFolderMultiline" {
   if (item.outline !== undefined) return "threadGroup";
-  return item.variant === "slim" ? "threadSlim" : "thread";
+  if (item.variant === "folder-multiline") return "threadFolderMultiline";
+  return item.variant === "slim" || item.variant === "folder" ? "threadSlim" : "thread";
 }
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
@@ -413,6 +417,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
   threadSlim: sameThreadRow,
+  threadFolderMultiline: sameThreadRow,
   pending: (left, right) =>
     left.data.task === right.data.task &&
     left.data.jumpHint === right.data.jumpHint &&
@@ -907,6 +912,7 @@ function ChatsContent() {
         groups: toProjectFolderGroups(scopes, projectScope !== null),
         collapsedKeys: new Set(preferences.threadListCollapsedProjectFolders),
         showAllKeys: showAllFolderKeys,
+        multiline: preferences.boringSidebarMultilineRows,
       } satisfies ThreadListProjectFolders,
     };
   }, [
@@ -915,6 +921,7 @@ function ChatsContent() {
     threads,
     projectScope,
     preferences.threadListCollapsedProjectFolders,
+    preferences.boringSidebarMultilineRows,
     showAllFolderKeys,
   ]);
   // A thread can stop working when the threads change, or when its exit grace expires.

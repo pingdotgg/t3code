@@ -475,8 +475,12 @@ export function getThreadListOrderedSection(input: {
   ];
 }
 
-export type ThreadListVariant = "card" | "slim" | "folder";
+export type ThreadListVariant = "card" | "slim" | "folder" | "folder-multiline";
 export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
+
+export function isFolderThreadListVariant(variant: ThreadListVariant): boolean {
+  return variant === "folder" || variant === "folder-multiline";
+}
 
 export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
 
@@ -488,6 +492,8 @@ export interface ThreadListProjectFolders {
   }>;
   readonly collapsedKeys: ReadonlySet<string>;
   readonly showAllKeys: ReadonlySet<string>;
+  /** Render folder rows on two lines using the user's thread row layout. */
+  readonly multiline?: boolean;
 }
 
 export interface ThreadListProjectFolder {
@@ -1417,7 +1423,7 @@ export function buildThreadListItems(input: {
   ) => {
     // A closed shelf keeps only the open thread. Its group cannot expand until the shelf opens.
     const grouped =
-      loaded === null || shape.variant === "folder"
+      loaded === null || isFolderThreadListVariant(shape.variant)
         ? { threads: listed, outlines: null, headings: [], ends: null, activeIds: null }
         : layoutThreadGroupSection({
             threads: listed,
@@ -1453,7 +1459,11 @@ export function buildThreadListItems(input: {
       selectedThreadKey,
     });
     folders = built.folders;
-    push("active", built.visibleThreads, { variant: "folder", snoozed: false, pinned: false });
+    push("active", built.visibleThreads, {
+      variant: projectFolders.multiline === true ? "folder-multiline" : "folder",
+      snoozed: false,
+      pinned: false,
+    });
   } else {
     push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
   }

@@ -140,6 +140,7 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  isFolderThreadListVariant,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
@@ -178,6 +179,7 @@ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
+  folderMultilineRowLayout,
   resolveSidebarRowLines,
   type SidebarRowLayout,
   type SidebarRowToken,
@@ -1586,7 +1588,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
   const multiSelected = selectionMode && props.multiSelected === true;
-  const inFolder = variant === "folder";
+  const inFolder = isFolderThreadListVariant(variant);
+  const isFolderMultiline = variant === "folder-multiline";
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const { providerStack, providerIconUrl } = useMemo(() => {
@@ -2361,6 +2364,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
+  const usesCardLines = variant === "card" || isFolderMultiline || grouped;
   const muteTitle =
     status === "ready" &&
     recede &&
@@ -2428,7 +2432,16 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
   const statusNode = pendingSync ? (
-    <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
+    <Text
+      className={cn(
+        "text-xs",
+        selected
+          ? selectedThreadRowColors.foregroundClassName
+          : rowAppearance.tertiaryForegroundClassName,
+      )}
+    >
+      {pendingLabel}
+    </Text>
   ) : showsWoke ? (
     <ThreadRowStatus
       environmentId={thread.environmentId}
@@ -2454,6 +2467,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
+    !inFolder &&
     Boolean(props.project) &&
     VISIBLE_ROW_LINES.some((line) => rowLayout[line].some((token) => token.id === "projectIcon"));
   const checkboxSize =
@@ -2467,7 +2481,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       importantForAccessibility="no-hide-descendants"
       className="justify-center"
       style={
-        variant === "card" && !replacesProjectIcon ? { height: metrics.titleLineHeight } : undefined
+        (variant === "card" || isFolderMultiline) && !replacesProjectIcon
+          ? { height: metrics.titleLineHeight }
+          : undefined
       }
     >
       <View
@@ -2499,7 +2515,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     <ThreadRowLines
       content={rowItemContent}
       layout={
-        props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
+        props.outline
+          ? threadGroupRowLayout(props.outline.differences, rowLayout)
+          : isFolderMultiline
+            ? folderMultilineRowLayout(rowLayout)
+            : rowLayout
       }
       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
@@ -2592,6 +2612,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const showsSlimIssues =
     Boolean(firstIssue) && !rowLayout.hidden.some((token) => token.id === "issues");
+
   const slimAccessibilityActions = useMemo(
     () => [
       ...(showsSlimIssues && issueBadgeLabel && !props.preview
@@ -2649,7 +2670,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the actions.
   const rowAccessibility = (swipe?: ThreadSwipeAccessibility) => ({
     accessibilityActions: [
-      ...(variant === "card" || props.outline ? rowAccessibilityActions : slimAccessibilityActions),
+      ...(usesCardLines ? rowAccessibilityActions : slimAccessibilityActions),
       ...(swipe?.accessibilityActions ?? []),
     ],
     onAccessibilityAction: (event: AccessibilityActionEvent) => {
@@ -2704,6 +2725,33 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             ) : null}
           </View>
         )}
+      </RowPressable>
+    ) : isFolderMultiline ? (
+      <RowPressable
+        key={`${thread.environmentId}:${thread.id}`}
+        interactionClassName={rowAppearance.interactionClassName}
+        interactionOpacity={rowAppearance.interactionOpacity}
+        accessibilityHint={
+          selectionMode ? selectionHint : props.preview ? undefined : gt`Opens the thread`
+        }
+        accessibilityLabel={rowAccessibilityLabel}
+        accessibilityRole={selectionMode ? "checkbox" : "button"}
+        accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
+        {...accessibility}
+        className={rowBackgroundClassName}
+        {...rowPress(close)}
+        style={slimStyle}
+      >
+        <View
+          className={cn(
+            "min-h-[44px] justify-center py-1.5 android:min-h-[48px]",
+            sidebarPane
+              ? THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME
+              : THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME,
+          )}
+        >
+          {selectableCardContent}
+        </View>
       </RowPressable>
     ) : (
       <RowPressable
@@ -2899,7 +2947,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           dormant={dormant}
           threadKey={`${thread.environmentId}:${thread.id}`}
           backgroundColor={rowAppearance.swipeBackgroundColor}
-          compactActions={variant !== "card"}
+          compactActions={variant !== "card" && !isFolderMultiline}
           containerStyle={swipeContainerStyle}
           enableTrackpadSwipe
           fullSwipeAction={buttons.primary === null ? "none" : "primary"}

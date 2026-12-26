@@ -39,6 +39,8 @@ export function SettingsLabsRouteScreen() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const boringSidebarEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
+  const boringSidebarMultilineRows =
+    AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarMultilineRows === true;
 
   // Preference load errors resolve to empty preferences, so this only waits out the first read.
   if (!AsyncResult.isSuccess(preferences))
@@ -73,6 +75,17 @@ export function SettingsLabsRouteScreen() {
                 void savePreferences({ boringSidebarEnabled: value });
               }}
             />
+            {boringSidebarEnabled ? (
+              <SettingsSwitchRow
+                icon="list.bullet.indent"
+                label={gt`Two-line folder rows`}
+                subtitle={gt`Show folder threads on two lines: the title, then the items you place in Thread rows.`}
+                value={boringSidebarMultilineRows}
+                onValueChange={(value) => {
+                  void savePreferences({ boringSidebarMultilineRows: value });
+                }}
+              />
+            ) : null}
             <SettingsSwitchRow
               icon="paintbrush"
               label={gt`Group color background`}

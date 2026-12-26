@@ -9,9 +9,11 @@ import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
 import { msg, type Msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import type { SettingsRoutes } from "../../routes.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -33,7 +35,7 @@ import {
   type ThemePreference,
 } from "../../state/preferences.logic.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import {
   isSystemColorsAvailable,
@@ -355,6 +357,153 @@ function ThemeCard(props: {
   );
 }
 
+const FLAT_SKETCH_ROWS = [
+  { active: true, title: "82%" as const, detail: "54%" as const },
+  { active: false, title: "64%" as const, detail: "44%" as const },
+  { active: false, title: "74%" as const, detail: "50%" as const },
+];
+
+const FOLDER_SKETCH_GROUPS = [
+  { active: true, header: "48%" as const, rows: ["78%" as const, "58%" as const] },
+  { active: false, header: "40%" as const, rows: ["66%" as const] },
+];
+
+function ListStyleCard(props: {
+  readonly mode: "flat" | "folders";
+  readonly label: string;
+  readonly selected: boolean;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={props.disabled}
+      layout={{
+        flex: 1,
+        justifyContent: "space-between",
+        gap: 10,
+        padding: 12,
+        borderWidth: props.selected ? 2 : 1,
+      }}
+      style={{
+        background: props.selected ? theme.subtle : theme.groupedCard,
+        borderColor: props.selected ? theme.primary : theme.border,
+        cornerRadius: 24,
+        cornerCurve: "continuous",
+      }}
+    >
+      <View
+        layout={{
+          flex: 1,
+          justifyContent: "center",
+          gap: props.mode === "flat" ? 5 : 6,
+          padding: 8,
+        }}
+        style={{ background: theme.screen, cornerRadius: 12, cornerCurve: "continuous" }}
+      >
+        {props.mode === "flat"
+          ? FLAT_SKETCH_ROWS.map((row) => (
+              <View
+                key={row.title}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  paddingLeft: 6,
+                  paddingRight: 6,
+                  paddingTop: 5,
+                  paddingBottom: 5,
+                }}
+                style={{ background: theme.subtle, cornerRadius: 6 }}
+              >
+                <View
+                  layout={{ width: 8, height: 8 }}
+                  style={{
+                    background: row.active ? theme.primary : theme.tertiary,
+                    cornerRadius: 4,
+                  }}
+                />
+                <View layout={{ flex: 1, gap: 3 }}>
+                  <View
+                    layout={{ height: 4, width: row.title }}
+                    style={{ background: theme.secondary, cornerRadius: 2 }}
+                  />
+                  <View
+                    layout={{ height: 3, width: row.detail }}
+                    style={{ background: theme.tertiary, cornerRadius: 1.5 }}
+                  />
+                </View>
+              </View>
+            ))
+          : FOLDER_SKETCH_GROUPS.map((group) => (
+              <View key={group.header} layout={{ gap: 4 }}>
+                <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <View
+                    layout={{ width: 7, height: 7 }}
+                    style={{
+                      background: group.active ? theme.primary : theme.secondary,
+                      cornerRadius: 2,
+                    }}
+                  />
+                  <View
+                    layout={{ height: 4, width: group.header }}
+                    style={{ background: theme.secondary, cornerRadius: 2 }}
+                  />
+                  <View layout={{ flex: 1 }} />
+                  <Icon name="chevron.down" size={8} color={theme.tertiary} />
+                </View>
+                <View layout={{ paddingLeft: 12, gap: 3 }}>
+                  {group.rows.map((width) => (
+                    <View
+                      key={width}
+                      layout={{ paddingLeft: 5, paddingRight: 5, paddingTop: 4, paddingBottom: 4 }}
+                      style={{ background: theme.subtle, cornerRadius: 4 }}
+                    >
+                      <View
+                        layout={{ height: 3.5, width }}
+                        style={{ background: theme.secondary, cornerRadius: 1.75 }}
+                      />
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ))}
+      </View>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View
+          layout={{
+            width: 20,
+            height: 20,
+            justifyContent: "center",
+            alignItems: "center",
+            borderWidth: props.selected ? 0 : 1.5,
+          }}
+          style={{
+            background: props.selected ? theme.primary : theme.screenClear,
+            borderColor: theme.tertiary,
+            cornerRadius: 10,
+          }}
+        >
+          {props.selected ? (
+            <Icon name="checkmark" size={11} color={theme.primaryForeground} />
+          ) : null}
+        </View>
+        <Text
+          fontSize={14}
+          fontWeight={props.selected ? "semibold" : "medium"}
+          color={props.selected ? theme.foreground : theme.secondary}
+          numberOfLines={2}
+          layout={{ flexShrink: 1 }}
+        >
+          {props.label}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
 /** Discrete stepper + visual fill bar matching RN's FontSizeSliderRow at 120fps. */
 function FontSizeSliderRow(props: {
   readonly icon: string;
@@ -567,6 +716,7 @@ function TerminalPreview(props: { readonly fontSize: number }) {
 }
 
 export function AppearanceScreen() {
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const preferences = useAtomValue(preferencesAtom);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const typography = useAppearanceTypography();
@@ -633,6 +783,61 @@ export function AppearanceScreen() {
 
       {belowFoldReady ? (
         <>
+          <View key="thread-list" layout={{ gap: 12 }}>
+            <View layout={{ gap: 8 }}>
+              <SectionLabel>{m(msg("Thread list"))}</SectionLabel>
+              <View layout={{ flexDirection: "row", gap: 12 }}>
+                <ListStyleCard
+                  mode="flat"
+                  label={m(msg("Flat list"))}
+                  selected={!preferences.boringSidebarEnabled}
+                  disabled={!preferencesLoaded}
+                  onPress={() => void savePreferences({ boringSidebarEnabled: false })}
+                />
+                <ListStyleCard
+                  mode="folders"
+                  label={m(msg("Project folders"))}
+                  selected={preferences.boringSidebarEnabled}
+                  disabled={!preferencesLoaded}
+                  onPress={() => void savePreferences({ boringSidebarEnabled: true })}
+                />
+              </View>
+            </View>
+            <GroupedSection>
+              {preferences.boringSidebarEnabled ? (
+                <ToggleRow
+                  icon="list.bullet.indent"
+                  title={m(msg("Two-line folder rows"))}
+                  description={m(
+                    msg(
+                      "Show folder threads on two lines: the title, then the items you place in Thread rows.",
+                    ),
+                  )}
+                  value={preferencesLoaded ? preferences.boringSidebarMultilineRows : null}
+                  onChange={(boringSidebarMultilineRows) =>
+                    void savePreferences({ boringSidebarMultilineRows })
+                  }
+                />
+              ) : (
+                <ToggleRow
+                  icon="bolt.circle"
+                  title={m(msg("Working section"))}
+                  description={m(
+                    msg("Group active agent runs into a collapsible Working section."),
+                  )}
+                  value={preferencesLoaded ? preferences.workingShelfEnabled : null}
+                  onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
+                />
+              )}
+              <GroupedRow
+                icon="text.alignleft"
+                title={m(msg("Thread rows"))}
+                chevron
+                onPress={() => navigation.push("ThreadRows")}
+              />
+            </GroupedSection>
+          </View>
+
           <View key="tool-calls" layout={{ gap: 8 }}>
             <GroupedSection title={m(msg("Tool calls in chat"))}>
               {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (
