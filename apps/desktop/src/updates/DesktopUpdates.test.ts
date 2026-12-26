@@ -12,6 +12,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
@@ -58,6 +59,23 @@ describe("DesktopUpdates", () => {
       const unmarked = yield* linuxState(undefined);
       assert.equal(unmarked.state.status, "disabled");
       assert.isFalse(unmarked.canInstallUpdates);
+    }),
+  );
+
+  it.effect("leaves updates off for a repackaged .deb on a system without dpkg or apt", () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.stubEnv("PATH", "/missing/bin")),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+      const harness = makeHarness({ platform: "linux", packageType: "deb\n" });
+      yield* Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const desktopState = yield* DesktopState.DesktopState;
+        yield* updates.configure;
+        assert.equal((yield* updates.getState).status, "disabled");
+        assert.isFalse(yield* Ref.get(desktopState.canInstallUpdates));
+      }).pipe(Effect.provide(harness.layer));
     }),
   );
 
