@@ -166,6 +166,7 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { createModelSelection } from "@t3tools/shared/model";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Combobox,
   ComboboxEmpty,
@@ -2560,30 +2561,28 @@ function ScheduledTaskEditorForm({
                     </T>
                   </span>
                 </div>
-                <ToggleGroup
-                  multiple
-                  variant="outline"
-                  size="sm"
-                  aria-label={gt`Days to run`}
-                  value={[...draft.weekdays].map(String)}
-                  onValueChange={(values) => {
-                    if (values.length === 0) return;
-                    setDraft((current) => ({
-                      ...current,
-                      weekdays: new Set(values.map(Number)),
-                    }));
-                  }}
-                >
+                <div role="group" aria-label={gt`Days to run`} className="flex flex-wrap">
                   {WEEKDAY_ORDER.map((day) => (
-                    <Toggle
+                    <label
                       key={day}
-                      value={String(day)}
-                      aria-label={weekdayShortLabel(day, locale)}
+                      className="flex w-9 cursor-pointer flex-col items-center gap-1.5 rounded-md py-1.5 text-sm hover:bg-accent pointer-coarse:w-11"
                     >
                       {messages(WEEKDAY_SHORT[day])}
-                    </Toggle>
+                      <Checkbox
+                        aria-label={weekdayShortLabel(day, locale)}
+                        checked={draft.weekdays.has(day)}
+                        onCheckedChange={(checked) =>
+                          setDraft((current) => {
+                            const weekdays = new Set(current.weekdays);
+                            if (checked) weekdays.add(day);
+                            else weekdays.delete(day);
+                            return weekdays.size === 0 ? current : { ...current, weekdays };
+                          })
+                        }
+                      />
+                    </label>
                   ))}
-                </ToggleGroup>
+                </div>
               </div>
             ) : (
               <div className="flex items-center gap-2">
