@@ -372,7 +372,7 @@ export const make = Effect.gen(function* () {
     superseded?: ActiveConnector | null,
   ) => Effect.Effect<CloudManagedEndpointRuntimeStatus>;
 
-  const { logsDir } = yield* ServerConfig.ServerConfig;
+  const { logsDir, stateDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const relayClientLogPath = path.join(logsDir, RELAY_CLIENT_LOG_FILE);
   // Synchronous appends avoid a flush timer for this low-volume log.
@@ -1097,7 +1097,7 @@ export const make = Effect.gen(function* () {
     }
 
     const http2 = yield* Ref.get(http2Ref);
-    const launchPath = yield* RelayClient.relayClientLaunchPath(executable).pipe(
+    const launchPath = yield* RelayClient.relayClientLaunchPath(executable, stateDir).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
