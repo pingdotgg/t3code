@@ -461,7 +461,11 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     Schema.Struct({ browserContextId: Schema.String }),
   );
 
-  const openPage = Effect.fnUntraced(function* (width: number, appearance: ThemeAppearance) {
+  const openPage = Effect.fnUntraced(function* (
+    width: number,
+    appearance: ThemeAppearance,
+    { collectConsole }: { readonly collectConsole: boolean },
+  ) {
     const { targetId } = yield* send(
       "Target.createTarget",
       { url: "about:blank", browserContextId },
@@ -482,8 +486,10 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     };
     pages.set(sessionId, events);
     yield* send("Page.enable", {}, Ignored, sessionId);
-    yield* send("Runtime.enable", {}, Ignored, sessionId);
-    yield* send("Log.enable", {}, Ignored, sessionId);
+    if (collectConsole) {
+      yield* send("Runtime.enable", {}, Ignored, sessionId);
+      yield* send("Log.enable", {}, Ignored, sessionId);
+    }
     yield* send(
       "Emulation.setEmulatedMedia",
       { features: [{ name: "prefers-color-scheme", value: appearance }] },
@@ -643,7 +649,7 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       noSandbox: input.noSandbox,
       profileDirectory: path.join(directory, "profile"),
     });
-    const page = yield* browser.openPage(input.width, input.appearance);
+    const page = yield* browser.openPage(input.width, input.appearance, { collectConsole: true });
     const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
     const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
     const png = yield* page.screenshot(capturedHeight);
@@ -687,7 +693,7 @@ export const measureHtmlRender = Effect.fn("headlessChrome.measureHtmlRender")(f
   yield* Effect.forEach(
     input.widths,
     (width) =>
-      browser.openPage(width, "dark").pipe(
+      browser.openPage(width, "dark", { collectConsole: false }).pipe(
         Effect.flatMap((page) =>
           Effect.gen(function* () {
             const height = yield* page.load(body, input.urlFragment);
