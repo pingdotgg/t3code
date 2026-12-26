@@ -10,7 +10,10 @@ import {
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -450,7 +453,7 @@ vi.mock("./threads.ts", () => ({
 const runId = RunId.make("queued");
 let saved: EditQueuedRunInput | undefined;
 
-it("saves without the queued file after deleting its last inline chip", async () => {
+it("saves without the queued file and mention whose chips were deleted", async () => {
   const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
     await import("./threadRun.ts");
   const { environmentId } = environment("backspace", "connected", {
@@ -474,13 +477,14 @@ it("saves without the queued file after deleting its last inline chip", async ()
     mimeType: file.mimeType,
     sizeBytes: file.sizeBytes,
   } as const;
-  const originalText = "Summarize " + formatComposerContextReference(record);
+  const mention = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Other");
+  const originalText = `Summarize ${[record, mention].map(formatComposerContextReference).join(" ")}`;
   beginQueuedRunEdit(ref, {
     runId,
     messageId: MessageId.make("message"),
     originalText,
     existingAttachments: [file],
-    context: { version: 1, records: [record] },
+    context: { version: 1, records: [record, mention] },
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     followsThreadSelection: true,
   });
