@@ -30,7 +30,8 @@ export interface AgentScopeShape {
   readonly oomKilled: (threadId: string) => Effect.Effect<boolean>;
   /**
    * Reaps processes left after the owning agent exits, including setsid
-   * descendants outside its process group. `sigkill` says the agent died of a SIGKILL
+   * descendants outside its process group. Daemons of mounted filesystems stay, because
+   * other threads can use the mount. `sigkill` says the agent died of a SIGKILL
    * T3 did not send, which `oomKilled` reports if the kernel counted an OOM kill.
    */
   readonly stop: (

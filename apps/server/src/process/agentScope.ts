@@ -17,7 +17,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
@@ -213,19 +215,72 @@ export function macTreesStartedSince(table: MacProcessTable, since: number): Rea
   });
 }
 
+const decodeNfsMounts = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        "Current mount parameters": Schema.Struct({
+          "NFS parameters": Schema.Array(Schema.String),
+        }),
+      }),
+    ),
+  ),
+);
+
+/**
+ * The processes that serve a filesystem mounted on this Mac: they hold a macFUSE device, or
+ * listen where an NFS or SMB mount of this host connects. Takes the output of `mount`,
+ * `nfsstat -f JSON -m` and `lsof -nP -Fpn`.
+ */
+export function macMountDaemons(
+  mounts: string,
+  nfsMounts: string,
+  openFiles: string,
+): ReadonlySet<number> {
+  /** Socket paths and TCP ports. */
+  const endpoints = new Set<string>();
+  for (const line of mounts.split("\n")) {
+    const port = /^\/\/(?:[^@/]*@)?(?:127\.0\.0\.1|localhost):(\d+)\//.exec(line)?.[1];
+    if (port !== undefined) endpoints.add(port);
+  }
+  const nfs = Option.getOrElse(decodeNfsMounts(nfsMounts), () => ({}));
+  for (const [source, mount] of Object.entries(nfs)) {
+    // A Unix socket is written `</path/to/socket>:/`.
+    if (!/^(?:<|127\.0\.0\.1:|localhost:)/.test(source)) continue;
+    const port = mount["Current mount parameters"]["NFS parameters"].find((parameter) =>
+      parameter.startsWith("port="),
+    );
+    if (port !== undefined) endpoints.add(port.slice("port=".length));
+  }
+  const daemons = new Set<number>();
+  let pid = 0;
+  for (const line of openFiles.split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    if (!line.startsWith("n")) continue;
+    const name = line.slice(1);
+    const isPath = name.startsWith("/");
+    // A connected TCP socket is `local->remote`; only the listener serves the mount.
+    const endpoint = isPath ? name : name.includes("->") ? "" : name.split(":").at(-1)!;
+    if (endpoints.has(endpoint) || /^\/dev\/(?:mac|osx)fuse\d/.test(name)) daemons.add(pid);
+  }
+  return daemons;
+}
+
 /**
  * The marked processes to stop, with the children they started. An app the agent opened stays,
  * with everything under it, even when a job launched it and still waits for it. So does a process
- * whose executable, or an ancestor's, cannot be read.
+ * whose executable, or an ancestor's, cannot be read, and one of `kept`.
  */
 export function selectMacJobs(
   table: MacProcessTable,
   marked: ReadonlyArray<number>,
   executables: ReadonlyMap<number, string>,
+  kept: ReadonlySet<number> = new Set(),
 ): ReadonlyArray<number> {
   const isJob = (pid: number) => {
     const executable = executables.get(pid);
-    return executable !== undefined && !isMacApp(executable);
+    return executable !== undefined && !isMacApp(executable) && !kept.has(pid);
   };
   const jobs = new Set(marked.filter((pid) => macLineage(table, pid).every(isJob)));
   // SIP hides the environment of Apple's own tools, such as a `/bin/sleep` a job waits on.
@@ -274,6 +329,23 @@ const makeMac = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
 
+  const output = (command: string, args: ReadonlyArray<string>) =>
+    runner.run({ command, args, timeout: "2 seconds" }).pipe(
+      Effect.map(({ stdout }) => stdout),
+      Effect.orElseSucceed(() => ""),
+    );
+
+  // -b and nfsstat without a path never wait for a mount whose server is gone.
+  const findMountDaemons = (pids: ReadonlyArray<number>) =>
+    Effect.all(
+      [
+        output("/sbin/mount", []),
+        output("/usr/bin/nfsstat", ["-f", "JSON", "-m"]),
+        output("/usr/sbin/lsof", ["-b", "-w", "-nP", "-a", "-p", pids.join(","), "-Fpn"]),
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.map((outputs) => macMountDaemons(...outputs)));
+
   const reap = Effect.fn("agentScope.reapMacJobs")(function* (
     units: ReadonlyMap<string, number>,
     grace = true,
@@ -287,11 +359,11 @@ const makeMac = Effect.gen(function* () {
     const launches = yield* readLaunches(candidates);
     const marked = candidates.filter((pid) => units.has(launches.get(pid)?.value ?? ""));
     if (marked.length === 0) return;
-    const jobs = selectMacJobs(
-      table,
-      marked,
-      new Map([...launches].map(([pid, launch]) => [pid, launch.executable])),
-    );
+    const executables = new Map([...launches].map(([pid, launch]) => [pid, launch.executable]));
+    const leftovers = selectMacJobs(table, marked, executables);
+    if (leftovers.length === 0) return;
+    // Other threads can use a mount whichever agent started its daemon.
+    const jobs = selectMacJobs(table, marked, executables, yield* findMountDaemons(leftovers));
     if (jobs.length === 0) return;
 
     yield* Effect.logInfo("Stopping processes an agent left running", {
@@ -418,7 +490,9 @@ export const make = Effect.gen(function* () {
       const fds = yield* fileSystem
         .readDirectory(`/proc/${pid}/fd`)
         .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-      const links = yield* Effect.forEach(fds, (fd) => readLink(`/proc/${pid}/fd/${fd}`));
+      const links = yield* Effect.forEach(fds, (fd) => readLink(`/proc/${pid}/fd/${fd}`), {
+        concurrency: "unbounded",
+      });
       if (!links.includes("/dev/fuse")) continue;
       const unit = unitName("mount", "scope");
       const moved = yield* run(systemdRun, [
@@ -442,7 +516,7 @@ export const make = Effect.gen(function* () {
       } else {
         yield* Effect.logWarning("Could not keep a filesystem daemon an agent started", {
           pid,
-          stderr: moved._tag === "Some" ? moved.value.stderr.trim() : undefined,
+          exitCode: moved._tag === "Some" ? moved.value.code : undefined,
         });
       }
     }
@@ -615,6 +689,8 @@ export const make = Effect.gen(function* () {
 
   // By unit, not by slice: another server sharing this home has its agents in the slice too.
   const launchedUnits = new Set<string>();
+  /** Launched units whose stop systemd has accepted, so their mounts are released already. */
+  const stoppedUnits = new Set<string>();
   const stopLaunchedAgents = Effect.fn("agentScope.stopLaunchedAgents")(function* ({
     systemdRun,
     systemctl,
@@ -624,13 +700,15 @@ export const make = Effect.gen(function* () {
   }) {
     if (launchedUnits.size === 0) return;
     const units = [...launchedUnits];
+    const running = units.filter((unit) => !stoppedUnits.has(unit));
     yield* Effect.gen(function* () {
+      if (running.length === 0) return;
       const shown = yield* run(systemctl, [
         "--user",
         "show",
         "--property=ControlGroup",
         "--value",
-        ...units,
+        ...running,
       ]);
       if (shown._tag === "None") return;
       for (const controlGroup of shown.value.stdout.split("\n")) {
@@ -880,10 +958,13 @@ export const make = Effect.gen(function* () {
     if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return;
     const scope = yield* systemd;
     if (scope === undefined) return;
-    const forgetLaunched = Effect.sync(() => launchedUnits.delete(unit)).pipe(
-      Effect.delay(STOPPED_UNIT_RETENTION),
-      Effect.forkIn(layerScope),
-    );
+    const forgetLaunched = Effect.suspend(() => {
+      stoppedUnits.add(unit);
+      return Effect.sync(() => {
+        launchedUnits.delete(unit);
+        stoppedUnits.delete(unit);
+      }).pipe(Effect.delay(STOPPED_UNIT_RETENTION), Effect.forkIn(layerScope));
+    });
     if (yield* stopExited(scope, unit, options)) {
       yield* forgetLaunched;
       return;

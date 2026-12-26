@@ -22,6 +22,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import {
   isMacApp,
+  macMountDaemons,
   macTreesStartedSince,
   make,
   ownedAgentSlice,
@@ -756,6 +757,31 @@ describe("macOS launch marker", () => {
     ]);
     expect(macTreesStartedSince(table, 100)).toEqual([10, 11, 12, 20, 21]);
     expect(selectMacJobs(table, [10, 11, 20], executables)).toEqual([10, 20, 21]);
+    // A process other threads depend on stays, with its children.
+    expect(selectMacJobs(table, [10, 11, 20, 21], executables, new Set([20]))).toEqual([10]);
+  });
+
+  it("finds the processes that serve a mount of this Mac", () => {
+    const nfs = (port: string) => ({
+      "Current mount parameters": { "NFS parameters": ["vers=3", `port=${port}`] },
+    });
+    const daemons = macMountDaemons(
+      "/dev/disk3s1 on / (apfs)\n//guest@127.0.0.1:5001/share on /Users/a/smb (smbfs, nobrowse)\n",
+      JSON.stringify({
+        "</Users/a/nfs.sock>:/": nfs("/Users/a/nfs.sock"),
+        "127.0.0.1:/": nfs("5002"),
+        "nas.local:/": nfs("2049"),
+      }),
+      [
+        "p10\nf8\nn/Users/a/nfs.sock",
+        "p11\nf3\nn127.0.0.1:5001",
+        "p12\nf3\nn*:5002",
+        "p13\nf3\nn/dev/macfuse0",
+        "p20\nf3\nn*:2049\nf4\nn/Users/a/other.sock",
+        "p21\nf3\nn127.0.0.1:6000->127.0.0.1:5001",
+      ].join("\n"),
+    );
+    expect([...daemons]).toEqual([10, 11, 12, 13]);
   });
 
   it("reads the marker from the environment, never from an argument", () => {
