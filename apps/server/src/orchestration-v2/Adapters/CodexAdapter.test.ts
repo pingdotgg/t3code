@@ -4262,7 +4262,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["during-backoff", "during-retried-turn"] as const)(
+  it.effect.each(["during-backoff", "during-retried-turn", "stalled-replacement"] as const)(
     "stops a capacity retry cleanly (%s)",
     (phase) =>
       Effect.gen(function* () {
@@ -4287,6 +4287,16 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                     error: capacityError,
                   });
                 } else {
+                  if (phase === "stalled-replacement") {
+                    yield* controller.emitError({
+                      threadId,
+                      turnId,
+                      willRetry: true,
+                      message: "Reconnecting... 1/5",
+                      additionalDetails: capacityError.message,
+                      codexErrorInfo: "serverOverloaded",
+                    });
+                  }
                   yield* Deferred.succeed(retriedStarted, undefined);
                 }
               }),
@@ -4306,6 +4316,15 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         } else {
           yield* TestClock.adjust("2 seconds");
           yield* Deferred.await(retriedStarted);
+          if (phase === "stalled-replacement") {
+            yield* TestClock.adjust("13 minutes");
+            assert.isEmpty(harness.terminals());
+            yield* TestClock.adjust("1 minute");
+            const terminal = harness.terminals().at(-1);
+            assert.equal(terminal?.status, "failed");
+            assert.equal(terminal?.failure?.message, capacityError.message);
+            return;
+          }
           yield* turn.interrupt({ providerTurnId });
         }
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
@@ -4400,6 +4419,41 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         yield* TestClock.adjust("2 seconds");
         assert.equal((yield* turn.awaitTerminal()).status, "failed");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("gives each native capacity wait and the retries after it their own limit", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-native-capacity-waits",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const notices = [
+                { additionalDetails: capacityError.message, wait: "11 minutes" },
+                { additionalDetails: "Selected model is at capacity", wait: "6 minutes" },
+                { additionalDetails: "The response stream disconnected.", wait: "1 minute" },
+              ] as const;
+              for (const [index, { additionalDetails, wait }] of notices.entries()) {
+                yield* controller.emitError({
+                  threadId,
+                  turnId,
+                  willRetry: true,
+                  message: `Reconnecting... ${index + 1}/5`,
+                  additionalDetails,
+                  codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+                });
+                yield* Effect.sleep(wait);
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Continue.");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* TestClock.adjust("18 minutes");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isFalse(controller.requests().some((r) => r.method === "turn/interrupt"));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("resolves retryable app-server errors on resumed provider activity", () =>
