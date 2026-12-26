@@ -21,6 +21,7 @@ import {
   layoutTabContentKey,
   THREAD_TERMINAL_SURFACE_ID,
   selectFocusedChatTab,
+  selectFocusedPane,
   type LayoutDirection,
   type LayoutLauncherContent,
   type LayoutState,
@@ -50,6 +51,7 @@ import {
 } from "./paneTabSelection";
 import type { WorkspaceTabPageKind } from "./pageRoutes";
 import { keepLayoutPreviewFileTab, openLayoutSurfaceAt } from "./surfaceSync";
+import { sameSnapSlot, snapPicker, type SnapPickerState, type SnapSlot } from "./layoutSnap";
 
 export type LayoutDragSurface =
   | Exclude<RightPanelSurface, { kind: "diff" }>
@@ -103,6 +105,8 @@ export interface LayoutDragState {
   composers: readonly LayoutDragRect[];
   /** The composer under the pointer. It takes the drop, so there is no target. */
   composer: LayoutDragRect | null;
+  /** Windows 11-style top-edge snap picker when dragging near the top of the strip. */
+  snap: SnapPickerState | null;
 }
 
 /** The chrome row at the top of a pane: dropping there adds a tab (pen: zones start 48px down). */
@@ -415,7 +419,9 @@ export function moveLayoutDrag(
           .filter((composer) => composerTakesDrag(source, composer))
           .map((composer) => toRect(composer.getBoundingClientRect()));
   const composer = options.composer ? toRect(options.composer.getBoundingClientRect()) : null;
-  let raw = composer ? null : resolveLayoutDropTarget(point, measured.panes, measured.strip);
+  const snap = composer ? null : snapPicker(measured.strip, point, dragState?.snap != null);
+  let raw =
+    composer || snap ? null : resolveLayoutDropTarget(point, measured.panes, measured.strip);
   if (raw?.kind === "into") {
     const paneId = raw.paneId;
     const tabs = measured.panes
@@ -434,7 +440,9 @@ export function moveLayoutDrag(
     sameSource(previous.source, source) &&
     previous.point.x === point.x &&
     previous.point.y === point.y &&
-    sameTarget(previous.target, target)
+    sameTarget(previous.target, target) &&
+    (previous.snap !== null) === (snap !== null) &&
+    sameSnapSlot(previous.snap?.slot ?? null, snap?.slot ?? null)
   ) {
     return;
   }
@@ -448,6 +456,7 @@ export function moveLayoutDrag(
     target,
     composers,
     composer,
+    snap,
   });
 }
 
@@ -477,8 +486,68 @@ function sameTarget(a: LayoutDropTarget | null, b: LayoutDropTarget | null): boo
 export function dropLayoutDrag(): boolean {
   const current = dragState;
   setDragState(null);
+  if (current?.snap?.slot) {
+    return commitLayoutSnapWithMotion(current.source, current.snap.slot);
+  }
   if (!current?.target) return false;
   return commitLayoutDropWithMotion(current.source, current.target);
+}
+
+function commitLayoutSnapWithMotion(source: LayoutDragSource, slot: SnapSlot): boolean {
+  const before = useLayoutStore.getState().layout;
+  notePaneDrop(true);
+  const committed = commitLayoutSnap(source, slot);
+  if (!committed || useLayoutStore.getState().layout === before) notePaneDrop(false);
+  return committed;
+}
+
+/** Commit a snap preset slot drop for a tab, multi-tab selection, thread, page, or surface. */
+export function commitLayoutSnap(source: LayoutDragSource, slot: SnapSlot): boolean {
+  const store = useLayoutStore.getState();
+  if (source.kind === "surface" && source.resolve) {
+    const { resolve, ...resolving } = source;
+    void resolve().then((surface) => {
+      if (surface) commitLayoutSnapWithMotion({ ...resolving, surface }, slot);
+    });
+    return true;
+  }
+  if (source.kind === "tab") {
+    const tabIds = dragSourceTabIds(source);
+    const movedTabs = tabIds
+      .map((id) => findLayoutTab(store.layout, (tab) => tab.id === id)?.tab)
+      .filter((tab): tab is LayoutTab => tab !== undefined);
+    if (movedTabs.length === 0) return false;
+    store.snapTab(tabIds, slot);
+    for (const tab of movedTabs) keepLayoutPreviewFileTab(tab);
+  } else if (source.kind === "surface") {
+    const owner = layoutDragSurfaceOwner(source);
+    const existing = layoutDragSourceTab(store.layout, source);
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, owner);
+    const reopensOthers =
+      !existing &&
+      source.surface.kind !== "thread-terminal" &&
+      !panel.isOpen &&
+      panel.surfaces.some((surface) => surface.id !== source.surface.id);
+    const open = () => openLayoutDragSurface(source.threadRef, source.surface);
+    if (existing) {
+      store.snapTab(existing.tab.id, slot);
+      open();
+    } else if (reopensOthers) {
+      open();
+      const placed = layoutDragSourceTab(useLayoutStore.getState().layout, source);
+      if (placed) useLayoutStore.getState().snapTab(placed.tab.id, slot);
+    } else {
+      const focused = selectFocusedPane(store.layout);
+      if (focused) openLayoutSurfaceAt(owner, { kind: "pane", paneId: focused.id }, open);
+      else open();
+      const placed = layoutDragSourceTab(useLayoutStore.getState().layout, source);
+      if (placed) useLayoutStore.getState().snapTab(placed.tab.id, slot);
+    }
+  } else {
+    store.snapTab(layoutDragContent(source), slot);
+  }
+  saveLayoutNow();
+  return true;
 }
 
 function commitLayoutDropWithMotion(

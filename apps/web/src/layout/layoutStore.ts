@@ -7,6 +7,7 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 
 import { createDeferredStorage } from "../lib/storage";
 import { getLayoutBehavior } from "./layoutBehavior";
+import type { SnapSlot } from "./layoutSnap";
 import {
   arrangeLayoutWorkspaces,
   fitLayoutColumns,
@@ -42,6 +43,7 @@ import {
   openLayoutKeptTab,
   openLayoutTab,
   placeLayoutContent,
+  snapLayoutTab,
   placeLayoutTabs,
   pullLayoutPane,
   replaceLayoutTabContent,
@@ -374,6 +376,8 @@ interface LayoutStoreState {
   moveTabs: (tabIds: readonly string[], destination: LayoutTabDestination) => void;
   /** Move the tab showing this content to the destination, or open one there. */
   placeContent: (content: LayoutTabContent, destination: LayoutTabDestination) => void;
+  /** Snap a tab group or content into a layout preset slot. */
+  snapTab: (source: string | readonly string[] | LayoutTabContent, slot: SnapSlot) => void;
   focusTab: (tabId: string) => void;
   focusPane: (paneId: string) => void;
   focusWorkspace: (workspaceId: string) => void;
@@ -600,6 +604,13 @@ export const useLayoutStore = create<LayoutStoreState>()(
           apply((layout) => moveLayoutTab(layout, tabId, destination)),
         moveTabs: (tabIds, destination) =>
           apply((layout) => moveLayoutTabs(layout, tabIds, destination)),
+        snapTab: (source, slot) =>
+          apply((layout) => {
+            const snapped = snapLayoutTab(layout, source, slot);
+            return snapped === layout
+              ? layout
+              : arrangeLayoutWorkspaces(layout, snapped, stripViewportWidth);
+          }, true),
         placeContent: (content, destination) =>
           apply((layout) => placeLayoutContent(layout, content, destination)),
         focusTab: (tabId) => apply((layout) => focusLayoutTab(layout, tabId)),

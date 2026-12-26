@@ -14,10 +14,12 @@ import { createLayoutNewTabContent } from "./layoutActions";
 import { useLayoutBehaviorStore } from "./layoutBehavior";
 import {
   commitLayoutDrop,
+  commitLayoutSnap,
   isLayoutDropUseful,
   type LayoutDragSource,
   type LayoutDragSurface,
 } from "./layoutDrag";
+import { SNAP_PRESETS, snapPicker } from "./layoutSnap";
 import {
   createLayoutState,
   createLayoutTab,
@@ -483,5 +485,124 @@ describe("layout drops of multi-selected tabs", () => {
       ),
     ).toBe(true);
     expect(isPreviewFileSurface(readSurface()!)).toBe(false);
+  });
+});
+
+describe("top-edge snap picker", () => {
+  const wideStrip = { left: 0, top: 0, right: 1460, bottom: 820 };
+
+  it("opens at the top edge, stays open over tiles, and closes when dragged away", () => {
+    expect(snapPicker(wideStrip, { x: 730, y: 12 }, false)).toBeNull();
+    const opened = snapPicker(wideStrip, { x: 730, y: 4 }, false)!;
+    expect(opened).not.toBeNull();
+    expect(opened.tiles).toHaveLength(7);
+
+    const tile = opened.tiles[3]![2]!;
+    const hovered = snapPicker(
+      wideStrip,
+      { x: opened.left + tile.rect.left + 8, y: opened.top + tile.rect.top + 8 },
+      true,
+    );
+    expect(hovered?.slot?.preset).toBe(SNAP_PRESETS[3]);
+    expect(hovered?.slot?.column).toBe(1);
+    expect(hovered?.slot?.row).toBe(1);
+
+    expect(snapPicker(wideStrip, { x: 730, y: 240 }, true)).toBeNull();
+  });
+
+  it("snaps into a preset slot, preserves extra tabs on shrink, and fills open slots", () => {
+    using _fixture = setup();
+    const store = useLayoutStore.getState();
+    const extraA = createLayoutTab({
+      kind: "chat",
+      target: {
+        kind: "server",
+        threadRef: scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("extra-a")),
+      },
+    });
+    const extraB = createLayoutTab({
+      kind: "chat",
+      target: {
+        kind: "server",
+        threadRef: scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("extra-b")),
+      },
+    });
+    store.openTab(extraA.content, { placement: "new-column" });
+    store.openTab(extraB.content, { placement: "new-column" });
+    // Mark opened tabs as provisional ghosts to confirm folding promotes them to permanent.
+    useLayoutStore.setState((state) => ({
+      layout: {
+        ...state.layout,
+        workspaces: state.layout.workspaces.map((workspace) => ({
+          ...workspace,
+          columns: workspace.columns.map((column) => ({
+            ...column,
+            panes: column.panes.map((pane) => ({
+              ...pane,
+              tabs: pane.tabs.map((tab) => ({ ...tab, ghostOf: null })),
+            })),
+          })),
+        })),
+      },
+    }));
+
+    const threePanePreset = SNAP_PRESETS[3]!;
+    expect(
+      commitLayoutSnap(
+        {
+          kind: "thread",
+          threadRef: scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("extra-b")),
+        },
+        { preset: threePanePreset, column: 1, row: 1 },
+      ),
+    ).toBe(true);
+    let workspace = selectFocusedWorkspace(useLayoutStore.getState().layout);
+    expect(workspace.columns.map((column) => column.panes.length)).toEqual([1, 2]);
+    expect(workspace.columns.map((column) => column.width)).toEqual([0.5, 0.5]);
+    expect(workspace.columns[1]!.panes[1]!.tabs.map((tab) => tab.content)).toEqual([
+      extraB.content,
+    ]);
+
+    const twoPanePreset = SNAP_PRESETS[0]!;
+    expect(
+      commitLayoutSnap(
+        {
+          kind: "thread",
+          threadRef: scopeThreadRef(EnvironmentId.make("env"), ThreadId.make("extra-a")),
+        },
+        { preset: twoPanePreset, column: 0, row: 0 },
+      ),
+    ).toBe(true);
+    workspace = selectFocusedWorkspace(useLayoutStore.getState().layout);
+    expect(workspace.columns.map((column) => column.panes.length)).toEqual([1, 1]);
+    const allTabs = workspace.columns.flatMap((column) =>
+      column.panes.flatMap((pane) => pane.tabs),
+    );
+    expect(allTabs).toHaveLength(3);
+    expect(workspace.columns[0]!.panes[0]!.tabs).toHaveLength(2);
+    expect(workspace.columns[0]!.panes[0]!.tabs.every((tab) => tab.ghostOf === undefined)).toBe(
+      true,
+    );
+    expect(selectFocusedTab(useLayoutStore.getState().layout)?.content).toEqual(extraA.content);
+  });
+
+  it("moves an existing tab group into a snap slot and reuses its pane when alone", () => {
+    using fixture = setup();
+    const firstChat = findLayoutTab(
+      useLayoutStore.getState().layout,
+      (tab) => tab.content.kind === "chat",
+    )!;
+    expect(
+      commitLayoutSnap(
+        { kind: "tab", tabId: firstChat.tab.id },
+        { preset: SNAP_PRESETS[6]!, column: 0, row: 1 },
+      ),
+    ).toBe(true);
+    const workspace = selectFocusedWorkspace(useLayoutStore.getState().layout);
+    expect(workspace.columns).toHaveLength(1);
+    expect(workspace.columns[0]!.panes).toHaveLength(2);
+    expect(workspace.columns[0]!.panes[0]!.tabs[0]!.content.kind).toBe("launcher");
+    expect(workspace.columns[0]!.panes[1]!.id).toBe(fixture.chatPaneId);
+    expect(workspace.columns[0]!.panes[1]!.tabs[0]!.id).toBe(firstChat.tab.id);
   });
 });
