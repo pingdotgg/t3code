@@ -403,6 +403,7 @@ const startup = Effect.gen(function* () {
     environment.platform === "linux" && !hasCommandLinePasswordStore
       ? DesktopPreReadyPlatform.resolveEarlyLinuxElectronOptionsFromProcess(
           yield* HostProcess.HomeDirectory,
+          environment.configuredT3Home,
         )
       : preReadyElectronOptions.linux;
   if (linuxElectronOptions !== null && !hasCommandLinePasswordStore) {

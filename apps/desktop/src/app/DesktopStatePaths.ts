@@ -2,6 +2,33 @@ import * as Option from "effect/Option";
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
 
+export function resolveConfiguredT3Home(
+  config: {
+    readonly t3Home: Option.Option<string>;
+    readonly appImagePath: Option.Option<string>;
+    readonly desktopLauncherPath: Option.Option<string>;
+  },
+  host: {
+    readonly platform: NodeJS.Platform;
+    readonly isPackaged: boolean;
+    readonly homeDirectory: string;
+  },
+  resolve: JoinPath,
+): Option.Option<string> {
+  if (
+    host.platform !== "linux" ||
+    !host.isPackaged ||
+    Option.isNone(config.appImagePath) ||
+    Option.isSome(config.desktopLauncherPath)
+  ) {
+    return config.t3Home;
+  }
+  // The packaged backend starts in the user's home, even when the AppImage was launched elsewhere.
+  return Option.map(config.t3Home, (home) =>
+    home.startsWith("/") ? home : resolve(host.homeDirectory, home.replace(/^~(?:[\\/]|$)/u, "./")),
+  );
+}
+
 function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Option<string> {
   if (Option.isNone(t3Home)) {
     return Option.none();

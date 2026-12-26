@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
@@ -57,6 +58,21 @@ describe("DesktopEnvironment", () => {
         environment.clientAssetsDir,
         "/install/resources/server.asar/apps/server/dist/client",
       );
+    }),
+  );
+
+  it.effect("uses the packaged backend home on AppImage launch and reopen", () =>
+    Effect.gen(function* () {
+      const app = { platform: "linux", homeDirectory: "/home/alice", isPackaged: true } as const;
+      const launch = (t3Home: string) =>
+        makeEnvironment(app, { APPIMAGE: "/apps/current.AppImage", T3CODE_HOME: t3Home });
+      for (const raw of ["state", "~/state"]) {
+        const first = yield* launch(raw);
+        assert.equal(first.baseDir, "/home/alice/state");
+        const reopened = yield* launch(Option.getOrThrow(first.configuredT3Home));
+        assert.equal(reopened.baseDir, first.baseDir);
+        assert.equal(reopened.desktopSettingsPath, first.desktopSettingsPath);
+      }
     }),
   );
 
