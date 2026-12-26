@@ -1143,6 +1143,114 @@ describe("pooled account columns", () => {
       `${secondId}-weekly`,
     ]);
   });
+
+  // regression: #48279 Antigravity 5h buckets stay empty when their own group's weekly bucket is spent
+  it("clamps an Antigravity 5-hour pool only when its own group's weekly pool is exhausted", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const weeklyReset = "2026-09-08T11:55:08.000Z";
+    const otherWeeklyReset = "2026-09-04T16:32:52.000Z";
+    const agyAccount = (key: string, windows: LimitAccount["limits"]["windows"]): LimitAccount => ({
+      ...account(key, windows),
+      driver: antigravity,
+    });
+
+    const [geminiBlocked] = collectLimitPools(
+      [
+        agyAccount("a", [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Session",
+            usedPercent: 1,
+            windowDurationMins: 300,
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 100,
+            resetsAt: weeklyReset,
+            windowDurationMins: 7 * 24 * 60,
+          },
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT session",
+            usedPercent: 0,
+            windowDurationMins: 300,
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude and GPT weekly",
+            usedPercent: 90,
+            resetsAt: otherWeeklyReset,
+            windowDurationMins: 7 * 24 * 60,
+          },
+        ]),
+      ],
+      now,
+    );
+    const byId = new Map(geminiBlocked!.windows.map((entry) => [entry.id, entry]));
+    expect(byId.get("gemini-5h")).toMatchObject({
+      remainingPercent: 0,
+      usedPercent: 100,
+      pace: null,
+      resets: [{ at: Date.parse(weeklyReset), restoresPercent: 100 }],
+    });
+    expect(byId.get("gemini-5h")?.columns[0]?.window).toMatchObject({
+      usedPercent: 100,
+      resetsAt: weeklyReset,
+      windowDurationMins: undefined,
+    });
+    expect(byId.get("3p-5h")).toMatchObject({
+      remainingPercent: 100,
+      usedPercent: 0,
+      resets: [],
+    });
+  });
+
+  // regression: #48279 the server reports a disabled 5h bucket as spent until the weekly reset
+  it("shows a weekly-disabled Antigravity 5-hour cell as empty until the weekly reset", () => {
+    const weeklyReset = "2026-09-08T11:55:08.000Z";
+    const [pool] = collectLimitPools(
+      [
+        {
+          ...account("a", [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Session",
+              usedPercent: 100,
+              resetsAt: weeklyReset,
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 100,
+              resetsAt: weeklyReset,
+              windowDurationMins: 7 * 24 * 60,
+            },
+          ]),
+          driver: ProviderDriverKind.make("antigravity"),
+        },
+      ],
+      now,
+    );
+
+    const ledger = usageLimitLedger(pool!, now);
+
+    expect(ledger.rows[0]?.cells[0]).toMatchObject({
+      remaining: 0,
+      locked: false,
+      late: false,
+      at: Date.parse(weeklyReset),
+    });
+    expect(ledger.columns[0]?.steps).toMatchObject([
+      { at: Date.parse(weeklyReset), before: 0, after: 100 },
+    ]);
+  });
 });
 
 describe("/usage-limits", () => {
