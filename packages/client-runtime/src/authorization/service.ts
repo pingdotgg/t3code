@@ -798,7 +798,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         yield* Fiber.interrupt(reading);
         return Result.fail(opened.failure);
       }
-      const descriptor = yield* Fiber.join(reading);
+      const read = yield* Effect.result(Fiber.join(reading));
+      if (Result.isFailure(read)) return Result.fail(read.failure);
+      const descriptor = read.success;
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
         staleRelayDescriptor = true;
         return Result.fail(
