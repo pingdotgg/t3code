@@ -37,7 +37,6 @@ let dockSession: Electron.Session | undefined;
 const activeGuests = new Set<Electron.WebContents>();
 let clearing: Promise<void> | undefined;
 
-const oauthPopupHosts = new Set(["accounts.google.com", "appleid.apple.com", "login.live.com"]);
 const HIDE_SCROLLBAR_CSS = `
   ::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
   html, body { scrollbar-width: none !important; }
@@ -52,15 +51,6 @@ function buildChromeUserAgent(): string {
     return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
   }
   return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
-}
-
-function isOAuthPopupUrl(rawUrl: string): boolean {
-  if (!isAllowedSocialDockNavigationUrl(rawUrl)) return false;
-  try {
-    return oauthPopupHosts.has(new URL(rawUrl).hostname);
-  } catch {
-    return false;
-  }
 }
 
 export function ensureSocialDockSession(): Electron.Session {
@@ -113,31 +103,7 @@ export function attachSocialDockGuest(contents: Electron.WebContents): void {
     if (event.isMainFrame && !isAllowedSocialDockNavigationUrl(event.url)) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url }) => {
-    if (isClearingSocialDockSession()) {
-      return { action: "deny" };
-    }
-    if (isOAuthPopupUrl(url)) {
-      return {
-        action: "allow",
-        overrideBrowserWindowOptions: {
-          width: 460,
-          height: 640,
-          autoHideMenuBar: true,
-          webPreferences: {
-            session: ensureSocialDockSession(),
-            sandbox: true,
-            contextIsolation: true,
-            nodeIntegration: false,
-            nodeIntegrationInSubFrames: false,
-            nodeIntegrationInWorker: false,
-            webviewTag: false,
-            webSecurity: true,
-            allowRunningInsecureContent: false,
-          },
-        },
-      };
-    }
-    if (isAllowedSocialDockNavigationUrl(url)) {
+    if (!isClearingSocialDockSession() && isAllowedSocialDockNavigationUrl(url)) {
       void contents.loadURL(url).catch(() => {});
     }
     return { action: "deny" };

@@ -25,6 +25,30 @@ export function SocialDockRoot() {
   const [pauseTrigger, setPauseTrigger] = useState(0);
 
   const prevRunningCountRef = useRef(runningCount);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const cancelScheduledHide = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const handleDockMouseEnter = useCallback(() => {
+    cancelScheduledHide();
+    setIsDockVisible(true);
+  }, [cancelScheduledHide]);
+
+  const handleDockMouseLeave = useCallback(() => {
+    cancelScheduledHide();
+    if (activeAppId !== null) return;
+    hideTimerRef.current = window.setTimeout(() => {
+      hideTimerRef.current = null;
+      setIsDockVisible(false);
+    }, 220);
+  }, [activeAppId, cancelScheduledHide]);
+
+  useEffect(() => cancelScheduledHide, [cancelScheduledHide]);
 
   const sideDockEnabled = settings.sideDockEnabled;
 
@@ -108,7 +132,8 @@ export function SocialDockRoot() {
       <div
         aria-hidden="true"
         className="group fixed top-1/2 right-0 z-[44] flex h-44 w-4 -translate-y-1/2 items-center justify-end pr-1"
-        onMouseEnter={() => setIsDockVisible(true)}
+        onMouseEnter={handleDockMouseEnter}
+        onMouseLeave={handleDockMouseLeave}
       >
         <div
           className={`h-14 w-[3px] rounded-full bg-white/45 shadow-sm transition-all duration-300 ease-[var(--ease-drawer)] group-hover:h-16 group-hover:bg-white/80 ${
@@ -120,7 +145,8 @@ export function SocialDockRoot() {
       {/* Floating compact macOS-style mini-dock */}
       <nav
         aria-label="Social side dock"
-        onMouseEnter={() => setIsDockVisible(true)}
+        onMouseEnter={handleDockMouseEnter}
+        onMouseLeave={handleDockMouseLeave}
         className={`glass-backdrop fixed top-1/2 right-2.5 z-[44] flex -translate-y-1/2 flex-col items-center gap-1 rounded-2xl border border-border/70 bg-card/90 p-1.5 shadow-xl ring-1 ring-black/5 transition-transform duration-300 ease-[var(--ease-drawer)] dark:ring-white/5 ${
           dockShown ? "translate-x-0" : "translate-x-[calc(100%+16px)]"
         }`}
