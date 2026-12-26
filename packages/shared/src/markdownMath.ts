@@ -86,27 +86,49 @@ export function markdownMathRanges(source: string, tree?: Root) {
   return ranges;
 }
 
+const DISPLAY_OPERATOR = /^[ \t>]*[=-][ \t]*$/m;
+
+function isPlainParagraphOrDisplay(text: string) {
+  if (!text.includes("$$") && !text.includes("\\[")) return !DISPLAY_OPERATOR.test(text);
+  const close = text.startsWith("$$") ? "$$" : text.startsWith("\\[") ? "\\]" : null;
+  if (!close || !text.endsWith(close)) return false;
+  const tex = text.slice(2, -2);
+  if (/\$|\\[[\]\\]|\\$/.test(tex)) return false;
+  return tex
+    .trim()
+    .split("\n")
+    .every((line) => /^[a-zA-Z\\]|^[=-]$/.test(line.trim()));
+}
+
+function joinDisplayOperators(text: string) {
+  // Join forward so a TeX % comment on the previous line still ends there. Pad
+  // before the operator to keep offsets stable and avoid turning "- x" into a list.
+  return text.replace(
+    /^((?:[ \t]*>)*)([ \t]*[=-])([ \t]*(?:\r\n?|\n)\1[ \t]*)(?=\S)/gm,
+    (_, quote: string, operator: string, gap: string) => quote + " ".repeat(gap.length) + operator,
+  );
+}
+
 export function protectDisplayMathOperators(markdown: string): string {
-  if (!markdown.includes("$$") && !markdown.includes("\\[")) return markdown;
+  const firstDollar = markdown.indexOf("$$");
+  const dollars = firstDollar >= 0 && markdown.includes("$$", firstDollar + 2);
+  if (!dollars && !(markdown.includes("\\[") && markdown.includes("\\]"))) return markdown;
+  if (!DISPLAY_OPERATOR.test(markdown)) return markdown;
+  // Starting remark on a mobile UI thread is expensive. Only skip it if every
+  // operator is in an isolated display and no code, quote or HTML can contain it.
+  const paragraphs = markdown.trimEnd().split(/\n{2,}/);
+  if (!/[`~<>\r]/.test(markdown) && paragraphs.every(isPlainParagraphOrDisplay)) {
+    return joinDisplayOperators(markdown);
+  }
+
   // A standalone = or - can end a Setext heading before the parser sees the closing
   // delimiter. Mask just the operator to find closed formulas at their original offsets.
   const probe = markdown.replace(/^([ \t>]*)[=-](?=[ \t]*[\r\n])/gm, "$1x");
-  if (probe === markdown) return markdown;
-
   let result = "";
   let from = 0;
   for (const { start, end } of markdownMathRanges(probe)) {
     if (!markdown.startsWith("$$", start) && !markdown.startsWith("\\[", start)) continue;
-    // Join forward so a TeX % comment on the previous line still ends there. Pad
-    // before the operator to keep offsets stable and avoid turning "- x" into a list.
-    const math = markdown
-      .slice(start, end)
-      .replace(
-        /^((?:[ \t]*>)*)([ \t]*[=-])([ \t]*(?:\r\n?|\n)\1[ \t]*)(?=\S)/gm,
-        (_, quote: string, operator: string, gap: string) =>
-          quote + " ".repeat(gap.length) + operator,
-      );
-    result += markdown.slice(from, start) + math;
+    result += markdown.slice(from, start) + joinDisplayOperators(markdown.slice(start, end));
     from = end;
   }
   return result + markdown.slice(from);
