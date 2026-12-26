@@ -519,6 +519,27 @@ export type ObservedPullRequestStatus = Pick<
 >;
 
 /**
+ * The status to hold after a host answer: `held` itself when the answer is older or changes
+ * nothing, so a periodic re-read does not wake every row that follows held statuses.
+ */
+export function nextObservedPullRequestStatus(
+  held: ObservedPullRequestStatus | undefined,
+  { state, isDraft, title, updatedAt, observedAt }: PullRequestSummary,
+): ObservedPullRequestStatus {
+  if (
+    held !== undefined &&
+    // A late answer read before a merge must not reopen it.
+    (comparePullRequestSummaries(held, { state, updatedAt, observedAt }) < 0 ||
+      (held.state === state &&
+        held.isDraft === isDraft &&
+        held.title === title &&
+        held.updatedAt === updatedAt))
+  )
+    return held;
+  return { state, isDraft, title, updatedAt };
+}
+
+/**
  * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
  * merged since the thread last synced its links shows it. Returns `links` when nothing changes.
  */
