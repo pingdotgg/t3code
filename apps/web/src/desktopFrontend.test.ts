@@ -15,7 +15,47 @@ import {
 import { createServer } from "vite-plus";
 import { expect, it, vi } from "vite-plus/test";
 
-import { desktopFrontendPlugin } from "../vite/desktopFrontend";
+import { desktopFrontendPlugin, desktopHmrSocket } from "../vite/desktopFrontend";
+
+it("replaces a relay stream that goes silent, from the last message it delivered", () => {
+  vi.useFakeTimers();
+  const opened: Array<EventTarget & { url: string; closed: boolean }> = [];
+  vi.stubGlobal(
+    "EventSource",
+    class extends EventTarget {
+      closed = false;
+      constructor(readonly url: string) {
+        super();
+        opened.push(this);
+      }
+      close() {
+        this.closed = true;
+      }
+    },
+  );
+  vi.stubGlobal("addEventListener", () => {});
+  try {
+    const socket = desktopHmrSocket("ws://vite", new URL("http://vite/hmr"), "token", 45_000);
+    const delivered: string[] = [];
+    socket.addEventListener("message", (event) => delivered.push((event as MessageEvent).data));
+    opened[0]!.dispatchEvent(new Event("open"));
+    opened[0]!.dispatchEvent(new MessageEvent("message", { data: "one", lastEventId: "7" }));
+    // Heartbeats keep a quiet stream; a stalled one sends none and reports no error.
+    vi.advanceTimersByTime(30_000);
+    opened[0]!.dispatchEvent(new Event("ping"));
+    vi.advanceTimersByTime(30_000);
+    expect(opened).toHaveLength(1);
+    vi.advanceTimersByTime(15_000);
+    expect(opened[0]!.closed).toBe(true);
+    expect(opened[1]!.url).toMatch(/&seen=7$/);
+    opened[1]!.dispatchEvent(new MessageEvent("message", { data: "two", lastEventId: "8" }));
+    expect(delivered).toEqual(["one", "two"]);
+    expect(socket.readyState).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 
 it.each([
   { bundledDev: false, clientPath: "/@vite/client" },
@@ -84,6 +124,47 @@ it.each([
       const rewritten = desktopViteClient(client.toString(), target);
       expect(rewritten).toContain(`new URL("${target.href}")`);
       expect(rewritten).toContain("const directSocketHost = socketHost;");
+
+      // The desktop client's socket is the relay, driven here the way that socket drives it.
+      expect(rewritten).toContain(`new URL("/@t3code/desktop-frontend/hmr", "${target.href}")`);
+      const hmr = new URL("/@t3code/desktop-frontend/hmr", origin);
+      hmr.search = String(
+        new URLSearchParams({
+          token: server.config.webSocketToken,
+          session: NodeCrypto.randomUUID(),
+        }),
+      );
+      const hot = server.environments.client.hot;
+      const left = new Promise((resolve) => hot.on("vite:client:disconnect", resolve));
+      // Opens the stream as a window that last saw `seen`, and reads up to the wanted message.
+      // The first stream stalls: it stays open and the window replaces it, as its client does.
+      const read = async (wanted: string, seen?: string) => {
+        const response = await fetch(seen === undefined ? hmr : `${hmr}&seen=${seen}`);
+        if (!response.ok) return response.status;
+        const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+        let text = "";
+        for (;;) {
+          text += (await reader.read()).value ?? "";
+          const id = text.match(new RegExp(`id: (\\d+)\\ndata: .*${wanted}.*\\n\\n`))?.[1];
+          if (id !== undefined) return id;
+        }
+      };
+      const connected = await read("connected");
+      hot.send("t3code:missed", 1);
+      const missed = await read("t3code:missed", String(connected));
+      expect(Number(missed)).toBeGreaterThan(Number(connected));
+      const received = new Promise((resolve) => hot.on("t3code:sent", resolve));
+      await fetch(hmr, {
+        method: "POST",
+        body: JSON.stringify({ type: "custom", event: "t3code:sent", data: 2 }),
+      });
+      // Vite still holds the session the window opened, with everything it has loaded.
+      expect(await Promise.race([received, left])).toBe(2);
+
+      // A window whose session is gone has missed updates, so it is refused and reloads.
+      await fetch(hmr + "&close", { method: "POST" });
+      await left;
+      expect(await read("connected", String(missed))).toBe(404);
       // Bundled dev builds in the background and reads its state when done. Closing mid-read
       // rejects that unawaited read ("Failed to get bundle state"), so let the first build finish.
       const bundled = server.environments.client.bundledDev;

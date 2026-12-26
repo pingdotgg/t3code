@@ -226,6 +226,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Layer.mergeAll(
           Layer.mock(DesktopCustomFrontend.DesktopCustomFrontend, {
             current: () => undefined,
+            request: () => () => Effect.void,
             start: Effect.void,
           }),
           Layer.mock(BrowserImport.BrowserImport, {}),
