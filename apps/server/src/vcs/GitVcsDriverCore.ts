@@ -12308,7 +12308,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : [];
     });
     if (candidates.length === 0) return [];
-    const commonDir = yield* readGitCommonDir(cwd);
+    // Git can name one directory in several spellings on a case-insensitive disk. Native realpath
+    // returns the one on disk; FileSystem.realPath keeps the one it is given, except on Windows.
+    const onDisk = (target: string) =>
+      Effect.tryPromise({ try: () => NodeFS.promises.realpath(target), catch: () => null });
+    const reportedCommonDir = yield* readGitCommonDir(cwd);
+    if (reportedCommonDir === null) return [];
+    const commonDir = yield* onDisk(reportedCommonDir).pipe(Effect.orElseSucceed(() => null));
     if (commonDir === null) return [];
 
     const valid = yield* Effect.filter(
@@ -12317,7 +12323,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.gen(function* () {
           // Locked registrations can outlive their checkouts, and Git can list a separate metadata
           // directory as the main worktree. Probe the current directory before granting access.
-          const physical = yield* fileSystem.realPath(worktree);
+          const physical = yield* onDisk(worktree);
           const prefix = "false\ntrue\n";
           const readPaths = (...args: string[]) =>
             executeGit(
@@ -12353,11 +12359,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ) {
             return false;
           }
-          const physicalRoot = yield* fileSystem.realPath(root);
+          const physicalRoot = yield* onDisk(root);
           if (path.relative(physicalRoot, physical) !== "") return false;
-          const candidateCommonDir = yield* resolveGitCommonDirOutput(physical, commonDirOutput);
+          const candidateCommonDir = yield* onDisk(path.resolve(physical, commonDirOutput));
           if (path.relative(commonDir, candidateCommonDir) !== "") return false;
-          const adminDir = yield* fileSystem.realPath(gitDirPath);
+          const adminDir = yield* onDisk(gitDirPath);
           if (main) return path.relative(commonDir, adminDir) === "";
           // Git lists the main entry first. A linked entry must point back from its own admin dir.
           if (path.relative(path.join(commonDir, "worktrees"), path.dirname(adminDir)) !== "") {
@@ -12366,7 +12372,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const gitFile = yield* fileSystem.readFileString(path.join(adminDir, "gitdir"));
           const registered = path.resolve(adminDir, gitFile.replace(/\r?\n$/, ""));
           if (path.basename(registered) !== ".git") return false;
-          const registeredRoot = yield* fileSystem.realPath(path.dirname(registered));
+          const registeredRoot = yield* onDisk(path.dirname(registered));
           return path.relative(registeredRoot, physical) === "";
         }).pipe(Effect.orElseSucceed(() => false)),
       { concurrency: 8 },
@@ -12377,8 +12383,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const findWorktreePath: GitVcsDriver.GitVcsDriver["Service"]["findWorktreePath"] = Effect.fn(
     "GitVcsDriver.findWorktreePath",
   )(function* (cwd, worktree) {
+    // Native realpath, so a path in another letter case still matches the registered worktree.
     const real = (target: string) =>
-      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => null));
+      Effect.promise(() => NodeFS.promises.realpath(target).catch(() => null));
     const requested = yield* real(worktree);
     if (requested === null) return null;
     const find = Effect.fnUntraced(function* (include?: (registered: string) => boolean) {
