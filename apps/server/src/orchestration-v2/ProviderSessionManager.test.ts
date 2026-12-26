@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   EventId,
   ProjectId,
+  RunId,
   ThreadId,
   type ProviderSessionId,
 } from "@t3tools/contracts/baseSchemas";
@@ -42,10 +43,13 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServer from "effect/http/HttpServer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -56,7 +60,10 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import { isLiveCallerShell } from "../mcp/threadAccess.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -315,6 +322,11 @@ const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
   model: "gpt-5.4",
 } satisfies ModelSelection;
+/** A second provider instance, for threads that switch between the two. */
+const otherModelSelection = {
+  instanceId: ProviderInstanceId.make("codex-other"),
+  model: "gpt-5.4",
+} satisfies ModelSelection;
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 
 const runtimePolicy = {
@@ -540,6 +552,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             now,
             ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
           }),
+          providerInstanceId: input.modelSelection.instanceId,
           ...(options.extensionStatuses === undefined
             ? {}
             : { extensionStatuses: options.extensionStatuses }),
@@ -561,7 +574,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
         const archivedNativeThreadIds = new Set<string | null | undefined>();
         return {
-          instanceId: ProviderInstanceId.make("codex"),
+          instanceId: input.modelSelection.instanceId,
           driver: CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
           ...(options.normalizeThreadLoadModelSelection === undefined
@@ -751,6 +764,7 @@ function layerTest(input: {
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
+  readonly mcpGatewayLayer?: Layer.Layer<McpGateway.McpGateway>;
   readonly fileSystemLayer?: Layer.Layer<FileSystem.FileSystem>;
 }) {
   const layerConfiguredEventSink =
@@ -821,11 +835,14 @@ function layerTest(input: {
       ...(input.runtime && { runtime: input.runtime }),
     }).pipe(
       Effect.map((adapter) =>
-        ProviderAdapterRegistry.layerSingle({
-          ...adapter,
-          ...(input.retired && { retired: Deferred.await(input.retired) }),
-          ...(input.superseded && { superseded: Deferred.await(input.superseded) }),
-        }),
+        ProviderAdapterRegistry.layerFromAdapters([
+          {
+            ...adapter,
+            ...(input.retired && { retired: Deferred.await(input.retired) }),
+            ...(input.superseded && { superseded: Deferred.await(input.superseded) }),
+          },
+          { ...adapter, instanceId: otherModelSelection.instanceId },
+        ]),
       ),
     ),
   );
@@ -890,6 +907,7 @@ function layerTest(input: {
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
+          ...(input.mcpGatewayLayer === undefined ? [] : [input.mcpGatewayLayer]),
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
@@ -2694,6 +2712,230 @@ it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", ()
     });
     assert.isDefined(captured);
     assert.equal(captured?.browserToolsAvailable, false);
+  }),
+);
+
+const layerTestMcpGateway = McpGateway.layer.pipe(
+  Layer.provide(McpClientOAuth.layer),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-session-manager-gateway-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+  Layer.orDie,
+);
+
+const layerProviderSwitch = (
+  options: Pick<
+    Parameters<typeof layerTest>[0],
+    "pauseAttachWrite" | "hasPendingBackgroundWork"
+  > = {},
+) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const serverSettingsLayer = ServerSettings.layerTest().pipe(Layer.orDie);
+      return Layer.mergeAll(
+        serverSettingsLayer,
+        layerTestMcpGateway,
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          serverSettingsLayer,
+          mcpGatewayLayer: layerTestMcpGateway,
+          ...options,
+        }),
+      );
+    }),
+  );
+
+/** A thread that moves between two providers whose sessions both stay attached. */
+const makeSwitchingThread = Effect.gen(function* () {
+  const eventSink = yield* EventSink.EventSinkV2;
+  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const threadId = ThreadId.make("thread-provider-switch");
+  const now = yield* DateTime.now;
+  yield* eventSink.write({
+    events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+  });
+  const sessionIdOf = (selection: ModelSelection) =>
+    idAllocator.derive.providerSession({ providerInstanceId: selection.instanceId });
+  const provider = (selection: ModelSelection) => ({
+    instanceId: selection.instanceId,
+    open: (target: ThreadId) =>
+      manager.open({
+        threadId: target,
+        providerSessionId: sessionIdOf(selection),
+        modelSelection: selection,
+        runtimePolicy,
+      }),
+    sessionId: sessionIdOf(selection),
+  });
+  const scopeOf = (config: McpProviderSession.McpProviderSessionConfig) =>
+    registry.resolve(config.authorizationHeader.replace(/^Bearer\s+/, ""));
+  return {
+    threadId,
+    first: provider(modelSelection),
+    second: provider(otherModelSelection),
+    /** Hands the thread to a provider and returns the credential its turn reads. */
+    turnOn: Effect.fn("turnOn")(function* (target: ReturnType<typeof provider>) {
+      yield* target.open(threadId);
+      const config = yield* mcpSessions.read(threadId);
+      if (config === undefined) return assert.fail("The thread has no MCP credential.");
+      return config;
+    }),
+    resolves: (config: McpProviderSession.McpProviderSessionConfig) =>
+      Effect.map(scopeOf(config), (scope) => scope !== undefined),
+    /** Whether tools such as delegate_task accept the credential while `active` runs the thread. */
+    mayAct: (
+      config: McpProviderSession.McpProviderSessionConfig,
+      active: ReturnType<typeof provider>,
+    ) =>
+      Effect.map(
+        scopeOf(config),
+        (scope) =>
+          scope !== undefined &&
+          isLiveCallerShell(
+            {
+              archivedAt: null,
+              activeRunId: RunId.make("run-active"),
+              providerInstanceId: active.instanceId,
+              pendingBackgroundTasks: [],
+            },
+            scope.thread.providerInstanceId,
+          ),
+      ),
+  };
+});
+
+it.effect("a thread returning to a still-attached provider gets its MCP credential back", () =>
+  Effect.gen(function* () {
+    const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const gateway = yield* McpGateway.McpGateway;
+    const { threadId, first, second, turnOn, resolves, mayAct } = yield* makeSwitchingThread;
+    const original = yield* turnOn(first);
+    // The first provider's process keeps the addresses its command servers started with.
+    const commands = yield* gateway.stdio(threadId, original.providerSessionId);
+
+    const other = yield* turnOn(second);
+    assert.isTrue(yield* mayAct(other, second));
+    assert.isFalse(yield* mayAct(original, second));
+
+    const returned = yield* turnOn(first);
+    assert.equal(returned.authorizationHeader, original.authorizationHeader);
+    assert.isTrue(yield* mayAct(returned, first));
+    assert.isFalse(yield* mayAct(other, first));
+    assert.isDefined(commands);
+    assert.strictEqual(yield* gateway.stdio(threadId, original.providerSessionId), commands);
+
+    // A session that ends takes its own credential with it, and only that one.
+    yield* manager.close(second.sessionId);
+    assert.isFalse(yield* resolves(other));
+    assert.isTrue(yield* mayAct(original, first));
+    yield* manager.close(first.sessionId);
+    assert.isFalse(yield* resolves(original));
+    assert.isUndefined(yield* gateway.stdio(threadId, original.providerSessionId));
+  }).pipe(Effect.provide(layerProviderSwitch())),
+);
+
+it.effect("a provider session that ends during a hand-off leaves no usable MCP credential", () =>
+  Effect.gen(function* () {
+    const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const { threadId, first, second, turnOn, resolves, mayAct } = yield* makeSwitchingThread;
+    const original = yield* turnOn(first);
+    const other = yield* turnOn(second);
+    yield* manager.close(second.sessionId);
+    assert.isFalse(yield* resolves(other));
+    assert.equal((yield* turnOn(first)).authorizationHeader, original.authorizationHeader);
+
+    const next = yield* turnOn(second);
+    yield* manager.detach({ providerSessionId: first.sessionId, threadId });
+    assert.isFalse(yield* resolves(original));
+    assert.isTrue(yield* mayAct(next, second));
+    const again = yield* turnOn(first);
+    assert.isTrue(yield* mayAct(again, first));
+
+    // Idle-unloading the thread detaches it too, while other work keeps the shared process.
+    const eventSink = yield* EventSink.EventSinkV2;
+    const providerThread = makeProviderThread({
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      threadId,
+      providerSessionId: first.sessionId,
+      now: yield* DateTime.now,
+    });
+    const runtime = yield* first.open(threadId);
+    yield* runtime.resumeThread({ providerThread });
+    yield* manager.holdForTurnStart(
+      { providerSessionId: first.sessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+      Effect.void,
+    );
+    yield* turnOn(second);
+    assert.isTrue(yield* resolves(again));
+    const eventStore = yield* EventStore.EventStoreV2;
+    const afterSequence = yield* eventStore.latestSequence({ threadId });
+    yield* TestClock.adjust("60 seconds");
+    yield* eventSink.stream({ threadId, afterSequence }).pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "provider-session.detached" &&
+          event.providerInstanceId === first.instanceId,
+      ),
+      Stream.runHead,
+    );
+    assert.isTrue(yield* manager.isLive(first.sessionId));
+    assert.isFalse(yield* resolves(again));
+  }).pipe(Effect.provide(layerProviderSwitch({ hasPendingBackgroundWork: Effect.succeed(true) }))),
+);
+
+it.effect("a hand-off ends an attached provider's MCP credential once its access is narrowed", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const { first, second, turnOn, resolves, mayAct } = yield* makeSwitchingThread;
+    const original = yield* turnOn(first);
+    assert.isTrue(original.browserToolsAvailable);
+    const other = yield* turnOn(second);
+
+    // Narrowed while the second provider has the thread: found on the way back, for both.
+    yield* settings.updateSettings({ enableAgentBrowserAccess: false });
+    const returned = yield* turnOn(first);
+    assert.isFalse(returned.browserToolsAvailable);
+    assert.isTrue(yield* mayAct(returned, first));
+    assert.isFalse(yield* resolves(original));
+    assert.isFalse(yield* resolves(other));
+  }).pipe(Effect.provide(layerProviderSwitch())),
+);
+
+it.effect("an interrupted hand-off revokes the new MCP credential and keeps the previous one", () =>
+  Effect.gen(function* () {
+    const armed = yield* Ref.make(false);
+    const paused = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const { threadId, first, second, turnOn, resolves, mayAct } = yield* makeSwitchingThread;
+      // Another thread keeps the second provider's shared session open, so this one attaches to it.
+      const sibling = ThreadId.make("thread-provider-switch-sibling");
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now })],
+      });
+      yield* second.open(sibling);
+      const original = yield* turnOn(first);
+
+      yield* Ref.set(armed, true);
+      const switching = yield* turnOn(second).pipe(Effect.forkScoped);
+      yield* Deferred.await(paused);
+      const issued = yield* mcpSessions.read(threadId);
+      assert.equal(issued?.providerInstanceId, second.instanceId);
+      yield* Fiber.interrupt(switching);
+      assert.isFalse(yield* resolves(issued!));
+
+      const returned = yield* turnOn(first);
+      assert.equal(returned.authorizationHeader, original.authorizationHeader);
+      assert.isTrue(yield* mayAct(returned, first));
+    }).pipe(Effect.provide(layerProviderSwitch({ pauseAttachWrite: { armed, paused } })));
   }),
 );
 

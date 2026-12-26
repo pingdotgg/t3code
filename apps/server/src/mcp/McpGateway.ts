@@ -74,6 +74,8 @@ export class McpGateway extends Context.Service<
     /**
      * Records the thread's upstreams and returns its tools with every server T3 holds a sign-in
      * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
+     * The credential becomes the thread's current one; the routes of its others stay until they
+     * are forgotten, for a session a hand-off left running.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
     /** Command servers join once their adapter knows what environment the agent gives them. */
@@ -96,7 +98,8 @@ export class McpGateway extends Context.Service<
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     /** Whether the thread's current route sends this server through the gateway. */
     readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
-    readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Ends the thread's routes, except those of the credentials in `keep`. */
+    readonly forgetThread: (threadId: ThreadId, keep?: ReadonlySet<string>) => Effect.Effect<void>;
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
     /** Ends open HTTP relays and stops commands the thread can no longer use. */
     readonly policyChanged: (
@@ -128,7 +131,16 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
 
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
-  const bindings = yield* Ref.make(new Map<ThreadId, ThreadBinding>());
+  /** Each thread's bindings, one per credential, its current one first. */
+  const bindings = yield* Ref.make(new Map<ThreadId, ReadonlyArray<ThreadBinding>>());
+  const currentBinding = (threadId: ThreadId) =>
+    Ref.get(bindings).pipe(Effect.map((map) => map.get(threadId)?.[0]));
+  const credentialBinding = (threadId: ThreadId, credentialId: string) =>
+    Ref.get(bindings).pipe(
+      Effect.map((map) =>
+        map.get(threadId)?.find((binding) => binding.credentialId === credentialId),
+      ),
+    );
   const policyEpoch = yield* Ref.make(yield* Deferred.make<void>());
   const serverEpochs = yield* Ref.make(new Map<string, Deferred.Deferred<void>>());
   const serverEpoch = Effect.fnUntraced(function* (name: string) {
@@ -151,10 +163,14 @@ const make = Effect.gen(function* () {
     Ref.modify(bindings, (map) => {
       const removed: Array<ThreadBinding> = [];
       const next = new Map(map);
-      for (const [threadId, binding] of map) {
-        if (!drop(threadId, binding)) continue;
-        next.delete(threadId);
-        removed.push(binding);
+      for (const [threadId, held] of map) {
+        const kept = held.filter((binding) => {
+          const dropped = drop(threadId, binding);
+          if (dropped) removed.push(binding);
+          return !dropped;
+        });
+        if (kept.length === 0) next.delete(threadId);
+        else if (kept.length < held.length) next.set(threadId, kept);
       }
       return [removed, removed.length === 0 ? map : next] as const;
     }).pipe(
@@ -195,31 +211,30 @@ const make = Effect.gen(function* () {
       });
     }
     const freshRevoked = yield* Deferred.make<void>();
-    const displaced = yield* Ref.modify(bindings, (map) => {
-      const previous = map.get(input.threadId);
-      const sameSession =
-        previous?.credentialId === input.credentialId &&
-        previous.providerInstanceId === input.providerInstanceId;
-      if (sameSession && sameUpstreams(previous, candidates, routed))
-        return [undefined, map] as const;
+    const replaced = yield* Ref.modify(bindings, (map) => {
+      const held = map.get(input.threadId) ?? [];
+      const previous = held.find((binding) => binding.credentialId === input.credentialId);
+      const others = held.filter((binding) => binding !== previous);
+      if (previous !== undefined && sameUpstreams(previous, candidates, routed)) {
+        return [
+          undefined,
+          held[0] === previous ? map : new Map(map).set(input.threadId, [previous, ...others]),
+        ] as const;
+      }
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
         candidates,
         routed,
-        stdio: sameSession ? previous.stdio : new StdioRoutes(),
+        // An HTTP sign-in can change mid-query. The CLI still has its original command URLs.
+        stdio: previous?.stdio ?? new StdioRoutes(),
         sessions: new Map(),
         signInRequired: new Set(),
         revoked: freshRevoked,
       };
-      return [{ previous, sameSession }, new Map(map).set(input.threadId, binding)] as const;
+      return [previous, new Map(map).set(input.threadId, [binding, ...others])] as const;
     });
-    if (displaced?.previous) {
-      // An HTTP sign-in can change mid-query. The CLI still has its original command URLs.
-      yield* displaced.sameSession
-        ? Deferred.succeed(displaced.previous.revoked, undefined)
-        : revoke(displaced.previous);
-    }
+    if (replaced !== undefined) yield* Deferred.succeed(replaced.revoked, undefined);
     return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
   });
 
@@ -228,7 +243,7 @@ const make = Effect.gen(function* () {
     providerInstanceId: ProviderInstanceId,
     name: string,
   ) {
-    const binding = (yield* Ref.get(bindings)).get(threadId);
+    const binding = yield* currentBinding(threadId);
     if (binding === undefined || binding.providerInstanceId !== providerInstanceId)
       return undefined;
     return binding.candidates.get(name);
@@ -238,11 +253,10 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     name: string,
   ) {
-    const binding = (yield* Ref.get(bindings)).get(scope.thread.threadId);
-    if (binding === undefined) return undefined;
-    // A credential the thread has since replaced reaches nothing, even while it still resolves.
-    if (binding.credentialId !== scope.thread.providerSessionId) return undefined;
-    if (!binding.routed.has(name)) return undefined;
+    // A credential the thread has since given up reaches nothing, even while it still resolves.
+    const { threadId, providerSessionId } = scope.thread;
+    const binding = yield* credentialBinding(threadId, providerSessionId);
+    if (binding === undefined || !binding.routed.has(name)) return undefined;
     const target = binding.candidates.get(name);
     if (target === undefined) return undefined;
     const epoch = yield* Ref.get(policyEpoch);
@@ -274,29 +288,31 @@ const make = Effect.gen(function* () {
     const ended = yield* Ref.getAndSet(policyEpoch, fresh);
     yield* Deferred.succeed(ended, undefined);
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    for (const [threadId, { stdio }] of yield* Ref.get(bindings)) {
-      if (!stdio.size) continue;
+    for (const [threadId, held] of yield* Ref.get(bindings)) {
+      const routes = held.flatMap(({ stdio }) => (stdio.size ? [stdio] : []));
+      if (!routes.length) continue;
       const thread = yield* projections
         .getThreadShell(threadId)
         .pipe(Effect.orElseSucceed(() => undefined));
       if (thread === undefined) {
         // Stop current work. Each new request checks the projection again.
-        for (const route of stdio.values()) yield* route.reset;
+        for (const stdio of routes) for (const route of stdio.values()) yield* route.reset;
         continue;
       }
       const refused = (command: StdioServer) => !gatewayStillAllows(settings, thread, command);
-      stdio.closeWhere((route) => !route.shared && refused(route));
-      // Claude restarts without a route it lost. Other agents keep theirs, so only the process
-      // stops: requests are refused until the server is switched on again.
-      for (const route of stdio.values()) if (refused(route)) yield* route.reset;
+      for (const stdio of routes) {
+        stdio.closeWhere((route) => !route.shared && refused(route));
+        // Claude restarts without a route it lost. Other agents keep theirs, so only the process
+        // stops: requests are refused until the server is switched on again.
+        for (const route of stdio.values()) if (refused(route)) yield* route.reset;
+      }
     }
   });
 
   return McpGateway.of({
     route,
     stdio: Effect.fn("McpGateway.stdio")(function* (threadId, credentialId) {
-      const binding = (yield* Ref.get(bindings)).get(threadId);
-      return binding?.credentialId === credentialId ? binding.stdio : undefined;
+      return (yield* credentialBinding(threadId, credentialId))?.stdio;
     }),
     signInTarget,
     upstream,
@@ -304,14 +320,19 @@ const make = Effect.gen(function* () {
       threadId: ThreadId,
       name: string,
     ) {
-      const binding = (yield* Ref.get(bindings)).get(threadId);
+      const binding = yield* currentBinding(threadId);
       return binding?.routed.has(name) === true && binding.signInRequired.has(name);
     }),
     routes: Effect.fn("McpGateway.routes")(function* (threadId: ThreadId, name: string) {
-      return (yield* Ref.get(bindings)).get(threadId)?.routed.has(name) === true;
+      return (yield* currentBinding(threadId))?.routed.has(name) === true;
     }),
-    forgetThread: Effect.fn("McpGateway.forgetThread")(function* (threadId: ThreadId) {
-      yield* removeWhere((candidate) => candidate === threadId);
+    forgetThread: Effect.fn("McpGateway.forgetThread")(function* (
+      threadId: ThreadId,
+      keep?: ReadonlySet<string>,
+    ) {
+      yield* removeWhere(
+        (candidate, { credentialId }) => candidate === threadId && keep?.has(credentialId) !== true,
+      );
     }),
     revokeCredential: Effect.fn("McpGateway.revokeCredential")(function* (credentialId: string) {
       yield* removeWhere((_, binding) => binding.credentialId === credentialId);
@@ -327,7 +348,7 @@ const make = Effect.gen(function* () {
     }),
     threadsOffering: Effect.fn("McpGateway.threadsOffering")(function* (name: string) {
       return [...(yield* Ref.get(bindings))]
-        .filter(([, binding]) => binding.candidates.has(name))
+        .filter(([, [current]]) => current?.candidates.has(name))
         .map(([threadId]) => threadId);
     }),
   });

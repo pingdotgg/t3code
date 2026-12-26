@@ -819,6 +819,47 @@ it.live("ends routes and dispatches already waiting when the thread's route goes
   }).pipe(Effect.scoped),
 );
 
+it.live("keeps a retained session's routes beside the current one's until they are forgotten", () =>
+  Effect.gen(function* () {
+    const { route, services, gateway, servers } = yield* setup;
+    const { handler } = yield* handlerFor(services, { servers });
+    const status = (bearer: string) =>
+      Effect.map(call(handler, "/mcp/up/logs", { bearer }), (response) => response.status);
+    const other = ProviderInstanceId.make("codex");
+    const routeRetained = gateway.route({
+      enabled: true,
+      providerInstanceId: other,
+      threadId: threadA,
+      credentialId: "credential-a-old",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a-old",
+      tools: agentTools(servers, []),
+    });
+    yield* routeRetained;
+    const commands = yield* gateway.stdio(threadA, "credential-a-old");
+
+    // The thread moved to another provider while its first session kept running.
+    yield* route();
+    assert.strictEqual(yield* status("session-a"), 200);
+    assert.strictEqual(yield* status("session-a-old"), 200);
+    assert.notStrictEqual(yield* gateway.stdio(threadA, "credential-a"), commands);
+    assert.isDefined(yield* gateway.signInTarget(threadA, claude, "logs"));
+    assert.isUndefined(yield* gateway.signInTarget(threadA, other, "logs"));
+
+    // Back on the first provider, with the addresses its process already has.
+    yield* routeRetained;
+    assert.strictEqual(yield* gateway.stdio(threadA, "credential-a-old"), commands);
+    assert.isDefined(yield* gateway.signInTarget(threadA, other, "logs"));
+
+    yield* gateway.forgetThread(threadA, new Set(["credential-a"]));
+    assert.strictEqual(yield* status("session-a-old"), 404);
+    assert.isUndefined(yield* gateway.stdio(threadA, "credential-a-old"));
+    assert.strictEqual(yield* status("session-a"), 200);
+    yield* gateway.forgetThread(threadA);
+    assert.strictEqual(yield* status("session-a"), 404);
+  }).pipe(Effect.scoped),
+);
+
 it.live("asks for a sign-in when a routed grant is lost, and recovers without a restart", () =>
   Effect.gen(function* () {
     const { route, services, upstream, servers, logs, gateway } = yield* setup;
