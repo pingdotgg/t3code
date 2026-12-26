@@ -35,6 +35,7 @@ import {
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -321,6 +322,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
+  const descriptionDirection =
+    props.item.type === "path"
+      ? "ltr"
+      : props.item.type === "issue"
+        ? (textDirection(props.item.issue.title) ?? "auto")
+        : "auto";
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const [descriptionTruncated, setDescriptionTruncated] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
@@ -413,14 +420,14 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             render={
               <span
                 ref={descriptionRef}
-                dir={props.item.type === "path" ? "ltr" : "auto"}
+                dir={descriptionDirection}
                 className="min-w-0 flex-1 truncate text-left text-secondary-label text-xs"
               />
             }
           >
             {props.item.description}
           </TooltipTrigger>
-          <TooltipPopup dir={props.item.type === "path" ? "ltr" : undefined}>
+          <TooltipPopup dir={descriptionDirection === "auto" ? undefined : descriptionDirection}>
             {props.item.description}
           </TooltipPopup>
         </Tooltip>

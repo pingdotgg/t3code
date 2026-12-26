@@ -2,6 +2,7 @@ import {
   composerExactIssueRef,
   composerIssueItems,
   composerIssueListInput,
+  isComposerIssueNotFound,
   mergeComposerForgeItems,
 } from "@t3tools/client-runtime/composer-issue-matches";
 import { issueEnvironment } from "~/state/issues";
@@ -558,6 +559,7 @@ export function useComposerMenuItems({
       if (
         pullRequestLookup.error !== null ||
         issueList.error !== null ||
+        (exactIssue.error !== null && !isComposerIssueNotFound(exactIssue.failure)) ||
         issueList.data?.errors.some((error) => error.projectId === pullRequestProjectId) ||
         pullRequestLookup.data?.errors.some((error) => error.projectId === pullRequestProjectId)
       ) {

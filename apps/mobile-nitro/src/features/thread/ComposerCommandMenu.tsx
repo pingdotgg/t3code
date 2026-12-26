@@ -2,6 +2,7 @@ import {
   composerExactIssueRef,
   composerIssueItems,
   composerIssueListInput,
+  isComposerIssueNotFound,
   mergeComposerForgeItems,
   type ComposerIssueMenuItem,
 } from "@t3tools/client-runtime/composer-issue-matches";
@@ -80,6 +81,7 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -714,7 +716,12 @@ function useIssueSearch(input: {
     error:
       ready && AsyncResult.isFailure(result)
         ? formatQueryError(result.cause, input.resolve)
-        : (list?.errors[0]?.message ?? null),
+        : (list?.errors[0]?.message ??
+          (ref &&
+          AsyncResult.isFailure(exact) &&
+          !isComposerIssueNotFound(Cause.squash(exact.cause))
+            ? formatQueryError(exact.cause, input.resolve)
+            : null)),
   };
 }
 

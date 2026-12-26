@@ -38,6 +38,7 @@ vi.mock("../../state/queries", () => ({
               issue: {
                 key: "60",
                 displayKey: "#60",
+                title: "Retry playback",
                 url: "https://github.com/example/media-player/issues/60",
               },
             },

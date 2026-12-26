@@ -1,15 +1,17 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type {
-  IssueListEntry,
-  IssueListInput,
-  IssueListResult,
-  IssueRef,
+import {
+  IssueOperationError,
+  type IssueListEntry,
+  type IssueListInput,
+  type IssueListResult,
+  type IssueRef,
 } from "@t3tools/contracts/issue";
+import * as Schema from "effect/Schema";
 
 export interface ComposerIssueMenuItem {
   readonly id: string;
   readonly type: "issue";
-  readonly issue: Pick<IssueListEntry, "key" | "displayKey" | "url">;
+  readonly issue: Pick<IssueListEntry, "key" | "displayKey" | "url" | "title">;
   readonly label: string;
   readonly description: string;
 }
@@ -27,6 +29,19 @@ export function composerIssueListInput(projectId: ProjectId, query: string): Iss
   };
 }
 
+/** GitHub's canonical issue number is a positive, unpadded integer. */
+function canonicalIssueNumber(query: string): string | null {
+  const text = query.trim();
+  const number = Number(text);
+  return /^\d+$/u.test(text) && Number.isSafeInteger(number) && number > 0 ? String(number) : null;
+}
+
+const isIssueOperationError = Schema.is(IssueOperationError);
+
+export function isComposerIssueNotFound(failure: unknown): boolean {
+  return isIssueOperationError(failure) && failure.reason === "not-found";
+}
+
 function sameRepository(scope: string, repository: string) {
   return scope.trim().toLowerCase() === repository.trim().toLowerCase();
 }
@@ -38,9 +53,8 @@ export function composerExactIssueRef(
   repository: string,
   query: string,
 ): IssueRef | null {
-  const key = query.trim();
-  if (!list || !/^\d+$/u.test(key) || !Number.isSafeInteger(Number(key)) || Number(key) < 1)
-    return null;
+  const key = canonicalIssueNumber(query);
+  if (!list || key === null) return null;
   const scopes = (list.scopes ?? list.entries).filter(
     (entry) =>
       entry.projectId === projectId &&
@@ -76,7 +90,7 @@ export function composerIssueItems(input: {
   readonly query: string;
   readonly issueLabel: string;
 }): ComposerIssueMenuItem[] {
-  const query = input.query.trim();
+  const query = canonicalIssueNumber(input.query) ?? input.query.trim();
   const numeric = /^\d*$/u.test(query);
   const unique = new Map<string, IssueListEntry>();
   for (const entry of [...(input.exact ? [input.exact] : []), ...input.entries]) {
@@ -96,7 +110,7 @@ export function composerIssueItems(input: {
     .map(([id, entry]) => ({
       id,
       type: "issue",
-      issue: { key: entry.key, displayKey: entry.displayKey, url: entry.url },
+      issue: { key: entry.key, displayKey: entry.displayKey, url: entry.url, title: entry.title },
       label: entry.displayKey,
       description: `${input.issueLabel} · ${entry.title}`,
     }));
@@ -108,7 +122,8 @@ export function mergeComposerForgeItems<T extends { readonly label: string }>(
   issues: ReadonlyArray<ComposerIssueMenuItem>,
   query: string,
 ): Array<T | ComposerIssueMenuItem> {
-  const exact = /^\d+$/u.test(query) ? `#${query}` : null;
+  const number = canonicalIssueNumber(query);
+  const exact = number === null ? null : `#${number}`;
   const result: Array<T | ComposerIssueMenuItem> = [];
   const limit = Math.max(prs.length, issues.length);
   for (let index = 0; index < limit; index++) {

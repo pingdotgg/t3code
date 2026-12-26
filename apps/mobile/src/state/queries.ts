@@ -2,6 +2,7 @@ import {
   composerExactIssueRef,
   composerIssueItems,
   composerIssueListInput,
+  isComposerIssueNotFound,
 } from "@t3tools/client-runtime/composer-issue-matches";
 import { issueEnvironment } from "./issues";
 import { environmentServerConfigsAtom } from "./server";
@@ -170,7 +171,10 @@ export function useComposerIssueSearch(input: {
       supportsIssues &&
       input.query !== null &&
       (query !== input.query || list.isPending || exact.isPending),
-    error: list.error ?? list.data?.errors[0]?.message ?? null,
+    error:
+      list.error ??
+      list.data?.errors[0]?.message ??
+      (isComposerIssueNotFound(exact.failure) ? null : exact.error),
   };
 }
 

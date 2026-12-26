@@ -1,10 +1,16 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { IssueListEntry, IssueListResult, IssueTrackerKind } from "@t3tools/contracts/issue";
+import {
+  IssueOperationError,
+  type IssueListEntry,
+  type IssueListResult,
+  type IssueTrackerKind,
+} from "@t3tools/contracts/issue";
 import { expect, it } from "vite-plus/test";
 import {
   composerExactIssueRef,
   composerIssueItems,
   composerIssueListInput,
+  isComposerIssueNotFound,
   mergeComposerForgeItems,
 } from "./composerIssueMatches.ts";
 
@@ -111,4 +117,41 @@ it("does not resolve ambiguous hosts or non-GitHub scopes as GitHub issues", () 
   expect(
     matches([issue("60", { state: { category: "closed", name: "Closed" } })], "60"),
   ).toHaveLength(1);
+});
+
+it("normalizes a zero-padded numeric query for list matches, exact lookups and ranking", () => {
+  expect(composerExactIssueRef(list([issue("601")]), projectId, repository, "060")).toEqual({
+    ...scope,
+    key: "60",
+  });
+  expect(composerExactIssueRef(list([issue("60")]), projectId, repository, "060")).toBeNull();
+  const items = matches([issue("601"), issue("60"), issue("61")], "060");
+  expect(items.map((item) => item.label)).toEqual(["#60", "#601"]);
+  expect(
+    mergeComposerForgeItems([{ label: "#600" }], items, "060").map((item) => item.label),
+  ).toEqual(["#60", "#600", "#601"]);
+  expect(matches([issue("601")], "060", issue("60")).map((item) => item.label)).toEqual([
+    "#60",
+    "#601",
+  ]);
+});
+
+it("only treats a genuine missing-issue error as a no-match", () => {
+  const operation = "getIssue";
+  expect(
+    isComposerIssueNotFound(
+      new IssueOperationError({ operation, detail: "No issue", reason: "not-found" }),
+    ),
+  ).toBe(true);
+  expect(
+    isComposerIssueNotFound(
+      new IssueOperationError({ operation, detail: "API temporarily unavailable" }),
+    ),
+  ).toBe(false);
+  expect(
+    isComposerIssueNotFound(
+      new IssueOperationError({ operation, detail: "Too many requests", reason: "rate-limited" }),
+    ),
+  ).toBe(false);
+  expect(isComposerIssueNotFound(new Error("not-found"))).toBe(false);
 });
