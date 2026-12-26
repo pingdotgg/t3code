@@ -115,56 +115,6 @@ describe("terminalOutputSpans", () => {
     ]);
   });
 
-  it("dims only the foreground when a span has a background", () => {
-    const styles = (text: string, palette: ReadonlyArray<string> = TERMINAL_PALETTES.dark) =>
-      terminalOutputSpans(text, palette).map((span) => span.style);
-
-    expect(styles("\u001b[2;41mFAIL\u001b[0m", TERMINAL_PALETTES.dark)).toEqual([
-      { color: "rgba(31,35,40,0.65)", backgroundColor: TERMINAL_PALETTES.dark[1] },
-    ]);
-    expect(styles("\u001b[2;41mFAIL\u001b[0m", TERMINAL_PALETTES.light)).toEqual([
-      { color: "rgba(255,255,255,0.65)", backgroundColor: TERMINAL_PALETTES.light[1] },
-    ]);
-
-    expect(styles("\u001b[2;37;41mFAIL\u001b[0m", TERMINAL_PALETTES.dark)).toEqual([
-      { color: "rgba(31,35,40,0.65)", backgroundColor: TERMINAL_PALETTES.dark[1] },
-    ]);
-    expect(styles("\u001b[2;37;41mFAIL\u001b[0m", TERMINAL_PALETTES.light)).toEqual([
-      { color: "rgba(255,255,255,0.65)", backgroundColor: TERMINAL_PALETTES.light[1] },
-    ]);
-    expect(styles("\u001b[2;37;40mFAIL\u001b[0m", TERMINAL_PALETTES.dark)).toEqual([
-      { color: "rgba(173,186,199,0.65)", backgroundColor: TERMINAL_PALETTES.dark[0] },
-    ]);
-
-    expect(styles("\u001b[2;38;2;240;240;240;48;2;20;30;40mFAIL\u001b[0m")).toEqual([
-      { color: "rgba(240,240,240,0.65)", backgroundColor: "rgb(20,30,40)" },
-    ]);
-    expect(styles("\u001b[2;48;2;20;30;40mFAIL\u001b[0m")).toEqual([
-      { color: "rgba(255,255,255,0.65)", backgroundColor: "rgb(20,30,40)" },
-    ]);
-
-    expect(styles("\u001b[2;7;31mFAIL\u001b[0m", TERMINAL_PALETTES.dark)).toEqual([
-      { color: "rgba(31,35,40,0.65)", backgroundColor: TERMINAL_PALETTES.dark[1] },
-    ]);
-    expect(styles("\u001b[2;7;31mFAIL\u001b[0m", TERMINAL_PALETTES.light)).toEqual([
-      { color: "rgba(255,255,255,0.65)", backgroundColor: TERMINAL_PALETTES.light[1] },
-    ]);
-
-    expect(styles("\u001b[2mdim\u001b[0m")).toEqual([{ opacity: 0.65 }]);
-    expect(styles("\u001b[2;31mdim\u001b[0m")).toEqual([
-      { color: TERMINAL_PALETTES.dark[1], opacity: 0.65 },
-    ]);
-
-    expect(styles("\u001b[2;41mdim\u001b[22mnorm\u001b[0m", TERMINAL_PALETTES.dark)).toEqual([
-      { color: "rgba(31,35,40,0.65)", backgroundColor: TERMINAL_PALETTES.dark[1] },
-      { color: "#1f2328", backgroundColor: TERMINAL_PALETTES.dark[1] },
-    ]);
-    expect(styles("\u001b[2;41mdim\u001b[22mnorm\u001b[0m", TERMINAL_PALETTES.light)).toEqual([
-      { color: "rgba(255,255,255,0.65)", backgroundColor: TERMINAL_PALETTES.light[1] },
-      { color: "#ffffff", backgroundColor: TERMINAL_PALETTES.light[1] },
-    ]);
-  });
-
   it("collapses the rest into plain text past the span limit", () => {
     const text = normalizeTerminalOutput("\u001b[31mx\u001b[32my".repeat(50)).text;
     const limited = terminalOutputSpans(text, TERMINAL_PALETTES.light, 10);

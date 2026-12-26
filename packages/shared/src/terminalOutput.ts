@@ -372,6 +372,7 @@ function spanStyle(pen: Pen, palette: ReadonlyArray<string>): TerminalSpanStyle 
       color = luminance(background) > 0.3 ? "#1f2328" : "#ffffff";
     }
   }
+  // Span opacity would fade the background too; terminals dim only the text.
   const dimmedForeground =
     pen.dim && backgroundColor !== undefined && color !== undefined
       ? parseCssColor(color)
