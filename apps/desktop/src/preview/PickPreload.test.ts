@@ -63,7 +63,7 @@ const pickAndAttach = async (element: Element) => {
     (button) => button.textContent === "Attach",
   );
   const listenerIndex = listeners.mock.contexts.findIndex(
-    (target, index) => target === attach && listeners.mock.calls[index]?.[0] === "click",
+    (target, index) => target === attach && listeners.mock.calls[index]?.[0] === "command",
   );
   const listener = listeners.mock.calls[listenerIndex]?.[1];
   if (!attach || typeof listener !== "function") throw new Error("Attach listener not found");
@@ -341,3 +341,22 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   wrapper.remove();
 });
+
+it.each(["pointerdown", "mousedown", "click"])(
+  "hides a %s on Attach from the page's capture listeners, so its open panel stays open",
+  (type) => {
+    const shadowRoot = startAnnotation();
+    const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
+      (button) => button.textContent === "Attach",
+    );
+    if (!attach) throw new Error("Attach button not found");
+    const dismissPanel = vi.fn();
+    document.addEventListener(type, dismissPanel, true);
+
+    attach.dispatchEvent(new MouseEvent(type, { button: 0, bubbles: true, composed: true }));
+
+    document.removeEventListener(type, dismissPanel, true);
+    for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+    expect(dismissPanel).not.toHaveBeenCalled();
+  },
+);
