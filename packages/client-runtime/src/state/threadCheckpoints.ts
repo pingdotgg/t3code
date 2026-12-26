@@ -9,8 +9,10 @@ import type {
   OrchestrationV2CheckpointFileTotals,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+import { resolveWorkspaceFilePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as DateTime from "effect/DateTime";
 
+import type { ThreadFolders } from "../threadWorkingDirectory.ts";
 import { needsWorkspaceBasenameLookup } from "../workspaceBasenameLookup.ts";
 import {
   deriveTurnRepositoryChanges,
@@ -147,7 +149,7 @@ function changedPathsOf(
 ): ChangedPaths {
   const cached = changedPathsBySummary.get(summary);
   if (cached !== undefined) return cached;
-  // Links resolve in the thread's folder, so a repository outside it neither matches nor hides one.
+  // Links resolve in the thread's checkout, so a repository outside it neither matches nor hides one.
   const repositories = (summary.repositories ?? []).filter(
     (repository): repository is typeof repository & { readonly relativePath: string } =>
       repository.relativePath !== undefined &&
@@ -172,6 +174,7 @@ function changedPathsOf(
  * The latest turn that changed a chat file link's path, and that file's path in its diff. A bare
  * name (`user.ts`) can mean a file anywhere in the tree, as the files viewer reads it, so it counts
  * when exactly one changed file ends with it; a path must match exactly, less any leading `./`.
+ * Links count from `thread`'s working directory, checkpoints from the root of its checkout.
  */
 export function findLatestTurnChangingFile<
   Summary extends Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
@@ -182,18 +185,36 @@ export function findLatestTurnChangingFile<
 >(
   summaries: ReadonlyArray<Summary>,
   writtenPath: string,
+  thread?: ThreadFolders | null,
 ): { readonly summary: Summary; readonly path: string } | null {
   // Checkpoints list `src/foo.ts`; a link can say `./src/foo.ts`.
-  const linkPath = writtenPath.replace(/^(?:\.\/)+/, "");
+  const written = writtenPath.replace(/^(?:\.\/)+/, "");
+  let linkPath = written;
+  let folder = "";
+  if (thread?.workingDirectory !== undefined) {
+    const { workingDirectory, worktreePath } = thread;
+    const counted = workspaceRelativeFilePath(
+      resolveWorkspaceFilePath(written, workingDirectory),
+      worktreePath,
+    );
+    if (counted === null) return null;
+    folder = `${workspaceRelativeFilePath(workingDirectory, worktreePath)}/`;
+    // An agent can also write a path from the checkout's root, as Git prints it.
+    const fromRoot =
+      written.startsWith(folder) &&
+      !summaries.some((summary) => changedPathsOf(summary).paths.has(counted));
+    linkPath = fromRoot ? written : counted;
+  }
   for (let index = summaries.length - 1; index >= 0; index--) {
     const summary = summaries[index]!;
     const { paths, truncated } = changedPathsOf(summary);
     let found: ReadonlyArray<string> = [];
     if (paths.has(linkPath)) found = [linkPath];
-    else if (needsWorkspaceBasenameLookup(linkPath)) {
-      const suffix = `/${linkPath}`;
+    else if (needsWorkspaceBasenameLookup(written)) {
+      const suffix = `/${written}`;
       const matches: Array<string> = [];
-      for (const changed of paths) if (changed.endsWith(suffix)) matches.push(changed);
+      for (const changed of paths)
+        if (changed.startsWith(folder) && changed.endsWith(suffix)) matches.push(changed);
       found = matches;
     }
     const [path] = found;

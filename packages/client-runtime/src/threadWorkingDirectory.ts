@@ -1,4 +1,4 @@
-interface ThreadFolders {
+export interface ThreadFolders {
   readonly worktreePath: string | null;
   readonly workingDirectory?: string | undefined;
 }

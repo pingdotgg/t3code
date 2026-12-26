@@ -1236,10 +1236,13 @@ function useChatMarkdownState(
   // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link
   // offers no diff.
   const resolveOpenInDiff = (fileLinkMeta: MarkdownFileLinkMeta) => {
-    const linkPath = fileLinkMeta.workspaceRelativePath;
-    if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
+    if (!threadRef || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
     if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
-    const found = findLatestTurnChangingFile(readThreadCheckpointSummaries(threadRef), linkPath);
+    const found = findLatestTurnChangingFile(
+      readThreadCheckpointSummaries(threadRef),
+      fileLinkMeta.workspaceRelativePath ?? fileLinkMeta.filePath,
+      readThreadShell(threadRef),
+    );
     if (found === null) return null;
     return () => {
       useDiffPanelStore.getState().selectTurn(threadRef, found.summary.runId, found.path);

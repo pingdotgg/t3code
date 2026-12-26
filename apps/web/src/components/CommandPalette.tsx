@@ -615,7 +615,9 @@ function OpenCommandPaletteDialog(props: {
           project.id === activeCopyThreadOrDraft.projectId,
       )
     : undefined;
-  const draftWorkingDirectory = useDraftWorkingDirectory(activeThread ? null : activeDraftThread);
+  const draftWorkingDirectory = useDraftWorkingDirectory(
+    activeThread ? null : activeCopyThreadOrDraft,
+  );
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
@@ -629,10 +631,7 @@ function OpenCommandPaletteDialog(props: {
     fallbackEnvironmentId: pathname === "/issues" ? issuesPanelEnvironmentId : null,
     workspaceRoot:
       draftWorkingDirectory ??
-      threadWorkingDirectory(
-        activeThread ?? activeCopyThreadOrDraft,
-        activeCopyProject?.workspaceRoot ?? null,
-      ),
+      threadWorkingDirectory(activeCopyThreadOrDraft, activeCopyProject?.workspaceRoot ?? null),
     thread:
       pathname === "/pull-requests" || pathname === "/issues" || !activeThread
         ? null

@@ -561,15 +561,21 @@ function fileLinkPaths(
 
 /**
  * The latest turn that changed a file link's file, for Open diff. The review screen reads the
- * thread's own folder, so a link outside it offers none.
+ * thread's checkout, so a link outside it offers none.
  */
 function latestTurnChangingLinkedFile(
   paths: ReturnType<typeof fileLinkPaths>,
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
+  diffRef: ScopedThreadRef,
 ) {
-  return paths?.relativePath == null
+  const path = paths?.relativePath ?? paths?.fullPath;
+  return path == null
     ? null
-    : findLatestTurnChangingFile(checkpoints, paths.relativePath);
+    : findLatestTurnChangingFile(
+        checkpoints,
+        path,
+        appAtomRegistry.get(environmentThreadDetails.threadAtom(diffRef))?.projection.thread,
+      );
 }
 
 /**
@@ -583,6 +589,7 @@ function threadLinkMenusJson(
   directory: string | null,
   workspaceRoot: string | null,
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
+  diffRef: ScopedThreadRef,
   resolve: MessageResolver,
 ): string {
   // Bare URLs are links too: the renderer autolinks them, minus the sentence's punctuation.
@@ -610,7 +617,7 @@ function threadLinkMenusJson(
       target,
       paths && {
         ...paths,
-        changed: latestTurnChangingLinkedFile(paths, checkpoints) !== null,
+        changed: latestTurnChangingLinkedFile(paths, checkpoints, diffRef) !== null,
       },
     );
     if (ids.length === 0) continue;
@@ -660,6 +667,7 @@ function runLinkMenuAction(
           environmentHomeDirectory(threadRef.environmentId),
         ),
         appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(diffRef)),
+        diffRef,
       );
       if (found !== null) openDiff(found.summary.checkpointTurnCount, found.path);
       return;
@@ -1075,7 +1083,15 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
   const linkMenusJson = useMemo(() => {
     const links = hasLinkMenus
-      ? threadLinkMenusJson(text, threadRef, directory, workspaceRoot, checkpoints ?? [], m)
+      ? threadLinkMenusJson(
+          text,
+          threadRef,
+          directory,
+          workspaceRoot,
+          checkpoints ?? [],
+          diffRef,
+          m,
+        )
       : "";
     if (!videoLinks?.aliases.length) return links;
     // Default menus copy the rendered destination, even during streaming.
@@ -1087,7 +1103,17 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       items.push({ id: "share-video", label: m(msg("Share link")), icon: "square.and.arrow.up" });
     }
     return joinLinksJson(JSON.stringify(videoLinks.aliases.map((url) => ({ url, items }))), links);
-  }, [hasLinkMenus, text, videoLinks, threadRef, directory, workspaceRoot, checkpoints, m]);
+  }, [
+    hasLinkMenus,
+    text,
+    videoLinks,
+    threadRef,
+    directory,
+    workspaceRoot,
+    checkpoints,
+    diffRef,
+    m,
+  ]);
   const onLinkMenuAction = useCallback(
     (url: string, id: string) => {
       const target = videoLinks?.targets.get(url);
