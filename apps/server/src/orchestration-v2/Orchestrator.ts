@@ -15313,7 +15313,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
-    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    // The words are no longer the workflow's, so neither is the message.
+    const { workflowRun, ...ownMessage } = queuedMessage;
+    const editedMessage =
+      workflowRun === undefined
+        ? queuedMessage
+        : {
+            ...ownMessage,
+            ...(command.createdBy === undefined ? {} : { createdBy: command.createdBy }),
+            ...(command.creationSource === undefined
+              ? {}
+              : { creationSource: command.creationSource }),
+          };
+    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = editedMessage;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -15322,7 +15334,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
       payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
+        ...(command.modelSelection === undefined ? editedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),
@@ -15330,6 +15342,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     });
     if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
+      const { workflowRun: _workflowRun, ...editedTurnItem } = queuedTurnItem;
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.threadId,
@@ -15338,7 +15351,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
         payload: withoutGuestAttribution({
-          ...queuedTurnItem,
+          ...editedTurnItem,
           text: command.text,
           ...editedAttachments,
           ...(command.context ? { context: command.context } : {}),

@@ -224,6 +224,7 @@ export const make = Effect.gen(function* () {
         reason: "An agent step needs a `project` to start in, or a `thread` to continue.",
       });
     }
+    const workflowRun = { environmentId: here, ...input.origin };
     const projectId = isProjectPath(input.project)
       ? yield* projectAt(environment, input.project)
       : input.project;
@@ -247,9 +248,10 @@ export const make = Effect.gen(function* () {
         message: input.prompt,
         ...outputSchema,
         clientRequestId: requestId,
-        // The thread there says which run it is a step of, and where that run lives.
-        workflowRun: { environmentId: here, ...input.origin },
+        // For a machine that does not read the header yet.
+        workflowRun,
       },
+      workflowRun,
     );
     if (launched.runId === null) {
       return yield* new WorkflowAgentError({

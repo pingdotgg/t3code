@@ -47,15 +47,16 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  const workflowRun = {
+    environmentId: EnvironmentId.make("here"),
+    runId: "run-1",
+    workflow: "pr-review",
+    step: "deliver",
+  };
+
   it.effect("a queued workflow message names its run in the chat and to the agent", () => {
     const story = Story.make({ name: "queue-workflow-message" });
     const t1 = Thread.ref("workflow-message");
-    const workflowRun = {
-      environmentId: EnvironmentId.make("here"),
-      runId: "run-1",
-      workflow: "pr-review",
-      step: "deliver",
-    };
     return story(
       Story.runningTurn(t1, "active"),
       Story.when(
@@ -72,6 +73,54 @@ describe("Spec: Queue and Holds", () => {
           (candidate) => candidate.type === "user_message" && candidate.text === "findings",
         );
         assert.deepInclude(item, { workflowRun });
+      }),
+    );
+  });
+
+  it.effect("a queued workflow message becomes whoever's edits it", () => {
+    const story = Story.make({ name: "queue-workflow-message-edit" });
+    const t1 = Thread.ref("workflow-message-edit");
+    const image = {
+      type: "image" as const,
+      id: "shot",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 1,
+    };
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "findings", {
+          createdBy: "system",
+          creationSource: "server",
+          workflowRun,
+        }),
+      ),
+      Story.when(
+        Thread.editQueued(t1, 0, {
+          text: "my words",
+          attachments: [image],
+          createdBy: "user",
+          creationSource: "web",
+        }),
+      ),
+      Story.projection(t1, (p) => {
+        const message = p.messages.find((candidate) => candidate.text === "my words");
+        assert.deepInclude(message, {
+          createdBy: "user",
+          creationSource: "web",
+          attachments: [image],
+        });
+        assert.notProperty(message, "workflowRun");
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /^my words/),
+      Story.projection(t1, (p) => {
+        const item = p.turnItems.find(
+          (candidate) => candidate.type === "user_message" && candidate.text === "my words",
+        );
+        assert.deepInclude(item, { attachments: [image] });
+        assert.notProperty(item, "workflowRun");
       }),
     );
   });

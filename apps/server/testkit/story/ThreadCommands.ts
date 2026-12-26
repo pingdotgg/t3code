@@ -11,7 +11,9 @@ import {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  OrchestrationV2Actor,
   OrchestrationV2Command,
+  OrchestrationV2CreationSource,
   OrchestrationV2LinkedSender,
   OrchestrationV2Notification,
   OrchestrationV2RemoteTaskChild,
@@ -400,6 +402,8 @@ export const Thread = {
       readonly text: string;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
+      readonly createdBy?: OrchestrationV2Actor;
+      readonly creationSource?: OrchestrationV2CreationSource;
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -418,6 +422,8 @@ export const Thread = {
         text: input.text,
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
+        ...(input.createdBy === undefined ? {} : { createdBy: input.createdBy }),
+        ...(input.creationSource === undefined ? {} : { creationSource: input.creationSource }),
       };
     }),
   }),

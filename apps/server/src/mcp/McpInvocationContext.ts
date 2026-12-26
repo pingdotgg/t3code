@@ -18,6 +18,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 
 const ALL_MCP_CAPABILITIES = [
@@ -90,6 +91,35 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
  * Read only from a linked client.
  */
 export const WORKFLOW_RUN_HEADER = "t3-workflow-run";
+
+const WORKFLOW_RUN_ID_MAX_LENGTH = 128;
+const WORKFLOW_NAME_MAX_LENGTH = 100;
+const CONTROL_CHARACTERS = /\p{Cc}/u;
+
+/**
+ * The run a linked environment says this request is for. A request made for an agent there belongs
+ * to that agent, and only this environment names its own runs.
+ */
+export const linkedWorkflowRun = (
+  scope: McpInvocationScope,
+  run: OrchestrationV2WorkflowOrigin,
+): OrchestrationV2WorkflowOrigin | undefined => {
+  if (
+    scope.thread !== undefined ||
+    scope.client?.linked !== true ||
+    scope.client.senderThread !== undefined ||
+    run.environmentId === scope.environmentId ||
+    run.environmentId.length > WORKFLOW_RUN_ID_MAX_LENGTH ||
+    run.runId.length > WORKFLOW_RUN_ID_MAX_LENGTH ||
+    Object.values(run).some((part) => CONTROL_CHARACTERS.test(part))
+  )
+    return undefined;
+  return {
+    ...run,
+    workflow: graphemePrefix(run.workflow, WORKFLOW_NAME_MAX_LENGTH).trim(),
+    step: graphemePrefix(run.step, WORKFLOW_NAME_MAX_LENGTH).trim(),
+  };
+};
 
 /** A header because older peers reject unknown tool arguments. */
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";

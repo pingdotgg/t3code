@@ -242,7 +242,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
-    /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
+    /** Older linked environments name their workflow run here instead of in `T3-Workflow-Run`. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   }),
   success: Schema.Struct({

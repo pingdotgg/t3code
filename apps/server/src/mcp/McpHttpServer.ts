@@ -308,7 +308,10 @@ const withSenderThread = (
 
 const decodeWorkflowRun = Schema.decodeUnknownOption(OrchestrationV2WorkflowOrigin);
 
-/** Records the workflow run a linked environment calls for; a malformed header only loses it. */
+/**
+ * Records the workflow run a linked environment calls for; a malformed header only loses it. Runs
+ * after `withSenderThread`, since a request made for an agent there is not a run's.
+ */
 const withWorkflowRun = (
   invocation: McpInvocationContext.McpInvocationScope,
   request: HttpServerRequest.HttpServerRequest,
@@ -324,9 +327,12 @@ const withWorkflowRun = (
   } catch {
     return invocation;
   }
-  return Option.isNone(decoded)
+  const workflowRun = Option.isNone(decoded)
+    ? undefined
+    : McpInvocationContext.linkedWorkflowRun(invocation, decoded.value);
+  return workflowRun === undefined
     ? invocation
-    : { ...invocation, client: { ...invocation.client, workflowRun: decoded.value } };
+    : { ...invocation, client: { ...invocation.client, workflowRun } };
 };
 
 /** Same bound as a client name at registration (`McpOAuth`). */

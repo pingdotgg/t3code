@@ -155,7 +155,20 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
+    case "message.dispatch": {
+      // Only the server says a message came from anything but the client itself.
+      const {
+        workflowRun: _workflowRun,
+        scheduledTaskId: _scheduledTaskId,
+        senderThreadId: _senderThreadId,
+        linkedSender: _linkedSender,
+        notification: _notification,
+        delegatedCompletion: _delegatedCompletion,
+        ...rest
+      } = command;
+      return { ...rest, ...provenance };
+    }
+    case "queued-run.edit":
     case "runtime-request.respond":
     case "thread.fork":
     case "thread.merge_back":
