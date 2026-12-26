@@ -4,6 +4,7 @@ import {
   createProjectFaviconUrlAtomFamily,
 } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Equal from "effect/Equal";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -23,7 +24,8 @@ const localMediaEnvironment = Atom.make((get) => {
   return connection._tag === "None" || config === null
     ? null
     : { environmentId, httpBaseUrl: connection.value.httpBaseUrl };
-});
+  // Rebuilt after its last image unmounts; an equal value must not count as a change.
+}).pipe(Atom.withEquality(Equal.equals));
 
 export const assetEnvironment = createAssetEnvironmentAtoms(
   connectionAtomRuntime,

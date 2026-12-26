@@ -18,8 +18,10 @@ export function ThreadWorkspaceMutationIdProvider(props: {
   readonly workspace: ThreadWorkspace;
   readonly children: ReactNode;
 }) {
+  const { detailRef } = props.workspace;
+  const mutationId = useWorkspaceMutationId(detailRef);
   return (
-    <WorkspaceMutationIdContext value={useWorkspaceMutationId(props.workspace.detailRef)}>
+    <WorkspaceMutationIdContext value={{ threadId: detailRef?.threadId ?? null, mutationId }}>
       {props.children}
     </WorkspaceMutationIdContext>
   );

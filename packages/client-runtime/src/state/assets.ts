@@ -1,8 +1,9 @@
-import type {
-  AssetCreateUrlInput,
-  AssetCreateUrlResult,
-  AssetImageDimensions,
-  AssetResource,
+import {
+  type AssetCreateUrlInput,
+  type AssetCreateUrlResult,
+  type AssetImageDimensions,
+  type AssetResource,
+  AssetWorkspaceAssetNotFoundError,
 } from "@t3tools/contracts/assets";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
@@ -13,6 +14,7 @@ import {
   isProjectFaviconFallbackUrl,
 } from "@t3tools/shared/projectFavicon";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -33,6 +35,24 @@ import { createEnvironmentQueryAtomFamily, createRuntimeCommand } from "./runtim
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
+const MISSING_FILE_STALE_TIME_MS = 30_000;
+
+const isFileNotFound = Schema.is(AssetWorkspaceAssetNotFoundError);
+
+/** When each error arrived, also with no reader mounted: a failed `AsyncResult` has no timestamp. */
+const missingFileAt = new WeakMap<AssetWorkspaceAssetNotFoundError, number>();
+
+const noteMissingFile = (error: unknown) =>
+  isFileNotFound(error)
+    ? Effect.map(Clock.currentTimeMillis, (now) => missingFileAt.set(error, now))
+    : Effect.void;
+
+const isRecentMissingFile = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause);
+  if (!isFileNotFound(error)) return false;
+  // oxlint-disable-next-line effecttsgo/global-date -- Runs in a synchronous atom read.
+  return Date.now() - (missingFileAt.get(error) ?? 0) < MISSING_FILE_STALE_TIME_MS;
+};
 
 // Family keys are built here from typed values. Re-decoding them against the wire schema would
 // throw in render on a resource the server is the one to reject, such as an over-long path.
@@ -313,12 +333,15 @@ export function createAssetEnvironmentAtoms<R, E>(
       .run(local.environmentId, minter.mint(input))
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
     return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
-  });
+  }, Effect.tapError(noteMissingFile));
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",
     execute,
     // Each mint signs a new URL, so a remounted reader reuses its URL until renewal is due.
     staleTimeMs: ASSET_URL_REFRESH_INTERVAL_MS,
+    // Scrolling and thread switches remount images. A missing file is an answer, but the file can
+    // still appear, so ask again after a while; other failures retry on the next mount.
+    isFailureFresh: isRecentMissingFile,
     idleTtlMs: ASSET_URL_IDLE_TTL_MS,
     refreshIntervalMs: ASSET_URL_REFRESH_INTERVAL_MS,
     refreshTrigger: ({ input }) =>
