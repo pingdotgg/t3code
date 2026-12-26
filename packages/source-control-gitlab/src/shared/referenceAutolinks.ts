@@ -70,6 +70,9 @@ export function gitLabReferenceAutolinks(
         kind: "commit",
       });
     } else if (mention && mention.toLowerCase() !== "all") {
+      // GitLab usernames cannot contain `[` or `]`, so `@…` right after a
+      // `[bot]` suffix is an email address like `renovate[bot]@users.noreply…`.
+      if (match.index >= 5 && text.startsWith("[bot]", match.index - 5)) continue;
       links.push({
         index: match.index,
         text: matched,
