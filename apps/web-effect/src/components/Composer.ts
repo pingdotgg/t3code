@@ -437,7 +437,10 @@ import {
   pastedSecretReferenceFiles,
   secretRequestFailureMessage,
 } from "@t3tools/client-runtime/secret-request";
-import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  leadingBoundary,
+  withReplyReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.ts";
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
@@ -8548,7 +8551,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     const side = parseSideChatCommand(text);
     const input = {
       threadId: $.props.threadId,
-      text: side?.prompt ?? text,
+      text: side?.prompt ?? withReplyReference(text, $.model.replyTo),
       provider: $.props.provider,
       model: $.props.model,
       modelOptions: [...modelOptions],

@@ -376,31 +376,40 @@ it.effect(
     }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("a reply names the response in a banner and sends it as context", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedComposer, {
-      ...threadComposerProps,
-      request: {
-        seq: 1,
-        ask: ComposerAsk.ReplyTo({
-          citation: repliedCitation,
-          itemId: TurnItemId.make("item-answer"),
-          subagents: [],
-        }),
-      },
-    });
-    yield* play.expect(Locator.text("Replying to", { exact: false })).toExist();
-    yield* play.mounted(MountPromptEditor, edited("Why there?"));
-    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    yield* expectDraft(play, "");
-    const [reply] = (yield* sentMessages)[0]?.context?.records ?? [];
-    assert.strictEqual(reply?.kind, "response");
-    assert.strictEqual(
-      reply !== undefined && "citation" in reply ? reply.citation.messageId : null,
-      "msg-answer",
-    );
-    yield* play.expect(Locator.text("Replying to", { exact: false })).toBeAbsent();
-  }).pipe(Effect.provide(playComposer())),
+it.effect(
+  "a reply names the response in a banner and sends it as context, linked from the text",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        request: {
+          seq: 1,
+          ask: ComposerAsk.ReplyTo({
+            citation: repliedCitation,
+            itemId: TurnItemId.make("item-answer"),
+            subagents: [],
+          }),
+        },
+      });
+      yield* play.expect(Locator.text("Replying to", { exact: false })).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Why there?"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* expectDraft(play, "");
+      const [message] = yield* sentMessages;
+      const [reply] = message?.context?.records ?? [];
+      assert.strictEqual(reply?.kind, "response");
+      assert.strictEqual(
+        reply !== undefined && "citation" in reply ? reply.citation.messageId : null,
+        "msg-answer",
+      );
+      // apps/web's wire format: the reply's reference leads the text, so its readers find it.
+      assert.isDefined(reply);
+      assert.strictEqual(
+        message?.text,
+        `${formatComposerContextReference({ kind: "response", contextId: reply.contextId, label: reply.label })} Why there?`,
+      );
+      yield* play.expect(Locator.text("Replying to", { exact: false })).toBeAbsent();
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("the stash badge sits in the banner dock and opens the stash over the prompt", () =>
