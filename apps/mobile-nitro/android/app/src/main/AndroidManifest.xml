@@ -6,6 +6,7 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
 
   <!-- Google Play treats hardware implied by a permission as required unless it is marked optional,
        and then hides the app on devices without it. -->
@@ -71,6 +72,11 @@
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
       </intent-filter>
     </service>
+
+    <service
+      android:name="com.t3tools.media.BackgroundDownloadJob"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
 
     <receiver
       android:name=".SubscriptionUsageWidgetProvider"
