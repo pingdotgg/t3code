@@ -186,10 +186,12 @@ const nonEmptyPath = (value: string | null | undefined): Option.Option<string> =
   Option.fromNullishOr(value).pipe(Option.filter((entry) => entry.length > 0));
 
 // macOS ICU has a null default locale, which segfaults Electron at startup, when the language in
-// LANG or LC_ALL is longer than 11 bytes.
+// LANG or LC_ALL is longer than 11 bytes. ICU counts an "i-" or "x-" prefix as part of it.
 const usableLocale = (value: string | null | undefined): Option.Option<string> =>
   trimNonEmpty(value).pipe(
-    Option.filter((locale) => Buffer.byteLength(locale.split(/[_.@-]/u, 1)[0] ?? "") <= 11),
+    Option.filter(
+      (locale) => Buffer.byteLength(/^(?:[ix][_-])?[^_.@-]*/iu.exec(locale)?.[0] ?? "") <= 11,
+    ),
   );
 
 const readEnvPath = (env: NodeJS.ProcessEnv): Option.Option<string> =>
