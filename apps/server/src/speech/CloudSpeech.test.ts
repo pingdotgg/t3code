@@ -336,6 +336,12 @@ it.effect("keeps requesting zero data retention for clients that still promise i
       ),
     );
     const fetching = Effect.provideService(FetchHttpClient.Fetch, upstream);
+    const respond = upstream.getMockImplementation()!;
+    upstream.mockImplementation(async (input) =>
+      String(input).includes("zdr=true") ? new Response(null, { status: 503 }) : respond(input),
+    );
+    expect(yield* service.models("account").pipe(fetching)).toHaveLength(3);
+    upstream.mockImplementation(respond);
     expect(yield* service.models().pipe(fetching)).toEqual([
       { id: "acme/transcribe-1", name: "acme/transcribe-1" },
     ]);

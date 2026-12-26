@@ -388,9 +388,12 @@ export const layer = Layer.effect(
       retention === "account" ? accountModels : zeroRetentionModels;
     const models = Effect.fn("CloudSpeech.models")(function* (retention?: OpenRouterRetention) {
       if (retention !== "account") return yield* zeroRetentionModels;
-      const [all, zeroRetention] = yield* Effect.all([accountModels, zeroRetentionModels], {
-        concurrency: 2,
-      });
+      // The marks only inform earlier choices, so the list stays usable without them.
+      const [all, zeroRetention] = yield* Effect.all(
+        [accountModels, zeroRetentionModels.pipe(Effect.orElseSucceed(() => null))],
+        { concurrency: 2 },
+      );
+      if (!zeroRetention) return all;
       const ids = new Set<string>(zeroRetention.map(({ id }) => id));
       return all.map((model) =>
         ids.has(model.id) ? model : { ...model, accountRetentionOnly: true as const },
