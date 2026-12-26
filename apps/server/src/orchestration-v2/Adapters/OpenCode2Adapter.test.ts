@@ -5555,6 +5555,30 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("a discarded wake no longer counts as background work", () =>
+    Effect.gen(function* () {
+      const offered =
+        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const { harness, thread, session } = yield* openResumed([
+        ...bgLaunch(CHILD),
+        execOk(),
+        ...bgWake("msg_report", "CHILD_OK"),
+        textEnded("msg_reply", "REPLY"),
+        execOk(),
+        modelSel(SESSION, "buffered"),
+      ]).pipe(offerLayer((r) => Deferred.succeed(offered, r).pipe(Effect.asVoid)));
+      yield* thread.startTurn("hi");
+      const offer = yield* Deferred.await(offered);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/buffered",
+      );
+      assert.isTrue(yield* session.hasPendingBackgroundWork!);
+      yield* offer.clearIfCurrent!();
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
   it.effect("shows external prompts sent while a continuation was pending", () =>
     Effect.gen(function* () {
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];

@@ -2871,6 +2871,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ...(notification === null ? {} : { notification }),
         dispatchIfCurrent: (dispatch) =>
           wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
+        clearIfCurrent: () => releaseWake(state, wake),
       });
     });
 
@@ -6014,6 +6015,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     };
 
+    // Callers hold the lock.
+    const stopWakes = Effect.fnUntraced(function* (state: ThreadState, wakes: ReadonlyArray<Wake>) {
+      const running = wakes.some((wake) => wake.running);
+      discardWakes(state, wakes);
+      yield* syncRosterAncestors(state);
+      if (!running) return;
+      markUnsettled(state);
+      yield* client.session
+        .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+        .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
+    });
+
     // Stop strays serially outside lock; an unresponsive child must not block all events.
     const stopStrays = (thread: ThreadState) =>
       Effect.forEach(
@@ -6028,6 +6041,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         { discard: true },
       );
+
+    /** Lets go of a wake whose run was discarded or never started, so it stops pinning the session. */
+    const releaseWake = Effect.fnUntraced(function* (state: ThreadState, wake: Wake) {
+      const released = yield* lock.withPermit(
+        Effect.gen(function* () {
+          const index = state.wakes.indexOf(wake);
+          if (index < 0) return false;
+          yield* stopWakes(state, state.wakes.splice(index, 1));
+          return true;
+        }),
+      );
+      if (released) yield* stopStrays(state);
+    });
 
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
     const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
@@ -6136,15 +6162,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               caller.stoppedChildren.add(report.childId);
             }
           }
-          const running = state.wakes.some((wake) => wake.running);
-          discardWakes(state, state.wakes.splice(0));
-          yield* syncRosterAncestors(state);
-          if (running) {
-            markUnsettled(state);
-            yield* client.session
-              .interrupt({ sessionID: Session.ID.make(state.sessionId) })
-              .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
-          }
+          yield* stopWakes(state, state.wakes.splice(0));
         }),
       );
       yield* stopStrays(state);

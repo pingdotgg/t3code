@@ -99,13 +99,20 @@ export const layer = Layer.effectDiscard(
       )[0];
       if (created === undefined) return;
       const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
+      const release = onRunEndedWithoutStarting ?? request.clearIfCurrent;
       // It queues when the run before it has not closed yet. A held run waits for the user.
       const isOnItsWay = (run: OrchestrationV2Run) =>
         run.status === "queued" && run.queueHeld !== true;
       let latest = created;
       const track = () => (isOnItsWay(latest) ? requests.track?.(request.threadId) : undefined);
       let settle = track();
-      if (settle === undefined && onRunEndedWithoutStarting === undefined) return;
+      if (
+        settle === undefined &&
+        onRunEndedWithoutStarting === undefined &&
+        (release === undefined || created.status !== "queued")
+      ) {
+        return;
+      }
       yield* threads
         .streamStoredEventsFrom({
           threadId: request.threadId,
@@ -125,17 +132,20 @@ export const layer = Layer.effectDiscard(
             return latest;
           }),
           Stream.filter((run) =>
-            onRunEndedWithoutStarting === undefined
-              ? !isOnItsWay(run)
-              : ThreadManagementService.isTerminalRunStatus(run.status),
+            onRunEndedWithoutStarting !== undefined
+              ? ThreadManagementService.isTerminalRunStatus(run.status)
+              : release === undefined
+                ? !isOnItsWay(run)
+                : run.status !== "queued",
           ),
           Stream.runHead,
           // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
           Effect.flatMap((ended) =>
-            onRunEndedWithoutStarting !== undefined &&
+            release !== undefined &&
             Option.isSome(ended) &&
+            ThreadManagementService.isTerminalRunStatus(ended.value.status) &&
             ended.value.startedAt === null
-              ? onRunEndedWithoutStarting()
+              ? release()
               : Effect.void,
           ),
           Effect.ensuring(Effect.sync(() => settle?.())),
@@ -285,6 +295,7 @@ export const layer = Layer.effectDiscard(
               outcome: "updated",
               summary: "Background activity updated",
             },
+            continuationProviderThreadId: request.providerThreadId,
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
             createdBy: "agent",
@@ -292,7 +303,7 @@ export const layer = Layer.effectDiscard(
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
           .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
-        yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
+        const outcome = yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: (error) =>
@@ -301,9 +312,21 @@ export const layer = Layer.effectDiscard(
                 providerThreadId: request.providerThreadId,
                 projectId: error.projectId,
                 instanceId: error.instanceId,
-              }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
+              }).pipe(
+                Effect.andThen(request.clearIfCurrent?.() ?? Effect.void),
+                Effect.as(Option.none<Orchestrator.OrchestratorV2DispatchResult>()),
+              ),
           }),
         );
+        // A discarded wake stores no message, so no run will release the adapter's latch. Clear it
+        // here: inside dispatchIfCurrent, an adapter that shares one permit would deadlock.
+        if (
+          Option.isSome(outcome) &&
+          outcome.value.storedEvents.length > 0 &&
+          outcome.value.storedEvents.every(({ event }) => event.type === "thread.metadata-updated")
+        ) {
+          yield* request.clearIfCurrent?.() ?? Effect.void;
+        }
       },
     );
 

@@ -468,6 +468,9 @@ export const layerExecutor: Layer.Layer<
                         ...(message.notification === undefined
                           ? {}
                           : { notification: message.notification }),
+                        ...(message.continuationProviderThreadId === undefined
+                          ? {}
+                          : { continuationProviderThreadId: message.continuationProviderThreadId }),
                         ...(message.scheduledTaskId === undefined
                           ? {}
                           : { scheduledTaskId: message.scheduledTaskId }),

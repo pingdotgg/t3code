@@ -7,12 +7,16 @@ import {
   ProjectId,
   ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type {
+  OrchestrationV2Command,
   OrchestrationV2DomainEvent,
   OrchestrationV2Notification,
+  OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
@@ -659,4 +663,265 @@ describe("ProviderContinuationService", () => {
         assert.deepEqual(yield* statuses, ["completed", "starting", "queued"]);
       }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
   );
+
+  const send = Effect.fnUntraced(function* (
+    name: string,
+    options: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = {},
+  ) {
+    yield* (yield* Orchestrator.OrchestratorV2).dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`dispatch:${name}`),
+      threadId,
+      messageId: MessageId.make(`message:${name}`),
+      text: name,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+      ...options,
+    });
+  });
+  const readRun = Effect.fnUntraced(function* (ordinal: number) {
+    const { runs } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+    return runs.find((run) => run.ordinal === ordinal)!;
+  });
+  const completeRun = Effect.fnUntraced(function* (ordinal: number) {
+    const run = yield* readRun(ordinal);
+    const now = yield* DateTime.now;
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          id: EventId.make(`evt:complete-run-${ordinal}`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+        },
+      ],
+    });
+    return run;
+  });
+  const awaitRunStatus = (ordinal: number, status: OrchestrationV2Run["status"]) =>
+    awaitEvent(
+      (event) =>
+        (event.type === "run.created" || event.type === "run.updated") &&
+        event.payload.ordinal === ordinal &&
+        event.payload.status === status,
+    );
+  /** The latch shares one permit with the dispatch, as in the ACP adapter. */
+  const offerWake = Effect.fnUntraced(function* (
+    providerThreadId: ProviderThreadId,
+    delivery: ProviderContinuationRequests.ProviderContinuationRequest["delivery"] = "adapter_buffered",
+  ) {
+    const permit = yield* Semaphore.make(1);
+    const cleared = yield* Deferred.make<void>();
+    yield* (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
+      threadId,
+      providerThreadId,
+      driver,
+      detail: null,
+      delivery,
+      dispatchIfCurrent: (effect) => permit.withPermit(Effect.asSome(effect)),
+      clearIfCurrent: () =>
+        permit.withPermit(Deferred.succeed(cleared, undefined).pipe(Effect.asVoid)),
+    });
+    return { cleared: Deferred.await(cleared) };
+  });
+
+  const wakeAndRead = Effect.fnUntraced(function* (
+    providerThreadId: ProviderThreadId,
+    ordinal: number,
+  ) {
+    const started = yield* awaitRunStatus(ordinal, "starting");
+    yield* offerWake(providerThreadId, "message_text");
+    yield* Fiber.join(started);
+    return yield* completeRun(ordinal);
+  });
+  const threadModel = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    return (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection;
+  });
+
+  it.effect("[#63693] a wake runs on the session that owns it", () =>
+    Effect.gen(function* () {
+      const newerModel = { instanceId, model: "gpt-5.4-pro" };
+      yield* createThread(threadId);
+      yield* send("main-1");
+      const main = (yield* completeRun(1)).providerThreadId!;
+      yield* send("schedule-2", {
+        freshContext: true,
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:fresh-loop"),
+        creationSource: "server",
+      });
+      const schedule = (yield* completeRun(2)).providerThreadId!;
+      assert.notEqual(schedule, main);
+      assert.equal((yield* wakeAndRead(main, 3)).providerThreadId, main);
+
+      // Queued behind a turn on another session, whose newer model is not the schedule's.
+      yield* send("main-4", { modelSelection: newerModel });
+      const queued = yield* awaitRunStatus(5, "queued");
+      yield* offerWake(schedule);
+      yield* Fiber.join(queued);
+      const started = yield* awaitRunStatus(5, "starting");
+      yield* completeRun(4);
+      yield* Fiber.join(started);
+      const queuedWake = yield* completeRun(5);
+      assert.equal(queuedWake.providerThreadId, schedule);
+      assert.deepEqual(queuedWake.modelSelection, modelSelection);
+
+      // The dispatch projection omits run 5 here, the schedule's last.
+      yield* send("main-6");
+      assert.equal((yield* completeRun(6)).providerThreadId, main);
+      const immediateWake = yield* wakeAndRead(schedule, 7);
+      assert.equal(immediateWake.providerThreadId, schedule);
+      assert.deepEqual(immediateWake.modelSelection, modelSelection);
+      assert.deepEqual(yield* threadModel, newerModel);
+    }).pipe(Effect.provide(harnessLayer("continuation-owning-session")), Effect.scoped),
+  );
+
+  it.effect("a wake in the thread's conversation runs on the model picked when it starts", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const pick = (model: string) =>
+        orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`pick:${model}`),
+          threadId,
+          modelSelection: { instanceId, model },
+        });
+      yield* createThread(threadId);
+      yield* send("main-1");
+      const queued = yield* awaitRunStatus(2, "queued");
+      yield* offerWake((yield* readRun(1)).providerThreadId!, "message_text");
+      yield* Fiber.join(queued);
+      yield* pick("gpt-5.4-pro");
+      const started = yield* awaitRunStatus(2, "starting");
+      const main = (yield* completeRun(1)).providerThreadId!;
+      yield* Fiber.join(started);
+      assert.equal((yield* completeRun(2)).modelSelection.model, "gpt-5.4-pro");
+
+      yield* pick("gpt-5.4-mini");
+      assert.equal((yield* wakeAndRead(main, 3)).modelSelection.model, "gpt-5.4-mini");
+
+      // A message queued ahead of the wake brings its own pick.
+      yield* send("main-4");
+      yield* send("main-5", {
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* TestClock.adjust("1 second");
+      const wakeQueued = yield* awaitRunStatus(6, "queued");
+      yield* offerWake(main, "message_text");
+      yield* Fiber.join(wakeQueued);
+      const messageStarted = yield* awaitRunStatus(5, "starting");
+      yield* completeRun(4);
+      yield* Fiber.join(messageStarted);
+      const wakeStarted = yield* awaitRunStatus(6, "starting");
+      yield* completeRun(5);
+      yield* Fiber.join(wakeStarted);
+      assert.deepEqual((yield* readRun(6)).modelSelection, modelSelection);
+      assert.deepEqual(yield* threadModel, modelSelection);
+    }).pipe(Effect.provide(harnessLayer("continuation-thread-pick")), Effect.scoped),
+  );
+
+  it.effect("discards a wake from before /clear and releases its latch", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      yield* send("before-clear");
+      const old = yield* completeRun(1);
+      yield* send("after-clear", { freshContext: true });
+      yield* completeRun(2);
+
+      yield* (yield* offerWake(old.providerThreadId!)).cleared;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
+    }).pipe(Effect.provide(harnessLayer("continuation-before-clear")), Effect.scoped),
+  );
+
+  it.effect("discards queued and new wakes from a provider the thread switched away from", () => {
+    const secondInstanceId = ProviderInstanceId.make("claudeAgent");
+    const secondModel = { instanceId: secondInstanceId, model: "claude-haiku-4-5" };
+    return Effect.gen(function* () {
+      yield* createThread(threadId);
+      yield* send("codex-1");
+      const codex = yield* readRun(1);
+      yield* send("claude-2", {
+        modelSelection: secondModel,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* TestClock.adjust("1 second");
+      const queued = yield* awaitRunStatus(3, "queued");
+      const queuedWake = yield* offerWake(codex.providerThreadId!);
+      yield* Fiber.join(queued);
+
+      const switched = yield* awaitRunStatus(2, "starting");
+      yield* completeRun(1);
+      yield* Fiber.join(switched);
+      const cancelled = yield* awaitRunStatus(3, "cancelled");
+      yield* completeRun(2);
+      yield* Fiber.join(cancelled);
+      yield* queuedWake.cleared;
+
+      yield* (yield* offerWake(codex.providerThreadId!)).cleared;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(projection.runs, 3);
+      assert.deepEqual(projection.thread.modelSelection, secondModel);
+
+      // Claude compacts, so switching back opens a new codex session and the old one stays retired.
+      const claude = yield* readRun(2);
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("evt:claude-compaction"),
+            type: "turn-item.updated",
+            threadId,
+            runId: claude.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("turn-item:claude-compaction"),
+              type: "compaction",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              threadId,
+              runId: claude.id,
+              nodeId: claude.rootNodeId,
+              providerThreadId: claude.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1_000,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      yield* send("codex-4", { modelSelection });
+      const codexAgain = yield* completeRun(4);
+      assert.notEqual(codexAgain.providerThreadId, codex.providerThreadId);
+      yield* (yield* offerWake(codex.providerThreadId!)).cleared;
+      assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 4);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "continuation-provider-switch" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            idleAdapter,
+            {
+              ...idleAdapter,
+              instanceId: secondInstanceId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+            },
+          ]),
+          { runEffectWorker: false },
+        ),
+      ),
+      Effect.scoped,
+    );
+  });
 });
