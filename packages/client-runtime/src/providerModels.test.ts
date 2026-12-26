@@ -5,6 +5,8 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  bulkHideModels,
+  foldProviderModels,
   hideModelsPatch,
   listProviderModels,
   moveProviderModel,
@@ -53,6 +55,31 @@ describe("provider models", () => {
       "",
     );
     expect(moveProviderModel(held.rows, "a", 2)).toEqual(["b", "c", "a"]);
+  });
+
+  it("hides only what the filter leaves, and never folds away favorites or custom models", () => {
+    const lists = {
+      models: [
+        ...Array.from({ length: 40 }, (_, index) => model(`m${index}`)),
+        model("m-mine", true),
+      ],
+      hiddenModels: ["m31"],
+      favoriteModels: ["m39", "m-gone"],
+      modelOrder: [],
+    };
+    expect(bulkHideModels(listProviderModels(lists, new Map(), "m3"))).toEqual({
+      hidden: true,
+      slugs: ["m39", "m3", "m30", "m32", "m33", "m34", "m35", "m36", "m37", "m38"],
+    });
+    expect(bulkHideModels(listProviderModels(lists, new Map(), "m31"))).toEqual({
+      hidden: false,
+      slugs: ["m31"],
+    });
+
+    const { rows } = listProviderModels(lists, new Map(), "");
+    const folded = foldProviderModels(rows, new Set(["m30"])).map(({ model: { slug } }) => slug);
+    expect(folded).toHaveLength(22);
+    expect(folded).toEqual(expect.arrayContaining(["m39", "m-gone", "m30", "m-mine"]));
   });
 
   it("shows a change until the settings that follow its reply, and takes back a failed one", () => {
