@@ -2,6 +2,9 @@ configurations.configureEach {
   resolutionStrategy.force("com.google.guava:listenablefuture:1.0")
 }
 
+// The runtime project collects each module's Kotlin sources, but not its resources.
+android.sourceSets.main.res.srcDir(new File(buildscript.sourceFile.parentFile, "src/main/res"))
+
 dependencies {
   implementation("androidx.webkit:webkit:1.14.0")
   implementation("com.google.guava:listenablefuture:1.0")
@@ -10,6 +13,9 @@ dependencies {
   implementation("androidx.camera:camera-lifecycle:1.6.0")
   implementation("androidx.camera:camera-video:1.6.0")
   implementation("androidx.camera:camera-view:1.6.0")
+  implementation("androidx.media3:media3-exoplayer:1.9.1")
+  implementation("androidx.media3:media3-exoplayer-hls:1.9.1")
+  implementation("androidx.media3:media3-ui:1.9.1")
   implementation("com.google.mlkit:barcode-scanning:17.3.0")
   implementation("com.caverock:androidsvg-aar:1.4")
   implementation("com.squareup.okhttp3:okhttp:4.12.0")

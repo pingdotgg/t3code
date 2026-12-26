@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PlayerView reads surface_type only from XML. A SurfaceView would ignore the frame's rounded corners. -->
+<androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  app:surface_type="texture_view"
+  app:time_bar_scrubbing_enabled="true" />
