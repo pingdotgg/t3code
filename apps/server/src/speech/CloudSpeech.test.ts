@@ -245,32 +245,50 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
   }),
 );
 
-it.effect("uploads to OpenRouter only for a listed exact model, as zero-retention JSON WAV", () =>
+const testCloudSpeech = CloudSpeech.CloudSpeech.pipe(
+  Effect.provide(
+    CloudSpeech.layer.pipe(
+      Layer.provide(SecretResolverLayer.layer),
+      Layer.provide(NodeCrypto.layerSecureRandom),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+    ),
+  ),
+);
+
+it.effect("sends WAV and M4A with hints only to listed OpenRouter models with zero retention", () =>
   Effect.gen(function* () {
+    const keyterms = (maxItems: number) => [
+      { output_modalities: [{ supported_parameters: { keyterms: { max_items: maxItems } } }] },
+    ];
+    const models = [
+      { id: "microsoft/mai-transcribe-2.5", endpoints: keyterms(1) },
+      { id: "elevenlabs/scribe-v2", endpoints: keyterms(2) },
+      {
+        id: "acme/transcribe-2",
+        endpoints: [...keyterms(5), { output_modalities: [{ supported_parameters: {} }] }],
+      },
+    ];
     const upstream = vi.fn<typeof fetch>(async (input) =>
       new URL(String(input)).pathname.endsWith("/models")
-        ? Response.json({ data: [{ id: "acme/transcribe-1" }, { id: "acme/transcribe-2" }] })
+        ? Response.json({ data: models })
         : Response.json({ text: "hello" }),
     );
-    const service = yield* CloudSpeech.CloudSpeech.pipe(
-      Effect.provide(
-        CloudSpeech.layer.pipe(
-          Layer.provide(SecretResolverLayer.layer),
-          Layer.provide(NodeCrypto.layerSecureRandom),
-          Layer.provide(NodeServices.layer),
-          Layer.provide(FetchHttpClient.layer),
-          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-        ),
-      ),
-    );
+    const service = yield* testCloudSpeech;
     const uploads = () =>
       upstream.mock.calls.filter(([url]) => String(url).endsWith("/audio/transcriptions"));
-    const transcribe = (model: string | undefined) =>
+    const transcribe = (model: string | undefined, speechHints = ["Vite"], terms = ["T3 Code"]) =>
       service
         .transcribe(
           "openrouter",
           new Uint8Array(new Float32Array([0, 0.5]).buffer),
-          { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
+          {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            speechLanguage: "en",
+            speechHints,
+            speechCustomWords: terms.map((term) => ({ term, aliases: ["tea three"] })),
+          },
           model,
         )
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
@@ -300,13 +318,95 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     };
     expect(body).toMatchObject({
       model: "acme/transcribe-2",
-      provider: { zdr: true },
+      provider: {
+        zdr: true,
+        options: { azure: { phraseList: { phrases: ["Vite", "T3 Code"] } } },
+      },
       input_audio: { format: "wav" },
     });
     expect(body.models).toBeUndefined();
+    expect(body).not.toHaveProperty("keyterms");
+    const sixWords = "one two three four five six";
+    const m4a = new TextEncoder().encode("prefix....ftypM4A ...suffix").subarray(6, -6);
+    yield* service
+      .transcribe(
+        "openrouter",
+        m4a,
+        { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechHints: [sixWords, "extra"] },
+        "microsoft/mai-transcribe-2.5",
+        "m4a",
+      )
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    const uploadBody = (index: number) =>
+      Effect.promise(() => new Response(uploads()[index]![1]!.body).json());
+    const mai = yield* uploadBody(1);
+    expect(mai).toMatchObject({
+      input_audio: { format: "m4a", data: Buffer.from(m4a).toString("base64") },
+      keyterms: [sixWords],
+      provider: { zdr: true },
+    });
+    expect(mai).not.toHaveProperty("provider.options");
+    const fiveWords = "one two three four five";
+    const fiftyChars = "a".repeat(50);
+    yield* transcribe(
+      "elevenlabs/scribe-v2",
+      [fiftyChars + "b", fiveWords],
+      [sixWords, fiveWords, fiftyChars, "extra"],
+    );
+    expect(yield* uploadBody(2)).toMatchObject({
+      keyterms: [fiveWords, fiftyChars],
+    });
     const wav = Buffer.from(body.input_audio.data, "base64");
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
+  }),
+);
+
+it.effect("falls back on a stalled OpenRouter capabilities lookup and retries after a minute", () =>
+  Effect.gen(function* () {
+    const model = "microsoft/mai-transcribe-2.5";
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const uploads: unknown[] = [];
+    let lookups = 0;
+    const upstream: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/audio/transcriptions/models")) {
+        lookups += 1;
+        if (lookups === 1) {
+          started.resolve();
+          await resume.promise;
+        }
+        const endpoints = [{ output_modalities: [{ supported_parameters: { keyterms: {} } }] }];
+        return Response.json({ data: [{ id: model, endpoints }] });
+      }
+      if (path.endsWith("/models")) return Response.json({ data: [{ id: model }] });
+      uploads.push(await new Response(init?.body).json());
+      return Response.json({ text: "hello" });
+    };
+    const service = yield* testCloudSpeech;
+    yield* service.setKey("openrouter", Redacted.make("router-key"));
+    const transcribe = service
+      .transcribe(
+        "openrouter",
+        new Uint8Array(new Float32Array([0, 0.5]).buffer),
+        { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechHints: ["Vite"] },
+        model,
+      )
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    const first = yield* Effect.forkChild(transcribe);
+    yield* Effect.promise(() => started.promise);
+    yield* TestClock.adjust("2 seconds");
+    resume.resolve();
+    expect(yield* Fiber.join(first)).toBe("hello");
+    yield* transcribe;
+    expect(lookups).toBe(1);
+    for (const upload of uploads) {
+      expect(upload).toHaveProperty("provider.options.azure.phraseList.phrases", ["Vite"]);
+    }
+    yield* TestClock.adjust("1 minute");
+    yield* transcribe;
+    expect(uploads[2]).toMatchObject({ keyterms: ["Vite"] });
   }),
 );
 
