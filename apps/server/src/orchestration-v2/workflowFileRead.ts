@@ -23,6 +23,7 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
   readonly path: string;
   readonly extension: string;
   readonly byteCap: number;
+  readonly maxLineBytes?: number;
   readonly tail?: boolean;
   readonly configDir?: string;
   /** Reads complete lines from a byte offset; resets to zero after shrinkage or inode changes. */
@@ -92,18 +93,66 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
             input.fromOffset.offset <= stat.size
               ? input.fromOffset.offset
               : 0;
+          const maxLineBytes = Math.max(input.byteCap, input.maxLineBytes ?? input.byteCap);
           const buffer = Buffer.alloc(Math.min(stat.size - start, input.byteCap));
           const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
           const read = buffer.subarray(0, bytesRead);
-          // Defer partial lines; skip single over-cap lines so the cursor can advance.
           const lineEnd = read.lastIndexOf(0x0a) + 1;
-          const consumed = lineEnd === 0 && bytesRead === input.byteCap ? bytesRead : lineEnd;
+          if (lineEnd > 0 || bytesRead < input.byteCap) {
+            return {
+              contents: read.subarray(0, lineEnd).toString("utf8"),
+              // Only the cap signals truncation; a half-written last line does not.
+              truncated: stat.size - start > input.byteCap,
+              startOffset: start,
+              endOffset: start + lineEnd,
+              identity,
+            };
+          }
+          // Continue past byteCap to finish a single long line (e.g. a base64 image tool result).
+          const chunks: Array<Buffer> = [read];
+          let totalRead = bytesRead;
+          let foundNewline = false;
+          while (totalRead < maxLineBytes && start + totalRead < stat.size) {
+            const nextLength = Math.min(
+              input.byteCap,
+              maxLineBytes - totalRead,
+              stat.size - (start + totalRead),
+            );
+            const nextBuffer = Buffer.alloc(nextLength);
+            const { bytesRead: nextRead } = await handle.read(
+              nextBuffer,
+              0,
+              nextLength,
+              start + totalRead,
+            );
+            if (nextRead === 0) break;
+            const slice = nextBuffer.subarray(0, nextRead);
+            const nl = slice.indexOf(0x0a);
+            if (nl !== -1) {
+              chunks.push(slice.subarray(0, nl + 1));
+              totalRead += nl + 1;
+              foundNewline = true;
+              break;
+            }
+            chunks.push(slice);
+            totalRead += nextRead;
+          }
+          if (foundNewline) {
+            return {
+              contents: Buffer.concat(chunks, totalRead).toString("utf8"),
+              truncated: start + totalRead < stat.size,
+              startOffset: start,
+              endOffset: start + totalRead,
+              identity,
+            };
+          }
+          // Defer incomplete lines below maxLineBytes; skip lines past maxLineBytes so the cursor can advance.
+          const skipOverCap = totalRead === maxLineBytes;
           return {
-            contents: read.subarray(0, lineEnd).toString("utf8"),
-            // Only the cap signals truncation; a half-written last line does not.
-            truncated: stat.size - start > input.byteCap,
+            contents: "",
+            truncated: skipOverCap && stat.size - start > totalRead,
             startOffset: start,
-            endOffset: start + consumed,
+            endOffset: start + (skipOverCap ? totalRead : 0),
             identity,
           };
         }

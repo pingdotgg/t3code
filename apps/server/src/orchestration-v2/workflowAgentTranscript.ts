@@ -13,6 +13,7 @@ import { field, text } from "./unknownField.ts";
 import { readContainedWorkflowFile, type WorkflowFileIdentity } from "./workflowFileRead.ts";
 
 const TRANSCRIPT_READ_BYTE_CAP = 512 * 1024;
+const TRANSCRIPT_MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 const AGENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -71,6 +72,7 @@ export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflow
     path: NodePath.join(input.transcriptDir, `agent-${input.agentId}.jsonl`),
     extension: ".jsonl",
     byteCap: TRANSCRIPT_READ_BYTE_CAP,
+    maxLineBytes: TRANSCRIPT_MAX_LINE_BYTES,
     fromOffset: input.cursor,
     ...(input.configDir === undefined ? {} : { configDir: input.configDir }),
   });
