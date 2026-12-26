@@ -5057,8 +5057,9 @@ export function subscribeMovedComposerDrafts(
       ) {
         return;
       }
-      store.moveComposerContent(from, to);
+      // Keys go first: a source still listed for its key would start this move again on every write.
       movePendingKeys(composerTargetKey(from), composerTargetKey(to));
+      store.moveComposerContent(from, to);
       // A finished image joining the draft can trigger this move while its placeholder is still
       // listed; the intake drops that one in the same tick, and only the unfinished ones follow.
       queueMicrotask(() => movePreparingComposerImagesToThread(composerTargetKey(from), to));

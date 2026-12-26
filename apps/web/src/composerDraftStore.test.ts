@@ -1604,6 +1604,8 @@ it("takes an unsent draft along when its thread moves to another machine", async
 
 it("takes a pasted API key along when the moved draft holds nothing else", () => {
   const { here, there, depart } = movedDraftHarness();
+  // A saved setting keeps the emptied source draft in the store.
+  useComposerDraftStore.getState().setRuntimeMode(here, "approval-required");
   const pastedKey = pasteKey(here);
 
   depart();
