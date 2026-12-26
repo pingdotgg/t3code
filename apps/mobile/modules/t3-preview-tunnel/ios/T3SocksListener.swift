@@ -148,10 +148,8 @@ private final class T3SocksConnection {
   private var toServer = T3HostSwap(from: T3Loopback.standInHost, to: "localhost")
   private var toPage = T3HostSwap(from: "localhost", to: T3Loopback.standInHost)
   private let numericToServer = T3HostSwap(from: T3Loopback.numericStandInHost, to: "127.0.0.1")
-  // Only as a URL's host, since a page can also use the address as data. On once the page names the
-  // numeric stand-in, so a localhost page's 127.0.0.1 stays as written.
-  private var numericToPage = T3HostSwap(
-    from: "//127.0.0.1", to: "//" + T3Loopback.numericStandInHost)
+  // Set once the page names the numeric stand-in, so replies to a localhost page stay as written.
+  private var numericReplies: T3NumericReplies?
 
   init(
     connection: NWConnection,
@@ -277,12 +275,12 @@ private final class T3SocksConnection {
     }
     guard toServer.isEnabled else { return data }
     let swapped = numericToServer.apply(data)
-    if swapped != data { numericToPage.decide(true) }
+    if swapped != data, numericReplies == nil { numericReplies = T3NumericReplies() }
     return toServer.apply(swapped)
   }
 
   private func swapToPage(_ data: Data) -> Data {
-    let data = numericToPage.isEnabled ? numericToPage.apply(data) : data
+    let data = numericReplies?.apply(data) ?? data
     return toPage.isEnabled ? toPage.apply(data) : data
   }
 
@@ -364,9 +362,7 @@ struct T3HostSwap {
     var bytes = [UInt8](data)
     var index = 0
     while index + from.count <= bytes.count {
-      if bytes[index..<(index + from.count)].elementsEqual(from),
-        !continuesNumber(bytes, at: index + from.count)
-      {
+      if bytes[index..<(index + from.count)].elementsEqual(from) {
         bytes.replaceSubrange(index..<(index + from.count), with: to)
         index += from.count
       } else {
@@ -375,11 +371,48 @@ struct T3HostSwap {
     }
     return Data(bytes)
   }
+}
 
-  /// 127.0.0.1 also starts 127.0.0.10, which is another host.
-  private func continuesNumber(_ bytes: [UInt8], at end: Int) -> Bool {
-    let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
-    return end < bytes.count && digits.contains(bytes[end]) && from.last.map(digits.contains) == true
+/// Points the URLs a 127.0.0.1 page follows at its stand-in: redirects, CORS origins, and quoted or
+/// `url(...)` URLs in web content, which servers build from the Host they saw. Text such as a
+/// `curl http://127.0.0.1` command stays as written. A URL split across chunks is missed.
+private struct T3NumericReplies {
+  private static let header = try! NSRegularExpression(
+    pattern: #"(?im)^((?:location|access-control-allow-origin):[ \t]*(?:https?:)?//)127\.0\.0\.1(?=[:/?#\s]|\z)"#)
+  private static let webContent = try! NSRegularExpression(
+    pattern: #"(?im)^content-type:[^;\r\n]*(?:html|css|javascript|json)"#)
+  private static let bodyUrl = try! NSRegularExpression(
+    pattern: #"(?i)(["'`(](?:(?:https?|wss?):)?\\?/\\?/)127\.0\.0\.1(?=[:/?#"'`)\\]|\z)"#)
+
+  private var isWebContent = false
+
+  /// A browser waits for a reply before its next request, so each reply's head starts a chunk.
+  mutating func apply(_ data: Data) -> Data {
+    var body = data
+    var head = Data()
+    if data.starts(with: Data("HTTP/1.".utf8)) {
+      let end = data.range(of: Data("\r\n\r\n".utf8))?.upperBound ?? data.endIndex
+      head = data[..<end]
+      body = data[end...]
+      isWebContent = Self.matches(Self.webContent, head)
+      head = Self.replace(Self.header, in: head)
+    }
+    return head + (isWebContent ? Self.replace(Self.bodyUrl, in: body) : body)
+  }
+
+  // Latin-1 maps every byte to one character and back, so other bytes survive unchanged.
+  private static func text(_ data: Data) -> String { String(data: data, encoding: .isoLatin1) ?? "" }
+
+  private static func matches(_ regex: NSRegularExpression, _ data: Data) -> Bool {
+    let text = text(data)
+    return regex.firstMatch(in: text, range: NSRange(location: 0, length: data.count)) != nil
+  }
+
+  private static func replace(_ regex: NSRegularExpression, in data: Data) -> Data {
+    let swapped = regex.stringByReplacingMatches(
+      in: text(data), range: NSRange(location: 0, length: data.count),
+      withTemplate: "$1" + T3Loopback.numericStandInHost)
+    return swapped.data(using: .isoLatin1) ?? data
   }
 }
 
