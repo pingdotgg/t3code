@@ -1515,7 +1515,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     );
 
     it.effect.each([".codex-global-state.json", ".codex-global-state.sqlite"])(
-      "imports scratch Codex chats that Codex Desktop assigned to a local project in %s",
+      "groups scratch and shared-folder chats by their Codex Desktop assignment in %s",
       (globalState) =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
@@ -1532,9 +1532,19 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
           const projectId = "local-project-1";
           const assignedId = "019a5f00-0000-7000-8000-00000000001a";
+          const shared = path.join(homeDir, "code", "server");
+          yield* fileSystem.makeDirectory(shared);
+          const sharedId = "019a5f00-0000-7000-8000-00000000001c";
+          const backendId = "019a5f00-0000-7000-8000-00000000001d";
           const chats = [
-            { id: assignedId, message: "Moved into the project" },
-            { id: "019a5f00-0000-7000-8000-00000000001b", message: "Still has no project" },
+            { id: sharedId, message: "Blog theme", cwd: shared },
+            { id: backendId, message: "Fix the API", cwd: shared },
+            { id: assignedId, cwd: scratchDir, message: "Moved into the project" },
+            {
+              id: "019a5f00-0000-7000-8000-00000000001b",
+              cwd: scratchDir,
+              message: "Still has no project",
+            },
           ];
           const rolloutPaths: Array<string> = [];
           for (const [index, chat] of chats.entries()) {
@@ -1552,9 +1562,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               contents: [
                 encodeTranscriptRecord({
                   type: "session_meta",
-                  payload: { id: chat.id, cwd: scratchDir },
+                  payload: { id: chat.id, cwd: chat.cwd },
                 }),
-                encodeTranscriptRecord({ type: "turn_context", payload: { cwd: scratchDir } }),
+                encodeTranscriptRecord({ type: "turn_context", payload: { cwd: chat.cwd } }),
                 encodeTranscriptRecord({
                   type: "event_msg",
                   payload: { type: "user_message", message: chat.message },
@@ -1566,8 +1576,15 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           // Codex Desktop keeps the assignment only in its global state, a JSON file until it moved to
           // SQLite; threads.project_id stays NULL.
           const settings = {
-            "thread-project-assignments": { [assignedId]: { projectKind: "local", projectId } },
-            "local-projects": { [projectId]: { rootPaths: [projectDir] } },
+            "thread-project-assignments": {
+              [assignedId]: { projectKind: "local", projectId },
+              [sharedId]: { projectKind: "local", projectId },
+              [backendId]: { projectKind: "local", projectId: "backend" },
+            },
+            "local-projects": {
+              [projectId]: { rootPaths: [projectDir, shared] },
+              backend: { rootPaths: [shared] },
+            },
           };
           const globalStatePath = path.join(codexHomePath, globalState);
           if (globalState.endsWith(".json")) {
@@ -1621,22 +1638,33 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             `);
               const insertThread = db.prepare("INSERT INTO threads VALUES (?, ?, ?, NULL)");
               for (const [index, chat] of chats.entries()) {
-                insertThread.run(chat.id, rolloutPaths[index]!, scratchDir);
+                insertThread.run(chat.id, rolloutPaths[index]!, chat.cwd);
               }
             } finally {
               db.close();
             }
           });
 
-          const result = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
-            Effect.provideService(HostProcess.HomeDirectory, homeDir),
-          );
-          expect(result.candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual(
-            [{ path: projectDir, threadCount: 1 }],
-          );
-          expect(result.candidates[0]?.lastActiveAt).toBe(
-            DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000)),
-          );
+          const homes = { claudeHomePath, codexHomePath };
+          const withHome = Effect.provideService(HostProcess.HomeDirectory, homeDir);
+          const result = yield* runScan(homes).pipe(withHome);
+          expect(result.candidates).toMatchObject([
+            {
+              path: projectDir,
+              threadCount: 2,
+              lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000 + 2)),
+            },
+            { path: shared, threadCount: 1 },
+          ]);
+          const recent = (workspaceRoot: string) =>
+            runRecentThreadOutcomes({ ...homes, workspaceRoot }).pipe(withHome);
+          expect(yield* recent(projectDir)).toMatchObject([
+            { thread: { providerSessionId: assignedId }, worktree: null },
+            { thread: { providerSessionId: sharedId }, worktree: { path: shared, branch: null } },
+          ]);
+          expect(yield* recent(shared)).toMatchObject([
+            { thread: { providerSessionId: backendId }, worktree: null },
+          ]);
 
           if (globalState.endsWith(".sqlite")) {
             // A store that exists but cannot be read must not bring the stale JSON file back.
@@ -1648,10 +1676,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               }),
               (db) => Effect.sync(() => db.close()),
             );
-            const lockedResult = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
-              Effect.provideService(HostProcess.HomeDirectory, homeDir),
-            );
-            expect(lockedResult.candidates).toEqual([]);
+            const lockedResult = yield* runScan(homes).pipe(withHome);
+            expect(lockedResult.candidates).toMatchObject([{ path: shared, threadCount: 2 }]);
           }
         }),
     );
