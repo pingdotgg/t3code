@@ -7,7 +7,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -251,7 +251,79 @@ it.effect("a running native subagent holds back provider updates after its run e
 
     yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'running'`;
     expect(yield* KeepAwake.hasProviderWork).toBe(true);
+
+    // Nothing ends the subagents of a deleted thread, so they must not block updates for good.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${at}`;
+    expect(yield* KeepAwake.hasProviderWork).toBe(false);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("provider work ends when a native subagent settles without another run", () =>
+  Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const at = DateTime.formatIso(now);
+    const threadId = ThreadId.make("thread-1");
+    const runId = RunId.make("run-1");
+    const subagentId = NodeId.make("agent-1");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+      subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+      payload_json
+    ) VALUES (${subagentId}, ${threadId}, ${runId}, 'node-1', 'claudeAgent', 'provider_native',
+      'running', ${at}, '{}')`;
+    const signals = yield* Queue.unbounded<boolean>();
+    yield* (yield* KeepAwake.activeWork(KeepAwake.hasProviderWork)).pipe(
+      Stream.runForEach((busy) => Queue.offer(signals, busy)),
+      Effect.forkScoped,
+    );
+    expect(yield* Queue.take(signals)).toBe(true);
+
+    const settled = yield* store.appendAgentEvents({
+      events: [
+        {
+          id: EventId.make("event:subagent-completed"),
+          type: "subagent.updated",
+          threadId,
+          runId,
+          nodeId: subagentId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: subagentId,
+            threadId,
+            runId,
+            parentNodeId: NodeId.make("node-1"),
+            origin: "provider_native",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt: "",
+            title: null,
+            model: null,
+            status: "completed",
+            result: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+    yield* sql`UPDATE orchestration_v2_projection_subagents SET status = 'completed'`;
+    yield* store.publishCommitted(settled);
+    expect(yield* Queue.take(signals)).toBe(false);
+  }).pipe(
+    Effect.provide(
+      OrchestrationEventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+    ),
+  ),
 );
 
 it.effect("only preparing, starting, and running runs keep the machine awake", () =>

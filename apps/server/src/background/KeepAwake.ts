@@ -11,7 +11,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
@@ -39,6 +42,14 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
   "thread.settled",
   "thread.deleted",
 ]);
+
+// A native subagent starts while its run or launcher already counts, so only its end can change
+// the answer. Its frequent progress updates must not each cause a read.
+const changesWork = (event: OrchestrationV2DomainEvent) =>
+  workEvents.has(event.type) ||
+  (event.type === "subagent.updated" &&
+    event.payload.origin === "provider_native" &&
+    !isOrchestrationV2WorkActive(event.payload.status));
 
 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held by the calling thread until the script ends.
 const WINDOWS_HOLD_SCRIPT = `$t = Add-Type -Name Power -Namespace T3 -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [Console]::Out.WriteLine()`;
@@ -222,8 +233,8 @@ export const hasActiveWork = Effect.gen(function* () {
 });
 
 /**
- * Whether a provider CLI may be in use: a run, including one waiting on a person, or background
- * work. Unlike keep-awake, a pull request watch does not count.
+ * Whether a provider CLI may be in use: a run, including one waiting on a person, background
+ * work, or a native subagent that outlived its run. Unlike keep-awake, a pull request watch does not count.
  */
 export const hasProviderWork = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -237,6 +248,19 @@ export const hasProviderWork = Effect.gen(function* () {
             AND json_extract(payload_json, '$.queueHeld') IS 1)
       )
       OR ${pendingBackgroundWork(sql)}
+      OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_subagents AS subagent
+          INDEXED BY orchestration_v2_projection_subagents_active_native_idx
+        WHERE subagent.origin = 'provider_native'
+          AND subagent.status IN ('pending', 'running', 'waiting')
+          -- A workflow member has no run; its coordinator's row counts for it.
+          AND subagent.run_id IS NOT NULL
+          -- Recovery skips deleted threads, so their subagents are never ended.
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS owner
+            WHERE owner.thread_id = subagent.thread_id AND owner.deleted_at IS NOT NULL
+          )
+      )
     ) AS active
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.active === 1;
@@ -262,7 +286,7 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
           // Filter before the live buffer so streaming message updates are never queued or sized.
           events.streamProjectedApplicationEvents({
             afterSequence,
-            filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
+            filter: (stored) => "event" in stored && changesWork(stored.event),
             project: ({ sequence }) => ({ sequence }),
           }),
         ),
