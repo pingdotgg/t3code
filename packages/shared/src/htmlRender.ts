@@ -513,14 +513,15 @@ export const htmlRenderReportsKeys = (src: string) =>
   new URL(src).searchParams.has(HTML_RENDER_KEYS_PARAM);
 export const HTML_RENDER_KEYS_SCRIPT = `<script>${keys}</script>`;
 
-/** Puts `script` ahead of everything but a leading doctype, which keeps the page's layout mode. */
+/** Puts `script` ahead of all page markup but a leading doctype, and keeps the page's layout mode. */
 export function prependHtmlRenderScript(start: Uint8Array, script: string): Uint8Array {
   // One character per byte, so the match length is a byte offset.
-  const doctype = /^(?:\xEF\xBB\xBF)?\s*<!doctype[^>]*>/i.exec(
-    new TextDecoder("latin1").decode(start),
-  );
-  const at = doctype?.[0].length ?? 0;
-  const inserted = new TextEncoder().encode(script);
+  const text = new TextDecoder("latin1").decode(start);
+  const at = /^(?:\xEF\xBB\xBF)?\s*<!doctype[^>]*>/i.exec(text)?.[0].length ?? 0;
+  // A doctype after a comment stops counting once the script precedes it.
+  const commentFirst =
+    /^(?:\xEF\xBB\xBF)?\s*<!--/.test(text) && /--!?>\s*<!doctype html>/i.test(text);
+  const inserted = new TextEncoder().encode(commentFirst ? `<!doctype html>${script}` : script);
   const page = new Uint8Array(start.byteLength + inserted.byteLength);
   page.set(start.subarray(0, at));
   page.set(inserted, at);

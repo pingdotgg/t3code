@@ -4,6 +4,7 @@ import {
   htmlRenderFrameHeight,
   htmlRenderFitHeight,
   injectHtmlRenderBootstrap,
+  prependHtmlRenderScript,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
 } from "./htmlRender.ts";
@@ -49,6 +50,20 @@ describe("htmlRenderFrameHeight", () => {
     expect(
       [1143, 1144, 1145, 1300].map((width) => htmlRenderFrameHeight(responsive, width)),
     ).toEqual([700, 250, 250, 250]);
+  });
+});
+
+describe("prependHtmlRenderScript", () => {
+  it.each([
+    ["\uFEFF<!DOCTYPE html><p>☃", "\uFEFF<!DOCTYPE html><script></script><p>☃"],
+    [
+      "<!-- a --><!doctype html><p>",
+      "<!doctype html><script></script><!-- a --><!doctype html><p>",
+    ],
+    ["<script>1</script><head>", "<script></script><script>1</script><head>"],
+  ])("runs before the page's scripts in the same layout mode: %s", (page, expected) => {
+    const bytes = prependHtmlRenderScript(new TextEncoder().encode(page), "<script></script>");
+    expect(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)).toBe(expected);
   });
 });
 
