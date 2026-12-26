@@ -242,16 +242,22 @@ it.each([
       { environmentId, projectId: detail.projectId, workspaceRoot: "/workspace", label: "Shown" },
       target,
     ];
-    reads.detail.set(
-      `${target.environmentId}:${target.projectId}`,
-      Atom.make(AsyncResult.success(withPush(targetPush))),
+    const targetDetail = Atom.make(AsyncResult.success(withPush(targetPush)));
+    reads.detail.set(`${target.environmentId}:${target.projectId}`, targetDetail);
+    executeQuery.mockImplementation(async (_registry, atom) =>
+      atom === targetDetail
+        ? { _tag: "Success", value: withPush(targetPush) }
+        : { _tag: "Failure", cause: Cause.fail(new Error("Unexpected read")) },
     );
     await using screen = await render(panel());
     const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
+    const conflict = screen.getByRole("img", { name: "Conflicts with main" });
     await expect.poll(() => resolve.elements().length).toBe(shownPush ? 1 : 0);
+    expect(conflict.elements().length).toBe(shownPush ? 0 : 1);
     await screen.getByRole("button", { name: "Check out" }).click();
     await page.getByRole("menuitemradio", { name: "Target" }).click();
     await expect.poll(() => resolve.elements().length).toBe(targetPush ? 1 : 0);
+    expect(conflict.elements().length).toBe(targetPush ? 0 : 1);
   },
 );
 

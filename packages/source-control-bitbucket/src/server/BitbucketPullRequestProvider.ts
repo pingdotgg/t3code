@@ -74,6 +74,7 @@ interface CommitPair extends PullRequestTarget {
  */
 export function bitbucketViewerPermissions(input: {
   readonly canWrite: boolean;
+  readonly canPushHead?: boolean | undefined;
 }): PullRequestViewerPermissions {
   return {
     actions: CAPABILITIES.actions.filter((action) => action !== "merge" || input.canWrite),
@@ -81,6 +82,7 @@ export function bitbucketViewerPermissions(input: {
     resolve: true,
     verdicts: CAPABILITIES.review.verdicts,
     requestReviewers: true,
+    ...(input.canPushHead === undefined ? {} : { pushHead: input.canPushHead }),
   };
 }
 
@@ -313,12 +315,23 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 3 },
       ).pipe(
+        Effect.flatMap(([read, checks, canWrite]) => {
+          const [{ state, headRepositoryNameWithOwner: head }, , mergeability] = read;
+          const sameRepository = head?.toLowerCase() === input.repository.toLowerCase();
+          // Only resolving conflicts needs a fork's answer, so other pull requests skip the read.
+          const canPushHead =
+            head !== null && !sameRepository && state === "open" && mergeability === "conflicting"
+              ? recoverRead(api.getRepositoryPermission({ repository: head }), true)
+              : Effect.succeed(sameRepository ? canWrite : undefined);
+          return Effect.map(canPushHead, (pushHead) => [read, checks, canWrite, pushHead] as const);
+        }),
         Effect.mapError(fail("getChangeRequest")),
         Effect.map(
           ([
             [pullRequest, diffStat, mergeability],
             checks,
             canWrite,
+            canPushHead,
           ]): ProviderChangeRequestDetail => ({
             ...toChangeRequest(pullRequest),
             mergeability,
@@ -335,7 +348,7 @@ export const make = Effect.gen(function* () {
               : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
             // Bitbucket exposes no strategy permissions; unsupported strategies fail at merge.
             mergeCapabilities: { merge: true, squash: true, rebase: true },
-            viewerPermissions: bitbucketViewerPermissions({ canWrite }),
+            viewerPermissions: bitbucketViewerPermissions({ canWrite, canPushHead }),
           }),
         ),
       );

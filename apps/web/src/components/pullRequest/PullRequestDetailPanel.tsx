@@ -192,6 +192,7 @@ import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logi
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
   PullRequestActorLabel,
+  PullRequestConflictGlyph,
   PullRequestMetaLine,
   PullRequestReviewDecisionGlyph,
   PullRequestReviewOutcomeIcon,
@@ -1006,6 +1007,7 @@ export function PullRequestDetailPanel({
   const [actingScope, setActingScope] = useState<{
     readonly pullRequestKey: string;
     readonly environmentId: EnvironmentId;
+    readonly pushHead?: boolean | undefined;
   } | null>(null);
   const chosenEnvironmentId =
     actingScope?.pullRequestKey === pullRequestKey ? actingScope.environmentId : environmentId;
@@ -1014,17 +1016,6 @@ export function PullRequestDetailPanel({
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
   // Another environment may push with another account, so its own answer decides the handoff.
   const actingElsewhere = acting !== null && acting.environmentId !== environmentId;
-  const actingDetailQuery = useEnvironmentQuery(
-    actingElsewhere && isPullRequestConflicting(detail)
-      ? pullRequestEnvironment.detail({
-          environmentId: acting.environmentId,
-          input: {
-            ...pullRequestPanelReference({ ...reference, projectId: acting.projectId }),
-            allowStale: false,
-          },
-        })
-      : null,
-  );
   const checkoutRoot =
     acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
@@ -1633,8 +1624,28 @@ export function PullRequestDetailPanel({
     setMergeMethod(method);
     setLastSelectedMergeMethod(method);
   };
-  const selectActingEnvironment = (next: EnvironmentId) =>
-    setActingScope({ pullRequestKey, environmentId: next });
+  const selectActingEnvironment = (next: EnvironmentId) => {
+    const scope = { pullRequestKey, environmentId: next };
+    setActingScope(scope);
+    const target = pickableEnvironments.find((entry) => entry.environmentId === next);
+    if (next === environmentId || target === undefined || !isPullRequestConflicting(detail)) return;
+    // Read once: subscribing would poll the host for as long as the page stays open.
+    void executeAtomQuery(
+      appAtomRegistry,
+      pullRequestEnvironment.detail({
+        environmentId: next,
+        input: {
+          ...pullRequestPanelReference({ ...reference, projectId: target.projectId }),
+          allowStale: false,
+        },
+      }),
+      { reportFailure: false },
+    ).then((result) => {
+      if (result._tag !== "Success") return;
+      const { pushHead } = result.value.viewerPermissions;
+      setActingScope((current) => (current === scope ? { ...scope, pushHead } : current));
+    });
+  };
   const allowedMergeMethods = detail ? allowedPullRequestMergeMethods(detail) : [];
   const currentMergeMethod =
     mergeMethodSelection?.pullRequestKey === pullRequestKey ? mergeMethodSelection.method : null;
@@ -1682,7 +1693,7 @@ export function PullRequestDetailPanel({
           state: detail.state,
           mergeability: detail.mergeability,
           viewerPermissions: actingElsewhere
-            ? { pushHead: actingDetailQuery.data?.viewerPermissions.pushHead }
+            ? { pushHead: actingScope?.pushHead }
             : detail.viewerPermissions,
         }),
         hasMergeMethod: allowedMergeMethods.length > 0,
@@ -1901,6 +1912,14 @@ export function PullRequestDetailPanel({
                   approvalAdvisory={approvalAdvisory}
                   onFinishReview={() => setOpenReviewRequest((count) => count + 1)}
                   onApproved={refreshDetail}
+                />
+              ) : null}
+              {isPullRequestConflicting(detail) && primaryAction !== "resolve" ? (
+                <PullRequestConflictGlyph
+                  state={detail.state}
+                  isDraft={false}
+                  mergeability={detail.mergeability}
+                  baseBranch={detail.baseBranch}
                 />
               ) : null}
               <PullRequestPrimaryAction
