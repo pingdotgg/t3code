@@ -1216,7 +1216,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     // clears a watch's checks answer, and its queued wakes wait for the read that sets it again.
     yield* forkParked(
       Stream.runForEach(engine.streamReactorEvents("lifecycle"), (event) => {
-        if (event.type !== "thread.pull-request-synced") return Effect.void;
+        if (event.type !== "thread.pull-request-synced" && event.type !== "thread.created")
+          return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined ||
           (lives.has(lifeKeyOf(event.threadId, link, link.watch)) &&

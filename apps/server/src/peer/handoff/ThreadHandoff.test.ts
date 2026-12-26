@@ -15,6 +15,7 @@ import {
   OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -577,7 +578,55 @@ it.live.each([
           threadId,
           orderKey: "gm",
         });
-        const { pinnedAt } = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
+        yield* a.orchestrator.dispatch({
+          type: "thread.auto-settle.set",
+          commandId: CommandId.make("command:auto-settle:laptop-login"),
+          threadId,
+          enabled: false,
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make("command:tag:laptop-login"),
+          threadId,
+          tag: "urgent",
+          tagged: true,
+        });
+        const toolOverrides = { mcpServers: { github: true }, skills: { review: false } };
+        yield* a.orchestrator.dispatch({
+          type: "thread.tool-overrides.set",
+          commandId: CommandId.make("command:tools:laptop-login"),
+          threadId,
+          toolOverrides,
+        });
+        const pullRequest = { host: "github.com", repository: "acme/handoff-app", number: 42 };
+        yield* a.orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("command:pr-watch:laptop-login"),
+          threadId,
+          ...pullRequest,
+          watching: true,
+          link: { url: "https://github.com/acme/handoff-app/pull/42", source: "manual" },
+        });
+        const issue = {
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "acme/handoff-app",
+          key: "7",
+        };
+        yield* a.orchestrator.dispatch({
+          type: "thread.issue.link",
+          commandId: CommandId.make("command:issue-link:laptop-login"),
+          threadId,
+          ...issue,
+          projectId: ProjectId.make("project:laptop"),
+          url: "https://github.com/acme/handoff-app/issues/7",
+          displayKey: "#7",
+          title: "Fix flaky login",
+          source: "manual",
+        });
+        const { pinnedAt, autoSettleDisabledAt } = (yield* a.orchestrator.getThreadProjection(
+          threadId,
+        )).thread;
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -622,7 +671,16 @@ it.live.each([
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
         expect(pinnedAt).toBeDefined();
-        expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
+        expect(autoSettleDisabledAt).toBeDefined();
+        expect(there.thread).toMatchObject({
+          pinnedAt,
+          pinOrderKey: "gm",
+          autoSettleDisabledAt,
+          tags: ["urgent"],
+          toolOverrides,
+          pullRequests: [{ ...pullRequest, watch: expect.anything() }],
+          issues: [{ ...issue, projectId: "project:box" }],
+        });
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
@@ -841,6 +899,12 @@ it.live("moves only this No project folder and resumes once after a lost reply",
         [projectAt("project:laptop", scratch)],
       );
       yield* seedThread(a, folder);
+      yield* a.orchestrator.dispatch({
+        type: "thread.tool-overrides.set",
+        commandId: CommandId.make("command:tools:limited-link"),
+        threadId,
+        toolOverrides: { mcpServers: { github: true, linear: false }, skills: { review: false } },
+      });
       // Link and move needs the transfer kind before the first machine is linked.
       expect(yield* a.handoff.options(threadId)).toEqual({ scratch: true, options: [] });
       const checkout = path.join(scratch, "checkout");
@@ -872,6 +936,10 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       if (moved?.state !== "departed") return;
       const there = yield* idle(b.orchestrator, moved.threadId);
       expect(there.thread.runtimeMode).toBe("auto");
+      expect(there.thread.toolOverrides).toEqual({
+        mcpServers: { linear: false },
+        skills: { review: false },
+      });
       expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
       const cwd = there.thread.worktreePath!;
       const destination = path.join(boxState, "scratch");
