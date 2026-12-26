@@ -322,6 +322,20 @@ index 0000000000000000000000000000000000000000..372ab7554df73f043b9cb832a6b1d769
 +    }
 +  }
 +}
+diff --git a/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+index 53c36f7e3c0a0bcb8b4de1f5e6d2d3e214d3fbf2..5fa105eb29697c15ce2e4a3e4e5e74abc024699e 100644
+--- a/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
++++ b/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+@@ -426,6 +426,9 @@ class AudioControlsService : MediaSessionService() {
+         }
+         return commands.build()
+       }
++
++      // A media session publishes the duration, which draws the progress bar, unless the item is live.
++      override fun isCurrentMediaItemLive(): Boolean = isLive || super.isCurrentMediaItemLive()
+     }
+   }
+ 
 diff --git a/android/src/test/java/expo/modules/audio/RecordingInputIdentityTest.kt b/android/src/test/java/expo/modules/audio/RecordingInputIdentityTest.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..4dd0567e2170770e9b0f6a17dc4581bc769d5c6a

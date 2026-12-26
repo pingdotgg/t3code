@@ -23,6 +23,9 @@ import { environmentSession } from "../../state/session";
 import { createAudioPlaybackSession, disposeAudioPlayer } from "../../lib/audioSession";
 import { uuidv4 } from "../../lib/uuid";
 import { runSpeech } from "../voice-input/voiceDestination";
+import silence from "../../../assets/silence.aac";
+
+const LOCK_SCREEN_METADATA = { title: "T3 Code", artist: "Read aloud" };
 
 function pauseInBackground(settings: ReadAloudSettings) {
   const shouldPause = !settings.backgroundPlayback && AppState.currentState !== "active";
@@ -52,10 +55,17 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
         onError,
       }),
   });
+  // System voices play outside expo-audio, which shows media controls only for its own players: a
+  // silent loop beside the speech holds them.
+  const controls = settings.backgroundPlayback
+    ? createAudioPlayer(silence, { updateInterval: 500 })
+    : null;
+  if (controls) controls.loop = true;
   let started = false;
   const player = {
     play() {
       if (pauseInBackground(settings)) return;
+      controls?.play();
       if (started && Platform.OS === "ios") {
         void Speech.resume().catch(speech.fail);
         return;
@@ -63,7 +73,8 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
       started = true;
       speech.speak();
     },
-    pause() {
+    pause(deactivateSession?: boolean) {
+      controls?.pause(deactivateSession);
       if (Platform.OS === "ios") void Speech.pause().catch(speech.fail);
       else {
         speech.interrupt();
@@ -75,20 +86,41 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
   const session = createAudioPlaybackSession(
     player,
     false,
-    (requested) => {
-      if (!requested) readAloudController.pause();
+    (requested, reason) => {
+      if (!requested) {
+        if (reason !== "pause") controls?.setActiveForLockScreen(false);
+        readAloudController.pause();
+      }
     },
     settings.backgroundPlayback,
+    // Native lock-screen Play bypasses JS, so a paused player must keep revocable ownership.
+    settings.backgroundPlayback,
   );
+  let controlsPlaying = false;
+  controls?.addListener("playbackStatusUpdate", ({ timeControlStatus }) => {
+    // Only a change is a press or an interruption: a repeated report can predate a pause made here.
+    if (timeControlStatus === "playing" && !controlsPlaying) {
+      controlsPlaying = true;
+      if (session.requested && readAloudController.getSnapshot().status === "paused")
+        void readAloudController.resume();
+    } else if (timeControlStatus === "paused" && controlsPlaying) {
+      controlsPlaying = false;
+      if (session.requested && readAloudController.getSnapshot().status === "playing")
+        readAloudController.pause();
+    }
+  });
   return {
     play: async () => {
       if (pauseInBackground(settings)) return;
+      // The loop's own length and position say nothing about the speech.
+      controls?.setActiveForLockScreen(true, LOCK_SCREEN_METADATA, { isLiveStream: true });
       if (!(await session.play())) throw new Error("Finish recording before reading aloud.");
     },
     pause: () => session.pause(),
     stop: () => {
       stopWatching();
-      session.pause();
+      session.stop();
+      if (controls) disposeAudioPlayer(controls);
       speech.interrupt();
       void Speech.stop().catch(() => {});
       speech.finish();
@@ -231,8 +263,7 @@ export const readAloudController = createReadAloudController(
     return {
       play: async () => {
         if (pauseInBackground(settings)) return;
-        if (settings.backgroundPlayback)
-          player.setActiveForLockScreen(true, { title: "T3 Code", artist: "Read aloud" });
+        if (settings.backgroundPlayback) player.setActiveForLockScreen(true, LOCK_SCREEN_METADATA);
         if (!(await session.play())) throw new Error("Finish recording before reading aloud.");
       },
       pause: () => session.pause(),
