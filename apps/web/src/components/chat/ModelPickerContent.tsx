@@ -469,6 +469,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return hasPickableFavorite ? "favorites" : props.activeInstanceId;
     },
   );
+  // A lock that arrives while the list is open can rule out the tab on screen.
+  const [lockOnScreen, setLockOnScreen] = useState(props.lockedProvider);
+  if (lockOnScreen !== props.lockedProvider) {
+    setLockOnScreen(props.lockedProvider);
+    if (props.lockedProvider !== null) setSelectedInstanceId(props.activeInstanceId);
+  }
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,

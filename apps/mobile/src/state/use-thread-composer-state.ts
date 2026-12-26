@@ -23,6 +23,7 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
   threadSteersDuringCompaction,
+  threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
@@ -72,6 +73,7 @@ import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
+  resolveDraftModelPick,
   resolveThreadModelSelection,
 } from "../lib/modelOptions";
 
@@ -86,7 +88,6 @@ import {
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
 import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
-import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import {
@@ -386,7 +387,18 @@ export function useThreadComposerState(input: {
   const threadModelSelection = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
-  const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
+  const queuedSelection = queuedRunEdit?.followsThreadSelection
+    ? undefined
+    : queuedRunEdit?.modelSelection;
+  const lockedProviderInstanceId = threadSupportsProviderHandoff(
+    selectedThreadProjection?.projection,
+  )
+    ? undefined
+    : (queuedSelection ?? selectedThread?.modelSelection)?.instanceId;
+  const modelSelection =
+    resolveDraftModelPick(serverConfig, selectedDraft.modelSelection, lockedProviderInstanceId) ??
+    queuedSelection ??
+    threadModelSelection;
   const handoffSelection = isModelSelectionUnavailable(
     serverConfig,
     modelSelection,
@@ -405,10 +417,6 @@ export function useThreadComposerState(input: {
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
-  const canSwitchThreadProvider = threadAllowsProviderSwitch({
-    thread: selectedThreadShell,
-    projection: selectedThreadProjection?.projection,
-  });
   const detailRuntime = useThreadStructureValue(selectedThreadDetailRef, selectRuntime);
   const selectedThreadRuntime = selectedThreadProjection
     ? detailRuntime
@@ -660,14 +668,19 @@ export function useThreadComposerState(input: {
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
     });
+    const pick = resolveDraftModelPick(
+      serverConfig,
+      draft.modelSelection,
+      lockedProviderInstanceId,
+    );
     const result = await editQueuedRun({
       environmentId: thread.environmentId,
       input: {
         threadId: thread.id,
         runId: edit.runId,
         text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
-        ...(!edit.followsThreadSelection || draft.modelSelection
-          ? { modelSelection: draft.modelSelection ?? thread.modelSelection }
+        ...(!edit.followsThreadSelection || pick
+          ? { modelSelection: pick ?? edit.modelSelection ?? thread.modelSelection }
           : {}),
         edit: {
           messageId: edit.messageId,
@@ -750,8 +763,12 @@ export function useThreadComposerState(input: {
       return null;
     }
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
-    const modelSelection =
-      draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+    const pick = resolveDraftModelPick(
+      serverConfig,
+      draft.modelSelection,
+      lockedProviderInstanceId,
+    );
+    const modelSelection = pick ?? resolveThreadModelSelection(serverConfig, thread);
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
       isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId);
@@ -1010,7 +1027,11 @@ export function useThreadComposerState(input: {
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
-    clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+    clearComposerDraftContent(threadKey, {
+      deferAttachmentCleanup: true,
+      // A pick the lock ruled out must not return by itself once the lock lifts.
+      clearModelSelection: pick === undefined,
+    });
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {
@@ -1184,7 +1205,7 @@ export function useThreadComposerState(input: {
     onRemoveQueuedEditAttachment,
     modelSelection,
     pendingHandoff,
-    canSwitchThreadProvider,
+    lockedProviderInstanceId,
     runtimeMode,
     interactionMode,
     activeThreadBusy,

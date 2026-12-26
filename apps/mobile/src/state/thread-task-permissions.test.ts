@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -872,8 +873,33 @@ describe("mobile handoff preview and submission", () => {
     } as unknown as ServerConfig;
     state.draft.modelSelection = selection;
     const source = v2Projection.thread.modelSelection;
+    const providerThreadId = ProviderThreadId.make("source-provider-thread");
     state.projection = {
       ...v2Projection,
+      thread: { ...v2Projection.thread, activeProviderThreadId: providerThreadId },
+      providerThreads: [
+        {
+          id: providerThreadId,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: source.instanceId,
+          providerSessionId: null,
+          appThreadId: v2Projection.thread.id,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          pendingBackgroundTasks: [],
+          contextUsage: null,
+          nativeMetadata: null,
+          goal: null,
+          createdAt: v2Now,
+          updatedAt: v2Now,
+        },
+      ],
       runs: [
         {
           id: RunId.make("source-run"),
@@ -881,7 +907,7 @@ describe("mobile handoff preview and submission", () => {
           ordinal: 1,
           providerInstanceId: source.instanceId,
           modelSelection: source,
-          providerThreadId: null,
+          providerThreadId,
           userMessageId: MessageId.make("source-message"),
           rootNodeId: null,
           activeAttemptId: null,

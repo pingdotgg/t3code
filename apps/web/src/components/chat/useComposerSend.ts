@@ -1071,6 +1071,10 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
+    const draftAtSend = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const pickAtSend =
+      draftAtSend?.activeProvider &&
+      draftAtSend.modelSelectionByProvider[draftAtSend.activeProvider];
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,
       images: composerImages,
@@ -1605,6 +1609,16 @@ export function useComposerSend(input: ComposerSendInput) {
     const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
     const messageSent = Promise.withResolvers<void>();
     clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent.promise });
+    // A pick the provider lock ruled out must not return by itself once the lock lifts.
+    if (
+      isServerThread &&
+      pickAtSend &&
+      pickAtSend.instanceId !== ctxSelectedModelSelection.instanceId
+    ) {
+      useComposerDraftStore
+        .getState()
+        .releaseModelSelection(scopeThreadRef(environmentId, threadIdForSend), pickAtSend);
+    }
     writeToEditor("");
 
     const title = deriveComposerSendTitle(sendSnapshot, m);
