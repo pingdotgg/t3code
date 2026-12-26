@@ -131,7 +131,7 @@ function ScopeEffect({ kind }: { readonly kind: ResolvedSettingsScope["kind"] })
   if (projectScoped && pathname === "/settings/keybindings") return null;
   if (!projectScoped && kind !== "environment") return null;
   return (
-    <span className="min-w-0 ps-1 text-xs text-muted-foreground">
+    <span className="min-w-0 text-xs text-muted-foreground @lg/settings-page:ps-1">
       {projectScoped ? (
         <T>Changes here apply only to this project.</T>
       ) : (
@@ -161,9 +161,9 @@ export function SettingsEnvironmentPicker() {
 
 function ScopeGroup({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex min-h-6 min-w-0 items-baseline gap-1">
+    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-1">
       <span className="shrink-0 pe-1 text-xs text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 flex-wrap items-center gap-1">{children}</div>
+      {children}
     </div>
   );
 }

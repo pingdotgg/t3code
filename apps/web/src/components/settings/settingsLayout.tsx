@@ -543,7 +543,7 @@ export function SettingsRow({
       <SettingsInertControl
         reason={inertReason}
         labelledBy={titleId}
-        className="w-full @min-[32rem]/settings-row:w-auto"
+        className="w-full has-[[data-slot=switch]]:w-auto @min-[32rem]/settings-row:w-auto"
       >
         {control}
       </SettingsInertControl>
@@ -614,8 +614,9 @@ export function SettingsRow({
       <div
         className={cn(
           "flex flex-col gap-3",
+          // A lone switch stays beside its title at any width.
           !stacked &&
-            "@min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
+            "has-[[data-slot=switch]]:flex-row has-[[data-slot=switch]]:items-center has-[[data-slot=switch]]:justify-between @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
         )}
       >
         <div className="min-w-0 flex-1 space-y-1">
@@ -656,7 +657,7 @@ export function SettingsRow({
           ) : null}
         </div>
         {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:w-52 @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-0">
+          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 has-[[data-slot=switch]]:w-auto @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:w-52 @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-0">
             {renderedControl}
           </div>
         ) : null}
@@ -720,7 +721,7 @@ export function useSettingsControlLock({
     context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
   const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
   const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
-  const deviceReadOnly = isProjectScope && devicePreference;
+  const deviceReadOnly = isProjectScope && devicePreference && !context.deviceOnly;
   const unavailable =
     serverScoped &&
     (!canWriteSettings ||
