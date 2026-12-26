@@ -522,13 +522,7 @@ export const layer: Layer.Layer<
       };
       const nothingToDiscard = runsToRollback.length === 0;
       const endsKeptWork =
-        nothingToDiscard &&
-        restoreFiles &&
-        session?.rollbackCanKeepBackgroundWork === true &&
-        session.hasPendingBackgroundWorkForThread !== undefined &&
-        (yield* session.hasPendingBackgroundWorkForThread(providerThread, {
-          includeSubagents: true,
-        }));
+        nothingToDiscard && restoreFiles && providerThread.rollbackKeptBackgroundWork === true;
       const snapshot =
         (nothingToDiscard && !endsKeptWork) || providerNeverStarted
           ? { providerThread }

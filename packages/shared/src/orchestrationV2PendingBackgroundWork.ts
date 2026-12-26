@@ -270,13 +270,15 @@ export function pendingBackgroundTurnItems<Item extends PendingBackgroundWorkTur
 }
 
 /** Rosters are not run-tied, so after a rollback only the provider can say its work still runs. */
-function rollbackEndedBackgroundWork(
-  latestRun: PendingBackgroundWorkRun,
-  providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>,
-): boolean {
+function rollbackEndedBackgroundWork(input: {
+  readonly latestRun?: PendingBackgroundWorkRun | null | undefined;
+  readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
+  readonly activeProviderThreadId?: string | null;
+}): boolean {
   return (
-    latestRun.status === "rolled_back" &&
-    !providerThreads.some((thread) => thread.rollbackKeptBackgroundWork === true)
+    input.latestRun?.status === "rolled_back" &&
+    input.providerThreads.find((thread) => thread.id === input.activeProviderThreadId)
+      ?.rollbackKeptBackgroundWork !== true
   );
 }
 
@@ -299,13 +301,8 @@ export function derivePendingBackgroundWork(input: {
   if (hasActiveRun) {
     return [];
   }
-  const providerThreads =
-    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
-      ? input.providerThreads
-      : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
-
   // A rewind leaves the thread's pull request watches in place.
-  if (input.latestRun == null || rollbackEndedBackgroundWork(input.latestRun, providerThreads)) {
+  if (input.latestRun == null || rollbackEndedBackgroundWork(input)) {
     return pullRequestWatchTasks(input.pullRequests);
   }
   if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {
@@ -313,6 +310,11 @@ export function derivePendingBackgroundWork(input: {
   }
 
   const byTaskId = new Map<string, PendingBackgroundWorkTask>();
+
+  const providerThreads =
+    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
+      ? input.providerThreads
+      : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
 
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
@@ -396,16 +398,16 @@ export function deriveRunningSubagentCount(input: {
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
 }): number {
+  if (rollbackEndedBackgroundWork(input)) {
+    return 0;
+  }
+
+  const byTaskId = new Map<string, string | null>();
   const providerThreads =
     input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
       ? input.providerThreads
       : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
 
-  if (input.latestRun != null && rollbackEndedBackgroundWork(input.latestRun, providerThreads)) {
-    return 0;
-  }
-
-  const byTaskId = new Map<string, string | null>();
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
       if (task.kind !== "subagent" || task.taskId.length === 0) {

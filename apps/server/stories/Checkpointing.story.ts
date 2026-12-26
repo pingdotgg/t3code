@@ -88,6 +88,13 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
       Story.runs(t1, ["completed", "rolled_back"]),
+
+      Story.when(Thread.send(t1, "next")),
+      Story.turnStarts(t1, "next"),
+      Story.projection(t1, (p) => {
+        assert.isUndefined(p.providerThreads[0]?.rollbackKeptBackgroundWork);
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
     );
   });
 
