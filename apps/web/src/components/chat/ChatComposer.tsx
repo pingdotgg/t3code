@@ -1481,9 +1481,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs.length === 0;
 
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
-  const isEditingCodeBlock = useStableCallback(
-    () => composerEditorRef.current?.isEditingCodeBlock() ?? false,
-  );
   const footerStopRef = useRef<ComposerStopHandle>(null);
   const collapsedStopRef = useRef<ComposerStopHandle>(null);
   const pasteAsTextShortcutUntilRef = useRef(0);
@@ -3368,7 +3365,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return true;
     }
     const codeBlockSend =
-      key === "Enter" && settings.sendShortcut === "enter" && isEditingCodeBlock();
+      key === "Enter" &&
+      settings.sendShortcut === "enter" &&
+      composerEditorRef.current?.isEditingCodeBlock() === true;
     return composerCommandKeyHandler({
       keybindings,
       getShortcutContext,
@@ -4797,7 +4796,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       compactContext: compactThreadContextStable,
       isModelPickerOpen: () => isComposerModelPickerOpen,
-      isEditingCodeBlock,
+      isEditingCodeBlock: () => composerEditorRef.current?.isEditingCodeBlock() ?? false,
       isVoiceInputActive: () => voiceInputActive,
       requestStop: () => {
         const stop = (isComposerCollapsedMobile ? collapsedStopRef : footerStopRef).current;
@@ -4976,7 +4975,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       voiceInputActive,
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
-      isEditingCodeBlock,
       openModelPickerStable,
       readComposerSnapshotStable,
       resetComposerTrigger,
