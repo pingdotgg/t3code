@@ -595,6 +595,40 @@ describe("Spec: Thread Stop & Held Queues", () => {
     );
   });
 
+  it.effect("interrupts a turn that starts after Stop again when the provider refuses once", () => {
+    const t1 = Thread.ref("stop-late-turn-refused");
+    const refused = Story.fail(
+      Provider.interruptTurn,
+      (call) =>
+        new ProviderAdapter.ProviderAdapterInterruptError({
+          driver: call.driver,
+          providerThreadId: call.providerThreadId,
+          providerTurnId: call.providerTurnId,
+          cause: "Provider is busy.",
+        }),
+    );
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "work")),
+      Story.call(Provider.startTurn, { threadId: t1, text: "work" }),
+      Story.succeed(Provider.startTurn),
+      Story.when(Thread.stop(t1)),
+      Story.runs(t1, ["interrupted"]),
+
+      Story.emit(Provider.noWait(Provider.turnRunning(t1))),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      refused,
+      Story.advance("15 seconds"),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      refused,
+
+      // A turn that ends by itself is not asked again; an extra call fails the story.
+      Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+      Story.advance("15 seconds"),
+      Story.runs(t1, ["interrupted"]),
+    );
+  });
+
   it.effect(
     "leaves the run running and flags Stop when the provider times out on interrupt",
     () => {
