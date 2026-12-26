@@ -577,23 +577,18 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       recordObservation(
         registry,
         checkoutObservationKey(registry, environmentId, input),
-        (current) =>
-          observePullRequestChecks(current, {
+        (current) => {
+          const next = observePullRequestChecks(current, {
             checksState: pullRequestChecksState(checks.checks),
             readAt: checks.observedAt,
             observedAt,
-          }),
+          });
+          return checks.state === "merged" && next.mergedByChecks !== true
+            ? { ...next, mergedByChecks: true }
+            : next;
+        },
       );
     }),
-  mergedByChecks: ({ environmentId, input }, _detail, registry) =>
-    Effect.sync(() =>
-      recordObservation(
-        registry,
-        checkoutObservationKey(registry, environmentId, input),
-        (current) =>
-          current.mergedByChecks === true ? current : { ...current, mergedByChecks: true },
-      ),
-    ),
   // Covers runs started elsewhere (another client, an agent) as well as this client's own.
   reviewGuide: ({ environmentId, input }, guide) =>
     Effect.map(Clock.currentTimeMillis, (since) => {

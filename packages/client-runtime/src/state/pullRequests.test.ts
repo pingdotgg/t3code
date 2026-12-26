@@ -12,6 +12,7 @@ import {
   pullRequestRefreshMatchesRef,
   pullRequestRefreshMatchesStack,
   reconcileThreadPullRequestSnapshots,
+  withThreadPullRequestsMergedByChecks,
 } from "./pullRequests.ts";
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
@@ -635,6 +636,12 @@ it("shows a merge checks found first on a linked row without taking back a newer
     state: "merged",
     title: "Renamed",
     updatedAt: "2026-12-01T10:01:00.000Z",
+  });
+  // A row that follows only the merge shows it over its own link, and keeps other rows' arrays.
+  expect(withThreadPullRequestsMergedByChecks(links, () => false)).toBe(links);
+  expect(withThreadPullRequestsMergedByChecks(links, () => true)[0]?.snapshot).toMatchObject({
+    state: "merged",
+    title: "Renamed",
   });
   // A repeated checks answer changes nothing, so nothing is published again.
   expect(observePullRequestMergeByChecks(merged, loaded)).toBe(merged);

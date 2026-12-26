@@ -378,7 +378,7 @@ describe("pull request list answers across a reload", () => {
           { ...loaded, title: "Renamed", updatedAt: "2099-01-01T00:00:00.000Z" },
           registry,
         );
-        yield* handlers.mergedByChecks!(target, loaded, registry);
+        yield* handlers.checks!(target, { state: "merged", checks: [] }, registry);
         expect(useSharedPullRequestSummary(gitlabEnvironment, target.input)).toMatchObject({
           state: "merged",
           title: "Renamed",

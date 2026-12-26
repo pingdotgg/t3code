@@ -27,15 +27,22 @@ const observationKey = (
   link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
 ) => JSON.stringify([environmentId, threadPullRequestKeyOf(link)]);
 
+// Only the merges that checks reported: a badge drawn from a summary read wakes for those alone.
+const pullRequestsMergedByChecksAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:pull-requests-merged-by-checks"),
+);
+
+function observationKeyOfUrl(environmentId: EnvironmentId, url: string): string | undefined {
+  const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  return link === undefined ? undefined : observationKey(environmentId, link);
+}
+
 function record(
   registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  summary: PullRequestSummary,
+  key: string,
   observe: (previous: ObservedPullRequestStatus | undefined) => ObservedPullRequestStatus,
 ): void {
-  const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
-  if (link === undefined) return;
-  const key = observationKey(environmentId, link);
   registry.update(pullRequestObservationsAtom, (current) => {
     const previous = current.get(key);
     const next = observe(previous);
@@ -49,9 +56,10 @@ export function observePullRequestSummary(
   environmentId: EnvironmentId,
   summary: PullRequestSummary,
 ): void {
-  record(registry, environmentId, summary, (previous) =>
-    observePullRequestStatus(previous, summary),
-  );
+  const key = observationKeyOfUrl(environmentId, summary.url);
+  if (key !== undefined) {
+    record(registry, key, (previous) => observePullRequestStatus(previous, summary));
+  }
 }
 
 /** Records a merge that checks reported while the loaded `detail` still shows another state. */
@@ -60,9 +68,31 @@ export function observePullRequestMerge(
   environmentId: EnvironmentId,
   detail: PullRequestSummary,
 ): void {
-  record(registry, environmentId, detail, (previous) =>
-    observePullRequestMergeByChecks(previous, detail),
-  );
+  const key = observationKeyOfUrl(environmentId, detail.url);
+  if (key === undefined) return;
+  record(registry, key, (previous) => observePullRequestMergeByChecks(previous, detail));
+  registry.update(pullRequestsMergedByChecksAtom, (current) => {
+    if (current.has(key)) return current;
+    const next = new Set(current).add(key);
+    for (const oldest of next) {
+      if (next.size <= MAX_OBSERVATIONS) break;
+      next.delete(oldest);
+    }
+    return next;
+  });
+}
+
+/** Whether checks saw this pull request merged, for a badge whose summary read is older. */
+export function usePullRequestMergedByChecks(
+  environmentId: EnvironmentId | null,
+  url: string | undefined,
+): boolean {
+  // The key is built only once a merge is held, so rows pay nothing for it before then.
+  return useAtomValue(pullRequestsMergedByChecksAtom, (merged) => {
+    if (merged.size === 0 || environmentId === null || url === undefined) return false;
+    const key = observationKeyOfUrl(environmentId, url);
+    return key !== undefined && merged.has(key);
+  });
 }
 
 /** The thread's links with each saved snapshot overlaid by any newer host answer. */

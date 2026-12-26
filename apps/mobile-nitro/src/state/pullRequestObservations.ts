@@ -5,6 +5,7 @@ import {
   observePullRequestStatus,
   type ObservedPullRequestStatus,
   reconcileThreadPullRequestSnapshots,
+  withThreadPullRequestsMergedByChecks,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -32,27 +33,41 @@ const observationKey = (
   link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
 ) => JSON.stringify([environmentId, threadPullRequestKeyOf(link)]);
 
+// Only the merges that checks reported: a mounted thread row wakes for those and no other answer.
+const pullRequestsMergedByChecksAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:pull-requests-merged-by-checks"),
+);
+
+function remember<V>(
+  current: ReadonlyMap<string, V>,
+  key: string,
+  value: V,
+): ReadonlyMap<string, V> {
+  const next = new Map(current);
+  next.delete(key);
+  next.set(key, value);
+  for (const oldest of next.keys()) {
+    if (next.size <= MAX_OBSERVATIONS) break;
+    next.delete(oldest);
+  }
+  return next;
+}
+
+function observationKeyOfUrl(environmentId: EnvironmentId, url: string): string | undefined {
+  const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  return link === undefined ? undefined : observationKey(environmentId, link);
+}
+
 function record(
   registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  summary: PullRequestSummary,
+  key: string,
   observe: (previous: ObservedPullRequestStatus | undefined) => ObservedPullRequestStatus,
 ): void {
-  const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
-  if (link === undefined) return;
-  const key = observationKey(environmentId, link);
   registry.update(pullRequestObservationsAtom, (current) => {
     const previous = current.get(key);
     const observed = observe(previous);
-    if (observed === previous) return current;
-    const next = new Map(current);
-    next.delete(key);
-    next.set(key, observed);
-    for (const oldest of next.keys()) {
-      if (next.size <= MAX_OBSERVATIONS) break;
-      next.delete(oldest);
-    }
-    return next;
+    return observed === previous ? current : remember(current, key, observed);
   });
 }
 
@@ -62,9 +77,10 @@ export function observePullRequestSummary(
   environmentId: EnvironmentId,
   summary: PullRequestSummary,
 ): void {
-  record(registry, environmentId, summary, (previous) =>
-    observePullRequestStatus(previous, summary),
-  );
+  const key = observationKeyOfUrl(environmentId, summary.url);
+  if (key !== undefined) {
+    record(registry, key, (previous) => observePullRequestStatus(previous, summary));
+  }
 }
 
 /** Records a merge that checks reported while the loaded `detail` still shows another state. */
@@ -73,9 +89,41 @@ export function observePullRequestMerge(
   environmentId: EnvironmentId,
   detail: PullRequestSummary,
 ): void {
-  record(registry, environmentId, detail, (previous) =>
-    observePullRequestMergeByChecks(previous, detail),
+  const key = observationKeyOfUrl(environmentId, detail.url);
+  if (key === undefined) return;
+  record(registry, key, (previous) => observePullRequestMergeByChecks(previous, detail));
+  registry.update(pullRequestsMergedByChecksAtom, (current) => {
+    if (current.has(key)) return current;
+    const next = new Set(current).add(key);
+    for (const oldest of next) {
+      if (next.size <= MAX_OBSERVATIONS) break;
+      next.delete(oldest);
+    }
+    return next;
+  });
+}
+
+/**
+ * The links with each one that checks saw merged shown as merged, for a mounted thread row. It
+ * re-renders the row only when such a merge is recorded for one of these links.
+ */
+export function useThreadPullRequestsMergedByChecks(
+  environmentId: EnvironmentId,
+  links: ReadonlyArray<ThreadPullRequestLink> | undefined,
+): ReadonlyArray<ThreadPullRequestLink> {
+  const held = links ?? NO_LINKS;
+  // A stable selector: useAtomValue re-runs a new one on every snapshot read, and an overlay
+  // would then be a new array each time.
+  const select = useCallback(
+    (merged: ReadonlySet<string>) =>
+      merged.size === 0 || held.length === 0
+        ? held
+        : withThreadPullRequestsMergedByChecks(held, (link) =>
+            merged.has(observationKey(environmentId, link)),
+          ),
+    [environmentId, held],
   );
+  return useAtomValue(pullRequestsMergedByChecksAtom, select);
 }
 
 // Returns `links` itself when nothing applies, so callers keep their identity checks.

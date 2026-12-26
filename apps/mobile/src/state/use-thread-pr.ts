@@ -3,6 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   createLinkedPullRequestSummaryAtomFamily,
   pullRequestDetailToVcsStatus,
+  withMergeSeenByChecks,
 } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
@@ -15,6 +16,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
 import {
   observePullRequestSummary,
+  usePullRequestMergedByChecks,
   useReconciledThreadPullRequests,
 } from "./pull-request-observations";
 import { serverEnvironment } from "./server";
@@ -135,8 +137,12 @@ export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPres
           },
         }),
   );
-  const summary =
+  const answered =
     thread === null || pullRequestRef === null ? undefined : (pullRequestSummary.data ?? snapshot);
+  // A branch pull request has no saved link for the reconciled links above to carry the merge.
+  const mergedByChecks = usePullRequestMergedByChecks(thread?.environmentId ?? null, answered?.url);
+  const summary =
+    answered === undefined ? undefined : withMergeSeenByChecks(answered, mergedByChecks);
   // Rows pass `pr` into callbacks; a fresh object per render would invalidate them.
   const summaryPresentation =
     summary === undefined

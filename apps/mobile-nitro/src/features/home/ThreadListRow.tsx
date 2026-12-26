@@ -3,6 +3,7 @@ import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
@@ -77,6 +78,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
+import { useThreadPullRequestsMergedByChecks } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
@@ -734,6 +736,8 @@ type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
 /** What a listed card reads and does beyond drawing its thread. */
 interface ThreadCardLive {
   readonly hostPressure: ThreadHostPressureNote | null;
+  /** The thread's links, showing a merge that checks saw before the thread's links synced. */
+  readonly pullRequests: ReadonlyArray<ThreadPullRequestLink>;
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
   readonly onAcknowledgeWoke: () => void;
@@ -832,7 +836,11 @@ function threadCardError(
 export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
-  const pr = threadPrBadge(thread);
+  const pr = threadPrBadge(
+    live === undefined
+      ? thread
+      : { environmentId: thread.environmentId, pullRequests: live.pullRequests },
+  );
   const outline = props.outline;
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -1031,7 +1039,10 @@ function defaultThreadCard(
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
   const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
-  const pr = threadPrBadge(thread);
+  const pr = threadPrBadge({
+    environmentId: thread.environmentId,
+    pullRequests: live.pullRequests,
+  });
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -1283,6 +1294,10 @@ function ThreadListRowView(props: ThreadRowData) {
   // Until the host answers, only settle, snooze and their undo are offered: they can queue.
   const triageOnly = !denied && !canOperate;
 
+  const pullRequests = useThreadPullRequestsMergedByChecks(
+    thread.environmentId,
+    thread.pullRequests,
+  );
   const regenerating = thread.titleRegeneration != null;
   const folderTitleParts = searchTitleParts(thread.title, context.titleQuery);
 
@@ -1626,6 +1641,7 @@ function ThreadListRowView(props: ThreadRowData) {
         };
   const live: ThreadCardLive = {
     hostPressure,
+    pullRequests,
     onOpenPullRequest: (pr) => {
       if (selectionMode) return;
       if (pr.opensList) {

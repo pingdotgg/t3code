@@ -532,6 +532,21 @@ export function withMergeSeenByChecks<T extends Pick<PullRequestSummary, "state"
   return mergedByChecks && summary.state !== "merged" ? { ...summary, state: "merged" } : summary;
 }
 
+/** `links` with each one that checks saw merged shown as merged: `links` itself when none is. */
+export function withThreadPullRequestsMergedByChecks(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  mergedByChecks: (link: ThreadPullRequestLink) => boolean,
+): ReadonlyArray<ThreadPullRequestLink> {
+  let changed = false;
+  const next = links.map((link) => {
+    const snapshot = link.snapshot;
+    if (snapshot === null || snapshot.state === "merged" || !mergedByChecks(link)) return link;
+    changed = true;
+    return { ...link, snapshot: { ...snapshot, state: "merged" as const } };
+  });
+  return changed ? next : links;
+}
+
 /** What a client holds after a host answer: `previous` itself when it is the newer one. */
 export function observePullRequestStatus(
   previous: ObservedPullRequestStatus | undefined,
