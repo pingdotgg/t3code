@@ -656,3 +656,40 @@ it("shows a merge checks found first on a linked row without taking back a newer
   });
   expect(settled).toEqual({ ...loaded, state: "merged", updatedAt: "2026-12-01T10:02:00.000Z" });
 });
+
+it("keeps a newer detail title when checks see the merge before the saved link syncs", () => {
+  const link = {
+    host: "github.com",
+    repository: "acme/widget",
+    number: 8,
+    url: "https://github.com/acme/widget/pull/8",
+    source: "agent",
+    linkedAt: "2026-12-01T09:00:00.000Z",
+    snapshot: {
+      state: "open",
+      title: "Saved title",
+      headBranch: "improve-widget",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: "2026-12-01T10:00:00.000Z",
+      syncedAt: "2026-12-01T10:00:00.000Z",
+    },
+    stack: null,
+  } as const;
+  const renamed = {
+    state: "open",
+    isDraft: false,
+    title: "Renamed",
+    updatedAt: "2026-12-01T10:01:00.000Z",
+  } as const;
+  const held = observePullRequestMergeByChecks(
+    observePullRequestStatus(undefined, renamed),
+    renamed,
+  );
+  // The merge goes on last: laid over the saved link first, merged would outrank the rename.
+  const shown = withThreadPullRequestsMergedByChecks(
+    reconcileThreadPullRequestSnapshots([link], () => held),
+    () => true,
+  );
+  expect(shown[0]?.snapshot).toMatchObject({ state: "merged", title: "Renamed" });
+});

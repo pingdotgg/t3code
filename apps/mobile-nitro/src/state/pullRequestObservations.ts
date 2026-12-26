@@ -104,26 +104,20 @@ export function observePullRequestMerge(
 }
 
 /**
- * The links with each one that checks saw merged shown as merged, for a mounted thread row. It
- * re-renders the row only when such a merge is recorded for one of these links.
+ * Whether checks saw one of these links merged, for a mounted thread row: it re-renders the row
+ * only when that answer changes, and for no other host answer.
  */
-export function useThreadPullRequestsMergedByChecks(
+export function useSomePullRequestMergedByChecks(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadPullRequestLink> | undefined,
-): ReadonlyArray<ThreadPullRequestLink> {
-  const held = links ?? NO_LINKS;
-  // A stable selector: useAtomValue re-runs a new one on every snapshot read, and an overlay
-  // would then be a new array each time.
-  const select = useCallback(
-    (merged: ReadonlySet<string>) =>
-      merged.size === 0 || held.length === 0
-        ? held
-        : withThreadPullRequestsMergedByChecks(held, (link) =>
-            merged.has(observationKey(environmentId, link)),
-          ),
-    [environmentId, held],
+): boolean {
+  return useAtomValue(
+    pullRequestsMergedByChecksAtom,
+    (merged) =>
+      merged.size !== 0 &&
+      links !== undefined &&
+      links.some((link) => merged.has(observationKey(environmentId, link))),
   );
-  return useAtomValue(pullRequestsMergedByChecksAtom, select);
 }
 
 // Returns `links` itself when nothing applies, so callers keep their identity checks.
@@ -139,15 +133,25 @@ function reconcile(
       );
 }
 
-/** The links with each saved snapshot overlaid by any newer host answer, as held right now. */
+/**
+ * The links with each saved snapshot overlaid by any newer host answer, as held right now. With
+ * `mergedByChecks`, a merge that checks saw is applied after that: applied to the saved snapshot
+ * first, merged would outrank a newer answer's title.
+ */
 export function reconciledThreadPullRequests(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadPullRequestLink> | undefined,
+  mergedByChecks = false,
 ): ReadonlyArray<ThreadPullRequestLink> {
-  return reconcile(
+  const reconciled = reconcile(
     appAtomRegistry.get(pullRequestObservationsAtom),
     environmentId,
     links ?? NO_LINKS,
+  );
+  if (!mergedByChecks) return reconciled;
+  const merged = appAtomRegistry.get(pullRequestsMergedByChecksAtom);
+  return withThreadPullRequestsMergedByChecks(reconciled, (link) =>
+    merged.has(observationKey(environmentId, link)),
   );
 }
 

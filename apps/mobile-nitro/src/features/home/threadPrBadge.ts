@@ -54,11 +54,11 @@ function presentThreadPrBadge(pullRequests: BadgeThread["pullRequests"]) {
 
 /**
  * The badge with any newer host answer this client holds laid over the saved links. It reads
- * those answers once. A mounted row follows only a merge that checks saw first, by passing the
- * links from `useThreadPullRequestsMergedByChecks`.
+ * those answers once. A mounted row follows only a merge that checks saw first, by passing
+ * `useSomePullRequestMergedByChecks`.
  */
-export function threadPrBadge(thread: BadgeThread) {
+export function threadPrBadge(thread: BadgeThread, mergedByChecks = false) {
   return presentThreadPrBadge(
-    reconciledThreadPullRequests(thread.environmentId, thread.pullRequests),
+    reconciledThreadPullRequests(thread.environmentId, thread.pullRequests, mergedByChecks),
   );
 }
