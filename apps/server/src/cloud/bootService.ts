@@ -577,6 +577,33 @@ interface WindowsTaskSteps {
   readonly remove: Effect.Effect<void, BootServiceCommandError>;
 }
 
+/**
+ * The domain or computer name of the account this process runs as. In an OpenSSH session of a
+ * computer without a domain, `USERDOMAIN` is the workgroup, which names no account.
+ */
+const windowsAccountDomain = Effect.fn("cloud.boot_service.windows_account_domain")(function* (
+  runner: ProcessRunner.ProcessRunner["Service"],
+  systemRoot: string,
+  environmentDomain: string,
+) {
+  const account = yield* runner
+    .run({
+      command: `${systemRoot}\\System32\\whoami.exe`,
+      args: [],
+      timeout: Duration.seconds(5),
+    })
+    .pipe(Effect.option);
+  if (Option.isNone(account) || account.value.code !== 0) return environmentDomain;
+  const domain = /^([^\\\r\n]+)\\/.exec(account.value.stdout)?.[1];
+  // whoami writes the console code page, so a domain outside ASCII can arrive unreadable. It also
+  // lowercases the name; keep the spelling installed tasks already have.
+  return domain === undefined ||
+    domain.includes("\uFFFD") ||
+    domain.toLowerCase() === environmentDomain.toLowerCase()
+    ? environmentDomain
+    : domain;
+});
+
 const schtasksPath = (systemRoot: string) => `${systemRoot}\\System32\\schtasks.exe`;
 
 function schtasksManager(input: {
@@ -1070,15 +1097,18 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
 
   const windowsVariable = (name: string) =>
     platform === "win32" ? Config.String(name).pipe(Config.withDefault("")) : Config.succeed("");
+  const windowsSystemRoot =
+    (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows";
+  const windowsUserName = yield* windowsVariable("USERNAME");
+  const windowsDomain =
+    platform === "win32"
+      ? yield* windowsAccountDomain(runner, windowsSystemRoot, yield* windowsVariable("USERDOMAIN"))
+      : "";
   const windowsSession: WindowsSession = {
     localAppData: yield* windowsVariable("LOCALAPPDATA"),
-    userId: `${yield* windowsVariable("USERDOMAIN")}\\${yield* windowsVariable("USERNAME")}`,
-    taskName: serviceTaskName(
-      yield* windowsVariable("USERDOMAIN"),
-      yield* windowsVariable("USERNAME"),
-    ),
-    systemRoot:
-      (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows",
+    userId: `${windowsDomain}\\${windowsUserName}`,
+    taskName: serviceTaskName(windowsDomain, windowsUserName),
+    systemRoot: windowsSystemRoot,
   };
   // The unit is per user, so the launcher to stop is the one serving the installed unit's home.
   const installedBaseDirOf = (unit: Option.Option<string>) =>
@@ -1979,7 +2009,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     const normalizeUnit = (contents: string) =>
       manager.kind === "launchd"
         ? contents.replace(/(<key>PATH<\/key>\n\s*<string>)[^<]*(<\/string>)/, "$1$2")
-        : contents;
+        : manager.kind === "schtasks"
+          ? // Account names ignore case, and SSH and desktop sessions spell them differently.
+            contents.replace(/<UserId>[^<]*<\/UserId>/g, (userId) => userId.toLowerCase())
+          : contents;
     const problems: BootServiceProblem[] =
       manager.kind === "systemd"
         ? [...(yield* readSystemdProblems(true))]

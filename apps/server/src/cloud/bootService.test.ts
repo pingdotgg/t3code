@@ -34,6 +34,7 @@ import {
 
 const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
 const TASKKILL = "D:\\WinNT\\System32\\taskkill.exe";
+const WHOAMI = "D:\\WinNT\\System32\\whoami.exe";
 const POWERSHELL = "D:\\WinNT\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 
 const windowsTaskOptions = {
@@ -113,6 +114,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     task?: { xml: string; enabled: boolean };
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
+    /** The account variables of a session other than the desktop one. */
+    windowsAccount?: { readonly USERDOMAIN: string; readonly USERNAME: string };
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -233,7 +236,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                         ? control.enabled
                           ? "enabled\n"
                           : "disabled\n"
-                        : "",
+                        : input.command === WHOAMI
+                          ? "pc\\theo\r\n"
+                          : "",
         stderr: "",
         code: ChildProcessSpawner.ExitCode(
           taskMissing && input.args.includes("/HRESULT")
@@ -301,6 +306,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 USERDOMAIN: "PC",
                 windir: "D:\\WinNT",
                 USERNAME: "theo",
+                ...control.windowsAccount,
                 ...(installerPwd === undefined ? {} : { PWD: installerPwd }),
                 ...(environmentPath === undefined || environmentPath === ""
                   ? {}
@@ -1185,6 +1191,13 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
       launcher.exec("BEGIN EXCLUSIVE");
       control.launcher = launcher;
+
+      // regression: #35149. OpenSSH sets USERDOMAIN to the workgroup and USERNAME as typed at login.
+      control.windowsAccount = { USERDOMAIN: "WORKGROUP", USERNAME: "Theo" };
+      const overSsh = yield* makeService();
+      delete control.windowsAccount;
+      expect(yield* overSsh.status).toMatchObject({ problems: [], current: true });
+      expect(commands.at(-1)).toBe(`${SCHTASKS} /Query /TN t3code-pc-Theo /XML`);
 
       // Task Scheduler runs its own copy of the task, so a deferred restart registers the new one.
       const newer = yield* makeService(undefined, "1.2.4");
