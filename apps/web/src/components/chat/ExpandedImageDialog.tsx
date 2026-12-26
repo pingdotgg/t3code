@@ -13,6 +13,7 @@ import {
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { useCloseOnBack } from "../ui/open-popups";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -35,13 +36,14 @@ import {
 } from "./ImageAnnotationOverlay";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { expandedImageKey } from "./ExpandedImagePreview";
 import { registerChatOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -71,13 +73,13 @@ function AttachPreviewFileButton(props: {
             setAttaching(true);
             void props.onAttach(readAttachmentFile).finally(() => setAttaching(false));
           }}
-          size="icon-micro"
-          variant="overlay"
+          size="icon"
+          variant="media-action"
         />
       }
       label={label}
     >
-      <MessageSquarePlusIcon className="size-3" aria-hidden="true" />
+      <MessageSquarePlusIcon aria-hidden="true" />
     </SharedTooltipTrigger>
   );
 }
@@ -147,8 +149,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   // A saved edit replaces the draft's bytes; show them here without reopening the preview.
   const [editedImages, setEditedImages] = useState<Readonly<Record<number, EditedImage>>>({});
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const ownerWindow = useOwnerWindow();
   const [returnFocus] = useState(() => {
-    const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const target = ownerWindow.document.activeElement as HTMLElement | null;
     return { target, focusVisible: target?.matches(":focus-visible") ?? false };
   });
   // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
@@ -213,6 +216,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const cancelEdit = () => {
     if (!editStatus.saving) exitEdit();
   };
+  // Drawing is a layer of its own: Back leaves it first, then closes the preview.
+  useCloseOnBack(editing && !editStatus.saving, exitEdit);
+  // A save cannot be cancelled. Its own watcher takes that Back, so drawing watches again if it fails.
+  useCloseOnBack(editStatus.saving, () => {});
 
   const navigateImage = (direction: -1 | 1) => {
     if (editing) {
@@ -310,7 +317,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             <Button
               type="button"
               size="icon"
-              variant="media-close"
+              variant="media-action"
               onClick={cancelEdit}
               aria-label={gt`Cancel drawing`}
             >
@@ -340,7 +347,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               )}
             >
               <span
-                className="me-auto truncate text-sm font-medium text-white/90"
+                dir="auto"
+                className="mr-auto truncate text-sm font-medium text-white/90"
                 aria-live="polite"
                 aria-atomic="true"
               >
@@ -356,21 +364,22 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       onClick={() =>
                         setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
                       }
-                      size="icon-micro"
-                      variant="overlay"
+                      size="icon"
+                      variant="media-action"
                     />
                   }
                   label={contentsLabel}
                 >
                   {showingAccessibilityDetails ? (
-                    <ImageIcon className="size-3" aria-hidden="true" />
+                    <ImageIcon aria-hidden="true" />
                   ) : (
-                    <TextIcon className="size-3" aria-hidden="true" />
+                    <TextIcon aria-hidden="true" />
                   )}
                 </SharedTooltipTrigger>
               ) : item.source ? (
-                <SnapShotContentsButton source={item.source} side="top" />
+                <SnapShotContentsButton source={item.source} expanded />
               ) : null}
+              {item.onCopySnapshot && <SnapShotCopyButton onCopy={item.onCopySnapshot} expanded />}
               {onAttachFile ? (
                 <AttachPreviewFileButton
                   source={actionsSource}
@@ -381,11 +390,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   onAttach={onAttachFile}
                 />
               ) : null}
-              {item.onCopySnapshot && (
-                <div className="-my-1.5">
-                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
-                </div>
-              )}
               {item.edit && !isVideo ? (
                 <SharedTooltipTrigger
                   render={
@@ -395,7 +399,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       disabled={showingAccessibilityDetails || imageUnavailable}
                       onClick={() => setEditing(true)}
                       size="icon"
-                      variant="media-close"
+                      variant="media-action"
                     />
                   }
                   label={gt`Draw on image`}
@@ -407,7 +411,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 type="button"
                 ref={closeButtonRef}
                 size="icon"
-                variant="media-close"
+                variant="media-action"
                 onClick={close}
                 aria-label={isVideo ? gt`Close video preview` : gt`Close image preview`}
               >

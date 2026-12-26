@@ -1,4 +1,4 @@
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { providerSkillSearchText } from "@t3tools/client-runtime/providerSkills";
 import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 
@@ -21,6 +21,7 @@ export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string):
       prefixBase: 2,
       boundaryBase: 4,
       includesBase: 6,
+      fuzzyBase: 100,
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
@@ -30,6 +31,7 @@ export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string):
       prefixBase: 3,
       boundaryBase: 5,
       includesBase: 7,
+      fuzzyBase: 110,
     }),
     scoreQueryMatch({
       value: providerSkillSearchText(skill.shortDescription),

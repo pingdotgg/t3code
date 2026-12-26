@@ -1,12 +1,14 @@
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
-  ServerProviderUpdateError,
   type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import {
+  ServerProviderUpdateError,
   type ServerProvider,
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -22,8 +24,9 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeUtil from "node:util";
 
 import * as ModelManifest from "./ModelManifest.ts";
@@ -50,6 +53,9 @@ const UPDATE_PROGRESS_INTERVAL = Duration.seconds(1);
 const UPDATE_PROGRESS_MAX_LENGTH = 200;
 // An installer may write for minutes without a line ending; only its tail matters.
 const UPDATE_PARTIAL_LINE_MAX_LENGTH = 4_096;
+const UPDATE_DRAIN_TIMEOUT = Duration.seconds(5);
+const UPDATE_BUSY_MESSAGE =
+  "Active turns or a running server are using this provider. Finish or stop them, then try updating again.";
 
 export interface ProviderMaintenanceCommandResult {
   readonly stdout: string;
@@ -67,6 +73,14 @@ export interface ProviderMaintenanceRunnerShape {
           readonly provider: ProviderDriverKind;
           readonly instanceId?: ProviderInstanceId | undefined;
           readonly targetVersion?: string | undefined;
+          /**
+           * Read once the update holds its lock, with the version it would install; false drops it
+           * without installing and puts back the update state it replaced.
+           */
+          readonly canStart?:
+            | ((candidateVersion: string | null) => Effect.Effect<boolean>)
+            | undefined;
+          readonly dropIfBusy?: boolean | undefined;
         },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
@@ -258,7 +272,7 @@ function updateLockKey(capabilities: ProviderMaintenanceCapabilities): string | 
   return capabilities.update?.lockKey ?? capabilities.managedUpdate?.lockKey ?? null;
 }
 
-function installationTargetKey(
+export function installationTargetKey(
   provider: ProviderDriverKind,
   capabilities: ProviderMaintenanceCapabilities,
 ): string | null {
@@ -302,8 +316,13 @@ function commandOutput(result: ProviderMaintenanceCommandResult): string | null 
   return truncateText(output, UPDATE_OUTPUT_MAX_BYTES);
 }
 
+const NPM_ERROR_DETAIL =
+  /^npm (?:error|ERR!)(?: (?:code|syscall|path|dest|errno|file) | A complete log of this run|$)/;
+
 // Updaters report on stderr, but may follow their error with hints (`claude update`
 // ends with "Try running claude doctor"), so prefer the last line naming an error.
+// npm instead opens with `code E…` and its syscall/path details, then the error, then
+// hints and "npm error A complete log of this run can be found in …".
 function failureReason(result: ProviderMaintenanceCommandResult): string | null {
   const streams = [result.stderr, result.stdout].map((output) =>
     output
@@ -311,8 +330,20 @@ function failureReason(result: ProviderMaintenanceCommandResult): string | null 
       .map(toProgressLine)
       .filter((line) => line !== null),
   );
+  const [stderr = []] = streams;
+  const npmCodeLine = stderr.findIndex((line) => /^npm (?:error|ERR!) code E/.test(line));
+  const npmError =
+    npmCodeLine === -1
+      ? undefined
+      : stderr.slice(npmCodeLine + 1).find((line) => !NPM_ERROR_DETAIL.test(line));
+  const lastMatching = (matches: (line: string) => boolean) =>
+    streams.map((lines) => lines.findLast(matches)).find(Boolean);
   return (
-    streams.map((lines) => lines.findLast((line) => /error|fail/i.test(line))).find(Boolean) ??
+    npmError ??
+    lastMatching((line) => /\bE(?!RROR\b)[A-Z]{2,}: /.test(line)) ??
+    lastMatching(
+      (line) => /error|fail/i.test(line) && !/A complete log of this run can be found/.test(line),
+    ) ??
     streams.map((lines) => lines.at(-1)).find(Boolean) ??
     null
   );
@@ -404,11 +435,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     instanceId: ProviderInstanceId,
     provider: ProviderDriverKind,
     lockKey: string,
+    installPath: string | undefined,
   ) =>
     siblingInstances(
       instanceId,
       provider,
-      (capabilities) => capabilities.update?.lockKey === lockKey,
+      (capabilities) =>
+        capabilities.update?.lockKey === lockKey ||
+        (installPath !== undefined && capabilities.installPath === installPath),
     );
   const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
     makeAlreadyRunningError: () =>
@@ -484,6 +518,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
+    const canStart = typeof target === "string" ? undefined : target.canStart;
+    const dropIfBusy = typeof target === "string" ? false : target.dropIfBusy === true;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
@@ -506,6 +542,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         { enabledOnly: true },
       );
     const stateRecipientsRef = yield* Ref.make(yield* siblingsOnInstallation(targetKey));
+    const previousUpdateState =
+      (yield* providerRegistry.getProviders).find(
+        (candidate) => candidate.instanceId === instanceId,
+      )?.updateState ?? null;
 
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
@@ -532,7 +572,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     const runProviderUpdate = Effect.fn("ProviderMaintenanceRunner.runProviderUpdate")(
       function* () {
         // Uninterruptible, so a dropped request cannot leave settled set without the state.
-        const finish = (state: ServerProviderUpdateState) =>
+        const finish = (state: ServerProviderUpdateState | null) =>
           Ref.set(settled, true).pipe(
             Effect.andThen(setUpdateState(state)),
             Effect.map((providers) => ({ providers })),
@@ -640,6 +680,11 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 }),
               );
             }
+            // The wait for another installer can outlast the reason an automatic update was
+            // started, and a newer release can land after it was chosen.
+            if (canStart && !(yield* canStart(candidateVersion))) {
+              return yield* finish(previousUpdateState);
+            }
 
             if (targetVersion === undefined) {
               const prior = (yield* providerRegistry.getProviders).find(
@@ -678,9 +723,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             }
 
             let postDrainFailure: string | null = null;
+            // The drain can also outlast the reason an automatic update was started.
+            let drainedOut = false;
             const result = yield* command
               ? setRunningMessage("Waiting for running provider work to finish.").pipe(
-                  Effect.andThen(instancesSharingInstallation(instanceId, provider, lockKey)),
+                  Effect.andThen(
+                    instancesSharingInstallation(instanceId, provider, lockKey, fresh.installPath),
+                  ),
                   Effect.flatMap((sharingInstances) =>
                     installationGate.update(
                       sharingInstances,
@@ -721,10 +770,27 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                             return MANAGED_UPDATE_SUCCEEDED;
                           }
                         }
+                        // The latest release can change while the drain runs.
+                        if (
+                          canStart &&
+                          !(yield* canStart((yield* resolveCandidate).candidateVersion))
+                        ) {
+                          drainedOut = true;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }
                         yield* providerRegistry.prepareUpdate(sharingInstances);
                         yield* setRunningMessage(`Running ${describeCommand(command)}`);
                         return yield* runMaintenanceCommand(command, setRunningMessage);
                       }),
+                      ProviderInstallationGate.installingIdentity(fresh),
+                      {
+                        drainTimeout: UPDATE_DRAIN_TIMEOUT,
+                        onTimeout: Effect.sync(() => {
+                          if (dropIfBusy) drainedOut = true;
+                          else postDrainFailure = UPDATE_BUSY_MESSAGE;
+                          return MANAGED_UPDATE_SUCCEEDED;
+                        }),
+                      },
                     ),
                   ),
                 )
@@ -733,6 +799,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   Effect.andThen(managedUpdate!.run(setRunningMessage)),
                   Effect.as(MANAGED_UPDATE_SUCCEEDED),
                 );
+            if (drainedOut) return yield* finish(previousUpdateState);
             const finishedAt = yield* nowIso;
             if (postDrainFailure !== null) {
               return yield* finish(

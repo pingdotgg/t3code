@@ -2,23 +2,25 @@
  * Translatable copies of the English labels in `@t3tools/contracts` helpers. Same ids, same
  * English; apps call these instead of the contracts helpers so the text follows the UI language.
  */
+import type { BrowserImportFailureReason } from "@t3tools/contracts/browserImport";
 import {
-  type BrowserImportFailureReason,
-  isRuntimeModeAbove,
   managedCapabilityDenial as contractsManagedCapabilityDenial,
   managedUpdatesDenial as contractsManagedUpdatesDenial,
   type ManagedPolicySummary,
-  type ProjectCloneSnapshot,
-  type ProjectCloneStage,
-  type ProviderRuntimeModeLimit,
+} from "@t3tools/contracts/managedPolicy";
+import {
   RUN_STOPPED_BY_PROVIDER_REASON,
   RUN_STOPPED_BY_USER_REASON,
-  type RuntimeMode,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectCloneSnapshot, ProjectCloneStage } from "@t3tools/contracts/projectClone";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderRuntimeModeLimit } from "@t3tools/contracts/server";
+import {
   type WorktreeSetupStageId,
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeSetup";
 import type { IdleCompactionMode } from "@t3tools/contracts/settings";
-import { mFallback, msg, type Msg } from "gt-i18n";
+import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 // Contracts decides each stage's English label; this table only makes that text translatable.
@@ -32,7 +34,7 @@ const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** @public */
-export function worktreeSetupStageLabel(id: WorktreeSetupStageId, resolve: M = mFallback): string {
+export function worktreeSetupStageLabel(id: WorktreeSetupStageId, resolve: M = mSource): string {
   const english = contractsWorktreeSetupStageLabel(id);
   return resolve(WORKTREE_SETUP_STAGE_LABELS[english] ?? english);
 }
@@ -43,7 +45,7 @@ const RUN_STOP_REASON_LABELS: Readonly<Record<string, string>> = {
   [RUN_STOPPED_BY_PROVIDER_REASON]: msg("Stopped by the provider"),
 };
 
-export function runStopReasonLabel(reason: string, resolve: M = mFallback): string {
+export function runStopReasonLabel(reason: string, resolve: M = mSource): string {
   const label = RUN_STOP_REASON_LABELS[reason];
   return label === undefined ? reason : resolve(label);
 }
@@ -57,14 +59,14 @@ const PROJECT_CLONE_STAGE_LABELS: Record<ProjectCloneStage, string | Msg> = {
 };
 
 /** @public */
-export function projectCloneStageLabel(stage: ProjectCloneStage, resolve: M = mFallback): string {
+export function projectCloneStageLabel(stage: ProjectCloneStage, resolve: M = mSource): string {
   return resolve(PROJECT_CLONE_STAGE_LABELS[stage]);
 }
 
 /** @public */
 export function projectCloneProgressSummary(
   snapshot: Pick<ProjectCloneSnapshot, "stage" | "percent" | "detail" | "stalled">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const parts = [projectCloneStageLabel(snapshot.stage, resolve)];
   if (snapshot.percent !== null) parts.push(`${snapshot.percent}%`);
@@ -75,12 +77,12 @@ export function projectCloneProgressSummary(
 }
 
 /** @public */
-export function managedUpdatesMessage(organization: string, resolve: M = mFallback): string {
+export function managedUpdatesMessage(organization: string, resolve: M = mSource): string {
   return resolve(msg`${{ organization }} manages T3 Code updates.`);
 }
 
 /** @public */
-export function managedNightlyDeniedMessage(organization: string, resolve: M = mFallback): string {
+export function managedNightlyDeniedMessage(organization: string, resolve: M = mSource): string {
   return resolve(
     msg`${{ organization }} manages T3 Code updates. Only stable releases can be installed.`,
   );
@@ -89,7 +91,7 @@ export function managedNightlyDeniedMessage(organization: string, resolve: M = m
 /** @public */
 export function managedUpdatesDenial(
   summary: ManagedPolicySummary | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   return summary !== undefined && contractsManagedUpdatesDenial(summary) !== undefined
     ? managedUpdatesMessage(summary.organization, resolve)
@@ -100,7 +102,7 @@ export function managedUpdatesDenial(
 export function managedRuntimeModeCeilingMessage(
   organization: string,
   ceiling: RuntimeMode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   switch (ceiling) {
     case "approval-required":
@@ -118,7 +120,7 @@ export function managedRuntimeModeCeilingMessage(
 export function managedRuntimeModeDenial(
   summary: ManagedPolicySummary | undefined,
   mode: RuntimeMode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   const ceiling = summary?.limits?.maxRuntimeMode;
   return summary !== undefined && ceiling !== undefined && isRuntimeModeAbove(mode, ceiling)
@@ -130,7 +132,7 @@ export function managedRuntimeModeDenial(
 export function providerRuntimeModeLimitMessage(
   limits: ReadonlyArray<ProviderRuntimeModeLimit> | undefined,
   mode: RuntimeMode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   const limit = limits?.find((candidate) => candidate.mode === mode);
   if (limit === undefined) return undefined;
@@ -186,7 +188,7 @@ function managedCapabilityDeniedMessage(
 export function managedCapabilityDenial(
   summary: ManagedPolicySummary | undefined,
   capability: ManagedCapability,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   return summary !== undefined &&
     contractsManagedCapabilityDenial(summary, capability) !== undefined
@@ -194,7 +196,7 @@ export function managedCapabilityDenial(
     : undefined;
 }
 
-export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Codex, Claude, Pi, OpenCode 1.x" }}. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn.`;
+export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Codex, Claude, Pi, OpenCode 1.x" }}. For ${{ openCode: "OpenCode 2.3.1+" }}, changes apply the next time T3 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn.`;
 
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string | Msg> = {
   default: msg("Use default"),
@@ -206,7 +208,7 @@ const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string
 /** @public Labels for `IDLE_COMPACTION_MODES` values, plus the per-instance "default". */
 export function idleCompactionModeLabel(
   mode: IdleCompactionMode | "default",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve(IDLE_COMPACTION_MODE_LABELS[mode]);
 }
@@ -240,7 +242,7 @@ const BROWSER_IMPORT_FAILURE_MESSAGES: Record<BrowserImportFailureReason, string
 /** @public `BROWSER_IMPORT_FAILURE_COPY[reason]`, translated. */
 export function browserImportFailureMessage(
   reason: BrowserImportFailureReason,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve(BROWSER_IMPORT_FAILURE_MESSAGES[reason]);
 }
@@ -253,6 +255,9 @@ const INSTALL_HINTS = [
   msg`Install the GitLab command-line tool (${{ cli: "`glab`" }}) from ${{ url: "https://gitlab.com/gitlab-org/cli" }} or your package manager (for example ${{ command: "`brew install glab`" }}).`,
   msg`Install the Azure command-line tools (${{ cli: "`az`" }}), then enable Azure DevOps support with ${{ command: "`az extension add --name azure-devops`" }}.`,
   msg("Add a Bitbucket token in Settings → Source control & issues."),
+  msg(
+    "Add your Bitbucket server URL and an HTTP access token in Settings → Source control & issues.",
+  ),
   msg`Install the Origin CLI with ${{ install: "`curl -fsSL https://downloads.cursor.com/origin/install.sh | sh`" }}, then run ${{ login: "`origin auth login`" }}.`,
   msg`Install ${{ fj: "`fj`" }} 0.6 or later from ${{ fjUrl: "https://codeberg.org/forgejo-contrib/forgejo-cli" }} and run ${{ fjLogin: "`fj --host <server-url> auth add-token`" }}, or install ${{ gt: "`gt`" }} 2.0 or later from ${{ gtUrl: "https://gitea.com/gitea/cli" }} and run ${{ gtLogin: "`gt auth login --host <server-url>`" }} for each Forgejo or Gitea server.`,
   msg`Install the GitCafe CLI with ${{ install: "`bun install -g @gitcafe/cli`" }}, then run ${{ login: "`cafe auth login --host https://git.cafe/api`" }}, save a token in Settings, or set ${{ variable: "CAFE_TOKEN" }} on the server.`,
@@ -260,7 +265,7 @@ const INSTALL_HINTS = [
 ];
 
 /** @public A source-control `installHint`, translated when it is one of the server's fixed hints. */
-export function sourceControlInstallHintText(hint: string, resolve: M = mFallback): string {
-  const known = INSTALL_HINTS.find((entry) => mFallback(entry) === hint);
+export function sourceControlInstallHintText(hint: string, resolve: M = mSource): string {
+  const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);
   return known === undefined ? hint : resolve(known);
 }

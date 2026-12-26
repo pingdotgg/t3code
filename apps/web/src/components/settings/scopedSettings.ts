@@ -1,21 +1,20 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   ClientSettingsSchema,
-  type ClientSettingsPatch,
-  type EnvironmentId,
   globalIdleCompaction,
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
-  readsIdleCompactionModes,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  type ProjectId,
+  ServerSettings,
+  type ClientSettingsPatch,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
-  ServerSettings,
-  type T3ProjectFile,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
@@ -26,11 +25,10 @@ import {
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import * as Atom from "effect/reactivity/Atom";
+import { type M, mSource, getMessages, msg } from "gt-react";
 
-import { m } from "../../i18n/messages";
-
+import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type ScopedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
@@ -41,6 +39,7 @@ interface ScopedSettingsEnvironment {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly settings: ServerSettings;
+    readonly environment?: { readonly serverVersion: string };
   } | null;
 }
 
@@ -150,7 +149,8 @@ export function selectScopedSettingsEnvironments<T extends ScopedSettingsEnviron
     connectedEnvironments.find((candidate) => candidate.environmentId === primaryEnvironmentId) ??
     connectedEnvironments[0] ??
     null;
-  return { environments, connectedEnvironments, environment };
+  const configPending = isSettingsConfigPending(environments);
+  return { environments, connectedEnvironments, environment, configPending };
 }
 
 export interface ScopedSettingsTarget {
@@ -215,6 +215,22 @@ export function scopedSettingsTargetMember(
   );
 }
 
+/** `scope` with only the environments or checkouts in `targets`. */
+export const narrowSettingsScope = (
+  scope: ResolvedSettingsScope,
+  targets: readonly ScopedSettingsTarget[],
+): ResolvedSettingsScope => ({
+  ...scope,
+  environmentIds: scope.environmentIds.filter((id) =>
+    targets.some((target) => target.environmentId === id),
+  ),
+  members: scope.members.filter((member) =>
+    targets.some(
+      (target) => target.environmentId === member.environmentId && target.projectId === member.id,
+    ),
+  ),
+});
+
 export function scopedSettingsAreMixed(
   targets: readonly Pick<ScopedSettingsTarget, "settings">[],
   keys: readonly (keyof ServerSettings)[],
@@ -226,19 +242,6 @@ export function scopedSettingsAreMixed(
       keys.some((key) => !Equal.equals(first.settings[key], candidate.settings[key])),
     )
   );
-}
-
-/**
- * Servers store the idle compaction mode differently by version, so selected
- * environments are compared by the mode each resolves to, and "Never" is offered
- * only when every one of them can store it.
- */
-export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget, "settings">[]) {
-  const modes = targets.map((candidate) => globalIdleCompaction(candidate.settings));
-  return {
-    mixed: modes.some((mode) => mode !== modes[0]),
-    neverAvailable: targets.every((candidate) => readsIdleCompactionModes(candidate.settings)),
-  };
 }
 
 export type ScopedSettingSource = ProjectSettingSource | "mixed";
@@ -262,6 +265,7 @@ export function scopedSettingsSource(
 interface ScopedServerWrite {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly serverVersion: string | undefined;
   readonly patch: ServerSettingsPatch;
   readonly previous: ServerSettings;
 }
@@ -288,6 +292,7 @@ function projectOverrideWrites(
     writes.set(member.environmentId, {
       environmentId: member.environmentId,
       label: environment.label,
+      serverVersion: environment.serverConfig.environment?.serverVersion,
       previous: settings,
       patch: {
         projectSettingsOverrides: {
@@ -312,6 +317,7 @@ export function planScopedSettingsPatch(
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
   options?: { readonly deviceOnly?: boolean },
+  m: M = mSource,
 ) {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const refusesClientKeys = isProjectScope && options?.deviceOnly !== true;
@@ -393,6 +399,7 @@ export function planScopedSettingsPatch(
                 {
                   environmentId: environment.environmentId,
                   label: environment.label,
+                  serverVersion: environment.serverConfig?.environment?.serverVersion,
                   previous,
                   patch: forDestination(
                     previous,
@@ -493,6 +500,7 @@ export function planScopedSettingsClear(
   environments: readonly ScopedSettingsEnvironment[],
   keys: readonly ProjectScopedServerSettingKey[],
   field?: SettingField,
+  m: M = mSource,
 ) {
   const serverWrites =
     scope.kind === "project" || scope.kind === "checkout"
@@ -556,6 +564,7 @@ export function planProjectOverridesClear(
   entries: readonly ProjectOverrideEntry[],
   keys: readonly ProjectScopedServerSettingKey[],
   field?: SettingField,
+  m: M = mSource,
 ) {
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
   const writes = new Map<EnvironmentId, ScopedServerWrite>();
@@ -567,6 +576,7 @@ export function planProjectOverridesClear(
     writes.set(environmentId, {
       environmentId,
       label: environment.label,
+      serverVersion: environment.serverConfig.environment?.serverVersion,
       previous: settings,
       patch: {
         projectSettingsOverrides: {
@@ -763,6 +773,7 @@ async function persistScopedSettingsPlan(
 ) {
   if (plan.hasClientWrite) persistClient(plan.clientPatch);
   const results = await Promise.allSettled(plan.serverWrites.map(persistWrite));
+  const m = await getMessages();
   // A queued write is replanned before it is sent, so judge the write that was sent.
   const writes = results.map((result, index) =>
     result.status === "fulfilled" ? result.value.write : plan.serverWrites[index]!,
@@ -782,7 +793,16 @@ async function persistScopedSettingsPlan(
       return [
         {
           ...environment,
-          message: m(msg("This environment does not support this setting. Update T3 Code on it.")),
+          // A newer server drops keys it retired, so only an older one is fixed by updating it.
+          message:
+            environment.serverVersion !== undefined &&
+            resolveVersionMismatch(environment.serverVersion) === null
+              ? m(
+                  msg(
+                    "This setting no longer exists in the T3 Code version this environment runs.",
+                  ),
+                )
+              : m(msg("This environment does not support this setting. Update T3 Code on it.")),
         },
       ];
     }

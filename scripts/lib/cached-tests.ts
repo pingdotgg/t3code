@@ -53,10 +53,11 @@ const runCommand = (run: string) => `node -e "" ${run}`;
 
 export function readRunSummary(cacheRoot: string, run: string): TaskRunSummary | undefined {
   try {
-    for (const entry of NodeFS.readdirSync(cacheRoot)) {
+    for (const entry of NodeFS.readdirSync(cacheRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       try {
         const summary: TaskRunSummary = JSON.parse(
-          NodeFS.readFileSync(NodePath.join(cacheRoot, entry, "last-summary.json"), "utf8"),
+          NodeFS.readFileSync(NodePath.join(cacheRoot, entry.name, "last-summary.json"), "utf8"),
         );
         if (summary.tasks.some((task) => task.command === runCommand(run))) return summary;
       } catch {
@@ -75,12 +76,36 @@ export function matchesTestPath(file: string, filters: Array<string>) {
   );
 }
 
+// Their `test` task is in their vite.config.ts, not package.json, and runs with the root config.
+const rootConfigTestPackages = new Set([
+  "evals",
+  "infra/relay",
+  "oxlint-plugin-t3code",
+  "packages/contracts",
+  "packages/effect-acp",
+  "packages/provider-acp",
+  "packages/provider-core",
+  "packages/provider-cursor",
+  "packages/provider-fx",
+  "packages/provider-kiro",
+  "packages/provider-muse",
+  "packages/provider-opencode",
+  "packages/provider-pi",
+  "packages/provider-testing",
+  "packages/shared",
+  "packages/source-control-github",
+  "packages/source-control-gitlab",
+  "packages/source-control-tanstack-source",
+]);
+
+// The request arrives as a file because Linux caps one environment string at 128 KiB, which the
+// checkout's full test list nearly fills.
 export function cachedTestTasks(
-  raw: string | undefined,
+  requestFile: string | undefined,
   root = NodePath.resolve(import.meta.dirname, "../.."),
 ): Record<string, CachedTestTask> {
-  if (!raw) return {};
-  const request: unknown = JSON.parse(raw);
+  if (!requestFile) return {};
+  const request: unknown = JSON.parse(NodeFS.readFileSync(requestFile, "utf8"));
   if (
     typeof request !== "object" ||
     request === null ||
@@ -115,16 +140,23 @@ export function cachedTestTasks(
   const tasks: Record<string, CachedTestTask> = {};
   const sorted = [...new Set(files)].sort();
   const packages = new Map<string, Array<string>>();
+  const owners = new Map<string, string>();
   for (const file of sorted) {
-    let directory = NodePath.dirname(NodePath.join(root, file));
-    while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
-      directory = NodePath.dirname(directory);
+    const folder = NodePath.dirname(NodePath.join(root, file));
+    let directory = owners.get(folder);
+    if (directory === undefined) {
+      directory = folder;
+      while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
+        directory = NodePath.dirname(directory);
+      }
+      owners.set(folder, directory);
     }
     const entries = packages.get(directory) ?? [];
     entries.push(file);
     packages.set(directory, entries);
   }
   for (const [directory, entries] of packages) {
+    const name = NodePath.relative(root, directory).replaceAll("\\", "/");
     const manifest: unknown = JSON.parse(
       NodeFS.readFileSync(NodePath.join(directory, "package.json"), "utf8"),
     );
@@ -138,7 +170,9 @@ export function cachedTestTasks(
       "test" in manifest.scripts &&
       typeof manifest.scripts.test === "string"
         ? manifest.scripts.test
-        : "vp test run";
+        : rootConfigTestPackages.has(name)
+          ? `vp test run --config ${NodePath.posix.relative(name, "vite.config.ts")} --dir .`
+          : "vp test run";
     if (!command.startsWith("vp test run")) {
       throw new Error(`Unsupported test command in ${directory}`);
     }

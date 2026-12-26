@@ -1,5 +1,8 @@
 export type LegacyTextEncoding = "gb18030" | "euc-kr";
 
+let commonHangul: ReadonlySet<string> | undefined;
+let commonHanzi: ReadonlySet<string> | undefined;
+
 // Characters a text is likely to use, limited to the byte pairs GB2312 and KS X 1001 share (lead
 // 0xB0-0xC8), where the same bytes are a Chinese character in one and a Hangul syllable in the other.
 const COMMON_HANZI =
@@ -11,8 +14,8 @@ const COMMON_HANGUL =
 // says nothing. The bytes are Korean only when they read as more ordinary Korean than Chinese;
 // a tie, or a runtime without the Korean decoder, keeps GB18030.
 export function createLegacyTextEncodingDetector() {
-  const hangulSet = new Set(COMMON_HANGUL);
-  const hanziSet = new Set(COMMON_HANZI);
+  const hangulSet = (commonHangul ??= new Set(COMMON_HANGUL));
+  const hanziSet = (commonHanzi ??= new Set(COMMON_HANZI));
   const chinese = new TextDecoder("gb18030");
   let korean = (() => {
     try {
@@ -35,11 +38,14 @@ export function createLegacyTextEncodingDetector() {
       }
       for (let index = 0; index < text.length; index++) {
         const code = text.charCodeAt(index);
+        if (code < 0x80) continue;
         if (hangulSet.has(text[index]!)) hangul++;
         // Hanja, which Korean text rarely holds and most Chinese text decodes to.
         else if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff)) hanzi++;
       }
-      for (const char of chinese.decode(bytes, { stream: true })) if (hanziSet.has(char)) hanzi++;
+      for (const char of chinese.decode(bytes, { stream: true })) {
+        if (char.charCodeAt(0) >= 0x80 && hanziSet.has(char)) hanzi++;
+      }
     },
     encoding(): LegacyTextEncoding {
       return korean && hangul > 1 && hangul > hanzi ? "euc-kr" : "gb18030";

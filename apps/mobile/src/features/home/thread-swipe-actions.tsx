@@ -18,6 +18,8 @@ import {
   type RefObject,
 } from "react";
 import type {
+  AccessibilityActionEvent,
+  AccessibilityActionInfo,
   ColorValue,
   LayoutChangeEvent,
   NativeScrollEvent,
@@ -84,6 +86,12 @@ interface ThreadSwipeAction {
 
 interface ThreadSwipeSecondaryAction extends ThreadSwipeAction {
   readonly tone: "primary" | "secondary" | "danger";
+}
+
+/** Screen readers use the swipe gesture to move focus, so the row offers its swipe actions by name. */
+export interface ThreadSwipeAccessibility {
+  readonly accessibilityActions: ReadonlyArray<AccessibilityActionInfo>;
+  readonly onAccessibilityAction: (event: AccessibilityActionEvent) => void;
 }
 
 function swipeActionsWidth(hasSecondaryAction: boolean) {
@@ -263,13 +271,13 @@ export function useSwipeableScrollGate(options?: {
 
 interface ThreadSwipeableProps {
   readonly backgroundColor: ColorValue;
-  readonly children: (close: () => void) => ReactNode;
+  readonly children: (close: () => void, accessibility: ThreadSwipeAccessibility) => ReactNode;
   readonly compactActions?: boolean;
   readonly containerStyle?: StyleProp<ViewStyle>;
   readonly enabled?: boolean;
   readonly enableTrackpadSwipe?: boolean;
   /** Omitted uses Delete only with the built-in Delete secondary action; otherwise it uses primary. */
-  readonly fullSwipeAction?: "delete" | "primary";
+  readonly fullSwipeAction?: "delete" | "primary" | "none";
   readonly fullSwipeWidth: number;
   /** The list animates item layout; collapse in one step so its transition moves siblings once. */
   readonly listAnimatesLayout?: boolean;
@@ -464,7 +472,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const commitFullSwipe = useCallback(() => {
     if (!mountedRef.current || contentRef.current !== content) return;
     if (fullSwipeAction === "primary") commitPrimaryAction();
-    else {
+    else if (fullSwipeAction === "delete") {
       swipeableRef.current?.close();
       onDelete();
     }
@@ -473,13 +481,13 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     (translation: SharedValue<number>, canceled: boolean) => {
       "worklet";
       if (dismissing.value) return true;
-      if (!canceled && -translation.value >= fullSwipeThreshold) {
+      if (fullSwipeAction !== "none" && !canceled && -translation.value >= fullSwipeThreshold) {
         runOnJS(commitFullSwipe)();
         return true;
       }
       return false;
     },
-    [commitFullSwipe, dismissing, fullSwipeThreshold],
+    [commitFullSwipe, dismissing, fullSwipeAction, fullSwipeThreshold],
   );
   const handleFullSwipeArmedChange = useCallback(
     (armed: boolean) => {
@@ -520,6 +528,37 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     props.compactActions === true ||
     (measuredRowHeight > 0 && measuredRowHeight < fullActionsHeight);
   const { secondaryAction, threadTitle } = props;
+  /* oxlint-disable react/refs -- The refs are read only when a screen reader runs an action. */
+  const swipeAccessibility = useMemo<ThreadSwipeAccessibility>(() => {
+    const secondary = resolveSecondaryAction({
+      close,
+      onDelete,
+      secondaryAction,
+      threadTitle,
+      resolve: m,
+    });
+    return {
+      accessibilityActions: [
+        { name: "swipePrimary", label: primaryAction.accessibilityLabel },
+        ...(secondary ? [{ name: "swipeSecondary", label: secondary.accessibilityLabel }] : []),
+      ],
+      onAccessibilityAction: ({ nativeEvent }) => {
+        // A row on its way out ignores touches, but not screen readers.
+        if (dismissalRef.current) return;
+        if (nativeEvent.actionName === "swipePrimary") commitPrimaryAction();
+        if (nativeEvent.actionName === "swipeSecondary") secondary?.onPress();
+      },
+    };
+  }, [
+    close,
+    commitPrimaryAction,
+    m,
+    onDelete,
+    primaryAction.accessibilityLabel,
+    secondaryAction,
+    threadTitle,
+  ]);
+  /* oxlint-enable react/refs */
   const actionSlotStyle = useMemo(
     () => ({ width: actionsWidth, height: "100%" as const }),
     [actionsWidth],
@@ -587,7 +626,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             onSwipeableOpenStartDrag={handleWillOpen}
             onSwipeableWillOpen={handleWillOpen}
             overshootFriction={1}
-            overshootRight
+            overshootRight={fullSwipeAction !== "none"}
             renderRightActions={renderRightActions}
             rightThreshold={actionsWidth * 0.42}
             // Only iPad trackpad pans need rows to swipe while the list scrolls; on Android touch it
@@ -596,7 +635,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
           >
             {
               /* oxlint-disable react/refs -- The render callback receives a close/open handler; only invoking that handler accesses the ref. */
-              props.children(close)
+              props.children(close, swipeAccessibility)
               /* oxlint-enable react/refs */
             }
           </ReanimatedSwipeable>
@@ -864,7 +903,7 @@ function SwipeActionButton(props: {
 function ThreadSwipeActions(props: {
   readonly backgroundColor: ColorValue;
   readonly compact: boolean;
-  readonly fullSwipeAction?: "delete" | "primary";
+  readonly fullSwipeAction?: "delete" | "primary" | "none";
   readonly fullSwipeThreshold: number;
   readonly onFullSwipeArmedChange: (armed: boolean) => void;
   readonly primaryAction: ThreadSwipeAction;
@@ -897,7 +936,13 @@ function ThreadSwipeActions(props: {
       <SwipeActionButton
         accessibilityLabel={props.primaryAction.accessibilityLabel}
         actionsWidth={actionsWidth}
-        tone={props.primaryAction.destructive === true ? "danger" : "primary"}
+        tone={
+          props.fullSwipeAction === "none"
+            ? "secondary"
+            : props.primaryAction.destructive === true
+              ? "danger"
+              : "primary"
+        }
         compact={props.compact}
         entryRange={
           secondaryAction === null

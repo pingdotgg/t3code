@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
@@ -93,7 +94,7 @@ describe("scopeProjectSettingsGroup", () => {
   });
 });
 
-describe("project removal confirmation", () => {
+describe("project removal", () => {
   const local = {
     id: ProjectId.make("shared-id"),
     environmentId: EnvironmentId.make("local"),
@@ -116,25 +117,59 @@ describe("project removal confirmation", () => {
       members: [local],
       groupMemberCount: 2,
       hasOtherMembers: false,
+      checkouts: [local, remote],
       displayName: "Repo",
       threads: [
-        { environmentId: local.environmentId, projectId: local.id, lineage: listed },
+        { id: parentId, environmentId: local.environmentId, projectId: local.id, lineage: listed },
         {
+          id: ThreadId.make("subagent"),
           environmentId: local.environmentId,
           projectId: local.id,
           lineage: { ...child, relationshipToParent: "subagent" },
         },
         {
+          id: ThreadId.make("side-chat"),
           environmentId: local.environmentId,
           projectId: local.id,
           lineage: { ...child, relationshipToParent: "fork", sideChat: true },
         },
-        { environmentId: remote.environmentId, projectId: remote.id, lineage: listed },
+        {
+          id: ThreadId.make("remote"),
+          environmentId: remote.environmentId,
+          projectId: remote.id,
+          lineage: listed,
+        },
       ],
+      snapshotSequence: (environmentId) => (environmentId === local.environmentId ? 7 : undefined),
     });
     expect(plan.projectThreads).toHaveLength(3);
+    expect(plan.confirmedThreads(local)).toEqual({
+      expectedThreadIds: [parentId, ThreadId.make("subagent"), ThreadId.make("side-chat")],
+      snapshotSequence: 7,
+    });
     expect(plan.confirmationMessage).toBe(
       'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );
+  });
+
+  it("moves unsent work only to a checkout that is still there, on its own machine first", () => {
+    const clone = { ...remote, id: ProjectId.make("clone") };
+    const checkouts = [local, remote, clone];
+    const { draftMoves } = planProjectRemoval({
+      members: checkouts,
+      groupMemberCount: 3,
+      hasOtherMembers: false,
+      checkouts,
+      displayName: "Repo",
+      threads: [],
+    });
+    expect(draftMoves([remote])).toEqual([{ from: remote, to: clone }]);
+    // Removing the project stopped at its last checkout, which then takes the work of the others.
+    expect(draftMoves([remote, clone])).toEqual([
+      { from: remote, to: local },
+      { from: clone, to: local },
+    ]);
+    // With all gone nothing moves, so no files upload to a machine that lost the project.
+    expect(draftMoves(checkouts).map(({ to }) => to)).toEqual([undefined, undefined, undefined]);
   });
 });

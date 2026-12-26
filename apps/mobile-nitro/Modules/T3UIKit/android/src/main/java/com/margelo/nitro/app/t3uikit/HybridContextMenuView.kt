@@ -3,14 +3,9 @@ package com.margelo.nitro.app.t3uikit
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import android.view.HapticFeedbackConstants
-import android.view.Menu
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import android.widget.PopupMenu
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.core.callSync
@@ -52,46 +47,10 @@ private constructor(
   private fun showContextMenu(): Boolean {
     val entries = resolveItems()
     if (entries.isEmpty()) return false
-    val popup = PopupMenu(host.context, host)
-    val byId = HashMap<String, Int>(entries.size)
-    entries.forEachIndexed { idx, entry -> byId[entry.id] = idx }
-    val childrenByParent = entries.groupBy { it.parent }
-
-    fun populate(menu: Menu, parentId: String) {
-      val group = childrenByParent[parentId] ?: return
-      for (entry in group) {
-        val idx = byId[entry.id] ?: continue
-        val label: CharSequence = if (entry.destructive) {
-          SpannableString(entry.title).apply {
-            setSpan(ForegroundColorSpan(0xFFDC2626.toInt()), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-          }
-        } else {
-          entry.title
-        }
-        val hasChildren = !childrenByParent[entry.id].isNullOrEmpty()
-        if (hasChildren) {
-          val sub = menu.addSubMenu(Menu.NONE, idx, idx, label)
-          populate(sub, entry.id)
-        } else {
-          val item = menu.add(Menu.NONE, idx, idx, label)
-          item.isEnabled = !entry.disabled
-          if (entry.on) {
-            item.isCheckable = true
-            item.isChecked = true
-          }
-        }
-      }
-    }
-
-    populate(popup.menu, "")
-    popup.setOnMenuItemClickListener { chosen ->
-      val selected = entries.getOrNull(chosen.itemId) ?: return@setOnMenuItemClickListener false
-      if (!childrenByParent[selected.id].isNullOrEmpty()) return@setOnMenuItemClickListener false
-      onSelectListener?.callAndForget(selected.id)
-      true
-    }
+    val sections = contextMenuSections(entries.toList())
+    T3Menu.show(host, sections, title = menuTitle) { id -> onSelectListener?.callAndForget(id) }
+      ?: return false
     host.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-    popup.show()
     return true
   }
 
@@ -116,7 +75,9 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
   private var downX = 0f
   private var downY = 0f
   private var longPressed = false
+  private var awaitingLongPress = false
   private val triggerLongPress = Runnable {
+    awaitingLongPress = false
     if (onLongPress?.invoke() == true) {
       longPressed = true
       val now = android.os.SystemClock.uptimeMillis()
@@ -130,6 +91,7 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         longPressed = false
+        awaitingLongPress = true
         downX = event.x
         downY = event.y
         handler.removeCallbacks(triggerLongPress)
@@ -137,11 +99,21 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
       }
       MotionEvent.ACTION_MOVE -> {
         if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
+          awaitingLongPress = false
           handler.removeCallbacks(triggerLongPress)
         }
       }
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         handler.removeCallbacks(triggerLongPress)
+        // JavaScript shares the main thread, so a busy app can take the release before the timer.
+        if (
+          awaitingLongPress &&
+            event.actionMasked == MotionEvent.ACTION_UP &&
+            event.eventTime - event.downTime >= longPressTimeout
+        ) {
+          triggerLongPress.run()
+        }
+        awaitingLongPress = false
         if (longPressed) {
           longPressed = false
           return true

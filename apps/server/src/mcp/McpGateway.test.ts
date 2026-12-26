@@ -4,35 +4,45 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import {
+  CommandId,
   EnvironmentId,
   EventId,
-  type OrchestrationV2DomainEvent,
-  ProviderInstanceId,
+  MessageId,
+  ProjectId,
   ProviderThreadId,
-  type ResolvedMcpServer,
   RunId,
   ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient, HttpRouter } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpGatewayHttp from "./McpGatewayHttp.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import { connectStdio, makeStdioRoute } from "./StdioMcp.ts";
+import { spawnNative } from "../process/launchedChild.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 // Live clock throughout: the sign-in's expiry and the handler's refresh check must agree.
@@ -236,69 +246,116 @@ const registry = Layer.succeed(
   }),
 );
 
-const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
-  getThreadShell: (threadId) =>
-    Effect.succeed(
-      threadId === threadA || threadId === threadB
-        ? ({ projectId: null, toolOverrides: undefined } as never)
-        : null,
+const makeShared = () => {
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerStores = Layer.mergeAll(
+    layerDatabase,
+    EventStore.layer.pipe(Layer.provide(layerDatabase)),
+    ProjectionStore.layer.pipe(Layer.provide(layerDatabase), Layer.provide(NodeCrypto.layer)),
+  );
+  const layerEventSink = EventSink.layer.pipe(Layer.provideMerge(layerStores));
+  return Layer.mergeAll(
+    McpGateway.layer.pipe(
+      Layer.provideMerge(McpClientOAuth.layer),
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-gateway-test-" })),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
     ),
-  getThreadRecords: () =>
-    Effect.succeed({
-      runs: [
-        {
+    layerEventSink,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+  );
+};
+
+const seedThreads = Effect.gen(function* () {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const projectId = ProjectId.make("project:gateway-test");
+  const modelSelection = { instanceId: claude, model: "claude-test" };
+  const threadCreated = (threadId: ThreadId) => ({
+    id: EventId.make(`event:create:${threadId}`),
+    type: "thread.created" as const,
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: threadId,
+      projectId,
+      title: threadId,
+      providerInstanceId: claude,
+      modelSelection,
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: null,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      activeProviderThreadId: null,
+      lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    },
+  });
+  yield* sink.write({
+    commandId: CommandId.make("command:seed:gateway-threads"),
+    events: [
+      threadCreated(threadA),
+      threadCreated(threadB),
+      {
+        id: EventId.make("event:run:thread-a"),
+        type: "run.updated",
+        threadId: threadA,
+        runId: RunId.make("run-a"),
+        providerInstanceId: claude,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        occurredAt: now,
+        payload: {
           id: RunId.make("run-a"),
-          status: "running",
-          rootNodeId: null,
-          providerThreadId: ProviderThreadId.make("provider-thread-a"),
+          threadId: threadA,
+          ordinal: 1,
           providerInstanceId: claude,
+          modelSelection,
+          providerThreadId: ProviderThreadId.make("provider-thread-a"),
+          userMessageId: MessageId.make("message:thread-a"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
         },
-      ],
-    } as never),
+      },
+    ],
+  });
 });
 
-/** Events the relay writes to threads, such as its Sign in notices. */
-const written: Array<OrchestrationV2DomainEvent> = [];
-const eventSink = Layer.mock(EventSink.EventSinkV2)({
-  write: (input) =>
-    Effect.sync(() => {
-      written.push(...input.events);
-      return [];
-    }),
-});
-const ids = Layer.mock(IdAllocator.IdAllocatorV2)({
-  allocate: { event: () => Effect.succeed(EventId.make(`event-${written.length}`)) } as never,
-  derive: {
-    runSignalTurnItem: ({ runId, signal }: { runId: RunId; signal: string }) =>
-      TurnItemId.make(`${runId}:${signal}`),
-  } as never,
-});
-
-const shared = McpGateway.layer.pipe(
-  Layer.provideMerge(McpClientOAuth.layer),
-  Layer.provide(ServerSecretStore.layer),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-gateway-test-" })),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
-);
-
-/** The relay as settings currently configure it: these servers, and the Labs switch. */
+/** The relay as settings currently configure it: these servers. */
 const handlerFor = (
-  services: Context.Context<McpGateway.McpGateway | McpClientOAuth.McpClientOAuth>,
-  options: { readonly enabled: boolean; readonly servers: ReadonlyArray<ResolvedMcpServer> },
+  services: Context.Context<
+    | McpGateway.McpGateway
+    | McpClientOAuth.McpClientOAuth
+    | ProjectionStore.ProjectionStoreV2
+    | EventSink.EventSinkV2
+    | IdAllocator.IdAllocatorV2
+  >,
+  options: { readonly servers: ReadonlyArray<ResolvedMcpServer> },
 ) =>
   Effect.acquireRelease(
-    Effect.sync(() =>
-      HttpRouter.toWebHandler(
+    Effect.sync(() => {
+      const layerServices = Layer.succeedContext(services);
+      return HttpRouter.toWebHandler(
         McpGatewayHttp.layer.pipe(
-          Layer.provide(Layer.succeedContext(services)),
+          Layer.provide(layerServices),
           Layer.provide(registry),
-          Layer.provide(projections),
-          Layer.provide(
-            McpSignInNotices.layer.pipe(Layer.provide(Layer.mergeAll(projections, eventSink, ids))),
-          ),
+          Layer.provide(McpSignInNotices.layer.pipe(Layer.provide(layerServices))),
           Layer.provide(
             ServerSettings.ServerSettingsService.layerTest({
-              mcpGatewayEnabled: options.enabled,
               mcpServers: Object.fromEntries(
                 options.servers.map((server) => [
                   server.name,
@@ -309,8 +366,8 @@ const handlerFor = (
           ),
         ),
         { disableLogger: true },
-      ),
-    ),
+      );
+    }),
     ({ dispose }) => Effect.promise(dispose),
   );
 
@@ -328,7 +385,8 @@ const signIn = Effect.fn("signIn")(function* (server: ResolvedMcpServer) {
 
 const setup = Effect.gen(function* () {
   const upstream = yield* mockUpstream;
-  const services = yield* Layer.build(shared);
+  const services = yield* Layer.build(makeShared());
+  yield* seedThreads.pipe(Effect.provide(services));
   const logs: ResolvedMcpServer = {
     name: "logs",
     transport: {
@@ -406,7 +464,7 @@ const openHeldStream = Effect.fn("openHeldStream")(function* (
   return { reader, first: new TextDecoder().decode(first.value) };
 });
 
-it.live("points every agent at the gateway while Labs is on", () =>
+it.live("points every agent at the gateway while it is on", () =>
   Effect.gen(function* () {
     const { route, upstream, gateway } = yield* setup;
     {
@@ -487,7 +545,7 @@ it.live("relays a routed session to its upstream with T3's token added only ther
   Effect.gen(function* () {
     const { route, services, upstream, servers } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
 
     const initialized = yield* call(handler, "/mcp/up/logs", {
       bearer: "session-a",
@@ -536,7 +594,7 @@ it.live("refuses every request it can't tie to the routed session and current se
   Effect.gen(function* () {
     const { route, services, upstream, servers, logs } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     const status = (
       relay: (request: Request) => Promise<Response>,
       path: string,
@@ -568,16 +626,12 @@ it.live("refuses every request it can't tie to the routed session and current se
       }),
       404,
     );
-    // Labs off, the server removed, or moved since the route was made: nothing gets through.
-    const { handler: off } = yield* handlerFor(services, { enabled: false, servers });
-    assert.strictEqual(yield* status(off, "/mcp/up/logs", { bearer: "session-a" }), 404);
+    // The server removed, or moved since the route was made: nothing gets through.
     const { handler: removed } = yield* handlerFor(services, {
-      enabled: true,
       servers: servers.filter((server) => server.name !== "logs"),
     });
     assert.strictEqual(yield* status(removed, "/mcp/up/logs", { bearer: "session-a" }), 404);
     const { handler: moved } = yield* handlerFor(services, {
-      enabled: true,
       servers: [
         { ...logs, transport: { type: "http", url: `${upstream.base}/other`, headers: [] } },
       ],
@@ -594,7 +648,6 @@ it.live("refuses every request it can't tie to the routed session and current se
     ];
     for (const transport of rotated) {
       const { handler: changed } = yield* handlerFor(services, {
-        enabled: true,
         servers: [{ ...logs, transport }],
       });
       assert.strictEqual(yield* status(changed, "/mcp/up/logs", { bearer: "session-a" }), 404);
@@ -618,7 +671,7 @@ it.live("ends open streams when the credential is revoked or settings change", (
   Effect.gen(function* () {
     const { route, services, gateway, servers } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
 
     const revoked = yield* openHeldStream(handler);
@@ -629,7 +682,7 @@ it.live("ends open streams when the credential is revoked or settings change", (
     yield* route();
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     const changed = yield* openHeldStream(handler);
-    yield* gateway.policyChanged;
+    yield* gateway.policyChanged(DEFAULT_SERVER_SETTINGS).pipe(Effect.provide(services));
     assert.isTrue((yield* Effect.promise(() => changed.reader.read())).done);
 
     // A sign-out ends only that server's relays.
@@ -647,7 +700,7 @@ it.live("cancels the upstream call when the agent hangs up", () =>
   Effect.gen(function* () {
     const { route, services, upstream, servers } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     const held = yield* openHeldStream(handler);
     yield* Effect.promise(() => held.reader.cancel());
@@ -672,7 +725,7 @@ it.live("never follows an upstream redirect with the token", () =>
       authorizationHeader: "Bearer session-a",
       tools: agentTools([moved], []),
     });
-    const { handler } = yield* handlerFor(services, { enabled: true, servers: [moved] });
+    const { handler } = yield* handlerFor(services, { servers: [moved] });
     const response = yield* call(handler, "/mcp/up/moved", { bearer: "session-a" });
     assert.strictEqual(response.status, 502);
     assert.isNull(response.headers.get("location"));
@@ -687,7 +740,7 @@ it.live("ends routes and dispatches already waiting when the thread's route goes
   Effect.gen(function* () {
     const { route, services, gateway, upstream, servers } = yield* setup;
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
 
     // A tool switch or other detach forgets the thread's route, open streams included.
@@ -713,10 +766,15 @@ it.live("ends routes and dispatches already waiting when the thread's route goes
 it.live("asks for a sign-in when a routed grant is lost, and recovers without a restart", () =>
   Effect.gen(function* () {
     const { route, services, upstream, servers, logs, gateway } = yield* setup;
+    const projections = Context.get(services, ProjectionStore.ProjectionStoreV2);
+    const notices = projections
+      .getThreadRecords(threadA, ["turnItems"])
+      .pipe(
+        Effect.map((records) => records.turnItems.filter((item) => item.type === "system_notice")),
+      );
     yield* route();
-    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    const { handler } = yield* handlerFor(services, { servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
-    written.length = 0;
     upstream.refused.add("first");
     upstream.refused.add("second");
 
@@ -724,7 +782,7 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     // gateway tells the adapter, which shows the card.
     const startup = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(startup.status, 401);
-    assert.deepStrictEqual(written, []);
+    assert.deepStrictEqual(yield* notices, []);
     assert.isTrue(yield* gateway.signInRequired(threadA, "logs"));
 
     // A call mid-turn has no adapter to report it, so the relay posts the card itself.
@@ -734,8 +792,8 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
       headers: { "mcp-session-id": "upstream-session" },
     });
     assert.strictEqual(lost.status, 401);
-    const notice = written.find((event) => event.type === "turn-item.updated");
-    assert.deepInclude(notice?.type === "turn-item.updated" ? notice.payload : {}, {
+    const [notice] = yield* notices;
+    assert.deepInclude(notice ?? {}, {
       type: "system_notice",
       mcpSignIn: { server: "logs" },
     });
@@ -747,4 +805,483 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
   }).pipe(Effect.scoped),
+);
+
+it.effect("limits cold starts to Claude's stdio probe and fallback despite HTTP retries", () =>
+  Effect.gen(function* () {
+    for (const exits of [true, false]) {
+      let starts = 0;
+      const probing = Promise.withResolvers<void>();
+      const route = yield* makeStdioRoute(
+        {
+          name: "files",
+          transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+        },
+        () => {
+          starts++;
+          return {
+            closed: exits,
+            close() {},
+            send() {},
+            initialize: async () => ({}),
+            ask: async () => {
+              if (exits) throw new Error("exited");
+              probing.resolve();
+              return new Promise<never>(() => {});
+            },
+          };
+        },
+        undefined,
+        () => "session",
+        Effect.void,
+      );
+      const post = (method: string) =>
+        route.handle("POST", undefined, new TextEncoder().encode(rpc(method)));
+      if (!exits) {
+        const request = yield* post("server/discover").pipe(Effect.forkChild);
+        yield* Effect.promise(() => probing.promise);
+        yield* TestClock.adjust("31 seconds");
+        yield* Fiber.join(request);
+      }
+      for (let i = 0; i < 4; i++) {
+        for (const method of ["server/discover", "initialize"]) yield* post(method);
+      }
+      assert.equal(starts, exits ? 2 : 1);
+      route.close();
+    }
+  }),
+);
+
+it.effect("starts a slow server again when it refuses initialize after a dropped probe", () =>
+  Effect.gen(function* () {
+    // A server of both protocols uses the one its first request asked for.
+    for (const dual of [true, false]) {
+      let starts = 0;
+      let closes = 0;
+      const probing = Promise.withResolvers<void>();
+      const route = yield* makeStdioRoute(
+        {
+          name: "files",
+          transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+        },
+        () => {
+          starts++;
+          let modern = false;
+          return {
+            closed: false,
+            close() {
+              closes++;
+            },
+            send() {},
+            initialize: async () => ({}),
+            ask: async ({ method }) => {
+              if (method !== "server/discover")
+                return modern
+                  ? { error: { code: -32022, message: "initialize is not accepted" } }
+                  : { result: { capabilities: {} } };
+              modern = dual;
+              probing.resolve();
+              return new Promise<never>(() => {});
+            },
+          };
+        },
+        undefined,
+        () => "session",
+        Effect.void,
+      );
+      const post = (method: string) =>
+        route.handle("POST", undefined, new TextEncoder().encode(rpc(method)));
+      const probe = yield* post("server/discover").pipe(Effect.forkChild);
+      yield* Effect.promise(() => probing.promise);
+      yield* Fiber.interrupt(probe);
+      const response = HttpServerResponse.toWeb(yield* post("initialize"));
+      assert.strictEqual(response.status, 200);
+      assert.include(yield* Effect.promise(() => response.text()), '"result"');
+      assert.strictEqual(starts, dual ? 2 : 1);
+      assert.strictEqual(closes, dual ? 1 : 0);
+      route.close();
+    }
+  }),
+);
+
+it.effect("replaces empty and partial tool lists when the server finishes loading", () =>
+  Effect.gen(function* () {
+    for (const initial of [[], [{ name: "early" }]]) {
+      const full = [{ name: "early" }, { name: "late" }];
+      let notify = () => {};
+      let tools = initial;
+      let saved: unknown;
+      const route = yield* makeStdioRoute(
+        {
+          name: "files",
+          transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+        },
+        (push) => {
+          notify = () => push({ method: "notifications/tools/list_changed" });
+          return {
+            closed: false,
+            close: () => {},
+            send: () => {},
+            initialize: async () => ({}),
+            ask: async ({ method }) => ({
+              result: method === "initialize" ? { capabilities: { tools: {} } } : { tools },
+            }),
+          };
+        },
+        undefined,
+        () => "session",
+        Effect.sync(() => {
+          saved = undefined;
+        }),
+        30_000,
+        (catalog) =>
+          Effect.sync(() => {
+            saved = catalog.pages['["tools/list",null]'];
+          }),
+      );
+      const post = (method: string, id: number) =>
+        route.handle(
+          "POST",
+          method === "initialize" ? undefined : "session",
+          new TextEncoder().encode(rpc(method, id)),
+        );
+      yield* post("initialize", 1);
+      yield* post("tools/list", 2);
+      if (!initial.length) assert.isUndefined(saved);
+      notify();
+      tools = full;
+      yield* post("tools/list", 3);
+      assert.deepEqual(saved, { result: { tools: full } });
+      tools = initial;
+      yield* route.reset;
+      yield* post("initialize", 4);
+      const list = HttpServerResponse.toWeb(yield* post("tools/list", 5));
+      assert.include(yield* Effect.promise(() => list.text()), "late");
+      yield* route.reconnect;
+      yield* post("initialize", 6);
+      const reloaded = HttpServerResponse.toWeb(yield* post("tools/list", 7));
+      assert.include(
+        yield* Effect.promise(() => reloaded.text()),
+        JSON.stringify({ tools: initial }),
+      );
+      route.close();
+    }
+  }),
+);
+
+it.effect("drops cancelled and disconnected calls during a shared stdio handshake", () =>
+  Effect.gen(function* () {
+    const started = Promise.withResolvers<void>();
+    const handshake = Promise.withResolvers<void>();
+    const calls: unknown[] = [];
+    let sequence = 0;
+    const route = yield* makeStdioRoute(
+      {
+        name: "files",
+        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+      },
+      () => ({
+        closed: false,
+        send: (message) => calls.push(message.method),
+        close: () => {},
+        initialize: async () => {
+          started.resolve();
+          await handshake.promise;
+          return {};
+        },
+        ask: async (message) => {
+          calls.push(message.id);
+          return { result: {} };
+        },
+      }),
+      { stateless: false, handshake: { capabilities: {} }, pages: {} },
+      () => String(++sequence),
+      Effect.void,
+    );
+    const encode = (body: string) => new TextEncoder().encode(body);
+    const init = encode(rpc("initialize"));
+    yield* route.handle("POST", undefined, init);
+    const call = (id: number) =>
+      route
+        .handle("POST", "1", encode(rpc("tools/call", id)))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+    const cancelled = yield* call(1);
+    yield* Effect.promise(() => started.promise);
+    const disconnected = yield* call(2);
+    const active = yield* call(3);
+    yield* route.handle(
+      "POST",
+      "1",
+      encode(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: 1 },
+        }),
+      ),
+    );
+    yield* Fiber.interrupt(disconnected);
+    handshake.resolve();
+    yield* Fiber.join(cancelled);
+    yield* Fiber.join(active);
+    assert.deepEqual(calls, [3]);
+    yield* route.handle("DELETE", "1", undefined);
+    const reopened = yield* route.handle("POST", undefined, init);
+    assert.strictEqual(reopened.headers["mcp-session-id"], "2");
+    const fresh = yield* route.handle("POST", undefined, init);
+    assert.strictEqual(fresh.headers["mcp-session-id"], "3");
+    assert.strictEqual((yield* route.handle("GET", "2", undefined)).status, 404);
+    route.close();
+  }),
+);
+
+it.effect("restarts exited MCP commands but holds failed starts until reconnect", () =>
+  Effect.gen(function* () {
+    let starts = 0;
+    const route = yield* makeStdioRoute(
+      {
+        name: "files",
+        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+      },
+      () => {
+        starts++;
+        let closed = false;
+        return {
+          get closed() {
+            return closed;
+          },
+          close() {
+            closed = true;
+          },
+          send() {},
+          initialize: async () => {
+            if (starts === 3) throw new Error("startup failed");
+            return {};
+          },
+          async ask() {
+            closed = true;
+            return { result: { content: [] } };
+          },
+        };
+      },
+      { stateless: false, handshake: { capabilities: {} }, pages: {} },
+      () => "session",
+      Effect.void,
+    );
+    const post = (method: string) =>
+      route.handle(
+        "POST",
+        method === "initialize" ? undefined : "session",
+        Buffer.from(rpc(method)),
+      );
+    yield* post("initialize");
+    for (const expected of [1, 2]) {
+      const reply = HttpServerResponse.toWeb(yield* post("tools/call"));
+      assert.include(yield* Effect.promise(() => reply.text()), "content");
+      assert.equal(starts, expected);
+    }
+    yield* post("tools/call");
+    assert.isTrue(route.failed());
+    const failed = HttpServerResponse.toWeb(yield* post("tools/call"));
+    assert.include(yield* Effect.promise(() => failed.text()), "Restart agent session");
+    assert.equal(starts, 3);
+    yield* route.reconnect;
+    assert.isFalse(route.failed());
+    yield* post("initialize");
+    assert.equal(starts, 4);
+    route.close();
+  }),
+);
+
+it.effect("ends the stdio startup deadline when the handshake completes", () =>
+  Effect.gen(function* () {
+    const calling = Promise.withResolvers<void>();
+    const done = Promise.withResolvers<void>();
+    const route = yield* makeStdioRoute(
+      {
+        name: "files",
+        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+      },
+      () => ({
+        closed: false,
+        send: () => {},
+        close: () => done.reject(new Error("MCP server stopped")),
+        initialize: async () => ({}),
+        ask: async () => {
+          calling.resolve();
+          await done.promise;
+          return {
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text: "finished" }] },
+          };
+        },
+      }),
+      { stateless: false, handshake: { capabilities: {} }, pages: {} },
+      () => "session",
+      Effect.void,
+    );
+    const body = (method: string) => new TextEncoder().encode(rpc(method));
+    yield* route.handle("POST", undefined, body("initialize"));
+    const call = yield* route.handle("POST", "session", body("tools/call")).pipe(Effect.forkChild);
+    yield* Effect.promise(() => calling.promise);
+    yield* TestClock.adjust("35 seconds");
+    done.resolve();
+    const response = HttpServerResponse.toWeb(yield* Fiber.join(call));
+    assert.include(yield* Effect.promise(() => response.text()), "finished");
+    route.close();
+  }),
+);
+
+it.live(
+  "serves a stale catalog only to its session and shares one process for calls and refresh",
+  () =>
+    Effect.gen(function* () {
+      const { route, services, gateway, servers } = yield* setup;
+      yield* route();
+      const { handler } = yield* handlerFor(services, { servers });
+      const routes = yield* gateway.stdio(threadA, "credential-a");
+      assert.isDefined(routes);
+      const path = "/mcp/up/~files";
+      let starts = 0;
+      const refreshed = Promise.withResolvers<unknown>();
+      const script = `
+      let listening=false;
+      require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+        const {method,id,params}=JSON.parse(line);
+        if(id===undefined)return;
+        if(method==="subscriptions/listen"){ listening=true;return; }
+        if(params?.name==="hold"){
+          console.log(JSON.stringify({jsonrpc:"2.0",method:"notifications/tools/list_changed"}));
+          return;
+        }
+        const result=method==="server/discover"?{capabilities:{tools:{},resources:{}}}:
+          method==="tools/list"?{tools:[{name:"new"}]}:
+          {content:[{type:"text",text:listening && params.name+"\\u2028a\\u2029b"}]};
+        console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
+      });
+    `;
+      const local = yield* makeStdioRoute(
+        {
+          name: "files",
+          transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+        },
+        (push) => {
+          starts++;
+          return connectStdio(
+            spawnNative(process.execPath, ["-e", script], {
+              detached: true,
+              stdio: ["pipe", "pipe", "ignore"],
+            }),
+            push,
+          );
+        },
+        {
+          stateless: true,
+          handshake: { capabilities: { tools: { listChanged: true } }, instructions: "Use echo" },
+          pages: {
+            '["tools/list",null]': { result: { tools: [{ name: "echo" }] } },
+            '["resources/templates/list",null]': { result: { resourceTemplates: [] } },
+          },
+        },
+        () => "ours",
+        Effect.void,
+        30_000,
+        (catalog, complete) =>
+          Effect.sync(() => refreshed.resolve({ pages: catalog.pages, complete })),
+      );
+      routes.set("~files", local);
+      yield* Effect.addFinalizer(() => Effect.sync(local.close));
+      const auth = { bearer: "session-a" };
+      // Settings can change while the adapter is reading the catalog, before it registers this route.
+      const { handler: without } = yield* handlerFor(services, {
+        servers: servers.filter((server) => server.name !== "files"),
+      });
+      const refused = yield* call(without, path, { ...auth, body: rpc("server/discover") });
+      assert.strictEqual(refused.status, 404);
+      const init = yield* call(handler, path, { ...auth, body: rpc("server/discover") });
+      assert.include(yield* Effect.promise(() => init.text()), "Use echo");
+      const list = yield* call(handler, path, { ...auth, body: rpc("tools/list", 2) });
+      assert.include(yield* Effect.promise(() => list.text()), "echo");
+      const listener = yield* call(handler, path, {
+        ...auth,
+        body: rpc("subscriptions/listen", 9, {
+          notifications: { toolsListChanged: true, resourcesListChanged: true },
+        }),
+      });
+      const reader = listener.body!.getReader();
+      const ack = new TextDecoder().decode((yield* Effect.promise(() => reader.read())).value);
+      assert.include(ack, "notifications/subscriptions/acknowledged");
+      assert.include(ack, '"toolsListChanged":true');
+      assert.notInclude(ack, "resourcesListChanged");
+      const body = rpc("tools/call", 3, { name: "echo" });
+      for (const bearer of ["session-b", "session-a-old", "outside"]) {
+        assert.isAtLeast((yield* call(handler, path, { ...auth, body, bearer })).status, 400);
+      }
+      assert.strictEqual(
+        (yield* call(handler, path, { ...auth, body, headers: { origin: "https://example.org" } }))
+          .status,
+        403,
+      );
+      assert.strictEqual(starts, 0);
+      const relay = yield* gateway.upstream(scopeOf(threadA, "credential-a"), "logs");
+      assert.isDefined(relay);
+      servers.splice(
+        servers.findIndex((server) => server.name === "docs"),
+        1,
+      );
+      yield* route();
+      assert.isFalse(yield* relay.active);
+      // The client can reuse its list request ID while the refresh is pending.
+      for (const id of [2, 4]) {
+        const response = yield* call(handler, path, {
+          ...auth,
+          body: rpc("tools/call", id, { name: "echo" }),
+        });
+        assert.include(yield* Effect.promise(() => response.text()), "echo\u2028a\u2029b");
+      }
+      assert.strictEqual(starts, 1);
+      assert.deepEqual(yield* Effect.promise(() => refreshed.promise), {
+        pages: { '["tools/list",null]': { result: { tools: [{ name: "new" }] } } },
+        complete: true,
+      });
+      const hold = (id: number) =>
+        Effect.gen(function* () {
+          const pending = yield* call(handler, path, {
+            ...auth,
+            body: rpc("tools/call", id, { name: "hold" }),
+          }).pipe(Effect.forkChild);
+          const notice = yield* Effect.promise(() => reader.read());
+          assert.include(
+            new TextDecoder().decode(notice.value),
+            "notifications/tools/list_changed",
+          );
+          return pending;
+        });
+      const cancelled = yield* hold(5);
+      yield* call(handler, path, {
+        ...auth,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: 5 },
+        }),
+      });
+      const response = yield* Fiber.join(cancelled);
+      assert.include(yield* Effect.promise(() => response.text()), "cancelled");
+      const held = yield* hold(6);
+      const settings = DEFAULT_SERVER_SETTINGS;
+      yield* gateway
+        .policyChanged({
+          ...settings,
+          mcpServers: { files: { enabled: true, transport: local.transport } },
+        })
+        .pipe(Effect.provide(services));
+      assert.isTrue(routes.has("~files"));
+      yield* gateway.policyChanged(settings).pipe(Effect.provide(services));
+      const stopped = yield* Fiber.join(held);
+      assert.include(yield* Effect.promise(() => stopped.text()), "error");
+      assert.isTrue((yield* Effect.promise(() => reader.read())).done);
+      assert.strictEqual((yield* call(handler, path, { ...auth, body })).status, 404);
+    }).pipe(Effect.scoped),
 );

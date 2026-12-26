@@ -1,11 +1,15 @@
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
 
+import { makeThreadOverlayAtom } from "~/components/chat/ChatOverlayHosts";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 // The pool starts its workers before showing any code, which can outlast a cold CI browser.
 vi.mock(import("~/components/DiffWorkerPoolProvider"), () => ({
@@ -213,14 +217,115 @@ describe("ReadOnlySourcePreview", () => {
       return button!;
     });
 
+    const dialog = makeThreadOverlayAtom<true>("test-file-dialog");
+    appAtomRegistry.set(dialog, { threadKey: "environment:thread", value: true });
     await userEvent.click(quoteButton);
     expect(onQuoteSelection).toHaveBeenCalledWith({
       startLine: 2,
       endLine: 4,
       contents: source,
     });
+    // The quote moves the cursor to the message box, so an open dialog would hide what is typed.
+    expect(appAtomRegistry.get(dialog)).toBeNull();
     await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
+  });
+
+  it("selects, copies, and quotes a read-only source preview rendered in a pop-out window", async () => {
+    const source = `${Array.from({ length: 80 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
+    const onQuoteSelection = vi.fn();
+    await getSyntaxHighlighterPromise("text");
+
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    using _frame = { [Symbol.dispose]: () => frame.remove() };
+    const popoutWin = frame.contentWindow!;
+    const popoutDoc = frame.contentDocument!;
+    popoutDoc.body.style.margin = "0";
+    popoutDoc.body.style.overflow = "hidden";
+    // A resize after the selection is made dismisses its actions, so sizing has to settle first.
+    void popoutWin.innerWidth;
+    const resized = new Promise((resolve) => {
+      popoutWin.addEventListener("resize", resolve, { once: true });
+    });
+    frame.style.width = "360px";
+    frame.style.height = "320px";
+    await resized;
+
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWin}>
+          <div style={{ display: "flex", flexDirection: "column", height: "320px" }}>
+            <ReadOnlySourcePreview
+              name="popout.txt"
+              text={source}
+              wordWrap={false}
+              onQuoteSelection={onQuoteSelection}
+            />
+          </div>
+        </OwnerWindowContext>,
+        popoutDoc.body,
+      ),
+    );
+
+    const root = await vi.waitFor(() => {
+      const shadow = popoutDoc.querySelector("diffs-container")?.shadowRoot;
+      expect(shadow).toBeTruthy();
+      return shadow!;
+    });
+    const rows = () => root.querySelectorAll<HTMLElement>("[data-line]");
+    await vi.waitFor(() => expect(rows()[0]?.textContent).toBe("line 1"));
+
+    // Highlight lines 2-4 in the pop-out document and trigger Quote.
+    const startNode = rows()[1]!.querySelector("span")!.firstChild!;
+    const endNode = rows()[3]!.querySelector("span")!.firstChild!;
+    const scroller = popoutDoc.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    scroller.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    popoutDoc.getSelection()!.setBaseAndExtent(startNode, 0, endNode, 6);
+    popoutDoc.dispatchEvent(new Event("selectionchange"));
+    popoutWin.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    popoutWin.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+
+    const quoteButton = await vi.waitFor(() => {
+      const button = popoutDoc.querySelector<HTMLButtonElement>(
+        '[data-file-selection-toolbar] button[aria-label="Quote selection in composer"]',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    quoteButton.click();
+    expect(onQuoteSelection).toHaveBeenCalledWith({
+      startLine: 2,
+      endLine: 4,
+      contents: source,
+    });
+
+    // Mod+A on the pop-out scroll container selects and copies the preview.
+    scroller.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "a",
+        ctrlKey: !navigator.platform.toLowerCase().includes("mac"),
+        metaKey: navigator.platform.toLowerCase().includes("mac"),
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      }),
+    );
+    const clipboardData = new DataTransfer();
+    const handled = !rows()[0]!.dispatchEvent(
+      new ClipboardEvent("copy", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      }),
+    );
+    expect(handled).toBe(true);
+    expect(clipboardData.getData("text/plain")).toBe(source);
   });
 });

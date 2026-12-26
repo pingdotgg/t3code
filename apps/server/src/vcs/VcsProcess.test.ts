@@ -14,9 +14,9 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts";
+import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import * as ProcessRunner from "../processRunner.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -147,6 +147,63 @@ describe("VcsProcess.run", () => {
         const encoded = yield* encodeExitError(error);
         expect(encoded).not.toContain("private");
       }),
+  );
+
+  it("stops Git discovery at the T3 home and keeps the user's own ceilings", () => {
+    expect(VcsProcess.ceilingDirectoriesEnv({}, "/home/me/.t3", "linux")).toEqual({
+      GIT_CEILING_DIRECTORIES: "/home/me/.t3",
+    });
+    expect(
+      VcsProcess.ceilingDirectoriesEnv({ GIT_CEILING_DIRECTORIES: "D:\\work" }, "C:\\t3", "win32"),
+    ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\t3;D:\\work" });
+  });
+
+  it("appends server Git config after inherited entries and updates every count spelling", () => {
+    expect(
+      VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "1", Git_Config_Count: "1" }, "win32"),
+    ).toEqual({
+      GIT_CONFIG_COUNT: "5",
+      Git_Config_Count: "5",
+      GIT_CONFIG_KEY_1: "safe.bareRepository",
+      GIT_CONFIG_VALUE_1: "explicit",
+      GIT_CONFIG_KEY_2: "maintenance.auto",
+      GIT_CONFIG_VALUE_2: "false",
+      GIT_CONFIG_KEY_3: "gc.auto",
+      GIT_CONFIG_VALUE_3: "0",
+      GIT_CONFIG_KEY_4: "fetch.hideRefs",
+      GIT_CONFIG_VALUE_4: "worktrees",
+    });
+    expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
+  });
+
+  it.effect("runs glab without usage telemetry", () =>
+    Effect.gen(function* () {
+      const environments: Array<ProcessRunner.ProcessRunInput["env"]> = [];
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: (input) =>
+              Effect.sync(() => {
+                environments.push(input.env);
+                return {
+                  stdout: "",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        ),
+      );
+
+      yield* service.run({ ...baseInput, command: "glab", args: ["mr", "list"] });
+      expect(environments).toEqual([expect.objectContaining({ GLAB_SEND_TELEMETRY: "false" })]);
+    }),
   );
 
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.

@@ -1,20 +1,29 @@
+import type {
+  AttachmentCreateUploadUrlInput,
+  AttachmentCreateUploadUrlResult,
+  AttachmentDeleteInput,
+} from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  WS_METHODS,
-  type AttachmentCreateUploadUrlInput,
-  type AttachmentCreateUploadUrlResult,
-  type AttachmentDeleteInput,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import type { IndirectUploadRoute } from "../connection/routes.ts";
+import { translatableDetail } from "../errors/translatable.ts";
+import { isLostTransportCause } from "../rpc/client.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
@@ -53,6 +62,16 @@ export function isAssetAttachmentNotFoundFailure(error: unknown): boolean {
   );
 }
 
+/** Typed as transient, so a send that needs the upload keeps its message and tries again. */
+const notConnected = () =>
+  new ConnectionTransientError({
+    reason: "transport",
+    ...translatableDetail(msg("The environment is not connected.")),
+  });
+
+const requestError = (cause: Cause.Cause<unknown>): unknown =>
+  isLostTransportCause(cause) ? notConnected() : Cause.squash(cause);
+
 export type PersistedAttachmentVerification =
   | { readonly status: "verified" }
   | { readonly status: "missing" }
@@ -83,7 +102,7 @@ export function verifyPersistedAttachmentUpload<A, E>(input: {
     Effect.matchCause({
       onSuccess: (): PersistedAttachmentVerification => ({ status: "verified" }),
       onFailure: (cause): PersistedAttachmentVerification => {
-        const error = Cause.squash(cause);
+        const error = requestError(cause);
         return isAssetAttachmentNotFoundFailure(error)
           ? { status: "missing" }
           : { status: "failed", error };
@@ -156,7 +175,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
           status: "failed",
           step: "mint",
           attachmentId: null,
-          error: Cause.squash(minted.cause),
+          error: requestError(minted.cause),
         } as const;
       }
       const attachmentId = minted.value.attachmentId;
@@ -168,7 +187,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
               status: "failed",
               step: "resolve-url",
               attachmentId,
-              error: new Error("The environment is not connected."),
+              error: notConnected(),
             });
           }
           return input.transport(url).pipe(
@@ -220,18 +239,26 @@ export function directFileAttachmentUploadBytes(
     : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
 }
 
+const kilobyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 
 /** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
 export function formatAttachmentSize(
   sizeBytes: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale: string | undefined,
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
-  if (kilobytes < 1024) return resolve(msg`${{ size: kilobytes }} KB`);
+  if (kilobytes < 1024) {
+    let format = kilobyteFormats.get(locale);
+    if (!format) {
+      format = new Intl.NumberFormat(locale, { useGrouping: false });
+      kilobyteFormats.set(locale, format);
+    }
+    return resolve(msg`${{ size: format.format(kilobytes) }} KB`);
+  }
   let format = megabyteFormats.get(locale);
   if (!format) {
     format = new Intl.NumberFormat(locale, {
@@ -247,7 +274,7 @@ export function formatAttachmentSize(
 export function fileAttachmentTooLargeMessage(
   name: string,
   maxUploadBytes: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const size =
     maxUploadBytes >= 1024 * 1024 && maxUploadBytes % (1024 * 1024) === 0
@@ -264,4 +291,104 @@ export function fileAttachmentTooLargeMessage(
             )}`,
           );
   return resolve(msg`'${{ name }}' exceeds the ${{ size }} attachment limit.`);
+}
+
+/** Says how to attach the file when only the route, not the server or the app, refuses its size. */
+export function uploadTooLargeMessage(
+  file: { readonly name: string; readonly sizeBytes: number },
+  maxUploadBytes: number,
+  indirectRoute: IndirectUploadRoute | null,
+  resolve: M = mSource,
+): string {
+  if (
+    indirectRoute === null ||
+    maxUploadBytes !== PROVIDER_SEND_TURN_MAX_FILE_BYTES ||
+    file.sizeBytes > PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
+  ) {
+    return fileAttachmentTooLargeMessage(file.name, maxUploadBytes, resolve);
+  }
+  const { name } = file;
+  const limit = maxUploadBytes / (1024 * 1024);
+  const directLimit = PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES / (1024 * 1024 * 1024);
+  return indirectRoute === "t3-connect"
+    ? resolve(
+        msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit over T3 Connect. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,
+      )
+    : resolve(
+        msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,
+      );
+}
+
+/**
+ * The type a previewed file is added to a draft with: what its source reported, except that an
+ * image reported as nothing or as a generic type takes the type its first bytes show.
+ */
+export function previewFileMimeType(input: {
+  readonly kind: "image" | "video";
+  readonly reportedType: string;
+  readonly head: Uint8Array;
+}): string {
+  const reported = input.reportedType.split(";", 1)[0]?.trim() ?? "";
+  const sniffed =
+    input.kind === "image" && (reported === "" || GENERIC_MIME_TYPES.has(reported))
+      ? imageMimeTypeFromBytes(input.head)
+      : null;
+  return sniffed ?? reported;
+}
+
+/**
+ * One act of adding attachments (a paste, a pick, a recording), open from that act until its
+ * attachments are in the draft. `later` collects what joined a draft in the meantime.
+ */
+export interface AttachmentAddition {
+  readonly began: number;
+  readonly later: Set<string>;
+}
+
+// Holds only additions still preparing, so it is empty whenever nothing is.
+const openAdditions: AttachmentAddition[] = [];
+let additionsBegun = 0;
+
+/** Call when the user adds something, before the first await; pair with {@linkcode endAttachmentAddition}. */
+export function beginAttachmentAddition(): AttachmentAddition {
+  additionsBegun += 1;
+  const addition = { began: additionsBegun, later: new Set<string>() };
+  openAdditions.push(addition);
+  return addition;
+}
+
+export function endAttachmentAddition(addition: AttachmentAddition): void {
+  const index = openAdditions.indexOf(addition);
+  if (index !== -1) openAdditions.splice(index, 1);
+}
+
+/** Where `addition`'s attachments belong in `held`: ahead of the first one added after it began. */
+export function addedOrderIndex(
+  held: ReadonlyArray<{ readonly id: string }>,
+  addition: AttachmentAddition | undefined,
+): number {
+  if (addition === undefined || addition.later.size === 0) return held.length;
+  const index = held.findIndex((attachment) => addition.later.has(attachment.id));
+  return index === -1 ? held.length : index;
+}
+
+/**
+ * `held` with `added` in the order the user added them, however long each took to prepare.
+ * Without an `addition` they are appended and noted nowhere: that is how attachments the user
+ * added earlier come back (a move between drafts, a restore after a failed send), and those are
+ * not later than what is still preparing.
+ */
+export function insertInAddedOrder<T extends { readonly id: string }>(
+  held: ReadonlyArray<T>,
+  added: ReadonlyArray<T>,
+  addition?: AttachmentAddition,
+): T[] {
+  if (addition === undefined) return [...held, ...added];
+  // Every addition still preparing that began before this one sees these as later than itself.
+  for (const open of openAdditions) {
+    if (open.began >= addition.began) break;
+    for (const attachment of added) open.later.add(attachment.id);
+  }
+  const at = addedOrderIndex(held, addition);
+  return [...held.slice(0, at), ...added, ...held.slice(at)];
 }

@@ -1,11 +1,12 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
+import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
 import type {
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideResult,
   PullRequestReviewGuideStop,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequestReviewGuide";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** The saved guide, whether one is being written, and whether it predates the current head. */
@@ -28,6 +29,14 @@ export type GuideDiffFocus = {
   readonly start: number;
   readonly end: number;
 };
+
+/** Where a review thread sits in the current diff. An outdated thread's line is from an older one. */
+export function reviewThreadDiffFocus(
+  thread: Pick<PullRequestReviewThread, "line" | "side" | "isOutdated">,
+): GuideDiffFocus | undefined {
+  if (!thread.line || thread.isOutdated) return undefined;
+  return { side: thread.side === "left" ? "old" : "new", start: thread.line, end: thread.line };
+}
 
 type FocusableDiffRow = {
   readonly kind: string;
@@ -85,7 +94,7 @@ export function stopFilePaths(stop: PullRequestReviewGuideStop): ReadonlyArray<s
   ];
 }
 
-export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mFallback): string {
+export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mSource): string {
   const count = stopFilePaths(stop).length;
   if (count === 0) return resolve(msg("Context, no code"));
   return resolve(

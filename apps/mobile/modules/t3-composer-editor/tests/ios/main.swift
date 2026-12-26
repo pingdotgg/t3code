@@ -16,8 +16,8 @@ extension T3ComposerEditorView {
   }
 }
 
-func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNativeEcho: Bool = false, tokensJson: String = "[]") -> String {
-  let payload: [String: Any] = [
+func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNativeEcho: Bool = false, tokensJson: String = "[]", dictationId: Int? = nil) -> String {
+  var payload: [String: Any] = [
     "value": value,
     "selection": NSNull(),
     "tokensJson": tokensJson,
@@ -25,6 +25,7 @@ func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNative
     "isNativeEcho": isNativeEcho,
     "resetGeneration": resetGeneration,
   ]
+  payload["dictationId"] = dictationId
   return String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!
 }
 
@@ -62,6 +63,38 @@ do {
   check(blocker!.delegate?.gestureRecognizerShouldBegin?(blocker!) == false,
         "An unfocused composer must not hold back the back gesture")
 }
+
+// The grey inline prediction shows in the editor but is not part of the draft until it is accepted.
+do {
+  let view = makeEditor("In the grand sch")
+  view.editor.selectedRange = NSRange(location: 16, length: 0)
+  let prediction = NSAttributedString(string: "eme of", attributes: [.foregroundColor: UIColor.systemGray])
+  view.editor.setAttributedMarkedText(prediction, selectedRange: NSRange(location: 0, length: 0))
+  check(view.editor.text == "In the grand scheme of", "The prediction must stay visible: \(view.editor.text!)")
+  let state = view.readState()
+  check(state["value"] as? String == "In the grand sch", "The draft included an unaccepted prediction: \(state["value"]!)")
+  check(state["selection"] as? [String: Int] == ["start": 16, "end": 16], "The caret must stay after the typed text")
+  let revision = state["eventCount"] as! Int
+  view.setControlledDocumentJson(document("In the grand sch", revision: revision, isNativeEcho: true))
+  check(view.editor.text == "In the grand scheme of", "An echo of the draft removed the prediction")
+  view.editor.unmarkText()
+  view.textViewDidChange(view.editor)
+  check(view.readState()["value"] as? String == "In the grand scheme of", "An accepted prediction must join the draft")
+
+  view.editor.setAttributedMarkedText(prediction, selectedRange: NSRange(location: 0, length: 0))
+  view.setControlledDocumentJson(document("", revision: view.readState()["eventCount"] as! Int, resetGeneration: 1))
+  check(view.editor.text == "", "Send clear left the prediction behind: \(view.editor.text!)")
+}
+
+// A composition is typed text, so it stays in the draft even with the caret at its start.
+do {
+  let view = makeEditor("hello ")
+  view.editor.selectedRange = NSRange(location: 6, length: 0)
+  let composition = NSAttributedString(string: "にほ", attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+  view.editor.setAttributedMarkedText(composition, selectedRange: NSRange(location: 0, length: 0))
+  check(view.readState()["value"] as? String == "hello にほ", "The draft lost a composition")
+}
+print("Inline predictions stay out of the draft: passed")
 
 // A send clears the draft after an autocorrection the parent had not received yet.
 do {
@@ -128,6 +161,21 @@ do {
     !view.onComposerChange.payloads.contains { ($0["value"] as? String)?.contains("hello") == true && ($0["resetGeneration"] as? Int) == 1 },
     "Committed composition republished the sent draft"
   )
+}
+
+// Only the transcript based on the latest marked text can commit the composition.
+do {
+  let view = makeEditor("hello ")
+  view.editor.selectedRange = NSRange(location: 6, length: 0)
+  view.editor.setMarkedText("wor", selectedRange: NSRange(location: 3, length: 0))
+  let revision = view.readState()["eventCount"] as! Int
+  view.setControlledDocumentJson(document("hello spoken", revision: revision - 1, dictationId: 1))
+  check(view.editor.markedTextRange != nil, "Stale dictation ended composition")
+  view.setControlledDocumentJson(document("hello wor spoken", revision: revision, dictationId: 1))
+  check(view.editor.markedTextRange == nil, "Dictation did not finish the composition")
+  view.editor.insertText("!")
+  check(view.text.contains("wor") && view.text.contains("spoken"), "Typing lost the composed text or transcript")
+  check(view.onComposerChange.payloads.last?["dictationId"] as? Int == 1, "Typing did not acknowledge dictation")
 }
 
 // An echo that only shifts a chip keeps the rendered text; moving or relabeling the chip redraws it.
