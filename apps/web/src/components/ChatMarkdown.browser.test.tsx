@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -23,6 +23,7 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
 const parsedSources = vi.hoisted(() => [] as string[]);
 const resolvedFaviconUrls = vi.hoisted(() => new Set<string>());
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
+const mockProjects = vi.hoisted(() => ({ current: [] as Array<Record<string, unknown>> }));
 vi.mock(import("@t3tools/shared/favicon"), async (original) => {
   const actual = await original();
   return {
@@ -154,6 +155,7 @@ vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    useProjects: (() => mockProjects.current) as never,
     readThreadShell: ((ref: { threadId: string }) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
@@ -978,6 +980,50 @@ describe("ChatMarkdown workspace file opens", () => {
       ["/child/src/newFile.ts", undefined],
     ]);
     expect(workspaceSearch).not.toHaveBeenCalled();
+  });
+
+  // regression: #65933 the file the agent worked on beats another project's same-named copy
+  it("opens the agent's file before another project's same-named copy", async () => {
+    setup();
+    workspaceSearch.mockImplementation(async ({ input }: { input: { cwd: string } }) =>
+      AsyncResult.success({
+        entries:
+          input.cwd === "/repo-b" ? [{ path: "app/src/main.cpp", kind: "file" as const }] : [],
+      }),
+    );
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) =>
+          path.startsWith("/agent-work/") ? { kind: "file" as const } : null,
+        ),
+      }),
+    );
+    mockProjects.current = [
+      {
+        id: ProjectId.make("other"),
+        environmentId: threadRef.environmentId,
+        title: "other",
+        workspaceRoot: "/repo-b",
+        repositoryIdentity: null,
+        defaultModelSelection: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        scripts: [],
+      },
+    ];
+    onTestFinished(() => {
+      mockProjects.current = [];
+    });
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("`src/main.cpp`", {
+      cwd: "/repo-a",
+      threadRef,
+      agentDirectories: () => ({ worked: [() => ["/agent-work"]] }),
+    });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/agent-work/src/main.cpp", undefined]);
   });
   // regression: #63956 a Windows host finds a file under any case, in a folder `git -C` named too
   it("opens the workspace's file under another case before one where git -C ran", async () => {

@@ -1162,14 +1162,7 @@ function useChatMarkdownState(
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
-    if (otherRoots.length > 0) {
-      projectSearches = await Promise.all(otherRoots.map(searchRoot));
-      const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
-      if (projectMatch !== null) return projectMatch;
-    }
-    if (!agentDirectories) return caseInsensitiveMatch();
-    // An unresolved project lookup falls back to the agent's working directories.
-    const directories = agentDirectories();
+    const directories = agentDirectories?.();
     const beyondWorkspace = (group: AgentDirectoryGroup) => () =>
       Promise.resolve()
         .then(group)
@@ -1190,11 +1183,17 @@ function useChatMarkdownState(
         literalFile,
         searchRoot,
       );
-    return (
-      (await findIn(directories.worked)) ??
-      caseInsensitiveMatch() ??
-      (directories.git ? findIn([directories.git]) : null)
-    );
+    // The file where the thread's agent worked beats another project's same-named copy:
+    // the link cites what this thread's reply was about.
+    const workedMatch = directories ? await findIn(directories.worked) : null;
+    if (workedMatch !== null) return workedMatch;
+    if (otherRoots.length > 0) {
+      projectSearches = await Promise.all(otherRoots.map(searchRoot));
+      const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
+      if (projectMatch !== null) return projectMatch;
+    }
+    if (directories === undefined) return caseInsensitiveMatch();
+    return caseInsensitiveMatch() ?? (directories.git ? findIn([directories.git]) : null);
   };
   const openFileInPanel = (
     fileLinkMeta: MarkdownFileLinkMeta,

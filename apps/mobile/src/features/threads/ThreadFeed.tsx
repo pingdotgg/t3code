@@ -4032,6 +4032,61 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               ? [project.workspaceRoot]
               : [],
           );
+        // The file where the thread's agent worked beats another project's same-named
+        // copy: the link cites what this thread's reply was about.
+        const agentTried =
+          reply !== undefined &&
+          !signal.aborted &&
+          (await metadataOf(originalPath).then(
+            (original) => original._tag === "Success" && original.value === null,
+          ));
+        if (agentTried) {
+          const items = appAtomRegistry.get(
+            environmentThreadDetails.quietThreadAtom(
+              scopeThreadRef(props.environmentId, props.threadId),
+            ),
+          )?.projection.visibleTurnItems;
+          if (items !== undefined) {
+            const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
+              (root) => root !== workspaceRoot,
+            );
+            const delegates = async () =>
+              agentDelegateWorktrees(
+                items,
+                reply,
+                [workspaceRoot, ...visited],
+                await threadFamilies.readWithFamily(
+                  appAtomRegistry,
+                  props.environmentId,
+                  reply.sourceThreadId,
+                  () =>
+                    appAtomRegistry.get(
+                      environmentThreadShells.environmentThreadsAtom(props.environmentId),
+                    ),
+                  5_000,
+                  signal,
+                ),
+              );
+            const literalFile = async (roots: ReadonlyArray<string>) => {
+              const paths = roots.map((root) => resolveWorkspaceFilePath(root, relativePath));
+              const found = await Promise.all(paths.map(metadataOf));
+              if (signal.aborted) return null;
+              const index = found.findIndex(
+                (result) => result._tag === "Success" && result.value?.kind === "file",
+              );
+              return paths[index] ?? null;
+            };
+            const agentMatch = await findAgentReplyFile(
+              relativePath,
+              [() => visited, delegates],
+              literalFile,
+              searchRoot,
+            );
+            if (agentMatch !== null && agentMatch !== relativePath && !signal.aborted) {
+              return agentMatch;
+            }
+          }
+        }
         if (otherRoots.length > 0) {
           projectSearches = await Promise.all(otherRoots.map(searchRoot));
           match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
@@ -4040,7 +4095,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       const caseInsensitiveMatch = () =>
         pickCaseInsensitiveLinkMatch(relativePath, own, projectSearches);
       if (match === null && reply !== undefined && !signal.aborted) {
-        // An unresolved project lookup falls back to the agent's working directories.
+        // An unresolved project lookup falls back to the agent's git folders; the
+        // folders it worked in were already tried above the project search.
         const original = await metadataOf(originalPath);
         if (original._tag !== "Success" || original.value !== null) return relativePath;
         const items =
@@ -4052,23 +4108,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
           (root) => root !== workspaceRoot,
         );
-        const delegates = async () =>
-          agentDelegateWorktrees(
-            items,
-            reply,
-            [workspaceRoot, ...visited],
-            await threadFamilies.readWithFamily(
-              appAtomRegistry,
-              props.environmentId,
-              reply.sourceThreadId,
-              () =>
-                appAtomRegistry.get(
-                  environmentThreadShells.environmentThreadsAtom(props.environmentId),
-                ),
-              5_000,
-              signal,
-            ),
-          );
         const literalFile = async (roots: ReadonlyArray<string>) => {
           const paths = roots.map((root) => resolveWorkspaceFilePath(root, relativePath));
           const found = await Promise.all(paths.map(metadataOf));
@@ -4079,12 +4118,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           return paths[index] ?? null;
         };
         return (
-          (await findAgentReplyFile(
-            relativePath,
-            [() => visited, delegates],
-            literalFile,
-            searchRoot,
-          )) ??
           caseInsensitiveMatch() ??
           // A folder Git only ran in never replaces a file the workspace has under another case.
           (await findAgentReplyFile(
