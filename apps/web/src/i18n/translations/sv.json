@@ -11861,6 +11861,7 @@
   "fb8d1b27c581abb5": [["count", "plural", { "one": [["formatted"], " session"], "other": [["formatted"], " sessioner"] }]],
   "d818fe0e2e529c56": "API-uppskattning",
   "5966626a3cd05f14": "Detaljer om användning utan pris",
+  "4dc585042a46a498": [["tokens"], " token"],
   "a9f93d88f46da966": [["share"], " av kostnaden · ", ["tokens"], " token"],
   "537e46319d96bb6d": [["share"], " av token · ", ["cost"]],
   "68fe54fc4a6d82fb": "Bearbetade token per timme",
