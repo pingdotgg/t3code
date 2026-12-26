@@ -1,5 +1,5 @@
-import { SANS } from "@t3tools/client-runtime/state/wrapped-scene";
-import { FRAME_PAIR_WIDTH } from "./stage";
+import { SANS } from "./wrappedScene.ts";
+import { FRAME_PAIR_WIDTH } from "./wrappedStage.ts";
 
 /** The story renders inside a phone app's web view too, so it carries its own stylesheet. */
 export const WRAPPED_CSS = `

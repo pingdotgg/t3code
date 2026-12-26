@@ -42,16 +42,16 @@ import {
 } from "./slides";
 
 import {
-  CardStage,
   clamp,
-  cssVars,
   finaleLayout,
   metrics,
   prefersReducedMotion,
-  type ShareCardImage,
   type Vp,
-} from "./stage";
-import { WRAPPED_CSS } from "./styles";
+} from "@t3tools/client-runtime/state/wrapped-stage";
+import { isElectron } from "~/env";
+
+import { CardStage, cssVars, type ShareCardImage } from "./stage";
+import { WRAPPED_CSS } from "@t3tools/client-runtime/state/wrapped-styles";
 
 const lookOf = (id: SlideId): SlideLook => (id === "finale" ? ENDING : LOOKS[id]);
 
@@ -130,7 +130,7 @@ export function WrappedStory({
   const gt = useGT();
   const locale = useLocale();
   const canvasRef = useRef<HTMLDivElement>(null);
-  const [vp, setVp] = useState(() => metrics(window.innerWidth, window.innerHeight));
+  const [vp, setVp] = useState(() => metrics(window.innerWidth, window.innerHeight, isElectron));
   const [at, setAt] = useState(() => ({ index: 0, run: 1 }));
   const shareCopy = useShareCopy(report);
   const slides = slidesOf(report);
@@ -169,7 +169,7 @@ export function WrappedStory({
   useEffect(() => {
     const element = canvasRef.current;
     if (!element) return;
-    const read = () => setVp(metrics(element.clientWidth, element.clientHeight));
+    const read = () => setVp(metrics(element.clientWidth, element.clientHeight, isElectron));
     read();
     return observeResize(element, read);
   }, []);

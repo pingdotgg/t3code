@@ -34,7 +34,14 @@ import { Logo } from "./families";
 import { CITY_DONE, type City, layCity, paintCity, RECORD_AT, towerAt } from "./city";
 import { MachineArt, machineAspect } from "./machineArt";
 import { layLaps, middleOf, paintLaps, partAt } from "./laps";
-import { clamp, d, prefersReducedMotion, smoothPath, transportBottom, type Vp } from "./stage";
+import {
+  clamp,
+  prefersReducedMotion,
+  smoothPath,
+  transportBottom,
+  type Vp,
+} from "@t3tools/client-runtime/state/wrapped-stage";
+import { d } from "./stage";
 import * as format from "./format";
 import { blockAt, layThread, paintThread, type Thread } from "./thread";
 import { useWrappedTitle } from "./titles";

@@ -197,6 +197,8 @@
     "./state/wrapped-families": "./src/state/wrappedFamilies.ts",
     "./state/wrapped-scene": "./src/state/wrappedScene.ts",
     "./state/wrapped-share-card": "./src/state/wrappedShareCard.ts",
+    "./state/wrapped-stage": "./src/state/wrappedStage.ts",
+    "./state/wrapped-styles": "./src/state/wrappedStyles.ts",
     "./state/wrapped-thread-history": "./src/state/wrappedThreadHistory.ts",
     "./state/usage-access": "./src/state/usageAccess.ts",
     "./state/client-state": "./src/state/clientState.ts",
