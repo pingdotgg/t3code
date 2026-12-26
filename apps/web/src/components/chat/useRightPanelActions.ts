@@ -34,6 +34,7 @@ import {
 import { closeRightPanel } from "../../lib/closeRightPanel";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";
+import { openWorkspaceFile } from "../files/fileLinkOpener";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
@@ -197,7 +198,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
   const openFileSurface = (relativePath: string, tabMode?: FileTabMode) => {
     if (!activeThreadRef || !activeProject) return;
-    useRightPanelStore.getState().openFile(activeThreadRef, relativePath, undefined, tabMode);
+    openWorkspaceFile(activeThreadRef, relativePath, undefined, tabMode);
   };
   const openFileSurfaceStable = useStableCallback(openFileSurface);
   const keepFileSurface = (relativePath: string) => {

@@ -24,6 +24,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import {
+  isMarkdownFilePath,
   isWorkspaceAudioPreviewPath,
   isWorkspaceImagePreviewPath,
   isWorkspaceFontPreviewPath,
@@ -81,13 +82,18 @@ import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
-import { useClientSettings } from "~/hooks/useSettings";
+import { getClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
+import {
+  getLocalStorageItem,
+  setLocalStorageItem,
+  useLocalStorage,
+  writeLocalStorageValue,
+} from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { FILE_PREVIEW_DIALOG_ID } from "~/lib/previewFocus";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
@@ -124,6 +130,7 @@ import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+import { FileLinkOpenerContext, openFileLinkFromChat, openWorkspaceFile } from "./fileLinkOpener";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { markdownPieces } from "./markdownPieces";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
@@ -166,7 +173,6 @@ import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
-  isMarkdownPreviewFile,
   RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
   RENDER_MARKDOWN_STORAGE_KEY,
   resolveFilePreviewPath,
@@ -1589,7 +1595,9 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
       : null;
   return (
     <PreviewPositionKey value={positionKey}>
-      <FilePreviewPanelContent {...props} />
+      <FileLinkOpenerContext value={props.dialog ? openFileLinkFromChat : openWorkspaceFile}>
+        <FilePreviewPanelContent {...props} />
+      </FileLinkOpenerContext>
     </PreviewPositionKey>
   );
 }
@@ -1712,7 +1720,17 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
-  const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());
+  const isMarkdown = previewPath !== null && isMarkdownFilePath(previewPath);
+  const [panelExplorerOpen, setPanelExplorerOpen] = useState(
+    () => !dialog && initialExplorerOpen(),
+  );
+  const [markdownExplorer, setMarkdownExplorer] = useState<{
+    path: string;
+    requestId: number;
+  } | null>(null);
+  const explorerOpen = isMarkdown
+    ? markdownExplorer?.path === previewPath && markdownExplorer.requestId === revealRequestId
+    : panelExplorerOpen;
   const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
   const [savingFiles, setSavingFiles] = useState<readonly string[] | null>(null);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
@@ -1723,7 +1741,7 @@ function FilePreviewPanelContent({
   });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     dialog ? RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY : RENDER_MARKDOWN_STORAGE_KEY,
-    dialog,
+    true,
     Schema.Boolean,
   );
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
@@ -1741,7 +1759,6 @@ function FilePreviewPanelContent({
     null,
   );
   const breadcrumbRef = useRef<HTMLDivElement>(null);
-  const isMarkdown = previewPath ? isMarkdownPreviewFile(previewPath) : false;
   const isMermaid = previewPath !== null && /\.(mmd|mermaid)$/i.test(previewPath);
   const [renderMermaidPreferred, setRenderMermaidPreferred] = useLocalStorage(
     "t3code.renderMermaid",
@@ -1862,10 +1879,11 @@ function FilePreviewPanelContent({
       .composedPath()
       .find(
         (node): node is Element =>
-          node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
+          isElementOfAnyWindow(node) && node.matches('[role="treeitem"][data-item-path]'),
       );
     const path = row?.getAttribute("data-item-path");
     if (!path || path.endsWith("/")) return;
+    if (isMarkdownFilePath(path) && getClientSettings().markdownOpenMode === "dialog") return;
     requestWorkspaceFocus(
       { area: "panel", selector: "[data-file-content-focus]" },
       row?.ownerDocument,
@@ -1909,7 +1927,7 @@ function FilePreviewPanelContent({
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
-  const count = selectedFiles.length;
+  const count = showExplorer ? selectedFiles.length : 0;
   const savesSelection = downloadFile !== null && count > (previewPath === null ? 0 : 1);
   const handleSave = savesSelection
     ? () => downloadFile(cwd, selectedFiles)
@@ -1965,7 +1983,11 @@ function FilePreviewPanelContent({
   }, [breadcrumbPath, breadcrumbTrail, canReadFiles]);
 
   const toggleExplorer = () => {
-    setExplorerOpen((current) => {
+    if (isMarkdown) {
+      setMarkdownExplorer(explorerOpen ? null : { path: previewPath, requestId: revealRequestId });
+      return;
+    }
+    setPanelExplorerOpen((current) => {
       const next = !current;
       if (dialog) return next;
       try {
@@ -2499,7 +2521,14 @@ function FilePreviewPanelContent({
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
                 onOpenFilePreview={(path) => {
-                  setRenderMarkdownPreferred(true);
+                  writeLocalStorageValue(
+                    getClientSettings().markdownOpenMode === "dialog"
+                      ? RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY
+                      : RENDER_MARKDOWN_STORAGE_KEY,
+                    true,
+                    true,
+                    Schema.Boolean,
+                  );
                   onOpenFile(path);
                 }}
                 onSelectedFilesChange={setSelectedFiles}

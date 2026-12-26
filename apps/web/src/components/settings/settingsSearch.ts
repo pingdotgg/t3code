@@ -427,6 +427,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("wide full width inline page render chart dashboard artifact centered")],
   },
   {
+    id: "markdown-open-mode",
+    title: msg("Open Markdown files in"),
+    to: "/settings/appearance",
+    searchTerms: [msg("click file path chip preview dialog popup modal right panel side panel")],
+  },
+  {
     id: "thread-details-items",
     title: msg("Thread details"),
     to: "/settings/appearance",

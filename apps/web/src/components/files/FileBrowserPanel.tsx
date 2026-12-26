@@ -13,6 +13,7 @@ import type { ProjectEntry } from "@t3tools/contracts/project";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { isMarkdownFilePath } from "@t3tools/shared/filePreview";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
@@ -39,7 +40,6 @@ import {
 } from "~/pierre-tree-theme";
 
 import { joinHostPath } from "./filePath";
-import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
@@ -57,7 +57,7 @@ import { useFileDownload } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isHTMLElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -272,7 +272,7 @@ export default function FileBrowserPanel({
       const downloadPaths = selectedFiles.includes(item.path) ? selectedFiles : [item.path];
       const count = downloadPaths.length;
       const canOpenPreview =
-        onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
+        onOpenFilePreview !== undefined && isFile && isMarkdownFilePath(relativePath);
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
@@ -395,6 +395,7 @@ export default function FileBrowserPanel({
       }
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
       if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
+        if (selectedPaths.length > 1 && isMarkdownFilePath(selectedPath)) return;
         treeSelectionPathRef.current = selectedPath;
         onOpenFile(panelPath(selectedPath), "preview");
       }
@@ -801,7 +802,7 @@ export default function FileBrowserPanel({
               .composedPath()
               .some(
                 (node) =>
-                  node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
+                  isHTMLElementOfAnyWindow(node) && node.getAttribute("data-item-path") === path,
               );
             if (!clickedSelectedRow) return;
             treeSelectionPathRef.current = path;

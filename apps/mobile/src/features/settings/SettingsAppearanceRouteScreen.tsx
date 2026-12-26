@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { saveMobilePreferences, usageLimitsShowUsedAtom } from "../../state/preferences";
+import {
+  markdownOpenModeAtom,
+  saveMobilePreferences,
+  usageLimitsShowUsedAtom,
+} from "../../state/preferences";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useGT } from "gt-react-native";
@@ -21,6 +26,7 @@ export function SettingsAppearanceRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const showUsed = useAtomValue(usageLimitsShowUsedAtom);
+  const markdownOpenMode = useAtomValue(markdownOpenModeAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
 
   return (
@@ -39,6 +45,18 @@ export function SettingsAppearanceRouteScreen() {
         <TextAppearanceSection />
         <TerminalAppearanceSection />
         <CodeAppearanceSection />
+        <SettingsSection title={gt`Open Markdown files in`}>
+          <ListChoiceRow
+            label={gt`Dialog`}
+            selected={markdownOpenMode === "dialog"}
+            onPress={() => void savePreferences({ markdownOpenMode: "dialog" })}
+          />
+          <ListChoiceRow
+            label={gt`Side panel`}
+            selected={markdownOpenMode === "panel"}
+            onPress={() => void savePreferences({ markdownOpenMode: "panel" })}
+          />
+        </SettingsSection>
         <ToolCallsAppearanceSection />
         <SettingsSection>
           <SettingsSwitchRow

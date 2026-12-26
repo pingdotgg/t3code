@@ -633,6 +633,18 @@ export function AppearanceScreen() {
 
       {belowFoldReady ? (
         <>
+          <GroupedSection key="markdown" title={m(msg("Open Markdown files in"))}>
+            <ChoiceRow
+              title={m(msg("Dialog"))}
+              selected={preferences.markdownOpenMode === "dialog"}
+              onPress={() => void savePreferences({ markdownOpenMode: "dialog" })}
+            />
+            <ChoiceRow
+              title={m(msg("Side panel"))}
+              selected={preferences.markdownOpenMode === "panel"}
+              onPress={() => void savePreferences({ markdownOpenMode: "panel" })}
+            />
+          </GroupedSection>
           <View key="tool-calls" layout={{ gap: 8 }}>
             <GroupedSection title={m(msg("Tool calls in chat"))}>
               {TOOL_CALL_VISIBILITY_OPTIONS.map((option) => (

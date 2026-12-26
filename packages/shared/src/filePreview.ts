@@ -64,6 +64,9 @@ export type FilePreviewKind =
   | "text"
   | "unsupported";
 
+export const isMarkdownFilePath = (path: string): boolean =>
+  /\.(?:md|markdown|mdown|mkd|mdx)$/i.test(path);
+
 export function filePreviewKind(
   file: { readonly name: string; readonly mimeType?: string },
   options?: { readonly richDocuments?: boolean },
@@ -105,7 +108,7 @@ export function filePreviewKind(
   if (generic) {
     if (extension === ".pdf") return "pdf";
     if (/^\.html?$/.test(extension)) return "html";
-    if (/^\.(md|markdown|mdown|mkd|mdx)$/.test(extension)) return "markdown";
+    if (isMarkdownFilePath(name)) return "markdown";
     if (richDocuments && /^\.(mmd|mermaid)$/.test(extension)) return "mermaid";
     if (isWorkspaceFontPreviewPath(name)) return richDocuments ? "font" : "unsupported";
     const media = mediaMimeTypeFromExtension(extension);

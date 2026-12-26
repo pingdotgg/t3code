@@ -109,6 +109,7 @@ import {
   useCompactComposerEditor,
 } from "../../components/ComposerSurface";
 import { fileRoutePathSegments } from "../files/filePath";
+import { useOpenThreadFile, useOpenThreadAttachment } from "../files/useOpenThreadFile";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
@@ -307,6 +308,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
+  const openFile = useOpenThreadFile();
+  const openDocument = useOpenThreadAttachment();
   const foregroundColor = useUniwindTheme()["--color-foreground"];
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
@@ -398,7 +401,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     null;
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
-    navigation.navigate("ThreadAttachment", {
+    openDocument({
       environmentId: String(props.environmentId),
       threadId: String(props.selectedThread.id),
       attachmentId: attachment.attachmentId,
@@ -1177,7 +1180,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         path: fileRoutePathSegments(path),
                       });
                     } else {
-                      navigation.navigate("ThreadFile", {
+                      openFile({
                         environmentId: String(props.environmentId),
                         threadId: String(props.selectedThread.id),
                         path: fileRoutePathSegments(path),

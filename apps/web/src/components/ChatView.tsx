@@ -90,6 +90,7 @@ import {
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { openAttachmentFromChat } from "./files/fileLinkOpener";
 import type {
   ResponseContextRecord,
   ThreadContextRecord,
@@ -1916,10 +1917,7 @@ export default function ChatView(props: ChatViewProps) {
   };
   const downloadFileAttachmentStable = useStableCallback(downloadFileAttachment);
   const openFileAttachment = (attachment: ChatFileAttachment) => {
-    if (activeThreadRef) {
-      useRightPanelStore.getState().openAttachment(activeThreadRef, attachment);
-      return;
-    }
+    if (activeThreadRef) openAttachmentFromChat(activeThreadRef, attachment);
   };
   const openFileAttachmentStable = useStableCallback(openFileAttachment);
   const { timelineAttachmentUrlById } = useAttachmentPreviewHandoff({

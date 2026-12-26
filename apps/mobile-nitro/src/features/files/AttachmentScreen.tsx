@@ -185,7 +185,7 @@ function PendingRecording(
   );
 }
 
-function AttachmentContent(props: {
+export function AttachmentContent(props: {
   readonly environmentId: AttachmentParams["environmentId"];
   readonly attachment: AttachmentParams["attachment"];
   readonly localAudioUrl?: string | null | undefined;

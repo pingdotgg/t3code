@@ -21,7 +21,6 @@ import {
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { useRightPanelStore } from "~/rightPanelStore";
 import {
   importPastedComposerText,
   type PastedComposerClipboard,
@@ -293,8 +292,11 @@ import {
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
-import { FileLinkOpenerContext } from "../files/fileLinkOpener";
-import { openFileLinkFromChat } from "../files/FilePreviewDialog";
+import {
+  FileLinkOpenerContext,
+  openFileLinkFromChat,
+  openWorkspaceFile,
+} from "../files/fileLinkOpener";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -389,6 +391,7 @@ import {
   DeferredComposerCommandMenuLayer,
 } from "./ComposerCommandMenuLayer";
 import { useRestingComposerControlsLayout } from "./useRestingComposerControlsLayout";
+import { resolvePanelFilePath } from "./ChatMarkdownMedia";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import {
   RuntimeModeLimitsTargetContext,
@@ -1060,7 +1063,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           },
         }
       : {}),
-    openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
+    openMention: (path: string) =>
+      openWorkspaceFile(
+        routeThreadRef,
+        resolvePanelFilePath(routeThreadRef, path, gitCwd ?? undefined),
+      ),
     expandVideo: (fileId: string) => {
       const file = composerFiles.find((candidate) => candidate.id === fileId);
       if (file && isVideoAttachment(file)) {

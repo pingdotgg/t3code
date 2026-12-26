@@ -172,6 +172,8 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
+import { openThreadFile } from "../files/openThreadFile.ts";
+import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
 import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
@@ -668,6 +670,7 @@ export const Composer = memo(function Composer(props: {
           barLine + 2
         : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
   const editor = useRef<ComposerEditorHandle | null>(null);
   const pillRow = useRef<ViewRef | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
@@ -1770,7 +1773,7 @@ export const Composer = memo(function Composer(props: {
     const path =
       record?.kind === "mention" ? record.path : token?.type === "mention" ? token.value : null;
     if (path !== null && props.run !== undefined) {
-      navigation.push("ThreadFile", { ...props.threadRef, path });
+      openThreadFile(navigation, { ...props.threadRef, path }, openInspectorPreview);
     }
   };
 
@@ -2053,7 +2056,15 @@ export const Composer = memo(function Composer(props: {
                 if (editable) void previewDraftAttachments(attachments, id);
               }}
               onPreviewQueued={(attachment) => {
-                if (editable) openAttachment(navigation, props.threadRef, attachment);
+                if (editable)
+                  openAttachment(
+                    navigation,
+                    props.threadRef,
+                    attachment,
+                    undefined,
+                    undefined,
+                    openInspectorPreview,
+                  );
               }}
             />
           </View>

@@ -9,8 +9,7 @@ import {
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
-import { FileLinkOpenerContext } from "../files/fileLinkOpener";
-import { openFileLinkFromChat } from "../files/FilePreviewDialog";
+import { FileLinkOpenerContext, openFileLinkFromChat } from "../files/fileLinkOpener";
 import { MessagesTimeline } from "./MessagesTimeline";
 
 /**

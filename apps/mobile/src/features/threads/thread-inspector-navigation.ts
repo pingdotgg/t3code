@@ -3,13 +3,12 @@ import { createContext, use } from "react";
 
 import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
 
+import type { MarkdownDocument } from "../files/useOpenThreadFile";
 import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
 
 export type ThreadInspectorMode = "route" | "git" | "files" | "agents" | "preview";
 
 export type ThreadInspectorTarget = {
-  /** "linkedThread" is a thread on a linked environment, read through `linked.viaEnvironmentId`. */
-  readonly type: "thread" | "linkedThread" | "device" | "localPreview";
   readonly environmentId: string;
   readonly threadId: string;
   /** Opened from the Agents inspector pane, so the preview header offers a Back button to Agents. */
@@ -22,7 +21,11 @@ export type ThreadInspectorTarget = {
   readonly deviceKey?: string;
   /** The environment's localhost page a "localPreview" shows. */
   readonly url?: string;
-};
+} & (
+  | { readonly type: "markdown"; readonly document: MarkdownDocument }
+  /** "linkedThread" is a thread on a linked environment, read through `linked.viaEnvironmentId`. */
+  | { readonly type: "thread" | "linkedThread" | "device" | "localPreview" }
+);
 
 export const ThreadInspectorNavigationContext = createContext<
   ((target: ThreadInspectorTarget) => void) | null

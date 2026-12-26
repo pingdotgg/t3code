@@ -19,7 +19,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { useThreadSelection } from "../../state/use-thread-selection";
-import { useNavigation } from "@react-navigation/native";
+import { useOpenThreadAttachment } from "../files/useOpenThreadFile";
 import { useMessages, useGT } from "gt-react-native";
 
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -49,7 +49,7 @@ export function QuestionAttachments(props: {
   const m = useMessages();
   const gt = useGT();
   const { selectedThread } = useThreadSelection();
-  const navigation = useNavigation();
+  const openAttachment = useOpenThreadAttachment();
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const configs = useServerConfigs();
@@ -187,7 +187,7 @@ export function QuestionAttachments(props: {
           setPreviewVideo({ type: "local", attachment, sourceIdentifier })
         }
         onPressDocument={(attachment) =>
-          navigation.navigate("ThreadAttachment", {
+          openAttachment({
             environmentId: String(environmentId),
             threadId: String(threadId),
             attachmentId: attachment.id,

@@ -1,7 +1,13 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { createContext, useContext } from "react";
+import type { DetailRoutes } from "../../routes.ts";
 
 export type ThreadInspectorPreviewTarget =
+  | {
+      readonly type: "markdown";
+      readonly document: DetailRoutes["ThreadMarkdown"];
+      readonly title: string;
+    }
   | {
       readonly type: "thread";
       readonly environmentId: EnvironmentId;

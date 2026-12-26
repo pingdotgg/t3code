@@ -6,7 +6,7 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 
-import { makeThreadOverlayAtom } from "~/components/chat/ChatOverlayHosts";
+import { makeThreadOverlayAtom } from "~/components/chat/threadOverlayRetention";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { appAtomRegistry } from "~/rpc/atomRegistry";

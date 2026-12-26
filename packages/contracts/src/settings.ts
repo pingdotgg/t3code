@@ -605,6 +605,9 @@ export const ClientSettingsSchema = Schema.Struct({
   fileLinkOpenTarget: FileLinkOpenTarget.pipe(
     Schema.withDecodingDefault(Effect.succeed("dialog" as const)),
   ),
+  markdownOpenMode: FileLinkOpenTarget.pipe(
+    Schema.withDecodingDefault(Effect.succeed("dialog" as const)),
+  ),
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),

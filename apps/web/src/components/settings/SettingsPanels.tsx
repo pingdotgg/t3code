@@ -505,6 +505,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.htmlPreviewWidth !== DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth
       ? [gt`HTML preview width`]
       : []),
+    ...(settings.markdownOpenMode !== DEFAULT_UNIFIED_SETTINGS.markdownOpenMode
+      ? [gt`Open Markdown files in`]
+      : []),
     ...(settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay
       ? [gt`Effort display`]
       : []),
@@ -729,6 +732,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
       htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
+      markdownOpenMode: DEFAULT_UNIFIED_SETTINGS.markdownOpenMode,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       language: DEFAULT_UNIFIED_SETTINGS.language,
@@ -1578,7 +1582,7 @@ export function ChatSettingsPanel() {
       <SettingsSection id="file-links" title={gt`File links`}>
         <SettingsRow
           {...setting("file-link-open-target")}
-          description={gt`Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.`}
+          description={gt`Choose where other file links in chat open. Set Markdown files separately in Appearance.`}
           resetAction={
             settings.fileLinkOpenTarget !== DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget ? (
               <SettingResetButton

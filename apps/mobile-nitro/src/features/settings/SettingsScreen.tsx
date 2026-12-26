@@ -315,6 +315,9 @@ function settingsSections(input: {
           icon: "paintbrush",
           title: m(msg("Appearance")),
           terms: [
+            msg("Open Markdown files in"),
+            msg("Dialog"),
+            msg("Side panel"),
             msg({
               context: "settings row for the typeface of code, diffs, and the terminal",
             })`Monospace font`,

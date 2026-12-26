@@ -41,6 +41,7 @@ import {
   resolveMarkdownFileLinkPath,
   resolveWorkspaceFilePath,
 } from "./filePath";
+import { useOpenThreadFile } from "./useOpenThreadFile";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
@@ -125,6 +126,7 @@ export function FileMarkdownPreview(props: {
   readonly onRefresh?: () => Promise<void> | void;
 }) {
   const navigation = useNavigation();
+  const openFile = useOpenThreadFile();
   const gt = useGT();
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [expandedFile, setExpandedFile] = useState<FilePreviewSource | null>(null);
@@ -251,7 +253,7 @@ export function FileMarkdownPreview(props: {
         ...(fileLink.line ? { line: String(fileLink.line) } : {}),
       };
       if (props.threadId) {
-        navigation.navigate("ThreadFile", { ...params, threadId: String(props.threadId) });
+        openFile({ ...params, threadId: String(props.threadId) });
       } else {
         navigation.dispatch(StackActions.push("NewTaskFile", { ...params, cwd: props.cwd }));
       }

@@ -3,6 +3,7 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { isMarkdownFilePath } from "@t3tools/shared/filePreview";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
@@ -10,39 +11,27 @@ import { type KeyboardEvent as ReactKeyboardEvent, Suspense, useState } from "re
 
 import type { DraftId } from "../../composerDraftStore";
 import { readLocalStorageValue, writeLocalStorageValue } from "../../hooks/useLocalStorage";
-import { getClientSettings } from "../../hooks/useSettings";
 import { resolveShortcutCommand } from "../../keybindings";
 import { lazyPanel } from "../../lib/lazyPanel";
-import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import {
+  isElementOfAnyWindow,
+  isHTMLElementOfAnyWindow,
+  useOwnerWindow,
+} from "../../lib/ownerWindow";
 import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
 import { isMacPlatform } from "../../lib/utils";
-import {
-  nextFileRevealRequestId,
-  rightPanelHostRef,
-  useRightPanelStore,
-} from "../../rightPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import {
-  closeThreadOverlay,
-  makeThreadOverlayAtom,
-  useThreadOverlay,
-} from "../chat/ChatOverlayHosts";
+import { closeThreadOverlay, useThreadOverlay } from "../chat/threadOverlayRetention";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { FileLinkOpenerContext } from "./fileLinkOpener";
+import { filePreviewDialogAtom, openFileLinkFromChat } from "./fileLinkOpener";
 import {
-  isMarkdownPreviewFile,
   RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
   RENDER_MARKDOWN_STORAGE_KEY,
 } from "./filePreviewMode";
 
 const FilePreviewPanel = lazyPanel(() => import("./FilePreviewPanel"));
-
-const filePreviewDialogAtom = makeThreadOverlayAtom<{
-  readonly relativePath: string;
-  readonly line: number | undefined;
-  readonly revealRequestId: number;
-}>("file-preview-dialog");
 
 interface Opener {
   readonly element: Element | null;
@@ -50,7 +39,8 @@ interface Opener {
 }
 
 function readOpener(doc: Document): Opener {
-  const element = doc.activeElement;
+  let element = doc.activeElement;
+  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
   return { element, focusVisible: element?.matches(":focus-visible") ?? false };
 }
 
@@ -61,7 +51,7 @@ function readOpener(doc: Document): Opener {
 function refocusOpener({ element, focusVisible }: Opener): false {
   // Opening the file in the panel can have moved focus there already.
   if (
-    element instanceof HTMLElement &&
+    isHTMLElementOfAnyWindow(element) &&
     element.isConnected &&
     element.ownerDocument.activeElement?.matches(
       "body, [data-slot=dialog-popup], [data-slot=dialog-popup] *",
@@ -89,31 +79,6 @@ function passFindToCode(
   viewer?.setAttribute("data-keybinding-capture", "");
   if (!code.dispatchEvent(new KeyboardEvent("keydown", find))) nativeEvent.preventDefault();
   viewer?.removeAttribute("data-keybinding-capture");
-}
-
-/** Opens a file link where the user chose: in a dialog over the chat, or in the side panel. */
-export function openFileLinkFromChat(
-  threadRef: ScopedThreadRef,
-  relativePath: string,
-  line: number | undefined,
-): void {
-  const panels = useRightPanelStore.getState();
-  if (
-    getClientSettings().fileLinkOpenTarget === "panel" ||
-    relativePath === "." ||
-    /[\\/]$/.test(relativePath)
-  ) {
-    panels.openFile(threadRef, relativePath, line);
-    return;
-  }
-  // A side chat's links open over the thread whose panel holds it.
-  const hostRef = rightPanelHostRef(threadRef);
-  // An earlier link may still be looking up its file; the newer click wins.
-  panels.markUserAction(hostRef);
-  appAtomRegistry.set(filePreviewDialogAtom, {
-    threadKey: scopedThreadKey(hostRef),
-    value: { relativePath, line, revealRequestId: nextFileRevealRequestId() },
-  });
 }
 
 function settleDialogFileReveal(
@@ -181,13 +146,19 @@ export function FilePreviewDialogHost(props: {
   const openPanelFile = (relativePath: string, line?: number) => {
     useRightPanelStore.getState().openFile(threadRef, relativePath, line);
   };
-  const openInPanel = (relativePath: string, line: number | undefined) => {
+  const openInPanel = () => {
+    if (file === null) return;
+    if (file.attachment) {
+      useRightPanelStore.getState().openAttachment(threadRef, file.attachment);
+      return;
+    }
+    const { relativePath, line } = file;
     // The panel remembers its own Markdown view; keep the one being read.
-    if (line === undefined && isMarkdownPreviewFile(relativePath)) {
+    if (line === undefined && isMarkdownFilePath(relativePath)) {
       writeLocalStorageValue(
         RENDER_MARKDOWN_STORAGE_KEY,
         readLocalStorageValue(RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY, true, Schema.Boolean),
-        false,
+        true,
         Schema.Boolean,
       );
     }
@@ -222,43 +193,42 @@ export function FilePreviewDialogHost(props: {
               {file.relativePath}
             </DialogTitle>
             <div className="flex shrink-0 justify-end py-2 pe-10">
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => openInPanel(file.relativePath, file.line)}
-              >
+              <Button variant="ghost" size="xs" onClick={openInPanel}>
                 <PanelRightIcon />
                 <T>Open in panel</T>
               </Button>
             </div>
-            <FileLinkOpenerContext value={openFileLinkFromChat}>
-              <Suspense fallback={null}>
-                <FilePreviewPanel
-                  dialog
-                  environmentId={threadRef.environmentId}
-                  cwd={workspaceRoot}
-                  projectName={projectName}
-                  projectId={props.projectId}
-                  threadRef={threadRef}
-                  composerDraftTarget={props.composerDraftTarget}
-                  keybindings={props.keybindings}
-                  availableEditors={props.availableEditors}
-                  openInShortcutEnabled
-                  relativePath={file.relativePath}
-                  revealLine={file.line ?? null}
-                  revealRequestId={file.revealRequestId}
-                  onSettleReveal={(relativePath, revealRequestId) =>
-                    settleDialogFileReveal(threadKey, relativePath, revealRequestId)
-                  }
-                  onOpenFile={(path) => openFileLinkFromChat(threadRef, path, undefined)}
-                  onNavigateFolder={(path) => openPanelFile(path || ".")}
-                  folderTrail={undefined}
-                  onPendingChange={props.onPendingChange}
-                  selectedFilePending={props.pendingSurfaceIds.has(`file:${file.relativePath}`)}
-                  workspaceMutationId={props.workspaceMutationId}
-                />
-              </Suspense>
-            </FileLinkOpenerContext>
+            <Suspense fallback={null}>
+              <FilePreviewPanel
+                dialog
+                environmentId={threadRef.environmentId}
+                cwd={workspaceRoot}
+                projectName={projectName}
+                projectId={props.projectId}
+                threadRef={threadRef}
+                composerDraftTarget={props.composerDraftTarget}
+                keybindings={props.keybindings}
+                availableEditors={props.availableEditors}
+                openInShortcutEnabled
+                relativePath={file.relativePath}
+                {...(file.attachment ? { attachment: file.attachment } : {})}
+                revealLine={file.line ?? null}
+                revealRequestId={file.revealRequestId}
+                onSettleReveal={(relativePath, revealRequestId) =>
+                  settleDialogFileReveal(threadKey, relativePath, revealRequestId)
+                }
+                onOpenFile={(path, tabMode) =>
+                  openFileLinkFromChat(threadRef, path, undefined, tabMode)
+                }
+                onNavigateFolder={(path) => openPanelFile(path || ".")}
+                folderTrail={undefined}
+                onPendingChange={props.onPendingChange}
+                selectedFilePending={
+                  !file.attachment && props.pendingSurfaceIds.has(`file:${file.relativePath}`)
+                }
+                workspaceMutationId={props.workspaceMutationId}
+              />
+            </Suspense>
           </>
         ) : null}
       </DialogPopup>

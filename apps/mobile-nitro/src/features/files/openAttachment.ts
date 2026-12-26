@@ -6,6 +6,8 @@ import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { DetailRoutes } from "../../routes.ts";
 import type { ImageGalleryItem } from "./FilePreviews.tsx";
+import { attachmentViewer } from "./attachmentViewer.ts";
+import { openMarkdown, type OpenInspector } from "./openThreadFile.ts";
 import { openImagePreview } from "./openImagePreview.ts";
 
 function isRasterImage(attachment: ChatAttachment): boolean {
@@ -29,9 +31,10 @@ export function openAttachment(
   attachment: ChatAttachment,
   gallery?: ReadonlyArray<ChatAttachment>,
   thumbnail?: (attachment: ChatAttachment) => View | undefined,
+  openInspector: OpenInspector = null,
 ): void {
   if (!isRasterImage(attachment)) {
-    navigation.push("ThreadAttachment", {
+    const params = {
       ...threadRef,
       attachment: {
         id: attachment.id,
@@ -39,7 +42,13 @@ export function openAttachment(
         mimeType: attachment.mimeType,
         sizeBytes: attachment.sizeBytes,
       },
-    });
+    };
+    if (
+      attachmentViewer(attachment) === "markdown" &&
+      openMarkdown(navigation, params, openInspector)
+    )
+      return;
+    navigation.push("ThreadAttachment", params);
     return;
   }
   const siblings = (gallery ?? [attachment]).filter(isRasterImage);

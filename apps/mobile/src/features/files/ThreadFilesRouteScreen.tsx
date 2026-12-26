@@ -24,6 +24,7 @@ import { FILE_COMMENT_SECTION_TITLE } from "@t3tools/shared/reviewCommentFormat"
 import { videoMimeType } from "@t3tools/shared/video";
 import {
   filePreviewKind,
+  isMarkdownFilePath,
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
   mediaMimeTypeFromExtension,
@@ -73,6 +74,12 @@ import { ReviewSelectionActionBar } from "../review/ReviewSheet";
 import { useReviewCommentSelectionController } from "../review/useReviewCommentSelectionController";
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
 import { AppBar } from "../../components/ui/AppBar";
+import {
+  type MarkdownDocument,
+  type MarkdownPresentation,
+  useOpenThreadFile,
+} from "./useOpenThreadFile";
+import { AttachmentFileScreen } from "./AttachmentFileScreen";
 import { Toast } from "../../components/ui/Toast";
 import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { WorkspaceFileImagePreview } from "./WorkspaceFileImagePreview";
@@ -86,7 +93,6 @@ import {
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
   isAudioPreviewFile,
-  isMarkdownPreviewFile,
   isSvgImagePreviewFile,
   isVideoPreviewFile,
   needsWorkspaceFileContents,
@@ -126,6 +132,7 @@ function FileHeader(props: {
   readonly subtitle: string;
   readonly activeMode: string;
   readonly fileInspectorSupported: boolean;
+  readonly markdown?: MarkdownPresentation | undefined;
   readonly onBack: () => void;
   readonly onReturnToThread: () => void;
   readonly actions: ReadonlyArray<{
@@ -144,7 +151,7 @@ function FileHeader(props: {
     <AppBar
       title={props.title}
       subtitle={props.subtitle}
-      onBack={props.onBack}
+      {...(props.markdown?.header ?? { onBack: props.onBack })}
       hideBottomBorder
       backInSplitView={
         props.fileInspectorSupported
@@ -222,7 +229,8 @@ function normalizeRouteLine(value: string | null): number | null {
 
 function defaultViewMode(path: string | null): FileViewMode {
   return path !== null &&
-    (isWorkspaceBrowserPreviewPath(path) ||
+    (isMarkdownFilePath(path) ||
+      isWorkspaceBrowserPreviewPath(path) ||
       isWorkspaceImagePreviewPath(path) ||
       isVideoPreviewFile(path) ||
       isAudioPreviewFile(path) ||
@@ -268,7 +276,7 @@ function FileContent(props: {
   const thumbnailInstanceId = useId();
   const barOverlap = useContentTopInset();
   const reservedHeaderInset = props.truncated ? barOverlap : 0;
-  const isMarkdown = isMarkdownPreviewFile(props.relativePath);
+  const isMarkdown = isMarkdownFilePath(props.relativePath);
   const delimiter = filePreviewDelimiter({ name: props.relativePath });
   const isBrowserFile = isWorkspaceBrowserPreviewPath(props.relativePath);
   const isImageFile = isWorkspaceImagePreviewPath(props.relativePath);
@@ -502,6 +510,7 @@ function FilesToolbarBottomFade() {
 }
 
 export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
+  const openFile = useOpenThreadFile();
   const navigation = useNavigation();
   const gt = useGT();
   const { fileInspector } = useWorkspacePaneState();
@@ -560,11 +569,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
       navigation.navigate("NewTaskFile", params);
       return;
     }
-    if (hasFileInspector) {
-      navigation.dispatch(StackActions.replace("ThreadFile", params));
-      return;
-    }
-    navigation.navigate("ThreadFile", params);
+    openFile({ ...params, threadId: String(threadId) }, hasFileInspector ? "replace" : "navigate");
   };
   const renderInspector = () =>
     environmentId !== null && cwd !== null ? (
@@ -666,7 +671,25 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   );
 }
 
-export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
+export function ThreadMarkdownSheet({
+  route: { params },
+  onClose,
+}: StaticScreenProps<MarkdownDocument> & { readonly onClose?: () => void }) {
+  const navigation = useNavigation();
+  const close = onClose ?? (() => navigation.goBack());
+  // An inspector already owns its close button.
+  const markdown = { close, header: onClose ? {} : { onClose: close } };
+  return "attachmentId" in params ? (
+    <AttachmentFileScreen route={{ params }} markdown={markdown} />
+  ) : (
+    <ThreadFileScreen route={{ params }} markdown={markdown} />
+  );
+}
+
+export function ThreadFileScreen(
+  props: ThreadFileRouteScreenProps & { readonly markdown?: MarkdownPresentation },
+) {
+  const openFile = useOpenThreadFile();
   const navigation = useNavigation();
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -678,6 +701,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const targetLine = normalizeRouteLine(firstRouteParam(params.line));
   const { cwd, environmentId, projectName, relativePath, selectedThread, threadId } =
     useThreadFilesWorkspace(props.route.params);
+  const markdown = relativePath !== null && isMarkdownFilePath(relativePath);
+  const showFileNavigator = fileInspector.supported && !markdown;
   const messages = useMessages();
   const fileAccessSession = useEnvironmentQuery(
     environmentId !== null ? environmentSession.sessionStateAtom(environmentId) : null,
@@ -725,7 +750,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     relativePath !== null && !isVideoFile && isWorkspaceImagePreviewPath(relativePath);
   const canPreview =
     relativePath !== null &&
-    (isMarkdownPreviewFile(relativePath) ||
+    (markdown ||
       isBrowserFile ||
       isImageFile ||
       isVideoFile ||
@@ -735,7 +760,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const activeMode =
     relativePath !== null && modeOverride?.path === relativePath
       ? modeOverride.mode
-      : targetLine !== null && filePreviewDelimiter({ name: relativePath ?? "" }) !== null
+      : targetLine !== null &&
+          (markdown || filePreviewDelimiter({ name: relativePath ?? "" }) !== null)
         ? "source"
         : defaultViewMode(relativePath);
   const resolvedActiveMode =
@@ -956,8 +982,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       threadId: String(threadId),
       path: segments,
     };
-    if (directoryPath !== null) navigation.dispatch(StackActions.push("ThreadFile", destination));
-    else navigation.navigate("ThreadFile", destination);
+    openFile(destination, directoryPath !== null ? "push" : "navigate");
   };
   const renderInspector = () =>
     fileInspector.supported && environmentId !== null && cwd !== null ? (
@@ -974,7 +999,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         }}
       />
     ) : undefined;
-  const inspector = fileInspector.supported ? (
+  const inspector = showFileNavigator ? (
     <Inspector
       content={{
         active: "files",
@@ -1133,6 +1158,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     }
   };
   const handleBack = () => {
+    if (props.markdown) return props.markdown.close();
     if (navigation.canGoBack()) {
       navigation.goBack();
       return;
@@ -1225,7 +1251,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         title={basename(relativePath)}
         subtitle={headerSubtitle}
         activeMode={resolvedActiveMode}
-        fileInspectorSupported={fileInspector.supported}
+        fileInspectorSupported={showFileNavigator}
+        markdown={props.markdown}
         onBack={handleBack}
         onReturnToThread={handleReturnToThread}
         actions={fileMenuActions}

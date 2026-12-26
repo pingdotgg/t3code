@@ -78,6 +78,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
+import { openThreadFile } from "../files/openThreadFile.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
@@ -469,11 +470,15 @@ function openMessageLink(
       );
       if (paths === null) return;
       const open = (filePath: string) =>
-        navigation.push("ThreadFile", {
-          ...threadRef,
-          path: filePath,
-          ...(target.line === undefined ? {} : { line: target.line }),
-        });
+        openThreadFile(
+          navigation,
+          {
+            ...threadRef,
+            path: filePath,
+            ...(target.line === undefined ? {} : { line: target.line }),
+          },
+          openInspectorPreview,
+        );
       const lookup = startReplyFileLookup(threadRef, reply, path, directory, workspaceRoot);
       if (lookup === null) {
         open(paths.open);
@@ -966,6 +971,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     serverEnvironment.configValueAtom(threadRef.environmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
+  const openInspectorPreview = useThreadInspectorPreviewOpener();
   const openLink = useThreadLinkPress(threadRef, directory, props.reply);
   // apps/mobile: a model mention says what it is, a skill mention opens its instructions.
   const onLinkPress = useCallback(
@@ -981,10 +987,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
           threadWorkspaceRoot(threadRef),
           environmentHomeDirectory(threadRef.environmentId),
         );
-        if (paths !== null) navigation.push("ThreadFile", { ...threadRef, path: paths.open });
+        if (paths !== null)
+          openThreadFile(navigation, { ...threadRef, path: paths.open }, openInspectorPreview);
       }
     },
-    [mentionTarget, openLink, navigation, threadRef],
+    [mentionTarget, openLink, navigation, threadRef, openInspectorPreview],
   );
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
 

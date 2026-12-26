@@ -8,7 +8,7 @@ import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx"
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
-import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
+import { ThreadFileScreen, ThreadMarkdownScreen } from "../features/files/FileScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
 import { VideoPreviewScreen } from "../features/files/VideoFilePreview.tsx";
 import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
@@ -240,6 +240,19 @@ export function detailScreens(m: MessageResolver) {
         component={ThreadFileScreen}
         options={({ route }) => ({
           title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
+        })}
+      />
+      <DetailStack.Screen
+        name="ThreadMarkdown"
+        component={ThreadMarkdownScreen}
+        options={({ route }) => ({
+          title:
+            "attachment" in route.params
+              ? route.params.attachment.name
+              : (route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`)),
+          presentation: "modal",
+          sheetAllowedDetents: [0.92, 1],
+          sheetGrabberVisible: true,
         })}
       />
       <DetailStack.Screen

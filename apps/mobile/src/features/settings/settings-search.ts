@@ -52,6 +52,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`agent activity`,
   ],
   SettingsAppearance: [
+    msg("Open Markdown files in"),
+    msg("Dialog"),
+    msg("Side panel"),
     msg({
       context: "settings row for the typeface of code, diffs, and the terminal",
     })`Monospace font`,

@@ -41,6 +41,7 @@ import {
   removedDirectoryBranches,
   type FileTreeNode,
 } from "./fileTree.logic.ts";
+import { openThreadFile } from "./openThreadFile.ts";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 
 const SEARCH_LIMIT = 200;
@@ -161,7 +162,7 @@ export function ThreadFilesScreen() {
       threadId={params.threadId}
       initialDirectory={params.directory ?? ""}
       onOpenFile={(path) =>
-        navigation.push("ThreadFile", {
+        openThreadFile(navigation, {
           environmentId: params.environmentId,
           threadId: params.threadId,
           path,

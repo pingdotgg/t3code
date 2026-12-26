@@ -1,6 +1,6 @@
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { type ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { LocalPreviewScreen } from "../browser/LocalPreviewRouteScreen";
@@ -17,6 +17,11 @@ import { linkedThreadRouteParams } from "./linkedThreadRoute";
 import { LinkedThreadView } from "./LinkedThreadSheet";
 import type { ThreadInspectorPresentation } from "./thread-inspector-header";
 import { ThreadPreviewRoute } from "./thread-preview-route";
+
+// The file browser also renders a thread when the workspace has an inspector.
+const MarkdownPanel = lazy(async () => ({
+  default: (await import("../files/ThreadFilesRouteScreen")).ThreadMarkdownSheet,
+}));
 
 /** A thread shown beside or over the workspace does not take the workspace's content width. */
 export function InspectorContentScope({ children }: { readonly children: ReactNode }) {
@@ -55,7 +60,23 @@ export function ThreadInspectorPreview(props: {
   return (
     <ThreadInspectorNavigationContext value={props.onOpen}>
       <InspectorContentScope>
-        {target.type === "localPreview" && target.url ? (
+        {target.type === "markdown" ? (
+          <Suspense fallback={null}>
+            <ThreadPreviewRoute environmentId={target.environmentId} threadId={target.threadId}>
+              {() => (
+                <MarkdownPanel
+                  key={
+                    "attachmentId" in target.document
+                      ? target.document.attachmentId
+                      : target.document.path.join("/")
+                  }
+                  route={{ params: target.document }}
+                  onClose={props.onClose}
+                />
+              )}
+            </ThreadPreviewRoute>
+          </Suspense>
+        ) : target.type === "localPreview" && target.url ? (
           <LocalPreviewScreen
             key={`${target.environmentId}:${target.url}`}
             environmentId={EnvironmentId.make(target.environmentId)}

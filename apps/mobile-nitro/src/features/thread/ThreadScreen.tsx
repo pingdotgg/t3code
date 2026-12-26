@@ -160,6 +160,8 @@ import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
 import { ThreadFilesInspectorPane } from "../files/FilesScreen.tsx";
+import { openThreadFile } from "../files/openThreadFile.ts";
+import { ThreadMarkdownContent } from "../files/FileScreen.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
@@ -883,11 +885,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const previewRevision =
     previewTarget === null
       ? ""
-      : previewTarget.type === "localPreview"
-        ? `local:${previewTarget.environmentId}:${previewTarget.url}`
-        : previewTarget.type === "linkedThread"
-          ? `linked:${previewTarget.viaEnvironmentId}:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`
-          : `thread:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`;
+      : previewTarget.type === "markdown"
+        ? `markdown:${JSON.stringify(previewTarget.document)}`
+        : previewTarget.type === "localPreview"
+          ? `local:${previewTarget.environmentId}:${previewTarget.url}`
+          : previewTarget.type === "linkedThread"
+            ? `linked:${previewTarget.viaEnvironmentId}:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`
+            : `thread:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`;
   const shouldMountInspector =
     canUseInspector &&
     (canUseInspectorColumn || chosenInspectorMode !== null || split?.isInspectorVisible === true);
@@ -908,7 +912,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       environmentId={environmentId}
                       threadId={threadId}
                       onSelectFile={(path) =>
-                        navigation.push("ThreadFile", { environmentId, threadId, path })
+                        openThreadFile(
+                          navigation,
+                          { environmentId, threadId, path },
+                          canUseInspectorColumn ? openInspectorPreview : null,
+                        )
                       }
                     />
                   ),
@@ -1037,6 +1045,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       : (previewTarget.title ?? m(msg("Thread"))),
                   headerShown: previewTarget.type !== "localPreview",
                   render: () => {
+                    if (previewTarget.type === "markdown") {
+                      return (
+                        <ThreadInspectorPreviewContext.Provider value={openInspectorPreview}>
+                          <ThreadMarkdownContent
+                            key={previewRevision}
+                            document={previewTarget.document}
+                          />
+                        </ThreadInspectorPreviewContext.Provider>
+                      );
+                    }
                     if (previewTarget.type === "localPreview") {
                       return (
                         <LocalPreviewScreen

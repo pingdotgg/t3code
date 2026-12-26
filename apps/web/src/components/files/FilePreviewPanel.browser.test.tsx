@@ -5,7 +5,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -216,7 +216,15 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   confirmProjectFileQueryData: () => true,
 }));
 
-import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "~/hooks/useSettings";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { FilePreviewDialogHost } from "./FilePreviewDialog";
+import { openAttachmentFromChat, openWorkspaceFile, openFileLinkFromChat } from "./fileLinkOpener";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
@@ -854,6 +862,119 @@ describe("source file scroll", () => {
   );
 });
 
+const withAppCss = () => {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  return { [Symbol.dispose]: () => style.remove() };
+};
+
+function fileDialogHost() {
+  return (
+    <FilePreviewDialogHost
+      threadRef={threadRef}
+      workspaceRoot="/workspace"
+      projectName="Project"
+      projectId={undefined}
+      composerDraftTarget={threadRef}
+      keybindings={[]}
+      availableEditors={[]}
+      pendingSurfaceIds={new Set()}
+      onPendingChange={vi.fn()}
+      workspaceMutationId={null}
+    />
+  );
+}
+
+describe("opening Markdown", () => {
+  it("opens a workspace file in a dialog independently of chat links and returns focus on Escape", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, fileLinkOpenTarget: "panel" });
+    using _reset = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    const before = useRightPanelStore.getState();
+    using _restore = { [Symbol.dispose]: () => useRightPanelStore.setState(before, true) };
+    const path = "docs/Guide.MDX";
+    const contents = "# User guide\n";
+    state.file = { relativePath: path, contents, byteLength: contents.length, truncated: false };
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <button
+          type="button"
+          onClick={() => openWorkspaceFile(threadRef, path, undefined, "preview")}
+        >
+          Read guide
+        </button>
+        {fileDialogHost()}
+      </AppAtomRegistryProvider>,
+    );
+    const opener = screen.getByRole("button", { name: "Read guide" });
+    await userEvent.click(opener);
+    const dialog = page.getByRole("dialog", { name: path });
+    await expect.element(dialog.getByRole("heading", { name: "User guide" })).toBeVisible();
+    await expect.element(dialog.getByRole("tree")).not.toBeInTheDocument();
+    expect(useRightPanelStore.getState().byThreadKey).toBe(before.byThreadKey);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(opener).toHaveFocus();
+
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, markdownOpenMode: "panel" });
+    openFileLinkFromChat(threadRef, path, 12);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "file:" + path,
+      surfaces: [expect.objectContaining({ relativePath: path, revealLine: 12 })],
+    });
+  });
+
+  it("keeps a Markdown attachment separate from the same path on disk when moved to the panel", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const before = useRightPanelStore.getState();
+    using _restore = { [Symbol.dispose]: () => useRightPanelStore.setState(before, true) };
+    await using _screen = await render(
+      <AppAtomRegistryProvider>{fileDialogHost()}</AppAtomRegistryProvider>,
+    );
+    const attachment = {
+      type: "file" as const,
+      id: "att-readme",
+      name: "README.md",
+      mimeType: "text/markdown",
+      sizeBytes: 12,
+    };
+    state.mintUrl.mockResolvedValue("data:text/markdown,%23%20Attached%20guide");
+    await act(async () => openAttachmentFromChat(threadRef, attachment));
+    const dialog = page.getByRole("dialog", { name: attachment.name });
+    await expect.element(dialog.getByRole("heading", { name: "Attached guide" })).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Open in panel" }));
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+    ).toMatchObject({
+      activeSurfaceId: "attachment:att-readme",
+      surfaces: [expect.objectContaining({ attachment })],
+    });
+  });
+
+  it("renders the side panel without a tree until requested, preserving the explorer for other files", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.removeItem("t3code.renderMarkdown");
+    await using screen = await render(markdownPreview(false));
+    await expect.element(screen.getByRole("checkbox")).toBeInTheDocument();
+    await expect.element(screen.getByRole("tree")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show file explorer" }));
+    await expect.element(screen.getByRole("tree")).toBeInTheDocument();
+    await screen.rerender(markdownPreview(false, "# Notes", "notes.md"));
+    await expect.element(screen.getByRole("tree")).not.toBeInTheDocument();
+    state.file = null;
+    await screen.rerender(filePreview("server.ts"));
+    await expect.element(screen.getByRole("tree")).toBeInTheDocument();
+  });
+});
+
 describe("rendered Markdown task saves", () => {
   it("renders the whole file of a truncated read, read-only", async () => {
     using _settings = setup();
@@ -1187,12 +1308,6 @@ describe("rendered Markdown keyboard scrolling", () => {
     { length: 200 },
     (_, index) => `## Section ${index + 1}\n\nParagraph ${index + 1}.\n`,
   ).join("\n");
-  const withAppCss = () => {
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    return { [Symbol.dispose]: () => style.remove() };
-  };
   const scroller = () => {
     const list = document.querySelector<HTMLElement>(".scrollbar-gutter-both");
     expect(list).not.toBeNull();

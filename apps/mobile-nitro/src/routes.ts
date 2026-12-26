@@ -205,6 +205,9 @@ export type DetailRoutes = AddProjectRoutes & {
     /** A 1-based line the source opens at, selected, as a markdown file link names it. */
     readonly line?: number;
   };
+  ThreadMarkdown:
+    | DetailRoutes["ThreadFile"]
+    | (DetailRoutes["ThreadAttachment"] & { readonly attachment: { readonly id: string } });
   /** A file attached to one of the thread's messages. */
   ThreadAttachment: {
     readonly environmentId: EnvironmentId;

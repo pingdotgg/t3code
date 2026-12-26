@@ -35,6 +35,7 @@ import {
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
+import type { MarkdownPresentation } from "./useOpenThreadFile";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 
 export type AttachmentFileRouteParams = {
@@ -51,7 +52,9 @@ export type AttachmentFileRouteParams = {
 
 type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;
 
-export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
+export function AttachmentFileScreen(
+  props: AttachmentFileScreenProps & { readonly markdown?: MarkdownPresentation },
+) {
   const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
@@ -91,6 +94,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const [nativeError, setNativeError] = useState<string | null>(null);
   const pendingNativeError = useRef<string | null>(null);
   const handleBack = () => {
+    if (props.markdown) return props.markdown.close();
     if (navigation.canGoBack()) navigation.goBack();
   };
   const { uri, resource } = document;
@@ -276,7 +280,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
       <AppBar
         title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
         subtitle={subtitle}
-        onBack={handleBack}
+        {...(props.markdown?.header ?? { onBack: handleBack })}
         menus={[fileMenu]}
       />
       <AttachmentDocumentBody

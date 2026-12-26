@@ -24,6 +24,7 @@ import { MediaMenu, shareMediaUrl } from "../files/FilePreviews.tsx";
 import { openAttachment } from "../files/openAttachment.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
+import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
 
 // apps/mobile's UserMessageMedia: a 320 pt collage, 20 pt corners and hairline gaps.
@@ -60,14 +61,20 @@ function attachmentResource(attachment: ChatAttachment) {
 type ThumbnailViews = Map<string, NativeView>;
 
 function useOpenAttachment(threadRef: ScopedThreadRef) {
+  const openInspector = useThreadInspectorPreviewOpener();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   return (
     attachment: ChatAttachment,
     gallery?: ReadonlyArray<ChatAttachment>,
     views?: ThumbnailViews,
   ) =>
-    openAttachment(navigation, threadRef, attachment, gallery, (candidate) =>
-      views?.get(candidate.id),
+    openAttachment(
+      navigation,
+      threadRef,
+      attachment,
+      gallery,
+      (candidate) => views?.get(candidate.id),
+      openInspector,
     );
 }
 

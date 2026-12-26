@@ -6,6 +6,7 @@ import {
   resolvePathLinkTarget,
 } from "@t3tools/shared/fileLinks";
 import {
+  isMarkdownFilePath,
   isWorkspaceAudioPreviewPath,
   isWorkspaceVideoPreviewPath,
 } from "@t3tools/shared/filePreview";
@@ -131,10 +132,6 @@ export function isSvgImagePreviewFile(path: string): boolean {
   return /\.svg$/i.test(path);
 }
 
-export function isMarkdownPreviewFile(path: string): boolean {
-  return /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
-}
-
 export function needsWorkspaceFileContents(input: {
   readonly relativePath: string | null;
   readonly metadataKind: FilesystemEntryMetadata["kind"] | undefined;
@@ -147,7 +144,7 @@ export function needsWorkspaceFileContents(input: {
     !isVideoPreviewFile(path) &&
     !isAudioPreviewFile(path) &&
     (input.activeMode === "source" ||
-      isMarkdownPreviewFile(path) ||
+      isMarkdownFilePath(path) ||
       filePreviewDelimiter({ name: path }) !== null)
   );
 }

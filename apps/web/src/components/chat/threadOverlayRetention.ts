@@ -1,6 +1,7 @@
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -46,6 +47,38 @@ export function retainThreadOverlaysForThread(threadKey: string | null): void {
     return threadRef !== null && isThreadPoppedOut(threadRef);
   };
   for (const retain of retainers) retain(shown);
+}
+
+/**
+ * Open state for overlays the chat view hosts. It lives in atoms rather than
+ * ChatView state so opening or closing one renders only its host, not the
+ * whole chat chrome. Each entry carries the thread it was opened for; a host
+ * shows only its own thread's entry, and leaving that thread's route drops it.
+ */
+type ThreadOverlayAtom<T> = Atom.Writable<{ readonly threadKey: string; readonly value: T } | null>;
+
+export function makeThreadOverlayAtom<T>(label: string): ThreadOverlayAtom<T> {
+  const atom = Atom.make<{ readonly threadKey: string; readonly value: T } | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`chat:${label}`),
+  );
+  registerChatOverlay((shown) => {
+    const entry = appAtomRegistry.get(atom);
+    if (entry !== null && !shown(entry.threadKey)) closeThreadOverlay(atom);
+  });
+  return atom;
+}
+
+export function closeThreadOverlay<T>(atom: ThreadOverlayAtom<T>): void {
+  appAtomRegistry.set(atom, null);
+}
+
+export function useThreadOverlay<T>(
+  atom: ThreadOverlayAtom<T>,
+  threadKey: string | null,
+): T | null {
+  const entry = useAtomValue(atom);
+  return threadKey !== null && entry?.threadKey === threadKey ? entry.value : null;
 }
 
 /** Even the same thread can open the dialog again from another window. */

@@ -4,7 +4,11 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
+import {
+  filePreviewKind,
+  isMarkdownFilePath,
+  isWorkspaceImagePreviewPath,
+} from "@t3tools/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
@@ -64,6 +68,8 @@ import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
+import { openThreadFile } from "./openThreadFile.ts";
+import { AttachmentContent } from "./AttachmentScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import {
   buildSourceCommentLines,
@@ -125,8 +131,28 @@ function workspaceAssetResource(
  * pinch-zoomable images, PDF, Video, Audio, EPUB, HTML, and ZIP archives.
  */
 export function ThreadFileScreen() {
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes, "ThreadFile">>();
   const params = useRoute().params as DetailRoutes["ThreadFile"];
+  return <ThreadFileContent params={params} />;
+}
+
+export function ThreadMarkdownScreen() {
+  return <ThreadMarkdownContent document={useRoute().params as DetailRoutes["ThreadMarkdown"]} />;
+}
+
+export function ThreadMarkdownContent({
+  document,
+}: {
+  readonly document: DetailRoutes["ThreadMarkdown"];
+}) {
+  return "attachment" in document ? (
+    <AttachmentContent environmentId={document.environmentId} attachment={document.attachment} />
+  ) : (
+    <ThreadFileContent params={document} />
+  );
+}
+
+function ThreadFileContent({ params }: { readonly params: DetailRoutes["ThreadFile"] }) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes, "ThreadFile">>();
   const [threadRef] = useState<ScopedThreadRef>(() => ({
     environmentId: params.environmentId,
     threadId: params.threadId,
@@ -135,7 +161,7 @@ export function ThreadFileScreen() {
   const access = useFilesystemReadAccess(params.environmentId);
   const theme = useTheme();
   const m = useMessages();
-  const canUseInspector = useCanUseSplitInspector();
+  const canUseInspector = useCanUseSplitInspector() && !isMarkdownFilePath(params.path);
   const split = useOptionalSplitView();
   const title = fileBasename(params.path);
   const entryPath = projectEntryPath(params.path);
@@ -162,7 +188,9 @@ export function ThreadFileScreen() {
                     initialDirectory={isAbsolutePath(params.path) ? "" : parent}
                     selectedPath={params.path}
                     onSelectFile={(nextPath) =>
-                      navigation.setParams({ path: nextPath, line: undefined })
+                      isMarkdownFilePath(nextPath)
+                        ? openThreadFile(navigation, { ...threadRef, path: nextPath })
+                        : navigation.setParams({ path: nextPath, line: undefined })
                     }
                   />
                 ),

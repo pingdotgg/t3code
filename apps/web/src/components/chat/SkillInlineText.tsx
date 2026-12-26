@@ -10,7 +10,7 @@ import { T, useGT } from "gt-react";
 import { Children, cloneElement, isValidElement, type ReactNode } from "react";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 
-import { useRightPanelStore } from "~/rightPanelStore";
+import { openWorkspaceFile } from "~/components/files/fileLinkOpener";
 import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";
 import { ContextChipPopover } from "../contextChipParts";
 import { Button } from "../ui/button";
@@ -122,7 +122,7 @@ export function skillInstructionsOpener(
 ) {
   const path = skill?.path;
   if (!threadRef || !path || !providerSkillHasFile({ path })) return undefined;
-  return () => useRightPanelStore.getState().openFile(threadRef, path);
+  return () => openWorkspaceFile(threadRef, path);
 }
 
 export function SkillChipPopover(props: {

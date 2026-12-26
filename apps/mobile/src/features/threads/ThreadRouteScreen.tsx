@@ -149,6 +149,7 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { ThreadFileNavigatorPane } from "../files/thread-file-navigator-pane";
+import { useOpenThreadFile } from "../files/useOpenThreadFile";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import type { InspectorContent } from "../layout/inspector-panes";
 import {
@@ -867,6 +868,7 @@ function ThreadRouteContent(
     };
   })();
   const navigation = useNavigation();
+  const openFile = useOpenThreadFile();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -1047,7 +1049,7 @@ function ThreadRouteContent(
         .split("/")
         .filter((segment) => segment.length > 0),
     };
-    navigation.navigate("ThreadFile", params);
+    openFile(params);
   };
   const renderGitInspector = () => (
     <GitOverviewSheet

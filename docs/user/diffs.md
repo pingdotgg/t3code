@@ -19,7 +19,9 @@ In [multi-repo projects](./multi-repo-projects.md), use the repository picker be
 
 Open files from agent file links, the file picker, or the Diff pane to read or edit them (editing over a remote connection requires `filesystem:write`).
 
-On web and desktop, a file link in the chat opens in a dialog, so the right panel keeps what it was showing. **Open in panel** moves the file beside the conversation, and folder links always open there. To open files in the panel every time, change **Settings → Chat → Open file links in**.
+Markdown opens in a dialog by default. Choose **Settings → Appearance → Open Markdown files in → Side panel** to read beside the conversation. The file explorer stays hidden until you ask to see it. On a phone, the preview can use the full screen when there isn't room beside the conversation. A link to a specific line opens the source at that line.
+
+On web and desktop, **Open in panel** moves a file from the dialog to the side panel. Folder links always open in the panel. Choose where other file links in the chat open under **Settings → Chat → Open file links in**.
 
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.

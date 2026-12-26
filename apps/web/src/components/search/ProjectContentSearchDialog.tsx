@@ -10,7 +10,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { openWorkspaceFile } from "~/components/files/fileLinkOpener";
 import { useProjectContentSearch } from "~/state/queries";
 import {
   contentSearchFileCount,
@@ -194,9 +194,7 @@ function OpenContentSearchDialog(props: {
       return;
     }
     props.onOpenChange(false);
-    useRightPanelStore
-      .getState()
-      .openFile(target.threadRef, projectPanelPath(match.path), match.lineNumber);
+    openWorkspaceFile(target.threadRef, projectPanelPath(match.path), match.lineNumber);
   };
   const selectWithKeyboard = (index: number) => {
     if (index >= visibleCount) setVisibleCount(index + VISIBLE_MATCH_WINDOW);

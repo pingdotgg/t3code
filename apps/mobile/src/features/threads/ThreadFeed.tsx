@@ -421,6 +421,7 @@ import {
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
+import { useOpenThreadFile, useOpenThreadAttachment } from "../files/useOpenThreadFile";
 import { useForkFromRun } from "./useForkFromRun";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import {
@@ -853,7 +854,7 @@ function MessageAttachmentFile(props: {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const sourceIdentifier = useId();
-  const navigation = useNavigation();
+  const openDocument = useOpenThreadAttachment();
   const { selectedThread } = useThreadSelection();
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     refresh: true,
@@ -948,7 +949,7 @@ function MessageAttachmentFile(props: {
           },
           sourceIdentifier,
         })
-      : navigation.navigate("ThreadAttachment", {
+      : openDocument({
           environmentId: String(props.environmentId),
           ...(selectedThread ? { threadId: String(selectedThread.id) } : {}),
           attachmentId: attachment.id,
@@ -3307,7 +3308,7 @@ function UserMessageContent(props: UserMessageContentProps) {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const [selected, setSelected] = useState<{ contextId: string; label: string } | null>(null);
-  const navigation = useNavigation();
+  const openDocument = useOpenThreadAttachment();
   const openThreadLink = useOpenThreadLink(props.environmentId);
   const { selectedThread } = useThreadSelection();
   const liveText = useLiveThreadLinkLabels(
@@ -3358,7 +3359,7 @@ function UserMessageContent(props: UserMessageContentProps) {
     }
     const document = composerDocumentAttachmentRecord(record);
     if (document) {
-      navigation.navigate("ThreadAttachment", {
+      openDocument({
         environmentId: String(props.environmentId),
         ...(selectedThread ? { threadId: String(selectedThread.id) } : {}),
         attachmentId: document.attachmentId,
@@ -3739,6 +3740,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
   const openPullRequest = useOpenPullRequest();
   const navigation = useNavigation();
+  const openFile = useOpenThreadFile();
   const openThreadLink = useOpenThreadLink(props.environmentId);
   const openLocalPreview = useOpenLocalPreview();
   const previewTunnelOff = useEnvironmentPreviewTunnelOff(props.environmentId);
@@ -3907,7 +3909,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const userBubbleColor = theme["--color-user-bubble"];
   const openSkillInstructions = (path: string) => {
     void Haptics.selectionAsync();
-    navigation.navigate("ThreadFile", {
+    openFile({
       environmentId: String(props.environmentId),
       threadId: String(props.threadId),
       path: fileRoutePathSegments(path),
@@ -4214,7 +4216,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       void findFileLinkTarget(presentation.path, path, request.signal, reply).then((target) => {
         if (request.signal.aborted) return;
         void Haptics.selectionAsync();
-        navigation.navigate("ThreadFile", {
+        openFile({
           environmentId: String(props.environmentId),
           threadId: String(props.threadId),
           path: fileRoutePathSegments(projectPanelPath(target)),

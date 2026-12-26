@@ -364,6 +364,45 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
+        <SettingsRow
+          {...searchableSetting("markdown-open-mode")}
+          description={gt`Read Markdown in a dialog or beside the chat with the file explorer hidden.`}
+          resetAction={
+            settings.markdownOpenMode !== DEFAULT_UNIFIED_SETTINGS.markdownOpenMode ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset where Markdown files open to default`}
+                onClick={() =>
+                  updateSettings({ markdownOpenMode: DEFAULT_UNIFIED_SETTINGS.markdownOpenMode })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={settings.markdownOpenMode}
+                onValueChange={(value) => {
+                  if (value === "dialog" || value === "panel")
+                    updateSettings({ markdownOpenMode: value });
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={gt`Open Markdown files in`}
+                >
+                  <SelectValue>
+                    {settings.markdownOpenMode === "dialog" ? gt`Dialog` : gt`Side panel`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="dialog">{gt`Dialog`}</SelectItem>
+                  <SelectItem value="panel">{gt`Side panel`}</SelectItem>
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
         <ThreadDetailsItemsRow />
         <SidebarRowLayoutRow />
         <SettingsRow
