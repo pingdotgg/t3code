@@ -7,7 +7,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workspacePreparationRetryRunIds } from "./turnItemPresentation.ts";
+import { workspacePreparationActions } from "./turnItemPresentation.ts";
 
 function command(input: string): OrchestrationV2TurnItem {
   const now = DateTime.makeUnsafe("2026-08-03T00:00:00.000Z");
@@ -66,19 +66,33 @@ function run(
   };
 }
 
-describe("workspacePreparationRetryRunIds", () => {
-  it("offers a retry while the run still ends in its failed preparation", () => {
-    const failure = [preparationFailure("failed")];
-    expect([...workspacePreparationRetryRunIds([run("failed", worktree)], failure)]).toEqual([
-      RunId.make("run-1"),
-    ]);
-    expect(workspacePreparationRetryRunIds([run("preparing", worktree)], failure).size).toBe(0);
-    expect(workspacePreparationRetryRunIds([run("failed")], failure).size).toBe(0);
-    expect(
-      workspacePreparationRetryRunIds(
-        [run("failed", worktree)],
-        [preparationFailure("failed", "provider_crashed")],
-      ).size,
-    ).toBe(0);
+describe("workspacePreparationActions", () => {
+  it("offers what the server accepts for a run that ends in its failed preparation", () => {
+    const runId = RunId.make("run-1");
+    const actions = (
+      runs: ReadonlyArray<ReturnType<typeof run>>,
+      code?: string,
+      worktreePath: string | null = null,
+    ) =>
+      workspacePreparationActions({
+        runs,
+        turnItems: [preparationFailure("failed", code)],
+        thread: { worktreePath },
+      });
+    expect(actions([run("failed", worktree)])).toEqual({
+      retryRunIds: [runId],
+      workLocallyRunId: runId,
+    });
+    expect(actions([run("failed", worktree)], undefined, "/worktree")).toEqual({
+      retryRunIds: [runId],
+      workLocallyRunId: null,
+    });
+    expect(actions([run("preparing", worktree)])).toEqual({
+      retryRunIds: [],
+      workLocallyRunId: runId,
+    });
+    const none = { retryRunIds: [], workLocallyRunId: null };
+    expect(actions([run("failed")])).toEqual(none);
+    expect(actions([run("failed", worktree)], "provider_crashed")).toEqual(none);
   });
 });

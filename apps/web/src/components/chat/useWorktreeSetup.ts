@@ -17,15 +17,12 @@ import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
 import {
-  selectRetryableWorkspacePreparationRunIds,
-  selectWorkLocallyRunId,
-} from "./threadSelections";
-import {
   holdWorktreeSetupSnapshot,
   resolveVisibleWorktreeSetup,
   resolveWorktreeSetupProgress,
   type HeldWorktreeSetup,
 } from "../ChatView.logic";
+import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 
 // Share in-flight preparation retries across ChatView instances.
@@ -77,10 +74,8 @@ export function useWorktreeSetup(input: {
   const started = startedSetup !== null && startedSetup.ownerKey === ownerKey;
   const target = started ? startedSetup : routeThreadRef;
   const runPreparing = activityRun?.status === "preparing";
-  const retryableRunIdsKey = useThreadStructureValue(
-    threadDetailRef,
-    selectRetryableWorkspacePreparationRunIds,
-  );
+  const preparationActions = useThreadStructureValue(threadDetailRef, workspacePreparationActions);
+  const retryableRunIdsKey = preparationActions.retryRunIds.join("\n");
   // Stop settles the run before checkout cleanup publishes the final setup snapshot.
   const snapshotQuery = useEnvironmentQuery(
     started ||
@@ -127,13 +122,6 @@ export function useWorktreeSetup(input: {
       runs,
       userMessages,
     });
-  // Only the setup card and an ended setup's row offer it, so other threads skip the walk.
-  const workLocallyRunId = useThreadStructureValue(
-    supportsWorkLocally && (worktreeSetup !== null || retryableRunIdsKey !== "")
-      ? threadDetailRef
-      : null,
-    selectWorkLocallyRunId,
-  );
   // After agent handoff, sends queue behind setup without awaiting its scripts.
   const blocksSend =
     !sendQueuesBehindSetup &&
@@ -222,7 +210,7 @@ export function useWorktreeSetup(input: {
     isPreparingWorktree,
     blocksSend,
     retryableRunIds: retryableRunIds.ids,
-    workLocallyRunId,
+    workLocallyRunId: supportsWorkLocally ? preparationActions.workLocallyRunId : null,
     begin,
     cancel,
     retryPreparation,

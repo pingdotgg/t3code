@@ -47,10 +47,7 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
-import {
-  workLocallyRunId,
-  workspacePreparationRetryRunIds,
-} from "@t3tools/client-runtime/state/turn-item-presentation";
+import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -1576,9 +1573,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const items = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
   );
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
-    "windows";
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const windowsHost = serverConfig?.environment.platform.os === "windows";
   const windowsDrivePaths = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,
@@ -1681,32 +1677,22 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     setHeldEntry(listsMessage ? null : outboxEntry);
   }
   const pendingEntry = listsMessage ? null : (outboxEntry ?? heldEntry);
-  const retryablePreparation = useMemo(
-    () =>
-      projection !== null &&
-      workspacePreparationRetryRunIds(projection.runs, projection.turnItems).size > 0,
-    [projection],
+  const preparationActions = useAtomValue(
+    environmentThreadDetails.structureValueAtom(threadRef, workspacePreparationActions),
   );
-  const supportsWorkLocally = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
-  );
+  const localRunId =
+    serverConfig?.environment.capabilities.worktreeSetupWorkLocally === true
+      ? preparationActions.workLocallyRunId
+      : null;
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
     preparing: latestRun?.status === "preparing" || shellPreparing,
     hasWorktree,
-    retryablePreparation,
+    retryablePreparation: preparationActions.retryRunIds.length > 0,
     runs: projection?.runs ?? [],
     userMessages,
   });
-  const localRunId = useMemo(
-    () =>
-      worktreeSetupSnapshot === null || projection === null || !supportsWorkLocally
-        ? null
-        : workLocallyRunId(projection.runs, projection.turnItems, projection.thread.worktreePath),
-    [worktreeSetupSnapshot, projection, supportsWorkLocally],
-  );
   const setupTurnStarted = latestRun?.startedAt != null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
     () =>

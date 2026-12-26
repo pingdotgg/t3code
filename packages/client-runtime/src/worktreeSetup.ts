@@ -21,7 +21,9 @@ export function resolveVisibleWorktreeSetup(input: {
   if (!snapshot) return null;
   if (snapshot.phase === "running") return snapshot;
   const sentAt = new Map(input.userMessages.map((message) => [message.id, message.createdAt]));
+  let ranInProjectFolder = false;
   for (const run of input.runs) {
+    ranInProjectFolder ||= run.startedAt !== null && run.workspacePreparation?.type === "root";
     // Queued follow-ups live in the queue, not the transcript.
     if (run.status === "queued" && !sentAt.has(run.userMessageId)) {
       sentAt.set(run.userMessageId, DateTime.formatIso(run.requestedAt));
@@ -30,14 +32,8 @@ export function resolveVisibleWorktreeSetup(input: {
   const latestFollowUp =
     sentAt.size > 1 ? Math.max(...[...sentAt.values()].map((at) => Date.parse(at))) : null;
   if (latestFollowUp !== null && !worktreeSetupSettledAfter(snapshot, latestFollowUp)) return null;
-  if (snapshot.phase !== "done") {
-    // Work locally moved the run to the project folder, so the ended setup no longer concerns it.
-    return input.runs.some(
-      (run) => run.startedAt !== null && run.workspacePreparation?.type === "root",
-    )
-      ? null
-      : snapshot;
-  }
+  // Work locally moved the run to the project folder, so the ended setup no longer concerns it.
+  if (snapshot.phase !== "done") return ranInProjectFolder ? null : snapshot;
   if (!input.runs.some((run) => run.startedAt !== null)) return snapshot;
   return snapshot.stages.some((stage) => stage.status === "failed") ? snapshot : null;
 }

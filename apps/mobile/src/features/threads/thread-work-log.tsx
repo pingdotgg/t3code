@@ -64,7 +64,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { workspacePreparationChoice } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -1018,10 +1018,20 @@ function WorkspacePreparationActions(props: {
   /** Beside the row's label there is room for Retry alone: `inline` shows only that, `below` only both. */
   readonly placement?: "inline" | "below";
 }) {
-  const choice = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
-    (thread) => (thread ? workspacePreparationChoice(thread.projection, props.runId) : null),
+  const { retryRunIds, workLocallyRunId } = useAtomValue(
+    environmentThreadDetails.structureValueAtom(
+      scopeThreadRef(props.environmentId, props.threadId),
+      workspacePreparationActions,
+    ),
   );
+  return retryRunIds.includes(props.runId) ? (
+    <WorkspacePreparationButtons {...props} canWorkLocally={workLocallyRunId === props.runId} />
+  ) : null;
+}
+
+function WorkspacePreparationButtons(
+  props: ComponentProps<typeof WorkspacePreparationActions> & { readonly canWorkLocally: boolean },
+) {
   const supportsWorkLocally = useAtomValue(
     serverEnvironment.configValueAtom(props.environmentId),
     (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
@@ -1029,8 +1039,7 @@ function WorkspacePreparationActions(props: {
   const gt = useGT();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
   const [busy, setBusy] = useState(false);
-  if (choice === null) return null;
-  const offersWorkLocally = supportsWorkLocally && choice === "retry-or-work-locally";
+  const offersWorkLocally = supportsWorkLocally && props.canWorkLocally;
   if (props.placement === (offersWorkLocally ? "inline" : "below")) return null;
   const press = (workLocally: boolean) => {
     setBusy(true);

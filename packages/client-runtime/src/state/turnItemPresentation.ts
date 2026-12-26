@@ -4,7 +4,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 
-import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
+import type { ThreadStructure } from "./models.ts";
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
@@ -29,27 +29,47 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
   );
 }
 
-export function workspacePreparationRetryRunIds(
-  runs: ReadonlyArray<
-    Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation">
-  >,
-  items: ReadonlyArray<ThreadStructureTurnItem>,
-): ReadonlySet<OrchestrationV2Run["id"]> {
+export interface WorkspacePreparationActions {
+  /** Runs whose failed or stopped preparation can be tried again. */
+  readonly retryRunIds: ReadonlyArray<OrchestrationV2Run["id"]>;
+  /** The run that can go on in the project folder: its worktree is still being set up, or never was. */
+  readonly workLocallyRunId: OrchestrationV2Run["id"] | null;
+}
+
+const NO_WORKSPACE_PREPARATION_ACTIONS: WorkspacePreparationActions = {
+  retryRunIds: [],
+  workLocallyRunId: null,
+};
+
+/** Pass this itself to `structureValueAtom`, so the screen and its rows share one computation. */
+export function workspacePreparationActions(
+  structure:
+    | (Pick<ThreadStructure, "turnItems"> & {
+        readonly runs: ReadonlyArray<
+          Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation">
+        >;
+        readonly thread: Pick<ThreadStructure["thread"], "worktreePath">;
+      })
+    | null,
+): WorkspacePreparationActions {
+  if (structure === null) return NO_WORKSPACE_PREPARATION_ACTIONS;
   const stoppedRuns = new Map<OrchestrationV2Run["id"], "failed" | "interrupted">();
-  for (const run of runs) {
+  const unfinishedWorktreeRuns: Array<Pick<OrchestrationV2Run, "id" | "status">> = [];
+  for (const run of structure.runs) {
     if (run.workspacePreparation === undefined) continue;
+    const forWorktree = run.workspacePreparation.type === "worktree";
     if (
       run.status === "failed" ||
-      (run.status === "interrupted" &&
-        run.startedAt === null &&
-        run.workspacePreparation.type === "worktree")
+      (run.status === "interrupted" && run.startedAt === null && forWorktree)
     ) {
       stoppedRuns.set(run.id, run.status);
-    }
+    } else if (run.status !== "preparing") continue;
+    if (forWorktree) unfinishedWorktreeRuns.push(run);
   }
+  if (stoppedRuns.size === 0 && unfinishedWorktreeRuns.length === 0)
+    return NO_WORKSPACE_PREPARATION_ACTIONS;
   const retryable = new Set<OrchestrationV2Run["id"]>();
-  if (stoppedRuns.size === 0) return retryable;
-  for (const item of items) {
+  for (const item of stoppedRuns.size === 0 ? [] : structure.turnItems) {
     if (item.runId === null) continue;
     const runStatus = stoppedRuns.get(item.runId);
     if (
@@ -65,38 +85,13 @@ export function workspacePreparationRetryRunIds(
       retryable.add(item.runId);
     }
   }
-  return retryable;
-}
-
-/** The run that can go on in the project folder: its worktree is still being set up, or never was. */
-export function workLocallyRunId(
-  runs: Parameters<typeof workspacePreparationRetryRunIds>[0],
-  items: ReadonlyArray<ThreadStructureTurnItem>,
-  worktreePath: string | null,
-): OrchestrationV2Run["id"] | null {
-  if (worktreePath !== null) return null;
-  const retryable = workspacePreparationRetryRunIds(runs, items);
-  const run = runs.findLast(
-    (candidate) =>
-      candidate.workspacePreparation?.type === "worktree" &&
-      (candidate.status === "preparing" || retryable.has(candidate.id)),
-  );
-  return run?.id ?? null;
-}
-
-/** What the row of an ended setup offers: null once the run went on. */
-export function workspacePreparationChoice(
-  projection: Pick<ThreadStructure, "runs" | "turnItems"> & {
-    readonly thread: Pick<ThreadStructure["thread"], "worktreePath">;
-  },
-  runId: OrchestrationV2Run["id"],
-): "retry" | "retry-or-work-locally" | null {
-  const { runs, turnItems, thread } = projection;
-  // Rows ask this on every stream update, so a run that is not stopped must not walk the thread.
-  const run = runs.find((candidate) => candidate.id === runId);
-  if (run === undefined || !workspacePreparationRetryRunIds([run], turnItems).has(runId))
-    return null;
-  return workLocallyRunId(runs, turnItems, thread.worktreePath) === runId
-    ? "retry-or-work-locally"
-    : "retry";
+  return {
+    retryRunIds: [...retryable],
+    workLocallyRunId:
+      structure.thread.worktreePath === null
+        ? (unfinishedWorktreeRuns.findLast(
+            (run) => run.status === "preparing" || retryable.has(run.id),
+          )?.id ?? null)
+        : null,
+  };
 }

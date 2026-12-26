@@ -64,7 +64,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { workspacePreparationChoice } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -1534,18 +1534,32 @@ function CommandOutputNotice({ path }: { path: string | null }) {
 
 /** Retry and Work locally for a run whose worktree setup failed or was stopped. */
 function WorkspacePreparationActions(props: { readonly runId: RunId }) {
+  const { retryRunIds, workLocallyRunId } = useAtomValue(
+    environmentThreadDetails.structureValueAtom(
+      useActions().threadRef,
+      workspacePreparationActions,
+    ),
+  );
+  return retryRunIds.includes(props.runId) ? (
+    <WorkspacePreparationButtons
+      runId={props.runId}
+      canWorkLocally={workLocallyRunId === props.runId}
+    />
+  ) : null;
+}
+
+function WorkspacePreparationButtons(props: {
+  readonly runId: RunId;
+  readonly canWorkLocally: boolean;
+}) {
   const m = useMessages();
   const { threadRef } = useActions();
   const { runId } = props;
-  const choice = useAtomValue(environmentThreadDetails.threadAtom(threadRef), (thread) =>
-    thread ? workspacePreparationChoice(thread.projection, runId) : null,
-  );
   const supportsWorkLocally = useAtomValue(
     serverEnvironment.configValueAtom(threadRef.environmentId),
     (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
   );
   const [busy, setBusy] = useState(false);
-  if (choice === null) return null;
   const press = (workLocally: boolean) => {
     setBusy(true);
     void runAtomCommand(appAtomRegistry, threadEnvironment.retryWorkspacePreparation, {
@@ -1571,7 +1585,7 @@ function WorkspacePreparationActions(props: { readonly runId: RunId }) {
         disabled={busy}
         onPress={() => press(false)}
       />
-      {supportsWorkLocally && choice === "retry-or-work-locally" ? (
+      {supportsWorkLocally && props.canWorkLocally ? (
         <Button
           label={m(msg("Work locally"))}
           compact
