@@ -930,8 +930,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       ) {
         if (state.turn !== turn) return;
         yield* cancelTurnRequests(turn);
-        // Background agents outlive an answer that failed while Copilot itself still runs.
-        const keepsAgents = turn.preserveBackgroundAgents || (status === "failed" && !lost);
+        // Background agents outlive a failed answer, but not the Copilot process.
+        const keepsAgents = !lost && (turn.preserveBackgroundAgents || status === "failed");
         if (status !== "completed") {
           yield* settleAgents(state, "interrupted", turn.lane, keepsAgents);
         }
