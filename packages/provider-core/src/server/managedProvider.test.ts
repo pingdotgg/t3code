@@ -247,6 +247,11 @@ describe("makeManagedServerProvider", () => {
             ),
             Effect.as(refreshedSnapshot),
           ),
+          checkUsageLimits: Effect.succeed({
+            source: "codexAppServer",
+            checkedAt: "2026-04-10T00:00:05.000Z",
+            windows: [],
+          }),
           refreshInterval: "5 minutes",
         });
 
@@ -267,6 +272,14 @@ describe("makeManagedServerProvider", () => {
         yield* Ref.set(demand, true);
         yield* TestClock.adjust("15 seconds");
         assert.strictEqual(yield* Ref.get(checkCalls), 3);
+
+        // A usage-only refresh does not stand in for the full check that is overdue.
+        yield* Ref.set(demand, false);
+        yield* TestClock.adjust("6 minutes");
+        yield* provider.refreshUsage!();
+        yield* Ref.set(demand, true);
+        yield* TestClock.adjust("15 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 4);
       }).pipe(
         Effect.scoped,
         Effect.provide(
