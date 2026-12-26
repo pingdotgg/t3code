@@ -3,14 +3,19 @@ import {
   SourceControlProviderError,
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import * as AzureDevOpsChangeRequestTemplate from "./azureDevOpsChangeRequestTemplate.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
+import { definition } from "../shared/definition.ts";
 import type { NormalizedAzureDevOpsPullRequestRecord } from "./azureDevOpsPullRequests.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
 import {
   combinedAuthOutput,
   firstSafeAuthLine,
@@ -18,6 +23,10 @@ import {
   type SourceControlAuthProbeInput,
   type SourceControlCliDiscoverySpec,
 } from "@t3tools/source-control-core/server/discovery";
+
+const decodeExtensionUser = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ providerDisplayName: Schema.String })),
+);
 
 function parseAzureAuth(input: SourceControlAuthProbeInput) {
   const account = input.stdout.trim().split(/\r?\n/)[0]?.trim();
@@ -27,6 +36,15 @@ function parseAzureAuth(input: SourceControlAuthProbeInput) {
       status: "unauthenticated",
       detail:
         firstSafeAuthLine(combinedAuthOutput(input)) ?? "Run `az login` to authenticate Azure CLI.",
+    });
+  }
+
+  // `authArgs` prints a bare name; the `az devops` retry prints JSON and may be for any server.
+  const extensionUser = decodeExtensionUser(input.stdout);
+  if (Option.isSome(extensionUser)) {
+    return providerAuth({
+      status: "authenticated",
+      account: extensionUser.value.providerDisplayName,
     });
   }
 
@@ -54,11 +72,64 @@ export const discovery = {
   // (~0.25 s), and its YAML starts with the `azure-cli: <version>` line discovery shows.
   versionArgs: ["version", "--output", "yaml"],
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
+  // Azure DevOps Server has no `az login` account, only the token `az devops login` stores. The
+  // extension uses it on the default organization; a server older than this version negotiates down.
+  // Detection would first send the token to whatever host the server directory's remote names.
+  authRetryArgs: () => [
+    [
+      "devops",
+      "invoke",
+      "--area",
+      "Location",
+      "--resource",
+      "connectionData",
+      "--detect",
+      "false",
+      "--api-version",
+      "6.0-preview",
+      "--query",
+      "authenticatedUser",
+      "--output",
+      "json",
+    ],
+  ],
+  authRetryTimeoutMs: 15_000,
+  // Without the extension, `az devops` would download and install it.
+  probeEnv: () => ({ AZURE_EXTENSION_USE_DYNAMIC_INSTALL: "no" }),
   probeTimeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
   parseAuth: parseAzureAuth,
   installHint:
     "Install the Azure command-line tools (`az`), then enable Azure DevOps support with `az extension add --name azure-devops`.",
 } satisfies SourceControlCliDiscoverySpec;
+
+/** The organization `az devops` falls back to, from the variable or file `az` itself reads. */
+const readDefaultOrganization = Effect.fn("AzureDevOpsSourceControlProvider.defaultOrganization")(
+  function* (fileSystem: FileSystem.FileSystem) {
+    const env = yield* HostProcess.Environment;
+    if (env.AZURE_DEVOPS_EXT_DEFAULTS_ORGANIZATION !== undefined)
+      return env.AZURE_DEVOPS_EXT_DEFAULTS_ORGANIZATION;
+    const azureDirectory = env.AZURE_CONFIG_DIR || `${yield* HostProcess.HomeDirectory}/.azure`;
+    const directory = env.AZURE_DEVOPS_EXT_CONFIG_DIR || `${azureDirectory}/azuredevops`;
+    const config = yield* fileSystem
+      .readFileString(`${directory}/config`)
+      .pipe(Effect.orElseSucceed(() => ""));
+    return /^organization[ \t]*[=:][ \t]*(\S+)/imu.exec(config)?.[1] ?? "";
+  },
+);
+
+/** `az devops` starts a process and calls a server, so it waits for a self-hosted organization. */
+export const makeDiscovery = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return {
+    ...discovery,
+    authRetryWhen: readDefaultOrganization(fileSystem).pipe(
+      Effect.map(
+        (organization) =>
+          URL.canParse(organization) && recognizeRemoteWith(definition, organization) === null,
+      ),
+    ),
+  } satisfies SourceControlCliDiscoverySpec;
+});
 
 /**
  * The repository name a remote ends in; `az` takes it decoded and finds org and project itself.
