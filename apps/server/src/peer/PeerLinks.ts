@@ -41,9 +41,12 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { getPairingTokenFromUrl, readPairingAppLink } from "@t3tools/shared/remote";
 
+import { normalizePairingCredential } from "../auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
@@ -272,6 +275,12 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
   { defaultValue: () => isLocalLoopbackHost },
 );
 
+/** The code in what the user pasted: a bare code, or a whole pairing link. */
+const pastedPairingCode = (pasted: string) => {
+  const url = URL.parse(readPairingAppLink(pasted) ?? pasted);
+  return (url === null ? null : getPairingTokenFromUrl(url)) ?? pasted;
+};
+
 /** Whether a peer holds a linked agent to its limits and keeps its work within its link. */
 const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
   peer.capabilities.mcpModeLimitHeader === true && peer.capabilities.linkFence === true;
@@ -284,6 +293,7 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const pairingLinks = yield* AuthPairingLinks.AuthPairingLinkRepository;
   const isOwnLoopback = yield* LoopbackHost;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
 
@@ -611,7 +621,23 @@ const make = Effect.gen(function* () {
         message: `${peer.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
-    const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);
+    const pairingCode = pastedPairingCode(input.pairingCode);
+    // The peer cannot tell a code from here apart from a wrong one, and must not receive it.
+    const issuedHere = yield* pairingLinks
+      .getByCredential({ credential: normalizePairingCredential(pairingCode) })
+      .pipe(Effect.catch(failStorage));
+    if (Option.isSome(issuedHere)) {
+      return yield* new PeerLinkError({
+        reason: "pairing_rejected",
+        // Machines can share a name, so the address tells them apart.
+        message: `This code was created on ${self.label}, not on ${peer.label} (${primary}). Create the link on ${peer.label} and paste its code here.`,
+      });
+    }
+    const issued = yield* signIn(
+      primary,
+      { ...input, pairingCode },
+      `${LINK_CLIENT_NAME_PREFIX}${self.label}`,
+    );
     const now = yield* DateTime.now;
     const linked: PeerLink = {
       environmentId: peer.environmentId,
@@ -915,4 +941,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(PeerLinks, make);
+export const layer = Layer.effect(PeerLinks, make).pipe(Layer.provide(AuthPairingLinks.layer));

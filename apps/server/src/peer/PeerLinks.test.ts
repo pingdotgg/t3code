@@ -22,6 +22,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -87,6 +88,7 @@ const makeA = (
     Layer.build,
     Effect.map((context) => ({
       links: Context.get(context, PeerLinks.PeerLinks),
+      auth: Context.get(context, EnvironmentAuth.EnvironmentAuth),
       peer: Context.get(context, PeerMcpClient.PeerMcpClient),
       sql: Context.get(context, SqlClient.SqlClient),
       settings: Context.get(context, ServerSettings.ServerSettingsService),
@@ -182,6 +184,44 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
         removed: true,
         endedThere: false,
       });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a pairing code this environment issued is refused by naming where it was created", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const own = yield* a.auth.issuePairingCredential();
+
+      const refused = yield* a.links
+        .link({ url: b.url, pairingCode: own.credential, access: "read-only" })
+        .pipe(Effect.flip);
+      expect(refused.reason).toBe("pairing_rejected");
+      expect(refused.message).toContain("Laptop");
+      expect(refused.message).toContain("Box");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("links with a whole pairing link, and refuses one this environment issued", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const own = yield* a.auth.issuePairingCredential();
+      const theirs = yield* b.auth.issuePairingCredential();
+      const linkWith = (credential: string) =>
+        a.links.link({
+          url: b.url,
+          pairingCode: `${b.url}/pair#token=${credential}`,
+          access: "read-only",
+        });
+
+      const refused = yield* linkWith(own.credential).pipe(Effect.flip);
+      expect(refused.message).toContain("Laptop");
+      expect((yield* linkWith(theirs.credential)).label).toBe("Box");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

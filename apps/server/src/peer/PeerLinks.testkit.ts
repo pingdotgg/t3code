@@ -175,7 +175,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
 export type ServedPeer = Effect.Success<ReturnType<typeof servePeer>>;
 
 /**
- * The environment that links: its own database and secret store, reaching
+ * The environment that links: its own database, secret store and pairing codes, reaching
  * peers over plain HTTP. Provide it to anything built on its links.
  */
 export const layerLinkingEnvironment = <E = never>(
@@ -189,6 +189,11 @@ export const layerLinkingEnvironment = <E = never>(
 ) =>
   PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
+    Layer.provideMerge(
+      EnvironmentAuth.layer.pipe(
+        Layer.provide(Layer.mergeAll(ManagedPolicy.layerTest(), ServerEnvironment.layerIdentity)),
+      ),
+    ),
     Layer.provideMerge(settings),
     Layer.provideMerge(database),
     Layer.provideMerge(secrets),
