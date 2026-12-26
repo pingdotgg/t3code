@@ -187,6 +187,7 @@ export function MediaVideoPlayer({
             videoClassName,
           )}
           style={style}
+          onEmptied={(event) => event.currentTarget.style.removeProperty("--video-aspect")}
           onLoadedMetadata={(event) => {
             const video = event.currentTarget;
             prepareVideoFirstFrame(video);
