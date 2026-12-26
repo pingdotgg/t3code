@@ -189,33 +189,33 @@ describe("attachment preview files", () => {
     expect(mocks.endBackground).toHaveBeenCalledTimes(2);
   });
 
-  it("holds an iOS background session until the file is disposed, and stops after an hour", async () => {
+  it("lets a slow iOS background download finish and holds its session until disposal", async () => {
     vi.useFakeTimers();
     try {
       mocks.platform.OS = "ios";
-      const pending = Promise.withResolvers<void>();
+      const transfer = Promise.withResolvers<void>();
       const task = {
-        downloadAsync: vi.fn(async () => {}),
-        cancel: vi.fn(() => pending.reject(new Error("cancelled"))),
+        downloadAsync: () => transfer.promise,
+        cancel: vi.fn(() => transfer.reject(new Error("cancelled"))),
         acknowledgeBackgroundCompletionAsync: vi.fn(async () => {}),
       };
       mocks.createTask.mockReturnValue(task);
-      const request = { ...input, signal: new AbortController().signal, background: true };
 
-      const file = await downloadAttachmentForPreview(request);
+      const download = downloadAttachmentForPreview({
+        ...input,
+        signal: new AbortController().signal,
+        background: true,
+      });
+      // The signed link expires after an hour, but the open response keeps streaming.
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1_000);
+      transfer.resolve();
+      const file = await download;
+
+      expect(task.cancel).not.toHaveBeenCalled();
       expect(mocks.download).not.toHaveBeenCalled();
       expect(task.acknowledgeBackgroundCompletionAsync).not.toHaveBeenCalled();
       file?.dispose();
       expect(task.acknowledgeBackgroundCompletionAsync).toHaveBeenCalledOnce();
-      expect(vi.getTimerCount()).toBe(0);
-
-      task.downloadAsync.mockReturnValueOnce(pending.promise);
-      const failed = expect(downloadAttachmentForPreview(request)).rejects.toThrow(
-        "Could not download",
-      );
-      await vi.advanceTimersByTimeAsync(60 * 60 * 1_000);
-      await failed;
-      expect(task.cancel).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }

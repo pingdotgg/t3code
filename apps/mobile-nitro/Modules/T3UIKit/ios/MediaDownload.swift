@@ -83,8 +83,6 @@ public final class T3MediaDownload: NSObject, URLSessionDownloadDelegate, @unche
       if let session { return session }
       let configuration = URLSessionConfiguration.background(withIdentifier: Self.identifier)
       configuration.isDiscretionary = false
-      // Signed media links last an hour, so retrying after that cannot succeed.
-      configuration.timeoutIntervalForResource = 60 * 60
       let created = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
       session = created
       return created

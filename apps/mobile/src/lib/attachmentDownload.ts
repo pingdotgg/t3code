@@ -277,9 +277,6 @@ export async function openAttachmentInViewer(input: {
   }
 }
 
-/** A background session retries a lost server for days, but a signed media link lasts an hour. */
-const SIGNED_URL_LIFETIME_MS = 60 * 60 * 1_000;
-
 /** The caller owns this cached file until disposal, unless it has been shared with another app. */
 export async function downloadAttachmentForPreview(input: {
   readonly url: string;
@@ -331,12 +328,7 @@ export async function downloadAttachmentForPreview(input: {
       });
       // Lets iOS suspend the app again once the caller is done with the file.
       endBackground = () => void task.acknowledgeBackgroundCompletionAsync().catch(() => {});
-      const timeout = setTimeout(() => task.cancel(), SIGNED_URL_LIFETIME_MS);
-      try {
-        await task.downloadAsync();
-      } finally {
-        clearTimeout(timeout);
-      }
+      await task.downloadAsync();
     } else {
       await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
     }
