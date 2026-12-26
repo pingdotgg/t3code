@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { type DockFitInput, planDockFit } from "./floating-working-control-fit";
+import {
+  DOCK_FIT_ICON_WIDTH,
+  type DockFitInput,
+  planDockFit,
+} from "./floating-working-control-fit";
 
 const stuckStop: DockFitInput = {
   room: 1000,
@@ -21,6 +25,10 @@ describe("planDockFit", () => {
     for (let room = 1000; room >= 200; room -= 1) {
       const plan = planDockFit({ ...stuckStop, room });
       expect(plan.menu.has("actions")).toBe(false);
+      // Below 223 its smallest tappable width no longer fits either.
+      if (plan.forceStopMaxWidth !== null && room >= 223) {
+        expect(plan.gap + 132 + DOCK_FIT_ICON_WIDTH + plan.forceStopMaxWidth).toBe(room);
+      }
       const state = [
         plan.quiet && "quiet",
         !plan.counter && "no-counter",

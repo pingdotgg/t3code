@@ -35,6 +35,8 @@ export interface DockFit {
   readonly statusWidth: number;
   readonly extensionWidth: number;
   readonly menu: ReadonlySet<DockFitMenuItem>;
+  /** Set only when even the tightest row is too wide: Force stop's words then end in "…". */
+  readonly forceStopMaxWidth: number | null;
 }
 
 type DockFitMenuItem = "status" | "extension" | "actions" | DockFitQuietItem;
@@ -66,7 +68,7 @@ function planStep(
 ) {
   const menu = new Set<DockFitMenuItem>();
   const gap = step.tight ? 8 : 16;
-  const forceStop = input.actions.some((action) => action.forceStop);
+  const forceStop = input.actions.find((action) => action.forceStop);
   let fixed = 0;
 
   let status: DockFit["status"] = "text";
@@ -129,6 +131,8 @@ function planStep(
       statusWidth: statusWidth - statusCut,
       extensionWidth: extensionWidth - extensionCut,
       menu,
+      forceStopMaxWidth:
+        step.tight && forceStop && room < 0 ? Math.max(44, forceStop.tightWidth + room) : null,
     } satisfies DockFit,
   };
 }

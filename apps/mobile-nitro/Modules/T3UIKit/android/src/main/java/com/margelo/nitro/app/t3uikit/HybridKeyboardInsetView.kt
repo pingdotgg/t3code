@@ -177,9 +177,10 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     setEnabled(previousButton, previousPrompt != null)
     setEnabled(nextButton, nextPrompt != null)
     val position = "$current/${promptRows.size}"
-    if (positionButton.text.toString() != position) {
-      positionButton.text = position
-      positionButton.contentDescription = "$listLabel, $position"
+    if (positionButton.text.toString() != position) positionButton.text = position
+    val description = "$listLabel, $position"
+    if (positionButton.contentDescription?.toString() != description) {
+      positionButton.contentDescription = description
     }
   }
 

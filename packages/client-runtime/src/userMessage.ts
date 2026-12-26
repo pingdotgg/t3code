@@ -205,7 +205,9 @@ export function resolveOwnPromptTitle(
   message: Parameters<typeof resolveUserMessagePresentation>[0] &
     Parameters<typeof isCompactionCommandMessage>[0],
 ): string | null {
-  if (message.role !== "user" || isCompactionCommandMessage(message)) return null;
+  // A workflow continuing a thread sends its prompt as a user message.
+  if (message.role !== "user" || message.createdBy === "system") return null;
+  if (isCompactionCommandMessage(message)) return null;
   const { attribution, text } = resolveUserMessagePresentation(message);
   return attribution === null ? text.trim().slice(0, 140) : null;
 }

@@ -447,6 +447,7 @@ export function FloatingWorkingControl(props: {
                 accessibilityState={{ disabled: action.disabled }}
                 disabled={action.disabled}
                 onPress={action.onPress}
+                style={{ maxWidth: fit?.forceStopMaxWidth ?? undefined }}
                 className={`h-11 items-center justify-center active:opacity-70 ${fit?.tight ? "px-2" : "px-3"} ${action.disabled ? "opacity-50" : ""}`}
               >
                 <Text
