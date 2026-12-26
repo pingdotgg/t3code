@@ -1373,11 +1373,28 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           if (url.startsWith("file://")) retriever.setDataSource(android.net.Uri.parse(url).path)
           else retriever.setDataSource(url, HashMap())
           val edge = maxEdge.toInt()
+          val metadata = { key: Int -> retriever.extractMetadata(key)?.toIntOrNull() ?: 0 }
+          val codedWidth = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+          val codedHeight = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+          val rotation = metadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+          val turned = rotation == 90 || rotation == 270
+          val videoWidth = if (turned) codedHeight else codedWidth
+          val videoHeight = if (turned) codedWidth else codedHeight
+          // The platform enlarges a small frame to fill the box it is given, and the poster's size
+          // is read as the video's, so the box is never larger than the video itself.
+          val fit =
+            if (videoWidth > 0 && videoHeight > 0) {
+              minOf(1.0, edge.toDouble() / maxOf(videoWidth, videoHeight))
+            } else {
+              0.0
+            }
+          val boxWidth = if (fit > 0.0) maxOf(1, (videoWidth * fit).toInt()) else edge
+          val boxHeight = if (fit > 0.0) maxOf(1, (videoHeight * fit).toInt()) else edge
           // A scaled decode keeps a 4K frame from costing tens of MB per poster.
           val frame =
             (if (android.os.Build.VERSION.SDK_INT >= 27) {
               retriever.getScaledFrameAtTime(
-                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, boxWidth, boxHeight)
             } else {
               retriever.getFrameAtTime(0)
             }) ?: error("The video has no frame to show.")
