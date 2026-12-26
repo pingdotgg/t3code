@@ -870,6 +870,20 @@ export function visitMarkdownLines(
   // Depth of an item that has only its marker so far; a blank line next ends it.
   let emptyItemDepth = 0;
   let lineStart = 0;
+  // What is no rule stays none after each list marker of its own character in front of it, so
+  // a line of nested markers is read once, not once for each marker.
+  let notRuleMarker = "";
+  let notRuleUntil = 0;
+  const isRule = (source: string, at: number, content: string) => {
+    const marker = content[0];
+    if (marker === notRuleMarker && at < notRuleUntil) return false;
+    if (THEMATIC_BREAK_PATTERN.test(content)) return true;
+    let until = at;
+    while (source[until] === marker || source[until] === " ") until += 1;
+    notRuleMarker = marker!;
+    notRuleUntil = until < source.length ? until : Infinity;
+    return false;
+  };
   const visitComment = (line: string, start: number, from: number) => {
     const end = line.indexOf("-->", from);
     comment = end < 0;
@@ -895,6 +909,7 @@ export function visitMarkdownLines(
       content = source.slice(position + indent);
     };
     readIndent();
+    notRuleUntil = 0;
 
     if (comment) {
       if (matched === containers.length) {
@@ -984,7 +999,7 @@ export function visitMarkdownLines(
       }
       if (
         (first === "-" || first === "*" || first === "_") &&
-        THEMATIC_BREAK_PATTERN.test(content)
+        isRule(source, position + indent, content)
       ) {
         // A rule holds no inline text, so it is blanked like code and ends labels like a blank line.
         visit(line, start, true);
@@ -1254,6 +1269,15 @@ export function maskMultilineCodeSpans(text: string): string {
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
+/** Where each inline code span starts and ends, including spans that run over line breaks. */
+export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
+  const markdown = normalizeLoneCarriageReturns(text);
+  const ranges = new Map<number, number>();
+  const visitCode = (start: number, end: number) => ranges.set(start, end);
+  visitLinkTails(markdown, undefined, visitCode, linkScanSource(markdown, true));
+  return ranges;
 }
 
 /** Blank code blocks, code spans and HTML block comments, keeping every offset. */

@@ -3463,13 +3463,24 @@ function appendToolGroupRows(
     id: `work-details:${groupId}`,
     createdAt: activities[0]!.createdAt,
     runId: activities[0]!.runId,
-    activities: activities.map((activity) => ({
-      ...activity,
-      groupedToolDetail: true,
-      live:
+    activities: activities.map((activity) =>
+      groupedDetailActivity(
+        activity,
         isLive && activity.id === latestActivity.id && activity.lifecycleStatus === "inProgress",
-    })),
+      ),
+    ),
   });
+}
+
+// Rows are memoized on their activity, so an unchanged one keeps its copy between updates.
+const groupedDetailActivities = new WeakMap<ThreadFeedActivity, ThreadFeedActivity>();
+
+function groupedDetailActivity(activity: ThreadFeedActivity, live: boolean): ThreadFeedActivity {
+  const known = groupedDetailActivities.get(activity);
+  if (known?.live === live) return known;
+  const detail = { ...activity, groupedToolDetail: true, live };
+  groupedDetailActivities.set(activity, detail);
+  return detail;
 }
 
 function liveToolActivitySummary(

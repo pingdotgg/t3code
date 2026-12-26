@@ -12,6 +12,7 @@ import {
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isMovedThreadId,
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
@@ -101,6 +102,7 @@ import {
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -140,6 +142,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import type {
+  ActiveThreadListEntry,
   ProjectionRecordField,
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
@@ -1809,8 +1812,11 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = resolveProjectSettings(settings, project.id, project).settings
-      .defaultModelSelection;
+    const selection = replaceHiddenModel(
+      { settings, providers: yield* providerRegistry.getProviders },
+      project.id,
+      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
+    );
     if (selection === null)
       return yield* failure(
         "invalid_request",
@@ -2029,7 +2035,10 @@ const make = Effect.gen(function* () {
         threadManagement,
         scope,
         threadId,
-        `Thread ${threadId} is no longer available.`,
+        // Handoff sources of every version match this exact text when an import never landed.
+        scope.client?.linked === true && isMovedThreadId(threadId)
+          ? `Thread ${threadId} is no longer available.`
+          : `Thread ${threadId} was not found.`,
       );
     }
     const input = { projectId: shell.projectId, threadId: shell.id };
@@ -4251,6 +4260,10 @@ const make = Effect.gen(function* () {
                 Effect.provideService(Digest.Digest, digest),
               ),
             );
+      const liveCandidatesOnly =
+        !archived &&
+        statuses !== null &&
+        [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status));
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       const unfiltered =
@@ -4272,10 +4285,8 @@ const make = Effect.gen(function* () {
               includeSubagents: input.includeSubagents !== false,
               archived,
               // The index can rule out inactive threads. Shells still determine the exact status.
-              liveCandidatesOnly:
-                !archived &&
-                statuses !== null &&
-                [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
+              liveCandidatesOnly,
+              statuses: statuses === null || liveCandidatesOnly ? undefined : [...statuses],
             })
             .pipe(Effect.mapError(listFailure));
       const nowMs = yield* Clock.currentTimeMillis;
@@ -4307,6 +4318,9 @@ const make = Effect.gen(function* () {
       } else {
         const titleContains =
           input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);
+        // Only a snooze that ends later can hold.
+        const maySnooze = ({ snoozedUntil }: ActiveThreadListEntry) =>
+          snoozedUntil != null && DateTime.toEpochMillis(snoozedUntil) > nowMs;
         const candidates = listing
           .filter(
             (thread) =>
@@ -4316,27 +4330,33 @@ const make = Effect.gen(function* () {
             (thread) =>
               titleContains === undefined || foldSearchText(thread.title).includes(titleContains),
           )
-          // Only a snooze that ends later can hold, so the rest skip building a shell.
+          .filter((thread) => input.snoozed !== true || maySnooze(thread))
           .filter(
-            (thread) =>
-              input.snoozed !== true ||
-              (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs),
+            ({ knownStatus }) =>
+              statuses === null || knownStatus === undefined || statuses.has(knownStatus),
           );
-        if (statuses === null && input.snoozed === undefined) {
-          total = candidates.length;
-          counted = candidates.slice(cursor, cursor + limit);
-          page = yield* shellsOf(counted);
-        } else {
-          // Status and snooze state are derived from the shell.
-          const filtered = (yield* shellsOf(candidates))
+        // Status and snooze state are derived from the shell where the listing cannot settle them.
+        const undecided = candidates.filter(
+          (thread) =>
+            (statuses !== null && thread.knownStatus === undefined) ||
+            (input.snoozed !== undefined && maySnooze(thread)),
+        );
+        const undecidedIds = new Set(undecided.map(({ id }) => id));
+        const shells = new Map(
+          (yield* shellsOf(undecided))
             .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
             .filter(
               (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
-            );
-          total = filtered.length;
-          page = filtered.slice(cursor, cursor + limit);
-          counted = page;
+            )
+            .map((shell) => [shell.id, shell]),
+        );
+        const matches = candidates.filter(({ id }) => !undecidedIds.has(id) || shells.has(id));
+        total = matches.length;
+        counted = matches.slice(cursor, cursor + limit);
+        for (const shell of yield* shellsOf(counted.filter(({ id }) => !shells.has(id)))) {
+          shells.set(shell.id, shell);
         }
+        page = counted.flatMap(({ id }) => shells.get(id) ?? []);
       }
       const currentThreadId = parent?.thread.id ?? null;
       const rows = page.map((shell) =>

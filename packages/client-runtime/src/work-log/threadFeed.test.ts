@@ -1166,6 +1166,33 @@ describe("buildThreadFeed", () => {
     expect(activity?.getFullDetail()).toContain('"input": "vp check"');
   });
 
+  it("moves a cached row to its attempt when the row's node arrives after it", () => {
+    const rootNodeId = NodeId.make("root");
+    const nodeId = NodeId.make("late");
+    const attempts = [{ id: RunAttemptId.make("attempt-1"), runId, rootNodeId }] as ReadonlyArray<
+      Partial<OrchestrationV2RunAttempt>
+    > as ReadonlyArray<OrchestrationV2RunAttempt>;
+    const node = (id: NodeId, status: "running" | "completed") =>
+      ({ id, rootNodeId, parentNodeId: null, status }) as OrchestrationV2ExecutionNode;
+    const rows = [
+      projected(userMessage(), 0),
+      projected({ ...command(), nodeId }, 1),
+      projected(assistantMessage(), 2),
+    ];
+    const cache = createThreadFeedCache();
+    const attemptOf = (nodes: ReadonlyArray<OrchestrationV2ExecutionNode>) =>
+      buildThreadFeed(rows, { attempts, nodes, cache }).flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities.map((item) => item.attemptId) : [],
+      );
+    expect(attemptOf([node(rootNodeId, "running")])).toEqual([null]);
+    const arrived = [node(rootNodeId, "running"), node(nodeId, "running")];
+    expect(attemptOf(arrived)).toEqual(["attempt-1"]);
+    // A tool that only starts or ends leaves the feed as it was.
+    const feed = buildThreadFeed(rows, { attempts, nodes: arrived, cache });
+    const ended = [node(rootNodeId, "completed"), node(nodeId, "completed")];
+    expect(buildThreadFeed(rows, { attempts, nodes: ended, cache })).toBe(feed);
+  });
+
   it("keeps adjacent work from different V2 attempts in separate groups", () => {
     const firstRootNodeId = NodeId.make("node-attempt-1");
     const secondRootNodeId = NodeId.make("node-attempt-2");
