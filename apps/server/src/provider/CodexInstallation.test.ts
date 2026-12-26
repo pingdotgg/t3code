@@ -10,8 +10,10 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -37,7 +39,13 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     manifestCurrent?: Effect.Effect<ModelManifest.ModelManifestData>;
     body?: Stream.Stream<Uint8Array, HttpClientError.HttpClientError>;
     baseDir?: string;
-    local?: { version: string; appServerFails?: boolean; versionFails?: boolean };
+    local?: {
+      version: string;
+      appServerFails?: boolean;
+      versionFails?: boolean;
+      fileName?: string;
+    };
+    platform?: NodeJS.Platform;
     spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     environment?: NodeJS.ProcessEnv;
     /** Served by URL instead of the pinned package. */
@@ -48,7 +56,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   const baseDir =
     input.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-install-test-" }));
   const localDirectory = `${baseDir}/local`;
-  const localBinaryPath = `${localDirectory}/codex`;
+  const localBinaryPath = `${localDirectory}/${input.local?.fileName ?? "codex"}`;
   const probeLog = `${baseDir}/local-probes.txt`;
   // A restarted harness on the same baseDir keeps the existing binary, and with it its fingerprint.
   if (input.local && !(yield* fs.exists(localBinaryPath))) {
@@ -76,7 +84,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
       refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       refreshInBackground: Effect.void,
     }),
-    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.Platform, input.platform ?? "darwin"),
     Effect.provideService(HostProcess.Architecture, "arm64"),
     Effect.provideService(HostProcess.Environment, {
       PATH: input.local ? localDirectory : "",
@@ -316,6 +324,70 @@ it.effect("preserves the invoked name of launcher symlinks", () =>
     expect(h.downloads()).toBe(0);
     expect(yield* h.fs.exists(`${h.baseDir}/caches/codex-local-probe.json`)).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each(["codex.cmd", "codex.BAT"])(
+  "keeps the managed Codex when %s on a Windows PATH reports a supported version",
+  (shim) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-install-test-" });
+      const managedVersion = `${baseDir}/tools/codex/${asset.version}`;
+      const target = "aarch64-pc-windows-msvc";
+      yield* fs.makeDirectory(`${managedVersion}/bin`, { recursive: true });
+      yield* fs.makeDirectory(`${managedVersion}/codex-path`, { recursive: true });
+      for (const name of ["bin/codex.exe", "bin/codex-code-mode-host.exe", "codex-path/rg.exe"]) {
+        yield* fs.writeFileString(`${managedVersion}/${name}`, "fixture executable");
+      }
+      yield* fs.writeFileString(
+        `${managedVersion}/codex-package.json`,
+        JSON.stringify({
+          layoutVersion: 1,
+          version: asset.version,
+          target,
+          entrypoint: "bin/codex.exe",
+        }),
+      );
+      yield* fs.writeFileString(
+        `${managedVersion}/.install-complete.json`,
+        JSON.stringify({ version: asset.version, target, sha256: "a".repeat(64) }),
+      );
+      yield* fs.writeFileString(
+        `${baseDir}/tools/codex/active.json`,
+        JSON.stringify({ version: asset.version }),
+      );
+      // Answers like a supported Codex, so only the batch-file check keeps the managed build.
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.make(new TextEncoder().encode(`codex-cli ${asset.version}\n`)),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        ),
+      );
+      const h = yield* makeHarness({
+        baseDir,
+        platform: "win32",
+        local: { version: asset.version, fileName: shim },
+        spawner,
+        options: { releaseAsset: { ...asset, target, sha256: "a".repeat(64) } },
+      });
+      expect(yield* h.installation.resolve()).toMatchObject({
+        source: "managed",
+        executablePath: path.join(managedVersion, "bin", "codex.exe"),
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect(
