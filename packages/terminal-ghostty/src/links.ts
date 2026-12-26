@@ -86,8 +86,11 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     links.push({ kind: "path", text, start, end });
   };
   // `PATH_PATTERN` already finds a quoted `dir/file` without these characters.
-  for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN))
-    if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
+  for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN)) {
+    // A single letter before :// can be a Windows drive with a repeated separator.
+    if (/^[A-Za-z][A-Za-z0-9+.-]+:\/\//u.test(path)) continue;
+    if (/[ ,'&!]/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
+  }
   for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
   for (const { 0: path, 1: folder, index } of line.matchAll(PATH_PATTERN)) {
