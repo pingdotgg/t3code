@@ -2851,37 +2851,89 @@ function listToPaste(
       index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
     content: [paragraph],
   });
-  const [first, ...lines] = blocks;
+  const trailingIndex = blocks.findIndex((block) => block.type !== list.type.name);
+  const listBlocks = trailingIndex === -1 ? blocks : blocks.slice(0, trailingIndex);
+  const lines = trailingIndex === -1 ? [] : blocks.slice(trailingIndex);
   let pasted: JSONContent | undefined;
   // Final newlines parse as empty lines after the list; each becomes an item, as after plain lines.
   if (
-    first?.type === list.type.name &&
+    listBlocks.length > 0 &&
     lines.every((line) => line.type === "paragraph" && !line.content?.length)
   ) {
-    const items = indentListItems(first, String(item.attrs.indent ?? "")).content ?? [];
-    pasted = { ...first, content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))] };
+    const indent = String(item.attrs.indent ?? "");
+    const items = listBlocks.flatMap((block) => indentListItems(block, indent).content ?? []);
+    pasted = {
+      ...listBlocks[0]!,
+      content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))],
+    };
   } else if (blocks.every((block) => block.type === "paragraph")) {
     pasted = { type: list.type.name, content: blocks.map(lineItem) };
   }
-  if (!pasted?.content || pasted.content.length < 2) return undefined;
+  if (
+    !pasted?.content?.length ||
+    (pasted.content.length < 2 && (pasted.content[0]?.content?.length ?? 0) < 2)
+  ) {
+    return undefined;
+  }
+  if (list.type.name === "bulletList") {
+    // A single bulletList cannot hold mixed markers; reloading Markdown splits them into separate lists.
+    return {
+      ...pasted,
+      content: pasted.content.map((child) => ({
+        ...child,
+        attrs: { ...child.attrs, marker: item.attrs.marker },
+      })),
+    };
+  }
   if (list.type.name !== "orderedList") return pasted;
   // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
   const [head, ...rest] = pasted.content;
+  const shift = String(item.attrs.marker ?? "").length - String(head?.attrs?.marker ?? "").length;
+  const indent = String(item.attrs.indent ?? "");
+  const shiftedHead =
+    head && shift > 0 && head.content && head.content.length > 1
+      ? {
+          ...head,
+          content: head.content.map((child) =>
+            indentListItems(child, `${indent}${" ".repeat(shift)}`, indent),
+          ),
+        }
+      : head;
   return {
     ...pasted,
-    content: [{ ...head, attrs: { ...head?.attrs, marker: item.attrs.marker } }, ...rest],
+    content: [
+      { ...shiftedHead, attrs: { ...shiftedHead?.attrs, marker: item.attrs.marker } },
+      ...rest,
+    ],
   };
 }
 
-/** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */
-function indentListItems(node: JSONContent, indent: string): JSONContent {
-  if (!indent) return node;
+/** Item indents are absolute source whitespace, so pasted list items rebase onto the target indent. */
+function indentListItems(node: JSONContent, indent: string, baseIndent?: string): JSONContent {
   const isItem = node.type === "listItem" || node.type === "taskItem";
+  if (
+    !isItem &&
+    node.type !== "bulletList" &&
+    node.type !== "orderedList" &&
+    node.type !== "taskList"
+  ) {
+    return node;
+  }
+  const currentIndent = isItem && typeof node.attrs?.indent === "string" ? node.attrs.indent : "";
+  const base = isItem && baseIndent === undefined ? currentIndent : (baseIndent ?? "");
+  if (isItem && base === indent) return node;
+  const relativeIndent = currentIndent.startsWith(base)
+    ? currentIndent.slice(base.length)
+    : currentIndent;
   return {
     ...node,
-    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${node.attrs?.indent ?? ""}` } } : {}),
+    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${relativeIndent}` } } : {}),
     ...(node.content
-      ? { content: node.content.map((child) => indentListItems(child, indent)) }
+      ? {
+          content: node.content.map((child) =>
+            indentListItems(child, indent, isItem ? base : baseIndent),
+          ),
+        }
       : {}),
   };
 }
