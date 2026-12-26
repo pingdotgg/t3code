@@ -3760,6 +3760,25 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("an agent whose result cannot be read for a moment keeps its turn", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        agents.unreadableResult("first/0");
+        const run = yield* workflows.start("fallback", { project: "p1" }, { idempotencyKey: "r" });
+        yield* agents.started(run.runId, "first/0");
+        // Lets the run end even when the job is wrongly given to a second turn.
+        yield* agents.end(run.runId, "first/1", { output: { head: "second turn" } });
+        yield* agents.end(run.runId, "first/0", { output: { head: "first turn" } });
+        const done = yield* workflows.waitFor(run.runId, status("completed", "paused"));
+        assert.deepStrictEqual([done.result, agents.interrupted], ["first turn", []]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a workflow can take an agent's failure as an answer and go on", () =>
   Effect.gen(function* () {
     const { boot, agents } = yield* harness();
