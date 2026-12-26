@@ -26,6 +26,7 @@ const REQUEST_TIMEOUT = "30 seconds";
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
+const CHANGELOG_CONCURRENCY = 4;
 
 const User = Schema.Struct({
   accountId: Schema.String,
@@ -80,7 +81,10 @@ const Issue = Schema.Struct({
     description: Schema.optional(Schema.Unknown),
   }),
   transitions: Schema.optional(Schema.Array(Transition)),
-  changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(History) })),
+  /** The newest 100 entries, newest first; `total` counts the whole history. */
+  changelog: Schema.optional(
+    Schema.Struct({ histories: Schema.Array(History), total: Schema.optional(Schema.Number) }),
+  ),
 });
 export type JiraIssue = typeof Issue.Type;
 
@@ -193,8 +197,13 @@ export class JiraApi extends Context.Service<
       { readonly issues: ReadonlyArray<JiraIssue>; readonly nextPageToken: string | null },
       IssueTrackerError
     >;
-    /** With the description, the transitions the account may make, and the change history. */
+    /** With the description, the transitions the account may make, and the newest changes. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    /** The oldest `count` entries of the change history, newest first as `getIssue` has them. */
+    readonly oldestHistories: (
+      key: string,
+      count: number,
+    ) => Effect.Effect<ReadonlyArray<JiraHistory>, IssueTrackerError>;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -413,6 +422,18 @@ export const make = Effect.gen(function* () {
       },
     });
 
+  const oldestHistories: JiraApi["Service"]["oldestHistories"] = (key, count) =>
+    Effect.forEach(
+      Array.from({ length: Math.ceil(count / PAGE) }, (_, page) => page * PAGE),
+      (startAt) =>
+        send("oldestHistories", Schema.Struct({ values: Schema.Array(History) }), {
+          method: "GET",
+          path: `/rest/api/3/issue/${encodeURIComponent(key)}/changelog`,
+          query: { startAt, maxResults: Math.min(PAGE, count - startAt) },
+        }),
+      { concurrency: CHANGELOG_CONCURRENCY },
+    ).pipe(Effect.map((pages) => pages.flatMap((page) => page.values).toReversed()));
+
   const getComments: JiraApi["Service"]["getComments"] = (input) =>
     send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {
       method: "GET",
@@ -554,6 +575,7 @@ export const make = Effect.gen(function* () {
     projects,
     search,
     getIssue,
+    oldestHistories,
     getComments,
     permissions,
     issueTypes,

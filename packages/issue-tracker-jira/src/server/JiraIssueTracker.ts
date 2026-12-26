@@ -313,6 +313,17 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       return found.accountId;
     });
 
+    const issueWithHistories = Effect.fn("JiraIssueTracker.issueWithHistories")(function* (
+      key: string,
+      brief: boolean,
+    ) {
+      const issue = yield* jira.getIssue(key);
+      const newest = issue.changelog?.histories ?? [];
+      const missing = (issue.changelog?.total ?? 0) - newest.length;
+      if (brief || missing <= 0) return { issue, histories: newest };
+      return { issue, histories: [...newest, ...(yield* jira.oldestHistories(key, missing))] };
+    });
+
     const labelNames = (operation: string, labels: ReadonlyArray<string>) =>
       Effect.forEach(labels, (label) =>
         /\s/u.test(label.trim())
@@ -395,10 +406,10 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
 
       getIssue: Effect.fn("JiraIssueTracker.getIssue")(function* (input) {
         const key = yield* requireKey("getIssue", input.key);
-        const [origin, issue, page, allowed, me] = yield* Effect.all(
+        const [origin, { issue, histories }, page, allowed, me] = yield* Effect.all(
           [
             jira.origin,
-            jira.getIssue(key),
+            issueWithHistories(key, input.brief === true),
             jira.getComments({ key, startAt: 0, limit: COMMENTS_PAGE }),
             jira
               .permissions(key, [
@@ -433,7 +444,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             ? { commentAudiences: true }
             : {}),
           commentsCursor: page.total > page.comments.length ? String(page.comments.length) : null,
-          events: toEvents(issue.changelog?.histories ?? []),
+          events: toEvents(histories),
           linkedPullRequests: [],
         };
       }),
