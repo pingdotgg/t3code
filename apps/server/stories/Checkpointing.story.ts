@@ -1,6 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -206,6 +210,52 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         }),
       );
     },
+  );
+
+  it.effect.each([
+    { agent: "idle", files: [] },
+    // T3 closed its item with the run that was stopped, so only the provider knows it works on.
+    { agent: "working", files: ["edited.txt"] },
+  ])("lists an edit made between turns in the next one only if an agent works ($agent)", (row) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* checkpointWorkspace("story-between-turns");
+      const t1 = Thread.ref("between-turns");
+      const story = Story.make({
+        name: "between-turns",
+        providers: {
+          codex: {
+            hasPendingBackgroundWorkForThread: (_, options) =>
+              Effect.succeed(row.agent === "working" && options?.includeSubagents === true),
+          },
+        },
+      });
+      yield* story(
+        Story.when(Thread.create(t1, { worktreePath: cwd })),
+        Story.when(Thread.send(t1, "one")),
+        Story.turnStarts(t1, "one"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.emit({
+          _tag: "ProviderEventBuilder",
+          label: "file edited while the thread is idle",
+          threadId: t1,
+          build: () =>
+            fs
+              .writeFileString(`${cwd}/edited.txt`, "")
+              .pipe(Effect.orDie, Effect.as({ events: [] })),
+        }),
+        Story.when(Thread.send(t1, "two")),
+        Story.turnStarts(t1, "two"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, ({ checkpoints, runs }) => {
+          const latest = checkpoints.find(({ id }) => id === runs[1]?.checkpointId);
+          assert.deepEqual(
+            latest?.files.map(({ path }) => path),
+            row.files,
+          );
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("completes a side chat run with a missing checkpoint without snapshotting git", () => {

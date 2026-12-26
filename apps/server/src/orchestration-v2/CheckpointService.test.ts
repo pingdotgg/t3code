@@ -302,6 +302,59 @@ it.effect.each([
 );
 
 it.effect(
+  "a turn's checkpoint waits at most two seconds for its start, without the folder's lock",
+  () =>
+    Effect.gen(function* () {
+      const scope = scopeFor("turn-start", "/repo/shared");
+      const looking = yield* Deferred.make<void>();
+      const exited = yield* Deferred.make<void>();
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            checkpointStoreTestLayer({
+              isGitRepository: () => Effect.succeed(true),
+              captureCheckpoint: () => Effect.succeed(null),
+              // A Git process that outlives its kill also holds up the interruption.
+              captureTurnStart: () =>
+                Deferred.succeed(looking, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.await(exited)),
+                ),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        yield* checkpoints.noteIdle({
+          rootScope: scope,
+          ordinalWithinScope: 1,
+          folders: [{ scope }],
+        });
+        yield* checkpoints
+          .captureTurnStart({ scope, ordinalWithinScope: 2 })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(looking);
+        const starts = yield* checkpoints
+          .takeTurnStarts({ rootScopeId: scope.id, ordinalWithinScope: 2 })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        // Another thread's message waits for its own baseline of the folder.
+        yield* checkpoints.captureBaseline({
+          scope: scopeFor("other-thread", scope.cwd),
+          ordinalWithinScope: 0,
+        });
+        assert.isUndefined(starts.pollUnsafe());
+        yield* TestClock.adjust("2 seconds");
+        assert.strictEqual((yield* Fiber.join(starts)).size, 0);
+      }).pipe(Effect.ensuring(Deferred.succeed(exited, undefined)), Effect.provide(layerTest));
+    }),
+);
+
+it.effect(
   "asks Git about a tracked repository once a turn and snapshots it only when changed",
   () =>
     Effect.gen(function* () {

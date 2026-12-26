@@ -7,18 +7,23 @@ import {
   RunId,
   ThreadId,
   type ProjectId,
+  type TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  isOrchestrationV2WorkActive,
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointScope,
   type OrchestrationV2AppThread,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { EXECUTION_TURN_ITEM_TYPES } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -44,6 +49,9 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 // The provider turn waits on the baseline, so a workspace too slow for this starts without one.
 // It bounds a copy and the snapshot each; waiting on the lock lets a capture finish the same ref.
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
+// After a reply without a tool call, the turn's checkpoint waits for this, and the thread's next
+// message waits for that checkpoint.
+const TURN_START_BUDGET = "2 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
 
@@ -176,6 +184,11 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   return nested as NestedScopePaths;
 });
 
+interface IdleFolder {
+  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+  readonly excludePaths?: ReadonlyArray<string>;
+}
+
 export interface CheckpointServiceV2Shape {
   readonly prepareRootRunScope: (input: {
     readonly threadId: ThreadId;
@@ -216,6 +229,38 @@ export interface CheckpointServiceV2Shape {
      */
     readonly thread?: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
+  /**
+   * Notes that a run left none of the agent's tool calls or background tasks open, so the agent
+   * edits none of these folders before its next turn. A process it detached itself (`watch &`) is
+   * not counted.
+   */
+  readonly noteIdle: (input: {
+    readonly rootScope: OrchestrationV2CheckpointScope;
+    readonly ordinalWithinScope: number;
+    /** The folders whose checkpoint for that run can be compared with. */
+    readonly folders: ReadonlyArray<IdleFolder>;
+  }) => Effect.Effect<void>;
+  /**
+   * Finds what was edited in an idle agent's folders since its last checkpoint, for this turn's
+   * checkpoint to leave out. The message must not wait for it, so an answer only counts if it came
+   * before the agent's first tool call, which `noteTurnItem` reports.
+   */
+  readonly captureTurnStart: (input: {
+    readonly scope: OrchestrationV2CheckpointScope;
+    readonly ordinalWithinScope: number;
+  }) => Effect.Effect<void>;
+  /**
+   * The answers that count, by the scope of the folder. Waits for the ones still missing only when
+   * the agent made no tool call. Call it once per turn, before the captures that use them.
+   */
+  readonly takeTurnStarts: (input: {
+    readonly rootScopeId: CheckpointScopeId;
+    readonly ordinalWithinScope: number;
+  }) => Effect.Effect<ReadonlyMap<CheckpointScopeId, string>>;
+  readonly noteTurnItem: (
+    scopeId: CheckpointScopeId,
+    item: OrchestrationV2TurnItem,
+  ) => Effect.Effect<void>;
   readonly materializeBaselineCheckpoint: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly ordinalWithinScope: number;
@@ -236,6 +281,8 @@ export interface CheckpointServiceV2Shape {
     readonly excludePaths?: ReadonlyArray<string>;
     /** `capturesSoFar` from before an earlier wait on the folder's lock, when there was one. */
     readonly capturesBeforeLock?: number;
+    /** Where the turn started, from `takeTurnStarts`. */
+    readonly turnStart?: string;
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
   /** How many captures have finished in a folder, for a caller that waits on it before `capture`. */
   readonly capturesSoFar: (cwd: string) => Effect.Effect<number>;
@@ -254,6 +301,8 @@ export interface CheckpointServiceV2Shape {
     readonly baselineCapturedAt: DateTime.Utc;
     readonly baselineRecorded: boolean;
     readonly excludePaths?: ReadonlyArray<string>;
+    /** Where the turn started, from `takeTurnStarts`. */
+    readonly turnStart?: string;
   }) => Effect.Effect<
     Option.Option<{
       readonly baseline: OrchestrationV2Checkpoint | null;
@@ -511,6 +560,27 @@ export const layer: Layer.Layer<
         ),
       );
 
+    // By root scope, the threads whose agent left nothing running at their last checkpoint, each
+    // with the turn that follows. Lost in a restart: that turn's diff then also lists what was
+    // edited before it.
+    const idleThreads = new Map<
+      CheckpointScopeId,
+      {
+        readonly ordinal: number;
+        readonly cwd: string;
+        readonly folders: ReadonlyArray<IdleFolder>;
+        /** The tool calls that turn has made, and when the first of them began. */
+        readonly calls: Set<TurnItemId>;
+        firstCallAt: number;
+        /** Snapshots from the beginning of that turn, and when each was done. */
+        readonly starts: Map<CheckpointScopeId, { readonly commit: string; readonly at: number }>;
+        /** Set once the snapshots are being taken, and done when no more will come. */
+        snapshots?: Deferred.Deferred<void>;
+      }
+    >();
+    // Apart from the preparations: a short snapshot must not make one of those skip.
+    const turnStartWriters = yield* Semaphore.make(2);
+
     // What this process knows of each repository scope's folder as of a run ordinal. With
     // `cleanHead` the folder matched that commit exactly, and no snapshot ref need exist until a
     // turn changes it; null means the ordinal's ref holds its state. Unknown after a restart.
@@ -716,6 +786,49 @@ export const layer: Layer.Layer<
           ),
         );
 
+    // A pull or rebase can change thousands of files the turn did not write. Null when Git fails.
+    const listChangedFiles = (
+      input: Pick<Parameters<CheckpointServiceV2Shape["capture"]>[0], "scope" | "excludePaths">,
+      refs: Parameters<typeof checkpointStore.listAuthoredPaths>[0],
+    ) =>
+      Effect.all([
+        checkpointStore.diffCheckpoints({
+          ...refs,
+          fallbackFromToHead: false,
+          ignoreWhitespace: false,
+          format: "numstat",
+          // An earlier checkpoint can predate a nested folder getting its own scope.
+          ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+        }),
+        checkpointStore.listAuthoredPaths(refs).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
+              scopeId: input.scope.id,
+              checkpointRef: refs.toCheckpointRef,
+              cause: String(cause),
+            }).pipe(Effect.as(null)),
+          ),
+        ),
+      ]).pipe(
+        Effect.map(([diff, authoredPaths]) =>
+          parseTurnDiffFilesFromNumstat(diff)
+            .filter((file) => !isGitImport(file, authoredPaths))
+            .map((file) => ({
+              path: file.path,
+              kind: "modified",
+              additions: file.additions,
+              deletions: file.deletions,
+            })),
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
+            scopeId: input.scope.id,
+            checkpointRef: refs.toCheckpointRef,
+            cause: String(cause),
+          }).pipe(Effect.as(null)),
+        ),
+      );
+
     const captureSummarized = (
       input: Parameters<CheckpointServiceV2Shape["capture"]>[0] & {
         /** The commit a clean folder matches, which then needs no staging to snapshot. */
@@ -785,6 +898,7 @@ export const layer: Layer.Layer<
                   cwd: input.scope.cwd,
                   checkpointRef,
                   ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
+                  ...(input.turnStart === undefined ? {} : { turnStart: input.turnStart }),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore
@@ -856,49 +970,10 @@ export const layer: Layer.Layer<
             toCheckpointRef: checkpointRef,
             ...(range === undefined || range === null ? {} : { range }),
           };
-          // A pull or rebase can change thousands of files the turn did not write.
           const files =
             !previousExists || range?.unchanged === true
               ? []
-              : yield* Effect.all([
-                  checkpointStore.diffCheckpoints({
-                    ...refs,
-                    fallbackFromToHead: false,
-                    ignoreWhitespace: false,
-                    format: "numstat",
-                    // An earlier checkpoint can predate a nested folder getting its own scope.
-                    ...(input.excludePaths === undefined
-                      ? {}
-                      : { excludePaths: input.excludePaths }),
-                  }),
-                  checkpointStore.listAuthoredPaths(refs).pipe(
-                    Effect.catch((cause) =>
-                      Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
-                        scopeId: input.scope.id,
-                        checkpointRef,
-                        cause: String(cause),
-                      }).pipe(Effect.as(null)),
-                    ),
-                  ),
-                ]).pipe(
-                  Effect.map(([diff, authoredPaths]) =>
-                    parseTurnDiffFilesFromNumstat(diff)
-                      .filter((file) => !isGitImport(file, authoredPaths))
-                      .map((file) => ({
-                        path: file.path,
-                        kind: "modified",
-                        additions: file.additions,
-                        deletions: file.deletions,
-                      })),
-                  ),
-                  Effect.catch((cause) =>
-                    Effect.logWarning("orchestration V2 checkpoint diff summary failed", {
-                      scopeId: input.scope.id,
-                      checkpointRef,
-                      cause: String(cause),
-                    }).pipe(Effect.as(null)),
-                  ),
-                );
+              : yield* listChangedFiles(input, refs);
 
           return {
             checkpoint: makeCheckpoint({
@@ -927,7 +1002,7 @@ export const layer: Layer.Layer<
         ),
       );
 
-    const capture = (input: Parameters<typeof captureSummarized>[0]) =>
+    const capture = (input: Parameters<CheckpointServiceV2Shape["capture"]>[0]) =>
       captureSummarized(input).pipe(Effect.map((captured) => captured.checkpoint));
 
     const resolveNestedScopePaths: CheckpointServiceV2Shape["nestedScopePaths"] = (scopes) =>
@@ -1226,6 +1301,8 @@ export const layer: Layer.Layer<
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
           const unchanged = { changed: false as const, cleanHead };
+          // Edited between turns: only the start tells whether the turn changed anything.
+          if (input.turnStart !== undefined) return { changed: true as const, cleanHead };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
           const baselineRef = yield* checkpointRefFor({
             scopeId: id,
@@ -1294,19 +1371,38 @@ export const layer: Layer.Layer<
         capturedAt: input.capturedAt,
         capturesBeforeLock,
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-        ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
+        ...(input.turnStart !== undefined
+          ? { turnStart: input.turnStart }
+          : start.cleanHead === null
+            ? {}
+            : { cleanHead: start.cleanHead }),
       });
       if (checkpoint.status !== "ready") {
         repositoryStates.delete(id);
         return Option.some({ baseline, checkpoint });
       }
       yield* noteRepositoryState(id, settled);
+      const recorded = Option.some({ baseline, checkpoint });
+      if (
+        summaryFailed ||
+        checkpoint.files.length > 0 ||
+        (baseline !== null && baseline.status !== "ready")
+      ) {
+        return recorded;
+      }
       // A pull or a commit of what was already there moves the snapshot and lists no file.
-      return !summaryFailed &&
-        checkpoint.files.length === 0 &&
-        (baseline === null || baseline.status === "ready")
-        ? Option.none()
-        : Option.some({ baseline, checkpoint });
+      if (input.turnStart === undefined) return Option.none();
+      // Edits from before the turn are not its own, but a diff across turns and a rewind read the
+      // folder's contents from the last recorded checkpoint, so this one has to be recorded.
+      const editedBefore = yield* listChangedFiles(input, {
+        cwd,
+        fromCheckpointRef: yield* checkpointRefFor({
+          scopeId: id,
+          ordinalWithinScope: baselineOrdinal,
+        }),
+        toCheckpointRef: CheckpointRef.make(input.turnStart),
+      });
+      return editedBefore?.length === 0 ? Option.none() : recorded;
     });
 
     const discardRepositorySnapshots: CheckpointServiceV2Shape["discardRepositorySnapshots"] =
@@ -1369,6 +1465,125 @@ export const layer: Layer.Layer<
       if (Exit.isFailure(root)) return yield* Effect.failCause(root.cause);
     });
 
+    const noteIdle: CheckpointServiceV2Shape["noteIdle"] = (input) =>
+      Effect.sync(() => {
+        idleThreads.set(input.rootScope.id, {
+          ordinal: input.ordinalWithinScope + 1,
+          cwd: input.rootScope.cwd,
+          folders: input.folders,
+          calls: new Set(),
+          firstCallAt: Infinity,
+          starts: new Map(),
+        });
+      });
+
+    const captureFolderStart = Effect.fn("CheckpointService.captureFolderStart")(function* (
+      { scope: { id, cwd }, excludePaths }: IdleFolder,
+      ordinalWithinScope: number,
+      isRepositoryScope: boolean,
+    ) {
+      const previousCheckpointRef = yield* checkpointRefFor({
+        scopeId: id,
+        ordinalWithinScope: ordinalWithinScope - 1,
+      });
+      if (isRepositoryScope) {
+        const known = repositoryStates.get(id);
+        if (known?.ordinal !== ordinalWithinScope - 1) return null;
+        if (known.cleanHead !== null) {
+          if ((yield* checkpointStore.resolveCleanHead(cwd)) === known.cleanHead) return null;
+          // The clean folder was only noted; the start needs its snapshot to follow.
+          if (
+            !(yield* checkpointStore.hasCheckpointRef({
+              cwd,
+              checkpointRef: previousCheckpointRef,
+            }))
+          ) {
+            yield* checkpointStore.captureHeadCheckpoint({
+              cwd,
+              checkpointRef: previousCheckpointRef,
+              head: known.cleanHead,
+              seenAt: known.seenAt,
+            });
+          }
+        }
+      }
+      return yield* checkpointStore.captureTurnStart({
+        cwd,
+        checkpointRef: yield* checkpointRefFor({ scopeId: id, ordinalWithinScope }),
+        previousCheckpointRef,
+        ...(excludePaths === undefined ? {} : { excludePaths }),
+      });
+    });
+
+    const captureTurnStart: CheckpointServiceV2Shape["captureTurnStart"] = Effect.fn(
+      "CheckpointService.captureTurnStart",
+    )(function* ({ scope, ordinalWithinScope }) {
+      const turn = idleThreads.get(scope.id);
+      if (turn?.ordinal !== ordinalWithinScope || turn.cwd !== scope.cwd) return;
+      const snapshots = yield* Deferred.make<void>();
+      turn.snapshots = snapshots;
+      yield* Effect.forEach(
+        turn.folders,
+        (folder) =>
+          captureFolderStart(folder, ordinalWithinScope, folder.scope.id !== scope.id).pipe(
+            Effect.flatMap((commit) =>
+              commit === null
+                ? Effect.void
+                : Effect.map(Clock.currentTimeMillis, (at) => {
+                    turn.starts.set(folder.scope.id, { commit, at });
+                  }),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration V2 turn start capture failed", {
+                scopeId: folder.scope.id,
+                cause,
+              }),
+            ),
+          ),
+        { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
+      ).pipe(
+        // One limit for all the folders. Those that were done in time still count.
+        Effect.timeoutOption(TURN_START_BUDGET),
+        // Not the folders' locks: another thread's message can be waiting for those.
+        turnStartWriters.withPermitsIfAvailable(1),
+        Effect.ensuring(Deferred.succeed(snapshots, undefined)),
+      );
+    });
+
+    const takeTurnStarts: CheckpointServiceV2Shape["takeTurnStarts"] = Effect.fn(
+      "CheckpointService.takeTurnStarts",
+    )(function* ({ rootScopeId, ordinalWithinScope }) {
+      const turn = idleThreads.get(rootScopeId);
+      if (turn?.ordinal !== ordinalWithinScope) {
+        return new Map<CheckpointScopeId, string>();
+      }
+      // After a tool call began, a snapshot that is not done yet comes too late to count. The
+      // snapshots' own limit ends only once Git has exited, which can take seconds more.
+      if (turn.snapshots !== undefined && turn.firstCallAt === Infinity) {
+        yield* Deferred.await(turn.snapshots).pipe(Effect.timeoutOption(TURN_START_BUDGET));
+      }
+      idleThreads.delete(rootScopeId);
+      return new Map(
+        Array.from(turn.starts).flatMap(([scopeId, { commit, at }]) =>
+          at < turn.firstCallAt ? [[scopeId, commit] as const] : [],
+        ),
+      );
+    });
+
+    const noteTurnItem: CheckpointServiceV2Shape["noteTurnItem"] = (scopeId, item) =>
+      Effect.sync(() => {
+        const turn = idleThreads.get(scopeId);
+        if (turn === undefined || turn.calls.has(item.id)) return;
+        if (!EXECUTION_TURN_ITEM_TYPES.has(item.type)) return;
+        // One that is over when it is first reported can have begun at any time before.
+        const began =
+          item.startedAt !== null && isOrchestrationV2WorkActive(item.status)
+            ? DateTime.toEpochMillis(item.startedAt)
+            : 0;
+        turn.calls.add(item.id);
+        turn.firstCallAt = Math.min(turn.firstCallAt, began);
+      });
+
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
@@ -1403,6 +1618,10 @@ export const layer: Layer.Layer<
       repositoryScopesIfReadable,
       nestedScopePaths: resolveNestedScopePaths,
       captureBaseline,
+      noteIdle,
+      captureTurnStart,
+      takeTurnStarts,
+      noteTurnItem,
       materializeBaselineCheckpoint,
       capture,
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),

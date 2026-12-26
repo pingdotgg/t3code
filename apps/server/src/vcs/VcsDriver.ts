@@ -19,6 +19,8 @@ export interface VcsCaptureCheckpointInput {
   readonly checkpointRef: CheckpointRef;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
   readonly previousCheckpointRef?: CheckpointRef;
+  /** What `captureTurnStart` returned for this turn, which then starts there. */
+  readonly turnStart?: string;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
   /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
@@ -30,7 +32,7 @@ export interface VcsCaptureCheckpointInput {
  * refs: a later capture cannot move them.
  */
 export interface VcsCheckpointRange {
-  /** Where the turn started: the previous checkpoint, or its turn start after a branch switch. */
+  /** Where the turn started: the previous checkpoint, or its turn start when it has one. */
   readonly from: string;
   /** The checkpoint just captured. */
   readonly to: string;
@@ -148,6 +150,16 @@ export interface VcsCheckpointOps {
       readonly excludePaths?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Snapshots a folder edited since `previousCheckpointRef`, as the start of the turn that ends at
+   * `checkpointRef`. Returns the commit, which no ref holds, or null when nothing changed, and
+   * for a sparse checkout or an ignored folder. Submodules get no start of their own.
+   */
+  readonly captureTurnStart: (
+    input: Omit<VcsCaptureCheckpointInput, "turnStart" | "onStagingTimeout"> & {
+      readonly previousCheckpointRef: CheckpointRef;
+    },
+  ) => Effect.Effect<string | null, VcsError>;
   readonly prepareRestore?: (
     input: VcsPrepareRestoreInput,
   ) => Effect.Effect<VcsPreparedRestore | undefined>;

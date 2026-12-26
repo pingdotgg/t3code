@@ -1349,8 +1349,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.orElseSucceed(() => []),
     );
 
-  // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
-  // the switch applied, which is where that turn started. Other ranges start at `from` itself.
+  // A checkpoint has a second parent when its turn did not start at the checkpoint before it: the
+  // folder had been edited since, or a branch switch was applied. Other ranges start at `from`.
   const resolveTurnStart = (input: VcsDriver.VcsListAuthoredPathsInput) =>
     execute({
       operation: "GitVcsDriver.checkpoints.resolveTurnStart",
@@ -1710,6 +1710,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & {
     readonly rebuildIndex?: true;
     readonly prepareObjectsIn?: string;
+    /** Commits where a turn starts: no ref is written, and the kept index stays for its capture. */
+    readonly startsTurn?: true;
   };
   // Annotated: the body captures submodules through `checkpoints`, which closes the inference loop.
   const capture: {
@@ -1933,6 +1935,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 env: commitEnv,
                 indexConfig,
               });
+        // Without a kept index to follow, a sparse or ignored folder would be staged in full.
+        if (input.startsTurn && captureIndex === undefined) return null;
         const previousTree = claimed?.tree;
         if (headExists && previousTree === undefined) {
           const reusedIndex = yield* Effect.gen(function* () {
@@ -2616,11 +2620,42 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
         // Hard-linked now: the branch-switch start below rewrites the scratch index.
         const keptIndex =
-          captureIndex === undefined
+          captureIndex === undefined || input.startsTurn
             ? false
             : yield* fileSystem.link(tempIndexPath, keptIndexPath).pipe(
                 Effect.as(true),
                 Effect.orElseSucceed(() => false),
+              );
+
+        // Unused once gc prunes it, as no ref holds it. Also when this tree lacks a file it has that
+        // is still on disk: the turn made Git ignore that file, which would show as deleted.
+        const start =
+          input.turnStart === undefined || topLevel === undefined || !headExists
+            ? undefined
+            : yield* execute({
+                operation,
+                cwd: topLevel,
+                args: [
+                  "diff-tree",
+                  "-r",
+                  "-z",
+                  "--name-only",
+                  "--no-renames",
+                  "--diff-filter=D",
+                  input.turnStart,
+                  treeOid,
+                ],
+                env: commitEnv,
+                outputMode: "error",
+              }).pipe(
+                Effect.flatMap((missing) =>
+                  Effect.findFirst(splitNullSeparatedGitStdoutPaths(missing), (file) =>
+                    // Not `exists`: a symlink whose target is missing is on disk too.
+                    Effect.isSuccess(fileSystem.lstat(path.join(topLevel, file))),
+                  ),
+                ),
+                Effect.map((onDisk) => (Option.isNone(onDisk) ? input.turnStart : undefined)),
+                Effect.orElseSucceed(() => undefined),
               );
 
         // Read once: it is both where a branch switch is replayed from and the turn's range.
@@ -2637,18 +2672,24 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   "log",
                   "--no-walk",
                   "--format=%H %T %ct %P%n%B",
-                  `${previousCheckpointRef}^{commit}`,
+                  `${start ?? previousCheckpointRef}^{commit}`,
                 ],
                 allowNonZeroExit: true,
               }).pipe(
                 Effect.map((result) => {
                   if (result.exitCode !== 0) return null;
-                  const [commit = "", tree = "", capturedAt = "", head = ""] = result.stdout
-                    .slice(0, result.stdout.indexOf("\n"))
-                    .split(" ");
+                  const [commit = "", tree = "", capturedAt = "", head = "", startedFrom = ""] =
+                    result.stdout.slice(0, result.stdout.indexOf("\n")).split(" ");
                   return commit === "" || tree === ""
                     ? null
-                    : { commit, tree, capturedAt, head, message: result.stdout };
+                    : {
+                        commit,
+                        tree,
+                        capturedAt,
+                        head,
+                        message: result.stdout,
+                        checkpoint: start === undefined ? commit : startedFrom,
+                      };
                 }),
                 Effect.catch((cause) =>
                   Effect.logWarning("previous checkpoint lookup failed", {
@@ -2659,13 +2700,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
+        if (input.startsTurn && (previous === null || previous.tree === treeOid)) return null;
         // Switching branches rewrites files the turn never wrote, and only HEAD's reflog tells a
         // switch from a reset. The trailer marks where that reflog stood for the next checkpoint.
         const turnStart =
-          headMark === undefined || previous === null
+          input.startsTurn || headMark === undefined || previous === null
             ? null
             : yield* Effect.gen(function* () {
-                const { commit, tree, capturedAt, head: previousHead } = previous;
+                const { checkpoint, tree, capturedAt, head: previousHead } = previous;
                 const [, markedAt, markedCount] =
                   HEAD_MARK_TRAILER_PATTERN.exec(previous.message) ?? [];
                 const oldestMarked = headMoves.findLastIndex((move) => move.at === markedAt);
@@ -2752,7 +2794,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     "-p",
                     landedOn,
                     "-p",
-                    commit,
+                    checkpoint,
                     "-m",
                     `t3 checkpoint turn start ref=${input.checkpointRef}`,
                   ],
@@ -2771,7 +2813,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        const message = `t3 checkpoint ref=${input.checkpointRef}${
+        const message = `t3 checkpoint ${input.startsTurn ? "turn start " : ""}ref=${input.checkpointRef}${
           headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
         }`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
@@ -2781,6 +2823,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             : previous === null
               ? ""
               : ((yield* resolveHeadCommit(input.cwd)) ?? "");
+        const secondParent = turnStart?.commit ?? (input.startsTurn ? previous?.commit : start);
         // HEAD is the first parent so listAuthoredPaths can see how HEAD moved between checkpoints.
         const commitTreeResult = yield* execute({
           operation,
@@ -2790,7 +2833,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "commit-tree",
             treeOid,
             ...(headExists ? ["-p", parentHead || "HEAD"] : []),
-            ...(turnStart === null ? [] : ["-p", turnStart.commit]),
+            ...(secondParent === undefined ? [] : ["-p", secondParent]),
             "-m",
             message,
           ],
@@ -2810,16 +2853,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* publishLfsObjects;
         yield* publishObjects;
 
-        yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [...durableWrite, ...updateRef, input.checkpointRef, commitOid],
-        });
-        // A skipped NUL file is in the folder but not in the tree.
-        if (captureIncomplete || nulFileFolders.has(input.cwd)) {
-          forgetCapturedRefTree(input.cwd, input.checkpointRef);
-        } else {
-          setBounded(capturedRefTrees, refTreeKey(input.cwd, input.checkpointRef), treeOid);
+        if (!input.startsTurn) {
+          yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [...durableWrite, ...updateRef, input.checkpointRef, commitOid],
+          });
+          // A skipped NUL file is in the folder but not in the tree.
+          if (captureIncomplete || nulFileFolders.has(input.cwd)) {
+            forgetCapturedRefTree(input.cwd, input.checkpointRef);
+          } else {
+            setBounded(capturedRefTrees, refTreeKey(input.cwd, input.checkpointRef), treeOid);
+          }
         }
         if (captureIndex !== undefined && keptIndex) {
           yield* captureIndexes.save({
@@ -2829,7 +2874,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
         if (previous === null) return null;
-        // A turn start is committed at the previous checkpoint's time, after `landedOn`.
+        // A branch switch's start is committed at `previous`'s time, after `landedOn`.
         return {
           from: turnStart?.commit ?? previous.commit,
           to: commitOid,
@@ -2848,7 +2893,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ),
       );
 
-      if (preparing) return null;
+      if (preparing || input.startsTurn) return range;
 
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
       const hasSubmodules =
@@ -3040,6 +3085,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         Effect.catchTags({ StaleCaptureIndex: (error) => Effect.die(error) }),
       ),
 
+    captureTurnStart: Effect.fn("GitVcsDriver.checkpoints.captureTurnStart")(function* (input) {
+      const { previousCheckpointRef } = input;
+      const unchanged = yield* checkpoints.copyCheckpointRefIfUnchanged({
+        ...input,
+        fromCheckpointRef: previousCheckpointRef,
+        toCheckpointRef: previousCheckpointRef,
+      });
+      if (unchanged) return null;
+      const range = yield* capture
+        .once({ ...input, startsTurn: true })
+        .pipe(Effect.catchTags({ StaleCaptureIndex: () => Effect.succeed(null) }));
+      return range?.to ?? null;
+    }),
+
     resolveCleanHead: Effect.fn("GitVcsDriver.checkpoints.resolveCleanHead")(function* (cwd) {
       // One status reads both, so a moving HEAD cannot pair one commit with another's cleanliness.
       const status = yield* execute({
@@ -3196,6 +3255,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         indexConfig,
       });
       if (!unchanged) return false;
+      // Only `captureTurnStart` names one ref twice: nothing to copy, and submodules get no start.
+      if (input.toCheckpointRef === from) return true;
       // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
       const hasSubmodules = yield* fileSystem
         .exists(path.join(topLevel, ".gitmodules"))
