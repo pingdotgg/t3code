@@ -1,5 +1,6 @@
-import { ProjectId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, ProjectId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -8,11 +9,14 @@ import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/pr
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { ProjectionStoreThreadNotFoundError } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+const isThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 
 export const liveThreadShell = (
   id: ThreadId,
@@ -63,6 +67,39 @@ export const liveThreadsLayer = Layer.effect(
     ThreadManagement.ThreadManagementService.of({
       ...real,
       getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+      getThreadRecords: (threadId, fields, filter) =>
+        real.getThreadRecords(threadId, fields, filter).pipe(
+          Effect.catchTags({
+            OrchestratorProjectionError: (error) => {
+              if (!isThreadNotFoundError(error.cause)) {
+                return Effect.fail(error);
+              }
+              const shell = liveThreadShell(threadId);
+              const run: OrchestrationV2Run = {
+                id: shell.activeRunId ?? RunId.make("run:mcp-test"),
+                threadId,
+                ordinal: 1,
+                providerInstanceId: shell.providerInstanceId,
+                modelSelection: shell.modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make("msg:mcp-test"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "running",
+                requestedAt: EPOCH,
+                startedAt: EPOCH,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              };
+              const projection = idleThreadProjection(shell);
+              return Effect.succeed({
+                ...projection,
+                ...(fields.some((field) => field === "runs") ? { runs: [run] } : {}),
+              });
+            },
+          }),
+        ),
     }),
   ),
 ).pipe(
