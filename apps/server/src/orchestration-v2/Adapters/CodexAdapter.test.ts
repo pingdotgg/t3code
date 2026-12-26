@@ -5839,13 +5839,21 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     ],
   };
 
-  it.effect("resumes an unloaded native thread and retries an MCP resource read", () =>
+  it.effect("recovers an MCP resource read and reloads once T3 tools register", () =>
     Effect.gen(function* () {
       let readCalls = 0;
+      let configFailures = 0;
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "mcp-resource-recovery",
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "config/read") {
+              if (configFailures > 0) {
+                configFailures -= 1;
+                return Effect.fail(codexRpcError(method, -32603, "Transient config read failure"));
+              }
+              return Effect.succeed({ config: { mcp_servers: { remote: { command: "node" } } } });
+            }
             if (method === "mcpServer/resource/read") {
               readCalls += 1;
               if (readCalls === 1) {
@@ -5884,7 +5892,6 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       const lastConfigRead = controller.requests().findLast((r) => r.method === "config/read");
       assert.deepEqual(lastConfigRead?.params, { cwd: "/weather-project", includeLayers: false });
 
-      // An app can wake the thread before the user's turn supplies the T3 tools.
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("test"),
         threadId: thread.threadId,
@@ -5901,11 +5908,23 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
             },
           ],
           disabledSkills: [],
+          disabledAgentMcpServers: ["remote"],
           fingerprint: "weather",
         },
       });
       yield* thread.resume();
+      const beforeFailure = controller.requests().length;
+      configFailures = 2;
+      yield* thread.turn("Keep the current settings.");
+      const failed = controller.requests().slice(beforeFailure);
+      assert.lengthOf(
+        failed.filter(({ method }) => method === "config/read"),
+        2,
+      );
+      assert.isFalse(failed.some(({ method }) => method === "thread/unsubscribe"));
+
       const beforeTurn = controller.requests().length;
+      configFailures = 1;
       yield* thread.turn("Check the weather.");
       const reload = controller
         .requests()
@@ -5919,6 +5938,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       assert.property(config, "mcp_servers.t3-code");
       assert.property(config, "mcp_servers.t3-code-direct");
       assert.property(config, "mcp_servers.weather");
+      assert.equal(config["mcp_servers.remote.enabled"], false);
       yield* thread.turn("Check again.");
       assert.lengthOf(
         controller
