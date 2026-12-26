@@ -5201,6 +5201,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
 
         const { providerThread } = yield* revert(h, turn, refusedThread);
         assert.equal(providerThread.status, "idle");
+        assert.isTrue(providerThread.rollbackKeptBackgroundWork);
         assert.isTrue(yield* h.hasPendingBackgroundWork);
 
         yield* h.claude.emitAndWait(
@@ -5216,6 +5217,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           (e) => e.providerThread.pendingBackgroundTasks?.length === 2,
         );
         assert.equal(h.lastProviderThread().lastRunOrdinal, 1);
+        assert.isTrue(h.lastProviderThread().rollbackKeptBackgroundWork);
 
         yield* h.startTurn("How is the build?", { providerThread });
         assert.equal(h.claude.processCount(), 1);
@@ -5239,7 +5241,13 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           yield* h.startTurn("Two");
           yield* h.finishTurn();
         }
-        const { providerThread } = yield* revert(h, turn, h.lastProviderThread(), restoreFiles);
+        const { providerThread } = yield* revert(
+          h,
+          turn,
+          { ...h.lastProviderThread(), rollbackKeptBackgroundWork: true },
+          restoreFiles,
+        );
+        assert.isUndefined(providerThread.rollbackKeptBackgroundWork);
         yield* h.startTurn("Next", { providerThread });
         assert.equal(h.claude.processCount(), 2);
         assert.equal(h.claude.latestOptions()?.resumeSessionAt, reply);

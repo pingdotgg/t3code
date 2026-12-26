@@ -19683,6 +19683,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     yield* rememberProviderThread({
                       ...remembered,
                       lastRunOrdinal: target.appRunOrdinal,
+                      rollbackKeptBackgroundWork: true,
                     });
                   }
                   return {
@@ -19690,6 +19691,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       ...rollbackInput.providerThread,
                       status: "idle" as const,
                       lastRunOrdinal: target.appRunOrdinal,
+                      rollbackKeptBackgroundWork: true as const,
                       // Work can start or end after the caller read its row.
                       ...(remembered?.pendingBackgroundTasks === undefined
                         ? {}
@@ -19745,11 +19747,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 };
               }
 
+              const { rollbackKeptBackgroundWork: _ended, ...providerThread } =
+                rollbackInput.providerThread;
               const { claudeDeliveredAppContext: _delivered, ...nativeMetadata } =
-                rollbackInput.providerThread.nativeMetadata ?? {};
+                providerThread.nativeMetadata ?? {};
               return {
                 providerThread: {
-                  ...rollbackInput.providerThread,
+                  ...providerThread,
                   ...(rollbackInput.providerThread.nativeMetadata === null
                     ? {}
                     : { nativeMetadata }),
