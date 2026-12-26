@@ -7571,9 +7571,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND json_valid(${run}.payload_json)
         AND json_extract(${run}.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
         AND COALESCE((
-          SELECT json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
-            AND NOT COALESCE(julianday(json_extract(error.payload_json, '$.failure.resetAt'))
-              > julianday(COALESCE(${run}.completed_at, ${run}.requested_at)), 0)
+          SELECT CASE WHEN json_valid(error.payload_json) THEN
+            json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
+              AND NOT COALESCE(julianday(json_extract(error.payload_json, '$.failure.resetAt'))
+                > julianday(COALESCE(${run}.completed_at, ${run}.requested_at)), 0)
+            ELSE 0 END
           FROM orchestration_v2_projection_turn_items error
           WHERE error.thread_id = t.thread_id AND error.run_id = ${run}.run_id
             AND error.type = 'error' AND error.status = 'failed'
