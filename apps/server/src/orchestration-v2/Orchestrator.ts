@@ -140,10 +140,6 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   backgroundWorkHoldsCompletion,
@@ -4383,25 +4379,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
     )
       return;
-    // The composer puts an inline chip for each recording in the text; only those count as empty.
-    const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
-    const voiceChips = new Set(
-      (message.context?.records ?? []).flatMap((record) =>
-        record.kind === "file" && "attachmentId" in record && voiceIds.has(record.attachmentId)
-          ? [record.contextId]
-          : [],
-      ),
-    );
-    const prose = replaceComposerContextReferences(message.text, (reference) =>
-      reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
-    ).trim();
-    if (
-      (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
-      // false: title generation settled the seed; a pending request: one is on its way.
-      // Anything else was chosen by the user or a launch and stays.
-      !(thread.titleRenamed === false || thread.titleRegeneration != null)
-    )
-      return;
+    // Text beside the recording, such as a skill mention, may not name the task, so it is ignored.
+    // false: title generation settled the seed; a pending request: one is on its way.
+    // Anything else was chosen by the user or a launch and stays.
+    if (!(thread.titleRenamed === false || thread.titleRegeneration != null)) return;
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [
