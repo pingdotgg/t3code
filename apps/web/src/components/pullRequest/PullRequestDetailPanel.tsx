@@ -544,7 +544,6 @@ export function PullRequestDetailPanel({
     activityQuery,
     activity,
     sharedSummary,
-    coreDetail,
     detail,
     observedAt,
   } = usePullRequestDetail(environmentId, reference, matchingListEntry, { loadActivity });
@@ -869,13 +868,15 @@ export function PullRequestDetailPanel({
     readonly updatedAt: string;
   } | null>(null);
   const [activityRevalidations, setActivityRevalidations] = useState(0);
-  const coreUpdatedAt = coreDetail?.updatedAt ?? null;
+  // Not the shown `updatedAt`, which a list row can move first: the server answering for comments
+  // drops its cached ones when its own detail moves, and may not be the one that read the list.
+  const readUpdatedAt = detailQuery.data?.updatedAt ?? null;
   if (
     loadActivity &&
-    coreUpdatedAt !== null &&
-    (activityRevision?.key !== tabScopeKey || activityRevision.updatedAt !== coreUpdatedAt)
+    readUpdatedAt !== null &&
+    (activityRevision?.key !== tabScopeKey || activityRevision.updatedAt !== readUpdatedAt)
   ) {
-    const next = { key: tabScopeKey, updatedAt: coreUpdatedAt };
+    const next = { key: tabScopeKey, updatedAt: readUpdatedAt };
     if (!shouldRefreshPullRequestActivity(activityRevision, next)) {
       setActivityRevision(next);
     } else if (!activityQuery.isPending) {

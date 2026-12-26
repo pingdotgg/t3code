@@ -210,6 +210,68 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   }),
 );
 
+it.effect("reads comments again once a pull request is seen to have moved", () =>
+  Effect.gen(function* () {
+    let updatedAt = "2026-07-02T00:00:00Z";
+    let commentCount = 0;
+    let activityReads = 0;
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() => ({ ...hostedChangeRequest("Description"), updatedAt })),
+          getChangeRequestActivity: () =>
+            Effect.sync(() => {
+              activityReads += 1;
+              return {
+                comments: [],
+                commentCount,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              };
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+      allowStale: false,
+    };
+    // The thread's pull request row reads the detail before the panel opens and reads comments.
+    yield* service.detail(ref);
+    yield* TestClock.adjust("40 seconds");
+    yield* service.detail(ref);
+    assert.strictEqual((yield* service.activity(ref)).commentCount, 0);
+
+    commentCount = 1;
+    updatedAt = "2026-07-02T00:01:00Z";
+    yield* TestClock.adjust("21 seconds");
+    assert.strictEqual((yield* service.detail(ref)).updatedAt, updatedAt);
+    assert.strictEqual((yield* service.activity(ref)).commentCount, 1);
+
+    // An unchanged pull request keeps its cached comments.
+    yield* TestClock.adjust("59 seconds");
+    yield* service.detail(ref);
+    yield* service.activity(ref);
+    assert.strictEqual(activityReads, 2);
+
+    // Comments read together with the detail that shows the change are not read twice.
+    yield* TestClock.adjust("61 seconds");
+    updatedAt = "2026-07-02T00:02:00Z";
+    yield* service.activity(ref);
+    yield* service.detail(ref);
+    yield* service.activity(ref);
+    assert.strictEqual(activityReads, 3);
+  }),
+);
+
 function unusable(provider: SourceControlProviderKind, reason: "missing-tool" | "unauthenticated") {
   return new PullRequestProviderError({
     provider,

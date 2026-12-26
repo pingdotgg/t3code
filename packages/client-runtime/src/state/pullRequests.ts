@@ -1597,6 +1597,31 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   const detailAnswers = normalizePullRequestQuery((target) =>
     detailAnswerAtoms(JSON.stringify(target)),
   );
+  const activityFollowers = Atom.family((shown: ReturnType<typeof activity>) =>
+    Atom.family((answer: ReturnType<typeof detailAnswers>) =>
+      Atom.make((get) => {
+        let seen = get.once(answer)?.value.updatedAt;
+        let moved = false;
+        const reread = () => {
+          // Restarting a read already under way could drop the one a mutation asked for.
+          if (!moved || get.once(shown).waiting) return;
+          moved = false;
+          get.refresh(shown);
+        };
+        get.subscribe(shown, reread);
+        get.subscribe(answer, (next) => {
+          if (next === null) return;
+          moved ||= seen !== undefined && seen !== next.value.updatedAt;
+          seen = next.value.updatedAt;
+          reread();
+        });
+      }),
+    ),
+  );
+  /** While mounted, re-reads comments when a detail answer shows the pull request moved. */
+  const activityFollowsDetail = normalizePullRequestQuery((target) =>
+    activityFollowers(activity(target))(detailAnswers(target)),
+  );
   const detailLabel = "environment-data:pull-requests:detail";
   const detailPersistence = persistQuery(PullRequestDetailSchema);
   const detail = normalizePullRequestQuery(
@@ -2019,6 +2044,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     previewCard,
     checks,
     activity,
+    activityFollowsDetail,
     artifacts: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:artifacts",
       tag: WS_METHODS.pullRequestsArtifacts,

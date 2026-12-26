@@ -150,6 +150,7 @@ const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
+const READ_TOGETHER_MS = 1_000;
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
 const EVERY_READ_SCOPE = "all";
@@ -3944,11 +3945,7 @@ const make = Effect.gen(function* () {
       input.allowStale !== false &&
       (options?.recoverTransientFailure !== false || held.state === "merged")
       ? Effect.succeed(held)
-      : read.pipe(
-          Effect.tap((value) =>
-            shouldReplaceHeldSummary(key, value) ? lastGoodSummary.record(key, value) : Effect.void,
-          ),
-        );
+      : read.pipe(Effect.tap((value) => recordSummary(key, value)));
   };
 
   const batchesReads: PullRequestService["Service"]["batchesReads"] = Effect.fn(
@@ -4249,8 +4246,16 @@ const make = Effect.gen(function* () {
     updatedAt: detail.updatedAt,
     observedAt: detail.observedAt,
   });
-  const shouldReplaceHeldSummary = (key: string, next: PullRequestSummary) =>
-    supersedesReading(lastGoodSummary.peek(key), next);
+  const recordSummary = Effect.fnUntraced(function* (key: string, next: PullRequestSummary) {
+    const held = lastGoodSummary.peek(key);
+    if (!supersedesReading(held, next)) return;
+    yield* lastGoodSummary.record(key, next);
+    // Clients re-read comments once per `updatedAt`, so that read must not get the comments
+    // cached before it moved.
+    if (held !== undefined && held.updatedAt !== next.updatedAt) {
+      yield* dropCommentsReadBefore(key, next.observedAt);
+    }
+  });
   // Keep newest detail states across epochs/credentials; summary reads would mask subsequent detail changes.
   const detailStates = new Map<string, PullRequestReading>();
   const noteDetailReading = (ref: PullRequestRef, next: PullRequestSummary) =>
@@ -4326,13 +4331,7 @@ const make = Effect.gen(function* () {
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
-        return noteDetailReading(input, summary).pipe(
-          Effect.andThen(
-            shouldReplaceHeldSummary(key, summary)
-              ? lastGoodSummary.record(key, summary)
-              : Effect.void,
-          ),
-        );
+        return noteDetailReading(input, summary).pipe(Effect.andThen(recordSummary(key, summary)));
       }),
     );
     return input.allowStale === false
@@ -4340,15 +4339,45 @@ const make = Effect.gen(function* () {
       : lastGoodDetail.serveHeld(key, read);
   };
 
-  const makeActivityCache = (mode?: "conversation") =>
-    Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
-      capacity: DETAIL_CACHE_CAPACITY,
-      timeToLive: (exit, key) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
-    });
+  const makeActivityCache = Effect.fnUntraced(function* (mode?: "conversation") {
+    // Kept beside the cache so a read still running can be judged without waiting for it.
+    const startedAt = new Map<string, number>();
+    const cache = yield* Cache.makeWith(
+      (key: string) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          startedAt.delete(key);
+          if (startedAt.size >= DETAIL_CACHE_CAPACITY) {
+            const oldest = startedAt.keys().next().value;
+            if (oldest !== undefined) startedAt.delete(oldest);
+          }
+          startedAt.set(key, now);
+          return activityUncached(refOfCacheKey(key), mode);
+        }),
+      {
+        capacity: DETAIL_CACHE_CAPACITY,
+        timeToLive: (exit, key) =>
+          Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
+      },
+    );
+    return {
+      get: (key: string) => Cache.get(cache, key),
+      dropReadBefore: (key: string, at: number) =>
+        Effect.suspend(() =>
+          (startedAt.get(key) ?? -Infinity) >= at ? Effect.void : Cache.invalidate(cache, key),
+        ),
+    };
+  });
 
   const activityCache = yield* makeActivityCache();
   const conversationCache = yield* makeActivityCache("conversation");
+  /** Keeps comments read alongside the observation: opening a pull request reads both at once. */
+  const dropCommentsReadBefore = (key: string, observedAt = Infinity) => {
+    const at = observedAt - READ_TOGETHER_MS;
+    return Effect.andThen(
+      activityCache.dropReadBefore(key, at),
+      conversationCache.dropReadBefore(key, at),
+    );
+  };
 
   const artifactsCache = yield* Cache.makeWith(
     Effect.fn("PullRequestService.artifacts")(function* ([reference, page, headSha]: readonly [
@@ -4430,7 +4459,7 @@ const make = Effect.gen(function* () {
   const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
     if (typeof mode === "object") return activityUncached(input, mode);
     const key = refCacheKey(input);
-    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
+    return (mode === "conversation" ? conversationCache : activityCache).get(key);
   };
 
   const diffCache = yield* Cache.makeWith(

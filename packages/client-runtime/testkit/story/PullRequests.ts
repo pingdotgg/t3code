@@ -1003,6 +1003,7 @@ type RefAtomKind =
   | "preview"
   | "previewCard"
   | "activity"
+  | "activityFollowsDetail"
   | "labelCandidates"
   | "checks"
   | "linkedThreads";

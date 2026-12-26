@@ -60,7 +60,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   pullRequestArtifactPage,
   type PullRequestArtifactPage,
@@ -606,6 +606,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const target = useMemo(() => requestTarget(params), [params]);
   const detailAtom = composerPullRequests.detail(target);
   const result = useEnvironmentQuery(detailAtom);
+  useAtomMount(composerPullRequests.activityFollowsDetail(target));
   const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;

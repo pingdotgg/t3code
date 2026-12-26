@@ -1454,6 +1454,46 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
       ),
     );
+
+    it.effect("while it stays open, once a poll shows the pull request moved", () =>
+      Story.make({
+        name: "pr-activity-follows-detail",
+        hosts: [ORIGIN_HOST],
+      })(
+        ...connectOrigin({ refreshStream: "silent", comments: [comment("first")] }),
+        PullRequests.useFakeTimers({ withDate: true }),
+        PullRequests.openClient(),
+        PullRequests.mount(
+          ORIGIN_HOST,
+          [
+            { kind: "detail", as: "detail", input: simpleRef },
+            { kind: "activity", as: "activity", input: simpleRef },
+          ],
+          { load: "getResult" },
+        ),
+        PullRequests.mount(
+          ORIGIN_HOST,
+          [{ kind: "activityFollowsDetail", as: "follows", input: simpleRef }],
+          { load: "none" },
+        ),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          detail: makeDetail({ body: "Polled" }),
+          comments: [comment("first"), comment("second")],
+        }),
+        PullRequests.advanceFakeTimers(65_000),
+        PullRequests.awaitAtom(
+          "detail",
+          (value) => (value as { readonly body?: string }).body === "Polled",
+        ),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2, activity: 1 }),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          detail: makeDetail({ body: "Polled", updatedAt: "2026-10-27T10:00:00Z" }),
+        }),
+        PullRequests.advanceFakeTimers(65_000),
+        PullRequests.awaitAtom("activity", hasComments(2)),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detail: 3, activity: 2 }),
+      ),
+    );
   });
 
   describe("shared refresh streams, multi-client sync, scoped filtering, and linked-thread refreshes", () => {

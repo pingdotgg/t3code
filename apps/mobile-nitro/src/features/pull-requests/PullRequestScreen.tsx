@@ -1,4 +1,4 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
   filterPullRequestActivity,
@@ -799,6 +799,7 @@ export function PullRequestScreen() {
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const activityResult = useAtomValue(pullRequests.activity(target));
+  useAtomMount(pullRequests.activityFollowsDetail(target));
   const baseDetail = AsyncResult.getOrElse(detailResult, () => null);
   const pullRequestChecksSupported = useAtomValue(
     forgeEnvironmentsAtom,
