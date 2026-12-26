@@ -75,8 +75,7 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     links.push({ kind: "path", text, start, end: start + url.length });
   }
   const urls = [...links];
-  const addPath = (path: string, start: number) => {
-    const end = start + path.length;
+  const addPath = (path: string, start: number, end = start + path.length) => {
     if (urls.some((url) => start < url.end && url.start < end)) return;
     const position = /:\d+$/u.test(path) ? null : POSITION_AFTER_PATH_PATTERN.exec(line.slice(end));
     const row = position?.[1] ?? position?.[3];
@@ -91,17 +90,20 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     if (path.includes(" ")) addPath(path, index);
   const addPaths = (source: string, isJoined: boolean) => {
     for (const { 0: match, 1: folder, index } of source.matchAll(PATH_PATTERN)) {
-      let path = line.slice(index, index + match.length);
+      let end = index + match.length;
+      let path = line.slice(index, end);
       if (isJoined) {
         // In `‘src/a.ts’s contents` the `’` closes the quote; in `‘docs/team’s’` it does not.
-        const end = index + path.length;
-        if (line[index - 1] === "‘" && path.endsWith("’s") && line[end] !== "’")
-          path = path.slice(0, -2);
-        if (!path.includes("’")) continue;
+        const closing =
+          line[index - 1] === "‘" && line[end] !== "’" ? /’s((?::\d+){0,2})$/u.exec(path) : null;
+        const position = closing?.[1];
+        if (closing) path = path.slice(0, closing.index) + position;
+        if (closing && !position) end = index + path.length;
+        if (!path.includes("’") && !position) continue;
       }
-      addPath(path, index);
+      addPath(path, index, end);
       // It may be a tag instead, as in `[ERROR]src/a.ts`.
-      if (folder) addPath(path.slice(folder.length), index + folder.length);
+      if (folder) addPath(path.slice(folder.length), index + folder.length, end);
     }
   };
   // Offer a name with a `’` inside, such as `team’s-notes.md`, before the paths around the `’`.
