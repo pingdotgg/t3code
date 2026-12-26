@@ -8,7 +8,11 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { useEffect, useState } from "react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import {
+  fileContextReference,
+  imageContextReference,
+  previewAnnotationContextId,
+} from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import {
@@ -29,6 +33,10 @@ export interface QueuedAttachmentContextBinding {
 
 export interface RetainedAttachmentContextPayloads {
   files: Map<string, ComposerFileAttachment>;
+  /** Removed draft images, keyed by that image's chip context id. */
+  images: Map<string, ComposerImageAttachment>;
+  /** Draft images seen with a chip, so one pasted without a chip is never removed. */
+  chippedImageContextIds: Set<string>;
   previewAnnotations: Map<string, RetainedPreviewAnnotation>;
   /** Queued images brought back because their chip reappeared. */
   restoredQueuedImageIds: Set<string>;
@@ -48,6 +56,8 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
     threads: new Map(),
     environments: new Map(),
     files: new Map(),
+    images: new Map(),
+    chippedImageContextIds: new Set(),
     previewAnnotations: new Map(),
     restoredQueuedImageIds: new Set(),
   };
@@ -82,6 +92,18 @@ export function useRetainedContextPayloads(draftTargetKey: string): RetainedCont
   );
 }
 
+// A draft loaded with a chipped image has no removal history yet, so mark those chips before an edit can delete one.
+export function seedChippedImageContextIds(
+  retained: RetainedAttachmentContextPayloads,
+  images: ReadonlyArray<ComposerImageAttachment>,
+  referencedContextIds: ReadonlySet<string>,
+): void {
+  for (const image of images) {
+    const contextId = imageContextReference(image).contextId;
+    if (referencedContextIds.has(contextId)) retained.chippedImageContextIds.add(contextId);
+  }
+}
+
 export function reconcileAttachmentContextReferences(input: {
   referencedContextIds: ReadonlySet<string>;
   files: ReadonlyArray<ComposerFileAttachment>;
@@ -96,6 +118,8 @@ export function reconcileAttachmentContextReferences(input: {
 }): {
   filesToRemove: string[];
   filesToRestore: ComposerFileAttachment[];
+  imageIdsToRemove: string[];
+  imagesToRestore: ComposerImageAttachment[];
   queuedAttachmentIdsToRemove: string[];
   queuedAttachmentsToRestore: ChatAttachment[];
   annotationIdsToRemove: string[];
@@ -134,6 +158,27 @@ export function reconcileAttachmentContextReferences(input: {
     return [entry.attachment];
   });
 
+  const liveImageContextIds = new Set<string>(
+    input.images.map((image) => imageContextReference(image).contextId),
+  );
+  const imageIdsToRemove: string[] = [];
+  for (const image of input.images) {
+    const contextId = imageContextReference(image).contextId;
+    if (input.referencedContextIds.has(contextId)) {
+      input.retained.chippedImageContextIds.add(contextId);
+      continue;
+    }
+    // An image pasted into a composer with no text never gets a chip, so it stays.
+    if (!input.retained.chippedImageContextIds.has(contextId)) continue;
+    input.retained.images.set(contextId, image);
+    imageIdsToRemove.push(image.id);
+  }
+  const imagesToRestore = [...input.referencedContextIds].flatMap((contextId) => {
+    if (liveImageContextIds.has(contextId)) return [];
+    const image = input.retained.images.get(contextId);
+    return image ? [image] : [];
+  });
+
   const imagesById = new Map(input.images.map((image) => [image.id, image]));
   const liveAnnotationContextIds = new Set<string>(
     input.previewAnnotations.map((annotation) => previewAnnotationContextId(annotation.id)),
@@ -157,6 +202,8 @@ export function reconcileAttachmentContextReferences(input: {
   return {
     filesToRemove,
     filesToRestore,
+    imageIdsToRemove,
+    imagesToRestore,
     queuedAttachmentIdsToRemove,
     queuedAttachmentsToRestore,
     annotationIdsToRemove,
