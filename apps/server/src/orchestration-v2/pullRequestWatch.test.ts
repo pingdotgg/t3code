@@ -435,30 +435,47 @@ describe("evaluatePullRequestWatch", () => {
       ]);
     }
 
-    // An optional hold, or its job after approval, leaves the required checks to pass alone.
+    // An optional hold, or its check after approval, leaves the required checks to pass alone.
     const required = { ...check("test", "success"), required: true };
-    for (const status of ["action-required", "pending"] as const) {
-      const optional = { checks: [required, check("lint", "pending"), { ...deploy, status }] };
-      const passed = evaluatePullRequestWatch(running.next, detail(optional), noRemarks);
-      assert.deepEqual(passed.changes[0], { kind: "checks-passed", count: 1, required: true });
-      // The same required checks are not told twice when the owed check goes away.
-      const gone = detail({ checks: [required, deploy] });
-      assert.deepEqual(evaluatePullRequestWatch(passed.next, gone, noRemarks).changes, []);
-      // The deploy stays owed through a read that misses it.
-      const missed = evaluatePullRequestWatch(
-        passed.next,
-        detail({ checks: [required] }),
+    const snapshots = {
+      ...check("snapshots", "action-required"),
+      url: "https://snapshots.example/13?source=https://github.com/o/r/actions/runs/9",
+    };
+    for (const hold of [deploy, snapshots]) {
+      const waiting = evaluatePullRequestWatch(
+        watch(),
+        detail({ checks: [{ ...required, status: "pending" }, hold] }),
         noRemarks,
       );
-      const deployed = detail({ checks: [required, { ...deploy, status: "success" }] });
-      assert.deepEqual(missed.changes, []);
-      assert.deepEqual(evaluatePullRequestWatch(missed.next, deployed, noRemarks).changes, [
-        { kind: "checks-passed", count: 2, required: false },
-      ]);
+      assert.deepEqual(waiting.changes, [{ kind: "checks-awaiting-approval", checks: [hold] }]);
+      for (const status of ["action-required", "pending"] as const) {
+        const optional = { checks: [required, check("lint", "pending"), { ...hold, status }] };
+        const passed = evaluatePullRequestWatch(waiting.next, detail(optional), noRemarks);
+        assert.deepEqual(passed.changes[0], { kind: "checks-passed", count: 1, required: true });
+        // The same required checks are not told twice when the owed check goes away.
+        const gone = detail({ checks: [required, hold] });
+        assert.deepEqual(evaluatePullRequestWatch(passed.next, gone, noRemarks).changes, []);
+        // The hold stays owed through a read that misses it.
+        const missed = evaluatePullRequestWatch(
+          passed.next,
+          detail({ checks: [required] }),
+          noRemarks,
+        );
+        const finished = detail({ checks: [required, { ...hold, status: "success" }] });
+        assert.deepEqual(missed.changes, []);
+        assert.deepEqual(evaluatePullRequestWatch(missed.next, finished, noRemarks).changes, [
+          { kind: "checks-passed", count: 2, required: false },
+        ]);
+      }
+      // An optional check that shares a required hold's name does not excuse it.
+      const gated = [required, { ...hold, required: true }];
+      const twins = (["success", "pending"] as const).map((status) => ({ ...hold, status }));
+      for (const checks of [gated, ...twins.map((twin) => [...gated, twin])]) {
+        const blocked = evaluatePullRequestWatch(waiting.next, detail({ checks }), noRemarks);
+        assert.deepEqual(blocked.changes, []);
+        assert.isFalse(blocked.next.passed);
+      }
     }
-    const gated = detail({ checks: [required, { ...deploy, required: true }] });
-    const blocked = evaluatePullRequestWatch(alone.next, gated, noRemarks);
-    assert.deepEqual(blocked.changes, []);
   });
 
   it("tells of each held job in one workflow run, and keeps a hold that a read misses", () => {
