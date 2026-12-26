@@ -149,7 +149,10 @@ const isOutdated = (
 
 class SummaryFields extends Request.Class<
   ProviderRepositoryRef & { readonly number: number },
-  Pick<ProviderChangeRequestSummary, "reviewDecision" | "checksState" | "additions" | "deletions">,
+  {
+    readonly states: ReadonlyMap<number, GitLabMergeRequestListState>;
+    readonly counts: Pick<ProviderChangeRequestSummary, "additions" | "deletions"> | undefined;
+  },
   GitLabPullRequestCli.GitLabPullRequestCliError
 > {}
 
@@ -328,7 +331,7 @@ export const make = Effect.gen(function* () {
       );
       for (const entry of entries) {
         const { number } = entry.request;
-        entry.completeUnsafe(Exit.succeed({ ...states.get(number), ...counts.get(number) }));
+        entry.completeUnsafe(Exit.succeed({ states, counts: counts.get(number) }));
       }
     }),
   }).pipe(RequestResolver.setDelay("10 millis"));
@@ -449,11 +452,27 @@ export const make = Effect.gen(function* () {
               })
             : Effect.succeed(carried)
           ).pipe(
-            Effect.map((states) => ({
-              ...batch,
-              items: batch.items.map((item) => withListState(item, states)),
-              continues: true,
-            })),
+            Effect.map((states) => {
+              // GitLab's reviewer filter also answers with merge requests the viewer has reviewed.
+              const items =
+                input.involvement === "reviewing"
+                  ? batch.items.filter(
+                      (item) =>
+                        !states
+                          .get(item.number)
+                          ?.reviewedLogins?.some((login) => sameLogin(login, input.viewer)),
+                    )
+                  : batch.items;
+              return {
+                ...batch,
+                items: items.map((item) => withListState(item, states)),
+                // A GraphQL slice without a cursor cannot go on: its row count is no REST offset.
+                thinned:
+                  items.length < batch.items.length &&
+                  (carried === undefined || batch.resumeAfter !== undefined),
+                continues: true,
+              };
+            }),
           ),
         ),
         Effect.mapError(fail("listChangeRequests")),
@@ -492,8 +511,8 @@ export const make = Effect.gen(function* () {
       Effect.all([cli.getMergeRequestBase(input), readSummaryFields(new SummaryFields(input))], {
         concurrency: 2,
       }).pipe(
-        Effect.flatMap(([mergeRequest, fields]) =>
-          withMergeTrain(input, { ...mergeRequest, ...fields }),
+        Effect.flatMap(([mergeRequest, { states, counts }]) =>
+          withMergeTrain(input, withListState({ ...mergeRequest, ...counts }, states)),
         ),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
@@ -868,10 +887,24 @@ export const make = Effect.gen(function* () {
   return provider;
 });
 
-function withListState<Item extends { readonly number: number }>(
+function sameLogin(left: string, right: string): boolean {
+  return left.toLowerCase() === right.toLowerCase();
+}
+
+function withListState<
+  Item extends { readonly number: number; readonly reviewRequestLogins: ReadonlyArray<string> },
+>(
   item: Item,
   states: ReadonlyMap<number, GitLabMergeRequestListState>,
-): Item & Partial<GitLabMergeRequestListState> {
-  const state = states.get(item.number);
-  return state === undefined ? item : { ...item, ...state };
+): Item & Partial<Omit<GitLabMergeRequestListState, "reviewedLogins">> {
+  const found = states.get(item.number);
+  if (found === undefined) return item;
+  const { reviewedLogins = [], ...state } = found;
+  return {
+    ...item,
+    ...state,
+    reviewRequestLogins: item.reviewRequestLogins.filter(
+      (login) => !reviewedLogins.some((reviewed) => sameLogin(login, reviewed)),
+    ),
+  };
 }

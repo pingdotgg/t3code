@@ -8,7 +8,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
-import { type Theme, useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { TextButton } from "./ForgeUI.tsx";
 
@@ -112,7 +112,7 @@ function labelStyles(color: string) {
   let pill = labelPillStyleCache.get(color);
   if (pill === undefined) {
     if (labelPillStyleCache.size > 256) labelPillStyleCache.clear();
-    pill = { background: `${color}20`, cornerRadius: 6 };
+    pill = { background: colorWithAlpha(color, 0x20 / 255), cornerRadius: 6 };
     labelPillStyleCache.set(color, pill);
   }
   let dot = labelDotStyleCache.get(color);
