@@ -4649,6 +4649,60 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #48389 submitting an empty question card approved a request without a decision
+  it.effect("requires a one-time decision for an ACP form without fields", () =>
+    Effect.gen(function* () {
+      const message = "Run this repository's push hooks?";
+      const replies: EffectAcpSchema.CreateElicitationResponse[] = [];
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        runtime: {
+          onPrompt: Effect.fn("consent.onPrompt")(function* (_p, _o, ctrl) {
+            for (let i = 0; i < 3; i++) {
+              replies.push(
+                yield* ctrl.requestElicitation({
+                  sessionId: SESSION_ID,
+                  mode: "form",
+                  message,
+                  requestedSchema: { type: "object", properties: {} },
+                }),
+              );
+            }
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("open the PR");
+      const answered = new Set<string>();
+      for (const decision of ["decline", "cancel", "accept"] as const) {
+        const { turnItem } = yield* acp.harness.awaitEventOf(
+          "turn_item.updated",
+          ({ turnItem }) =>
+            (turnItem.type === "approval_request" || turnItem.type === "user_input_request") &&
+            !answered.has(turnItem.requestId),
+        );
+        if (turnItem.type !== "approval_request") return assert.fail("expected approval");
+        assert.deepEqual([turnItem.requestKind, turnItem.prompt], ["mcp-elicitation", message]);
+        assert.deepEqual(
+          turnItem.options?.map((option) => option.decision),
+          ["accept", "decline"],
+        );
+        answered.add(turnItem.requestId);
+        const blank = yield* turn
+          .respond({ requestId: turnItem.requestId, answers: {} })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(blank));
+        yield* turn.respond({ requestId: turnItem.requestId, decision });
+      }
+      yield* turn.awaitTerminal();
+      assert.deepEqual(replies, [
+        { action: "decline" },
+        { action: "cancel" },
+        { action: "accept", content: {} },
+      ]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "wires form elicitations across accept, cancel, decline, and full-access MCP auto-approve",
     () =>

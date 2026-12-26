@@ -367,7 +367,7 @@ it.effect(
             nodeId: NodeId.make(`node:${name}`),
             providerTurnId: null,
             nativeRequestRef: null,
-            kind: "command",
+            kind: name === "child" ? "mcp-elicitation" : "command",
             status: "pending",
             responseCapability: {
               type: "live",
@@ -410,6 +410,7 @@ it.effect(
       const commandId = CommandId.make("respond:approval-feedback");
       const feedback = "Run it in a safer manner.";
       for (const [index, invalid] of [
+        { requestId: RuntimeRequestId.make("child"), answers: {} },
         { requestId: RuntimeRequestId.make("other"), decision: "decline" as const, feedback },
         { requestId: RuntimeRequestId.make("child"), decision: "accept" as const, feedback },
         { requestId: RuntimeRequestId.make("child"), decision: "decline" as const, feedback: "  " },

@@ -83,6 +83,7 @@ import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestrat
 import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   ProviderInteractionMode,
+  ProviderRequestKind,
   isRuntimeModeAbove,
   RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
@@ -304,6 +305,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
+const isApprovalRequestKind = Schema.is(ProviderRequestKind);
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
@@ -14105,6 +14107,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           commandType: command.type,
           cause: "Feedback requires a live approval that supports it and a decline decision.",
+        });
+      }
+      // A failed provider delivery leaves the request resolved, so validate
+      // the decision while the user can still answer.
+      if (
+        runtimeRequest.responseCapability.type === "live" &&
+        isApprovalRequestKind(runtimeRequest.kind) &&
+        command.decision === undefined
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "An approval requires an explicit decision.",
         });
       }
       const providerSessionId =
