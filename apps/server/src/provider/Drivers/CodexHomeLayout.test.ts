@@ -471,7 +471,32 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           });
           if (!isCodexShadowHomeFileSystemError(error)) return;
           expect(yield* fileSystem.readFileString(error.path)).toBe("shadow");
+          const retry = yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.flip,
+          );
+          expect(retry).toMatchObject({ operation: "recoverConflict" });
+          expect(yield* fileSystem.readFileString(error.path)).toBe("shadow");
+          expect(yield* fileSystem.exists(path.join(shadowHome, "cache.json"))).toBe(false);
         }),
+    );
+
+    it.effect("will not move a shadow entry containing the shared home", () =>
+      Effect.gen(function* () {
+        const shadowHome = yield* makeTempDir("t3code-codex-shadow-");
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sharedHome = path.join(shadowHome, "cache", "shared");
+        const contents = path.join(sharedHome, "config.toml");
+        yield* writeTextFile(contents, "shared");
+        const layout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+        );
+
+        const error = yield* materializeCodexShadowHome(layout).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(CodexShadowHomePathConflictError);
+        expect(yield* fileSystem.readFileString(contents)).toBe("shared");
+      }),
     );
 
     it.effect("rejects shadow homes that point at the shared home", () =>

@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
+import { lock } from "proper-lockfile";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -49,6 +50,7 @@ function isPrivateEntryName(entryName: string): boolean {
 const SQLITE_ENTRY_PATTERN = /\.sqlite(?:-wal|-shm|-journal)?$/i;
 
 const SHADOW_CONFLICTS_DIRECTORY = ".t3-shadow-conflicts";
+const SHADOW_LAYOUT_LOCK = ".t3-shadow-layout.lock";
 // Finder maintains metadata separately for each directory, including shadow homes.
 const SHADOW_LOCAL_ENTRY_NAMES = new Set([
   "log",
@@ -56,6 +58,7 @@ const SHADOW_LOCAL_ENTRY_NAMES = new Set([
   "tmp",
   ".DS_Store",
   SHADOW_CONFLICTS_DIRECTORY,
+  SHADOW_LAYOUT_LOCK,
 ]);
 // Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
 const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
@@ -132,6 +135,9 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
     operation: Schema.Literals([
       "readLink",
       "makeDirectory",
+      "realPath",
+      "lock",
+      "recoverConflict",
       "readDirectory",
       "remove",
       "rename",
@@ -144,6 +150,9 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShad
   },
 ) {
   override get message(): string {
+    if (this.operation === "recoverConflict") {
+      return `Codex shadow home has an interrupted replacement recorded at '${this.path}'. Resolve the backup recorded there before restarting the provider.`;
+    }
     const target = this.targetPath === undefined ? "" : ` to '${this.targetPath}'`;
     return `Codex shadow home filesystem operation '${this.operation}' failed for '${this.path}'${target}.`;
   }
@@ -298,6 +307,7 @@ const replaceConflict = Effect.fn("CodexHomeLayout.replaceConflict")(function* (
   readonly entryName: string;
   readonly isWindows: boolean;
   readonly backupDirectory: Effect.Effect<string, PlatformError.PlatformError>;
+  readonly pendingConflict: string;
 }): Effect.fn.Return<boolean, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
   const inspected = yield* readLinkState({
@@ -323,6 +333,7 @@ const replaceConflict = Effect.fn("CodexHomeLayout.replaceConflict")(function* (
     const name = input.entryName;
     const link = path.join(input.effectiveHomePath, name);
     const backupPath = path.join(yield* input.backupDirectory, name);
+    yield* input.fileSystem.writeFileString(input.pendingConflict, `${backupPath}\n`);
     yield* input.fileSystem.rename(link, backupPath);
     moved.push({ name, path: link, backupPath });
     yield* linkSharedEntry({
@@ -332,6 +343,7 @@ const replaceConflict = Effect.fn("CodexHomeLayout.replaceConflict")(function* (
       isWindows: input.isWindows,
     });
     linked.push(link);
+    yield* input.fileSystem.remove(input.pendingConflict);
   });
   const fileSystemError = (
     operation: "remove" | "rename",
@@ -406,6 +418,11 @@ const replaceConflict = Effect.fn("CodexHomeLayout.replaceConflict")(function* (
           );
           return yield* restoreFailures[0]!;
         }
+        yield* input.fileSystem
+          .remove(input.pendingConflict, { force: true })
+          .pipe(
+            Effect.mapError((error) => fileSystemError("remove", input.pendingConflict, error)),
+          );
         yield* Effect.logWarning(
           `Could not replace Codex shadow home entry '${input.entryName}' with a shared link; it stays local until a later setup.`,
           annotations,
@@ -588,6 +605,59 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { concurrency: "unbounded" },
   );
 
+  const operationError = (
+    operation: CodexShadowHomeFileSystemError["operation"],
+    operationPath: string,
+    cause: unknown,
+  ) =>
+    new CodexShadowHomeFileSystemError({
+      sharedHomePath: layout.sharedHomePath,
+      effectiveHomePath,
+      operation,
+      path: operationPath,
+      cause,
+    });
+  const canonical = (homePath: string) =>
+    fileSystem
+      .realPath(homePath)
+      .pipe(Effect.mapError((error) => operationError("realPath", homePath, error)));
+  const [sharedHome, shadowHome] = yield* Effect.all([
+    canonical(layout.sharedHomePath),
+    canonical(effectiveHomePath),
+  ]);
+  const relative = path.relative(shadowHome, sharedHome);
+  if (
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+  ) {
+    return yield* new CodexShadowHomePathConflictError({
+      sharedHomePath: layout.sharedHomePath,
+      effectiveHomePath,
+    });
+  }
+
+  const lockPath = path.join(shadowHome, SHADOW_LAYOUT_LOCK);
+  yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () =>
+        lock(shadowHome, {
+          realpath: false,
+          lockfilePath: lockPath,
+          retries: { retries: 8, minTimeout: 50, maxTimeout: 500 },
+        }),
+      catch: (cause) => operationError("lock", lockPath, cause),
+    }),
+    (release) => Effect.promise(() => release().catch(() => undefined)),
+  );
+  const conflictsPath = path.join(shadowHome, SHADOW_CONFLICTS_DIRECTORY);
+  const pendingConflict = path.join(conflictsPath, "pending");
+  const interrupted = yield* fileSystem
+    .exists(pendingConflict)
+    .pipe(Effect.mapError((cause) => operationError("recoverConflict", pendingConflict, cause)));
+  if (interrupted) {
+    return yield* operationError("recoverConflict", pendingConflict, null);
+  }
+
   const readDirectoryEntries = (directoryPath: string) =>
     fileSystem.readDirectory(directoryPath).pipe(
       Effect.catchTags({
@@ -609,7 +679,6 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   // Created only when a conflict needs it; the random suffix keeps runs from colliding.
   const backupDirectory = yield* Effect.cached(
     Effect.gen(function* () {
-      const conflictsPath = path.join(effectiveHomePath, SHADOW_CONFLICTS_DIRECTORY);
       yield* fileSystem.makeDirectory(conflictsPath, { recursive: true });
       const timestamp = DateTime.formatIso(yield* DateTime.now).replace(/[:.]/g, "-");
       return yield* fileSystem.makeTempDirectory({
@@ -632,6 +701,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
           entryName,
           isWindows,
           backupDirectory,
+          pendingConflict,
         });
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
@@ -697,7 +767,7 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     sharedHomePath: layout.sharedHomePath,
     effectiveHomePath,
   });
-});
+}, Effect.scoped);
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
   return {
