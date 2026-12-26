@@ -604,16 +604,15 @@ function transformNativeMarkdown(
     ) {
       const start = node.position.start.offset;
       const raw = source.slice(start, node.position.end.offset);
-      for (const { index, path } of absoluteFilePathMatches(raw, drivePaths)) {
+      for (const { index, path, href } of absoluteFilePathMatches(raw, drivePaths)) {
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
         if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
-        const escaped = path.replace(/[\\[\]&]/g, "\\$&");
+        const escape = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          // A path in prose holds no escapes: `%20` in it is part of the file's name.
-          content: `[${escaped}](<${escaped.replaceAll("%", "%25")}>)`,
+          content: `[${escape(path)}](<${escape(href)}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);

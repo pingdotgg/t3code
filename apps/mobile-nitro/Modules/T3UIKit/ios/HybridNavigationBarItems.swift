@@ -1019,7 +1019,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       UIMenu(
         title: group, options: .displayInline,
         children: filters.filter { $0.group == group }.map { filter in
-          UIAction(title: filter.title, state: filter.on ? .on : .off) { [weak self] _ in
+          UIAction(
+            title: filter.title, image: filter.systemImage.flatMap { UIImage(systemName: $0) },
+            state: filter.on ? .on : .off
+          ) { [weak self] _ in
             self?.onFilterSelected?.callAndForget(filter.id)
           }
         })

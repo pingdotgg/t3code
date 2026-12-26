@@ -4,9 +4,8 @@ import {
   deviceToolUpdatePolicy,
   deviceToolVersionLabels,
 } from "@t3tools/client-runtime/state/device";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -73,7 +72,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const refreshState = useAtomRefresh(stateAtom);
   const stateData = AsyncResult.getOrElse(stateResult, () => null);
   const stateError =
-    stateResult._tag === "Failure" ? String(Cause.squash(stateResult.cause)) : null;
+    stateResult._tag === "Failure" ? atomCommandFailureMessage(stateResult, m) : null;
 
   const previews = threadDevicePreviews(stateData, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);
@@ -121,7 +120,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
       { reportFailure: false },
     ).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
-      alert(mNow(msg("Could not shut down device")), String(Cause.squash(result.cause)));
+      alert(mNow(msg("Could not shut down device")), atomCommandFailureMessage(result, mNow));
     }
   };
 

@@ -29,6 +29,8 @@ const ATTACHMENT_ID_PATTERN = new RegExp(
   "i",
 );
 
+const THREAD_UUID_PATTERN = new RegExp(`^${ATTACHMENT_ID_UUID_PATTERN}$`);
+
 export const PENDING_ATTACHMENT_THREAD_SEGMENT = "pending";
 const PENDING_ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000;
@@ -136,6 +138,25 @@ export function refreshedMcpAppId(threadId: string, attachmentId: string) {
   const id = createDeterministicAttachmentId(threadId, `mcp-app-refresh:${attachmentId}`);
   return id === null ? null : `${id}-html`;
 }
+
+/** Whether the path leads to a file attached to this thread, or to the text taken from one. */
+export const canReadThreadAttachment = (
+  fileSystem: FileSystem.FileSystem,
+  attachmentsDir: string,
+) =>
+  Effect.fn("canReadThreadAttachment")(
+    function* (threadId: string, attachmentPath: string) {
+      const file = yield* fileSystem.realPath(attachmentPath);
+      return (
+        NodePath.dirname(file) === (yield* fileSystem.realPath(attachmentsDir)) &&
+        // Names hold a cleaned id. No other id the apps or server create is cleaned into a plain UUID.
+        THREAD_UUID_PATTERN.test(threadId) &&
+        parseThreadSegmentFromAttachmentId(NodePath.basename(file).split(".", 1)[0] ?? "") ===
+          threadId
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(

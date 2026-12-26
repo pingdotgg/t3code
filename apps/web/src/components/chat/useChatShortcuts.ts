@@ -198,6 +198,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       findStepRef.current?.(step);
     } else {
       if (!input.threadFindKey) return false;
+      // Unfiltered, so commands handled by other listeners also keep the key.
+      const boundCommand = resolveChatShortcutCommand(
+        event,
+        input.keybindings,
+        input.scriptKeybindings,
+        { context },
+      );
+      if (boundCommand !== null) return false;
       const query = selectedThreadFindQuery(doc, input.threadFindKey);
       if (!query) return false;
       setThreadFindSelection(input.threadFindKey, query);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  appendCodexArtifactTemplateUsePrompt,
+  codexArtifactTemplatePromptToAppend,
   resolveCodexArtifactTemplate,
   type CodexArtifactTemplate,
 } from "./codexArtifactTemplates.ts";
@@ -45,12 +45,14 @@ describe("resolveCodexArtifactTemplate", () => {
   );
 });
 
-describe("appendCodexArtifactTemplateUsePrompt", () => {
+describe("codexArtifactTemplatePromptToAppend", () => {
   const prompt = "Create a document using this $artifact-template-hello-world about…";
 
-  it("preserves existing draft text", () => {
-    expect(appendCodexArtifactTemplateUsePrompt("Write about otters", HELLO_WORLD_TEMPLATE)).toBe(
-      `Write about otters ${prompt}`,
-    );
+  it("adds the prompt once", () => {
+    const draft = "Write about otters";
+    expect(codexArtifactTemplatePromptToAppend(draft, HELLO_WORLD_TEMPLATE)).toBe(prompt);
+    expect(
+      codexArtifactTemplatePromptToAppend(`${draft} ${prompt}`, HELLO_WORLD_TEMPLATE),
+    ).toBeNull();
   });
 });

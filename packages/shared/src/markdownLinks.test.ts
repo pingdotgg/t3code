@@ -430,8 +430,16 @@ describe("absoluteFilePathMatches", () => {
 
   it("skips drive paths on a host that cannot open them", () => {
     expect(
-      absoluteFilePathMatches("see C:\\a\\b.md and /tmp/c.md", false).map((match) => match.path),
+      absoluteFilePathMatches("see C:\\a\\b.md, file:///C:/a/b.md and /tmp/c.md", false).map(
+        (match) => match.path,
+      ),
     ).toEqual(["/tmp/c.md"]);
+  });
+
+  it("keeps a file URL's escapes and quotes a plain path's percent signs", () => {
+    expect(
+      absoluteFilePathMatches("see file:///tmp/a%20b.md and /tmp/a%20b.md").map(({ href }) => href),
+    ).toEqual(["file:///tmp/a%20b.md", "/tmp/a%2520b.md"]);
   });
 
   it("ends a path at an ellipsis", () => {
@@ -465,6 +473,12 @@ describe("absoluteFilePathMatches", () => {
     ["see /tmp/a.md—*.log now", []],
     ["see /tmp/a.md—*b.md* now", ["/tmp/a.md"]],
     ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
+    ["see file:///srv/x/a.md, or /api/a.json", ["file:///srv/x/a.md"]],
+    [
+      "file:///home/u/a.md,file:///home/u/b.md:3.",
+      ["file:///home/u/a.md", "file:///home/u/b.md:3"],
+    ],
+    ["see file:////host/share/a.md now", []],
   ])("skips a path with `#`, `?` or `*` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
