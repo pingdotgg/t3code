@@ -146,11 +146,8 @@ private final class T3SocksConnection {
   private var closed = false
   // Plain HTTP only: the page names a stand-in host, the environment's servers expect the real one.
   private var toServer = T3HostSwap(T3Loopback.standIns.map { (from: $0.standIn, to: $0.host) })
-  // Replies also carry 127.0.0.1 as plain data, so that pair (the last) waits for a request
-  // that named its stand-in: the Host of a 127.0.0.1 page, or the Origin or Referer of its calls.
-  private var toPage = T3HostSwap(
-    T3Loopback.standIns.map { (from: $0.host, to: $0.standIn) }, skipsLast: true
-  )
+  // Replies also carry 127.0.0.1 as plain data, so only what `noteAddress` adds is swapped back.
+  private var toPage = T3HostSwap([(from: T3Loopback.name.host, to: T3Loopback.name.standIn)])
 
   init(
     connection: NWConnection,
@@ -275,9 +272,24 @@ private final class T3SocksConnection {
       toPage.decide(plain)
     }
     guard toServer.isEnabled else { return data }
-    let swapped = toServer.apply(data)
-    if toServer.swappedLast { toPage.skipsLast = false }
-    return swapped
+    return toServer.apply(data) { [self] host, rest in
+      if host == T3Loopback.address.host { noteAddress(followedBy: rest) }
+    }
+  }
+
+  /// A request named the address through its stand-in, as the Host of a 127.0.0.1 page or the
+  /// Origin or Referer of its calls. Replies get that address with that port swapped back, which
+  /// is how a server writes its own URLs, and a cookie's Domain, which has no port.
+  private func noteAddress(followedBy rest: ArraySlice<UInt8>) {
+    let address = T3Loopback.address
+    for attribute in ["Domain=", "domain="] {
+      toPage.add(from: attribute + address.host, to: attribute + address.standIn)
+    }
+    guard rest.first == UInt8(ascii: ":") else { return }
+    let digits = rest.dropFirst().prefix(5).prefix { T3HostSwap.isDigit($0) }
+    guard !digits.isEmpty else { return }
+    let port = ":" + String(decoding: digits, as: UTF8.self)
+    toPage.add(from: address.host + port, to: address.standIn + port)
   }
 
   // Each direction asks for the next chunk only after the previous one is written, so a slow
@@ -338,21 +350,20 @@ private final class T3SocksConnection {
 /// match could stall a reply ending in its first letters, so one split across chunks is missed;
 /// the Host header always arrives whole.
 struct T3HostSwap {
-  private let pairs: [(from: [UInt8], to: [UInt8], isAddress: Bool)]
-  /// Leaves the last pair alone.
-  var skipsLast: Bool
-  /// Whether the last pair has been swapped in any chunk so far.
-  private(set) var swappedLast = false
+  private var pairs: [(from: [UInt8], to: [UInt8], name: String)] = []
   private(set) var isDecided = false
   private(set) var isEnabled = false
 
-  init(_ pairs: [(from: String, to: String)], skipsLast: Bool = false) {
-    self.skipsLast = skipsLast
-    self.pairs = pairs.map { pair in
-      let (from, to) = (Array(pair.from.utf8), Array(pair.to.utf8))
-      precondition(!from.isEmpty && from.count == to.count, "a swap must keep message lengths")
-      return (from, to, Self.isAddressByte(from[from.count - 1]))
-    }
+  init(_ pairs: [(from: String, to: String)]) {
+    for pair in pairs { add(from: pair.from, to: pair.to) }
+  }
+
+  /// Keeps the first few pairs, so a connection's requests can't grow the list without end.
+  mutating func add(from: String, to: String) {
+    let (from, bytes) = (Array(from.utf8), Array(to.utf8))
+    precondition(!from.isEmpty && from.count == bytes.count, "a swap must keep message lengths")
+    guard pairs.count < 16, !pairs.contains(where: { $0.from == from }) else { return }
+    pairs.append((from, bytes, to))
   }
 
   mutating func decide(_ enabled: Bool) {
@@ -360,22 +371,21 @@ struct T3HostSwap {
     isEnabled = enabled
   }
 
-  mutating func apply(_ data: Data) -> Data {
+  /// `onSwap` gets what each match became and the bytes after it.
+  func apply(_ data: Data, onSwap: (String, ArraySlice<UInt8>) -> Void = { _, _ in }) -> Data {
     var bytes = [UInt8](data)
     var index = 0
-    let last = pairs.count - 1
     scan: while index < bytes.count {
-      for (number, pair) in pairs.enumerated() where bytes[index] == pair.from[0] {
-        if skipsLast, number == last { continue }
+      for pair in pairs where bytes[index] == pair.from[0] {
         let end = index + pair.from.count
         guard end <= bytes.count, bytes[index..<end].elementsEqual(pair.from) else { continue }
-        // Inside a longer address or name (127.0.0.10, 127.0.0.1.nip.io) it is another host.
-        if pair.isAddress,
-          (index > 0 && Self.isAddressByte(bytes[index - 1]))
-            || (end < bytes.count && Self.isAddressByte(bytes[end]))
+        // Digits that run on past either end belong to another address or port.
+        if Self.isDigit(pair.from[0]), index > 0, Self.isAddressByte(bytes[index - 1]) { continue }
+        if Self.isDigit(pair.from[pair.from.count - 1]), end < bytes.count,
+          Self.isAddressByte(bytes[end])
         { continue }
         bytes.replaceSubrange(index..<end, with: pair.to)
-        if number == last { swappedLast = true }
+        onSwap(pair.name, bytes[end...])
         index = end
         continue scan
       }
@@ -384,8 +394,12 @@ struct T3HostSwap {
     return Data(bytes)
   }
 
+  static func isDigit(_ byte: UInt8) -> Bool {
+    (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+  }
+
   private static func isAddressByte(_ byte: UInt8) -> Bool {
-    byte == UInt8(ascii: ".") || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+    byte == UInt8(ascii: ".") || isDigit(byte)
   }
 }
 

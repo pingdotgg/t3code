@@ -448,10 +448,9 @@ private struct WeakTunnelView {
 /// every other loopback form loads as `localhost`. Each stand-in is as long as its host, so the
 /// proxy can swap the two in plain HTTP without changing a message's length.
 enum T3Loopback {
-  static let standIns = [
-    (host: "localhost", standIn: "t3lo.test"),
-    (host: "127.0.0.1", standIn: "t3ip.test"),
-  ]
+  static let name = (host: "localhost", standIn: "t3lo.test")
+  static let address = (host: "127.0.0.1", standIn: "t3ip.test")
+  static let standIns = [name, address]
 
   static func isLoopbackHost(_ host: String) -> Bool {
     let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
@@ -463,8 +462,7 @@ enum T3Loopback {
 
   static func standIn(_ url: URL) -> URL {
     guard let host = url.host(percentEncoded: false), isLoopbackHost(host) else { return url }
-    let standIn = standIns.first { $0.host == host }?.standIn ?? standIns[0].standIn
-    return replacingHost(url, with: standIn)
+    return replacingHost(url, with: host == address.host ? address.standIn : name.standIn)
   }
 
   static func shown(_ url: URL) -> URL {
