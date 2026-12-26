@@ -661,22 +661,23 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* TestClock.adjust("2 seconds");
       const claudeId = ProviderInstanceId.make("claude_probe_recovery");
 
-      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
-        drivers: [ClaudeDriver],
-        configMap: {
-          [claudeId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            enabled: true,
-            usageAccess: "allowed",
-            config: makeClaudeConfig({
+      const makeClaude = (access: Pick<ProviderInstanceConfig, "usageAccess">) =>
+        makeProviderInstanceRegistry<ClaudeDriverEnv>({
+          drivers: [ClaudeDriver],
+          configMap: {
+            [claudeId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
               enabled: true,
-              binaryPath: fakeClaudePath,
-              homePath: fixtures.claudeHomePath,
-            }),
+              ...access,
+              config: makeClaudeConfig({
+                enabled: true,
+                binaryPath: fakeClaudePath,
+                homePath: fixtures.claudeHomePath,
+              }),
+            },
           },
-        },
-      });
-      const claude = yield* registry.getInstance(claudeId);
+        }).pipe(Effect.flatMap(({ registry }) => registry.getInstance(claudeId)));
+      const claude = yield* makeClaude({ usageAccess: "allowed" });
       expect(claude).toBeDefined();
 
       const first = yield* claude!.snapshot.refresh;
@@ -708,6 +709,31 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const unchanged = (yield* claude!.snapshot.getSnapshot).usageLimits;
       expect(unchanged?.checkedAt).toBe("1970-01-01T00:02:03.000Z");
       expect(unchanged?.windows[0]?.usedPercent).toBe(12);
+
+      // Without usage access the saved copy stays unread, so a repeated answer keeps its first time.
+      const noAccessClaude = yield* makeClaude({});
+      const noAccess = noAccessClaude!.snapshot;
+      const usedPercent = noAccess.getSnapshot.pipe(
+        Effect.map((snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent),
+      );
+      const initial = yield* noAccess.refresh;
+      expect(initial.auth.workspaceId).toBeUndefined();
+      expect(initial.usageLimits?.checkedAt).toBe("1970-01-01T00:02:03.000Z");
+      yield* TestClock.adjust("1 second");
+      yield* noAccess.applyUsageLimits({
+        checkedAt: "1970-01-01T00:02:04.000Z",
+        windows: [{ ...initial.usageLimits!.windows[0]!, usedPercent: 99 }],
+      });
+      yield* TestClock.adjust("2 minutes");
+      yield* setProbeState(accountA);
+      yield* noAccess.refreshUsage!();
+      expect(yield* usedPercent).toBe(99);
+      yield* noAccessClaude!.invalidateCaches ?? Effect.void;
+      yield* noAccess.refresh;
+      expect(yield* usedPercent).toBe(99);
+      yield* setProbeState({ ...accountA, recentUsage: true });
+      yield* noAccess.refreshUsage!();
+      expect(yield* usedPercent).toBe(12);
 
       yield* TestClock.adjust("1 second");
       yield* fs.writeFileString(

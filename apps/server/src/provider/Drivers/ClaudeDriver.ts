@@ -112,6 +112,28 @@ function matchesCachedUsage(
   );
 }
 
+type UsageReading = {
+  readonly email: string;
+  readonly limits: object;
+  readonly checkedAt: string;
+};
+
+// Without the saved copy, a repeat of the last answer is the only sign of a saved reading.
+function repeatsLastUsage(last: object, reported: object, lastAgeMs: number) {
+  const hasLimits = "limits" in reported;
+  if (hasLimits && lastAgeMs > CACHED_USAGE_ANSWER_MAX_AGE_MS) return false;
+  const hasScopes =
+    "model_scoped" in reported &&
+    Array.isArray(reported.model_scoped) &&
+    reported.model_scoped.length > 0;
+  // A fallback read drops limits, and the model scopes with them.
+  const comparable = (usage: { readonly limits?: unknown; readonly model_scoped?: unknown }) => {
+    const { limits, model_scoped, ...rest } = usage;
+    return { ...rest, ...(hasLimits ? { limits } : {}), ...(hasScopes ? { model_scoped } : {}) };
+  };
+  return NodeUtil.isDeepStrictEqual(comparable(reported), comparable(last));
+}
+
 const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilitiesProbe => {
   const result = { ...capabilities };
   delete result.usage;
@@ -282,35 +304,52 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Boolean(probe.subscriptionType) &&
       !probe.apiKeySource &&
       !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+    const lastUsage = yield* Ref.make<UsageReading | undefined>(undefined);
     const withAccount = (probe: ClaudeCapabilitiesProbe) =>
       readAccount.pipe(
-        Effect.map(({ workspaceId, account, cachedUsage }): ClaudeCapabilitiesProbe => {
-          const result = workspaceId ? { ...probe, workspaceId } : probe;
-          const limits = probe.usage?.rate_limits;
-          if (
-            !usesSavedOAuth(probe) ||
-            !probe.email ||
-            account?.emailAddress !== probe.email ||
-            !probe.usageCheckedAt ||
-            !probe.usage?.rate_limits_available ||
-            !limits
-          ) {
-            return result;
-          }
+        Effect.flatMap(({ workspaceId, account, cachedUsage }) =>
+          Ref.modify(
+            lastUsage,
+            (last): readonly [ClaudeCapabilitiesProbe, UsageReading | undefined] => {
+              const result = workspaceId ? { ...probe, workspaceId } : probe;
+              const { email, usageCheckedAt } = probe;
+              const limits = probe.usage?.rate_limits;
+              if (
+                !usesSavedOAuth(probe) ||
+                !email ||
+                !usageCheckedAt ||
+                !probe.usage?.rate_limits_available ||
+                !limits
+              ) {
+                return [result, last];
+              }
 
-          // get_usage can succeed with a saved reading. Giving it the probe time would
-          // let it replace newer streamed windows.
-          const saved = Option.getOrUndefined(decodeCachedUsage(cachedUsage));
-          if (!saved || saved.accountUuid !== account.accountUuid) return result;
-          const savedAgeMs = Date.parse(probe.usageCheckedAt) - saved.fetchedAtMs;
-          if (savedAgeMs <= 0 || !matchesCachedUsage(saved.utilization, limits, savedAgeMs)) {
-            return result;
-          }
-          return {
-            ...result,
-            usageCheckedAt: DateTime.formatIso(DateTime.makeUnsafe(saved.fetchedAtMs)),
-          };
-        }),
+              // get_usage can succeed with a saved reading. Giving it the probe time would
+              // let it replace newer streamed windows.
+              const checkedAtMs = Date.parse(usageCheckedAt);
+              if (!account?.emailAddress) {
+                return last?.email === email &&
+                  repeatsLastUsage(last.limits, limits, checkedAtMs - Date.parse(last.checkedAt))
+                  ? [{ ...result, usageCheckedAt: last.checkedAt }, last]
+                  : [result, { email, limits, checkedAt: usageCheckedAt }];
+              }
+              const saved = Option.getOrUndefined(decodeCachedUsage(cachedUsage));
+              const savedAgeMs = saved ? checkedAtMs - saved.fetchedAtMs : 0;
+              const checkedAt =
+                saved &&
+                account.emailAddress === email &&
+                saved.accountUuid === account.accountUuid &&
+                savedAgeMs > 0 &&
+                matchesCachedUsage(saved.utilization, limits, savedAgeMs)
+                  ? DateTime.formatIso(DateTime.makeUnsafe(saved.fetchedAtMs))
+                  : usageCheckedAt;
+              return [
+                { ...result, usageCheckedAt: checkedAt },
+                { email, limits, checkedAt },
+              ];
+            },
+          ),
+        ),
       );
 
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
