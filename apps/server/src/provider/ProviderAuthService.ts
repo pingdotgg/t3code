@@ -104,6 +104,13 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
   const getController = (instanceId: ProviderInstanceId, operation: string) =>
     getAuthInstance(instanceId, operation).pipe(Effect.map(({ auth }) => auth));
 
+  // The yield lets the change subscription start before the read, so no check is missed.
+  const currentAndNextSnapshots = (snapshot: ProviderInstance["snapshot"]) =>
+    Stream.merge(
+      snapshot.streamChanges,
+      Stream.fromEffect(Effect.yieldNow.pipe(Effect.andThen(snapshot.getSnapshot))),
+    );
+
   // A provider that was signed out when the attempt began and is signed in now got its login some
   // other way, so the attempt's failure is outdated. A failed account change still applies.
   const dropOutdatedFailure = (
@@ -115,11 +122,7 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
       !lastAttempts.get(state.instanceId)?.signedOutBefore
     )
       return Stream.succeed(state);
-    // The yield lets the change subscription start before the read, so no check is missed.
-    return Stream.merge(
-      snapshot.streamChanges,
-      Stream.fromEffect(Effect.yieldNow.pipe(Effect.andThen(snapshot.getSnapshot))),
-    ).pipe(
+    return currentAndNextSnapshots(snapshot).pipe(
       Stream.map((provider): ProviderAuthState =>
         provider.auth.status === "authenticated"
           ? { ...state, phase: "idle", flowId: null, message: null }
@@ -271,19 +274,28 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
           const { auth, snapshot } = yield* getAuthInstance(input.instanceId, "start");
           yield* checkSharedBinding(input.instanceId, "start", auth);
           const before = yield* snapshot.getSnapshot;
+          // Unknown is no proof: until the first check, the account may well be signed in.
+          const signedOutBefore = before.auth.status === "unauthenticated";
           const state = yield* auth.start(
             ownerSessionId,
             stopSessions(input.instanceId, auth.credentialBinding),
             input.methodId,
             input.returnUrl,
             input.callbackMode,
+            signedOutBefore
+              ? currentAndNextSnapshots(snapshot).pipe(
+                  Stream.filter((provider) => provider.auth.status === "authenticated"),
+                  Stream.concat(Stream.never),
+                  Stream.take(1),
+                  Stream.runDrain,
+                )
+              : undefined,
           );
           // Starting again while a sign-in runs rejoins the same flow.
           if (lastAttempts.get(input.instanceId)?.flowId !== state.flowId)
             lastAttempts.set(input.instanceId, {
               flowId: state.flowId,
-              // Unknown is no proof: until the first check, the account may well be signed in.
-              signedOutBefore: before.auth.status === "unauthenticated",
+              signedOutBefore,
             });
           return state;
         }),

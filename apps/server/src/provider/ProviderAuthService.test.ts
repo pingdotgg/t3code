@@ -15,18 +15,21 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import { makeProviderSession, makeThread } from "../../testkit/PersistenceFixtures.ts";
@@ -555,6 +558,40 @@ describe("ProviderAuthService", () => {
       yield* SubscriptionRef.set(provider, makeProvider("authenticated"));
       assert.deepStrictEqual(yield* latest, [uncheckedFailed]);
     }),
+  );
+
+  it.effect("admits sessions once an open sign-in's provider is verified as signed in", () =>
+    Effect.gen(function* () {
+      const provider = yield* SubscriptionRef.make(makeProvider("unauthenticated"));
+      const waiting = yield* Deferred.make<void>();
+      const auth = yield* ProviderAuthFlow.make({
+        instanceId,
+        credentialBinding: { owner: "provider", key: "cli-login" },
+        methods: Effect.succeed([
+          { id: "browser", name: "Browser", description: null, type: "agent" },
+        ]),
+        authenticate: () => Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+        logout: Effect.void,
+      });
+      const { service } = yield* makeSubscriptionHarness(
+        makeInstance({ instanceId, enabled: true, auth, provider }),
+      );
+      yield* service.start({ instanceId }, owner);
+      yield* Deferred.await(waiting);
+
+      yield* SubscriptionRef.set(provider, makeProvider("authenticated"));
+      yield* TestClock.adjust("1 second");
+
+      assert.strictEqual(
+        yield* auth.withAccess!(Effect.succeed("session opened")),
+        "session opened",
+      );
+
+      // Already signed in, so this attempt changes the account and must keep sessions out.
+      yield* service.start({ instanceId }, owner);
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(yield* auth.isChangingCredentials!);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
   it.effect("stops every live session on the instance before native logout", () =>

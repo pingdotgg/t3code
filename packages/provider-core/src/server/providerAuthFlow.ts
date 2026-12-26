@@ -257,7 +257,14 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
           );
         }),
       ),
-    start: (owner, stopSessions = Effect.void, selectedMethodId, returnUrl, callbackMode) =>
+    start: (
+      owner,
+      stopSessions = Effect.void,
+      selectedMethodId,
+      returnUrl,
+      callbackMode,
+      signedInElsewhere = Effect.never,
+    ) =>
       lock.withPermit(
         Effect.gen(function* () {
           if (!closed && operation === "auth" && active?.owner === owner)
@@ -322,7 +329,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 detail: "The provider did not advertise this sign-in method.",
               });
             yield* stopSessions.pipe(Effect.ensuring(stopOwnedSessions));
-            yield* options.authenticate(methodId, {
+            const authenticate = options.authenticate(methodId, {
               flowId: id,
               expiresAt: flow.expiresAt,
               ...(returnUrl ? { returnUrl } : {}),
@@ -353,6 +360,15 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 });
               }),
             });
+            // While verifying, the attempt's own refresh reports the login; let it finish itself.
+            const supersede = signedInElsewhere.pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  snapshot.value.state.phase === "verifying" ? Effect.never : Effect.void,
+                ),
+              ),
+            );
+            yield* Effect.raceFirst(authenticate, supersede);
           }).pipe(
             Effect.scoped,
             Effect.timeoutOrElse({
