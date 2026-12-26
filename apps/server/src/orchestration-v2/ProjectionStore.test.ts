@@ -3104,6 +3104,46 @@ it.effect("lists as idle only the delegated children Stop has nothing to do for"
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a newer run releases ended background work and keeps running work listed", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:ended-work");
+    const providerThreadId = ProviderThreadId.make("provider-thread:ended-work");
+    const runId = RunId.make("run:ended-work:1");
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:ended-work:created",
+        makeThread(threadId, now, {
+          projectId: ProjectId.make("project:ended-work"),
+          title: "Ended work",
+        }),
+      ),
+    );
+    const listedAfter = Effect.fnUntraced(function* (key: string, lastRunOrdinal: number) {
+      yield* store.apply({
+        id: EventId.make(`event:ended-work:${key}`),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: makeProviderThread(threadId, providerThreadId, now, {
+          firstRunOrdinal: 1,
+          lastRunOrdinal,
+          pendingBackgroundTasks: [
+            { taskId: "ended", kind: "subagent", ended: true, runId },
+            { taskId: "running", kind: "subagent", runId },
+          ],
+        }),
+      });
+      const { providerThreads } = yield* store.getThreadRecords(threadId, ["providerThreads"]);
+      return providerThreads[0]?.pendingBackgroundTasks?.map((task) => task.taskId);
+    });
+    assert.deepEqual(yield* listedAfter("report", 1), ["ended", "running"]);
+    assert.deepEqual(yield* listedAfter("same-run", 1), ["ended", "running"]);
+    assert.deepEqual(yield* listedAfter("wake-run", 2), ["running"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("stopping a settled thread's idle provider session keeps its updatedAt", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -976,7 +976,8 @@ export function deriveThreadPendingBackgroundTasks(
     providerThreads: projection.providerThreads.map((thread) => ({
       ...thread,
       pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(
-        (task) => !foregroundTaskIds.has(task.taskId),
+        (task) =>
+          !foregroundTaskIds.has(task.taskId) && !(task.ended === true && liveRunIds.size > 0),
       ),
     })),
     turnItems: projection.turnItems.filter(

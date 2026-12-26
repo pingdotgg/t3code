@@ -2422,7 +2422,7 @@ export default function ChatView(props: ChatViewProps) {
   const reopenedRemoteTasks = useReopenedRemoteTasks(subagentsOwnerRef);
   const hasActiveSubagents = hasActiveFamilySubagents({
     projectedSubagents,
-    pendingSubagentTasks,
+    pendingSubagentTasks: pendingSubagentTasks.filter((task) => task.ended !== true),
     runningSubagentCount: activeThreadShell?.runningSubagentCount ?? 0,
     childSubagentShells,
     reopenedRemoteTaskIds: reopenedRemoteTasks,

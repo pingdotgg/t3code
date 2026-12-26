@@ -410,7 +410,7 @@ export function deriveRunningSubagentCount(input: {
 
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
-      if (task.kind !== "subagent" || task.taskId.length === 0) {
+      if (task.kind !== "subagent" || task.ended === true || task.taskId.length === 0) {
         continue;
       }
       const existing = byTaskId.get(task.taskId);
