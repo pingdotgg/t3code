@@ -39,7 +39,16 @@ export type Dictation = {
  * transcription keep running if the user navigates away (with GlobalVoiceInputControl showing
  * the floating edge pill).
  */
-export function useDictation(draft: VoiceInputTarget & { readonly disabled: boolean }): Dictation {
+export function useDictation(
+  draft: Omit<VoiceInputTarget, "acceptsRecording"> & {
+    readonly disabled: boolean;
+    /**
+     * False once the selected model cannot take the recording `recordingHandler` attaches. The
+     * model alone: a preference turned off mid-recording must not send the clip to transcription.
+     */
+    readonly modelAcceptsAudio?: boolean;
+  },
+): Dictation {
   const global = useGlobalVoiceInput();
   const isFocused = useIsFocused();
   const draftRef = useRef(draft);
@@ -78,7 +87,12 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
-      void globalVoiceSession.start(captured);
+      void globalVoiceSession.start({
+        ...captured,
+        acceptsRecording: () =>
+          draftRef.current.ownerKey !== captured.ownerKey ||
+          draftRef.current.modelAcceptsAudio !== false,
+      });
     },
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),

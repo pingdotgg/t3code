@@ -65,7 +65,9 @@ function replaceChoice(choice: AudioChoice, previous = readChoice()) {
 }
 
 export function chooseAudioDestination(destination: AudioDestination | null) {
-  replaceChoice(destination ? { id: randomUUID(), destination } : "off");
+  const id = destination ? randomUUID() : null;
+  replaceChoice(destination && id ? { id, destination } : "off");
+  return id;
 }
 
 export function pendingCloudAudioChoice(

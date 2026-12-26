@@ -1008,12 +1008,13 @@ export const Composer = memo(function Composer(props: {
           queuedEdit.modelSelection,
         )
       : picks.current;
-  const acceptsAudio =
-    dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
+  const modelAcceptsAudio = audioModel?.supportsAudioInput === true;
+  const acceptsAudio = dictationEnabled && maxAudioBytes !== undefined && modelAcceptsAudio;
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,
+    modelAcceptsAudio,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
         ? (path, { signal, durationMillis }) =>

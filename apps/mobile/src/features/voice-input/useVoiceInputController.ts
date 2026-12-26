@@ -28,6 +28,11 @@ export function useVoiceInputController(input: {
   readonly disabled?: boolean;
   readonly hidden?: boolean;
   readonly recordingHandler?: VoiceInputTarget["recordingHandler"];
+  /**
+   * False once the selected model cannot take the recording `recordingHandler` attaches. The
+   * model alone: a preference turned off mid-recording must not send the clip to transcription.
+   */
+  readonly modelAcceptsAudio?: boolean;
   readonly onChangeDraftMessage: (value: string, selection: ComposerEditorSelection) => void;
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
@@ -85,6 +90,7 @@ export function useVoiceInputController(input: {
       waitForDraft: captured.waitForDraft,
       label: captured.label,
       recordingHandler: captured.recordingHandler ?? null,
+      acceptsRecording: () => !ownsDraft() || latestInput.current.modelAcceptsAudio !== false,
       open: () => {
         // The inspector's private stack can still report its thread after the pane closes.
         const root = rootNavigationRef.getRootState();

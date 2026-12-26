@@ -130,6 +130,8 @@ export type VoiceInputTarget = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
   readonly recordingHandler: VoiceRecordingHandler | null;
+  /** Read when the recording ends: false once the draft's model no longer takes audio. */
+  readonly acceptsRecording?: () => boolean;
 };
 
 export type VoiceInputSnapshot = {
@@ -309,6 +311,7 @@ class GlobalVoiceSession {
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
+      canAttachRecording: () => this.target?.acceptsRecording?.() !== false,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
         if (route !== null) return route.transcriber;

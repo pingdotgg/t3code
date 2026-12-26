@@ -5,6 +5,7 @@ import {
   type VoiceStreamingSession,
   type VoiceInputFailure,
   type VoiceTranscriptionOptions,
+  type VoiceTranscriptionPreparation,
 } from "@t3tools/client-runtime/voice-input";
 import * as Schema from "effect/Schema";
 import { requestMicrophone } from "./requestMicrophone";
@@ -243,9 +244,12 @@ export function createBrowserPcmCapture(
       if (recordingUri === uri) recordingUri = null;
     },
     transcriber: {
-      prepare: async (options: VoiceTranscriptionOptions): Promise<PreparedVoiceTranscription> => {
+      prepare: async (
+        options: VoiceTranscriptionPreparation,
+      ): Promise<PreparedVoiceTranscription> => {
         signal = options.signal;
-        let acceptingAudio = true;
+        // A finished recording has no audio left to stream, and nothing would end the wait for it.
+        let acceptingAudio = !options.recorded;
         stopAcceptingAudio = () => {
           acceptingAudio = false;
         };
