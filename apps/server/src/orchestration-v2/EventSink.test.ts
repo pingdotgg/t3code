@@ -1686,10 +1686,20 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           runEvent("event:foundation-interrupt-guard:run", "run.created", run),
         ],
       });
-      const signalItem = (id: TurnItemId, type: "run_interrupt_request" | "run_interrupt_result") =>
+      const signalItem = (
+        id: TurnItemId,
+        type: "run_interrupt_request" | "run_interrupt_result",
+        status: "completed" | "cancelled" = "completed",
+      ) =>
         turnItemUpdatedEvent(
-          `event:${id}`,
-          makeTurnItem(threadId, id, now, { type, runId, title: "Interrupt", message: "Stopped" }),
+          `event:${id}:${status}`,
+          makeTurnItem(threadId, id, now, {
+            type,
+            runId,
+            status,
+            title: "Interrupt",
+            message: "Stopped",
+          }),
         );
       const completeRun = (suffix: string) =>
         eventSink.writeIfRunCurrent({
@@ -1710,6 +1720,12 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       const refused = yield* completeRun("refused");
       assert.isFalse(refused.committed);
       assert.deepEqual(refused.storedEvents, []);
+
+      // A workspace retry cancels the rows of an earlier Stop; that result answers no later one.
+      yield* eventSink.write({
+        events: [signalItem(resultId, "run_interrupt_result", "cancelled")],
+      });
+      assert.isFalse((yield* completeRun("retried")).committed);
 
       yield* eventSink.write({ events: [signalItem(resultId, "run_interrupt_result")] });
       assert.isTrue((yield* completeRun("paired")).committed);

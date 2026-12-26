@@ -44,6 +44,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -922,6 +923,25 @@ export const layer: Layer.Layer<
           completedAt,
         };
         const allocateEventId = () => idAllocator.allocate.event({ threadId: input.run.threadId });
+        const loadRunInterruptReason = input.loadRunInterruptReason?.() ?? Effect.undefined;
+        const makeInterruptResultEvent = (reason: string | undefined) =>
+          Effect.map(allocateEventId(), (id) => ({
+            id,
+            type: "turn-item.updated" as const,
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            nodeId: input.rootNode.id,
+            providerInstanceId: input.run.providerInstanceId,
+            occurredAt: completedAt,
+            payload: makeInterruptResultTurnItem({
+              idAllocator,
+              run: input.run,
+              rootNode: input.rootNode,
+              providerThread: input.providerThread,
+              reason,
+              completedAt,
+            }),
+          }));
         const buildRestoredHandoffEvents = () =>
           input.terminal.promptDropped === true &&
           input.restoredHandoffs !== undefined &&
@@ -947,28 +967,7 @@ export const layer: Layer.Layer<
             (input.hasUnpairedRunInterruptRequest === undefined
               ? false
               : yield* input.hasUnpairedRunInterruptRequest())
-              ? [
-                  {
-                    id: yield* allocateEventId(),
-                    type: "turn-item.updated" as const,
-                    threadId: input.run.threadId,
-                    runId: input.run.id,
-                    nodeId: input.rootNode.id,
-                    providerInstanceId: input.run.providerInstanceId,
-                    occurredAt: completedAt,
-                    payload: makeInterruptResultTurnItem({
-                      idAllocator,
-                      run: input.run,
-                      rootNode: input.rootNode,
-                      providerThread: input.providerThread,
-                      reason:
-                        input.loadRunInterruptReason === undefined
-                          ? undefined
-                          : yield* input.loadRunInterruptReason(),
-                      completedAt,
-                    }),
-                  },
-                ]
+              ? [yield* makeInterruptResultEvent(yield* loadRunInterruptReason)]
               : [];
           const earlyEvents = [...unpairedInterruptEvents, ...restoredHandoffEvents];
           if (earlyEvents.length > 0) {
@@ -990,9 +989,7 @@ export const layer: Layer.Layer<
         }
         const reason =
           input.terminal.status === "interrupted"
-            ? ((input.loadRunInterruptReason === undefined
-                ? undefined
-                : yield* input.loadRunInterruptReason()) ?? input.terminal.reason)
+            ? ((yield* loadRunInterruptReason) ?? input.terminal.reason)
             : undefined;
         const open = input.openRunOwnedSubagents ?? emptyOpenRunOwnedSubagentProjection();
         const hasOpenSubagentProjection =
@@ -1120,25 +1117,7 @@ export const layer: Layer.Layer<
               payload: finalizedAttempt,
             },
             ...(input.terminal.status === "interrupted"
-              ? [
-                  {
-                    id: yield* allocateEventId(),
-                    type: "turn-item.updated" as const,
-                    threadId: input.run.threadId,
-                    runId: input.run.id,
-                    nodeId: input.rootNode.id,
-                    providerInstanceId: input.run.providerInstanceId,
-                    occurredAt: completedAt,
-                    payload: makeInterruptResultTurnItem({
-                      idAllocator,
-                      run: input.run,
-                      rootNode: input.rootNode,
-                      providerThread: input.providerThread,
-                      reason,
-                      completedAt,
-                    }),
-                  },
-                ]
+              ? [yield* makeInterruptResultEvent(reason)]
               : []),
             // Codex reports a hook that stops the turn as completed; keep its reason visible.
             ...(input.terminal.status === "completed" && input.terminal.reason !== undefined
@@ -1235,12 +1214,13 @@ export const layer: Layer.Layer<
           ],
         } satisfies Parameters<typeof eventSink.writeWithEffects>[0];
         if (input.writeIfRunCurrent !== undefined) {
-          const result = yield* eventSink.writeIfRunCurrent({
+          const write = {
             threadId: input.run.threadId,
             runId: input.run.id,
             activeAttemptId: input.writeIfRunCurrent.activeAttemptId,
             expectedStatus: input.writeIfRunCurrent.expectedStatus,
-            ...(input.writeIfRunCurrent.unlessInterruptRequested === true
+            ...(persistedStatus === "failed" ||
+            input.writeIfRunCurrent.unlessInterruptRequested === true
               ? {
                   unlessInterruptRequested: {
                     requestId: idAllocator.derive.runSignalTurnItem({
@@ -1266,7 +1246,18 @@ export const layer: Layer.Layer<
                 }
               : {}),
             keepStoredContextUsage: true,
-          });
+          } satisfies Parameters<typeof eventSink.writeIfRunCurrent>[0];
+          let result = yield* eventSink.writeIfRunCurrent(write);
+          if (!result.committed && persistedStatus === "failed") {
+            // Refused for a pending Stop, or because the run moved on, which refuses this one too.
+            result = yield* eventSink.writeIfRunCurrent({
+              ...Struct.omit(write, ["unlessInterruptRequested"]),
+              events: [
+                yield* makeInterruptResultEvent(yield* loadRunInterruptReason),
+                ...finalization.events,
+              ],
+            });
+          }
           if (!result.committed) {
             if (restoredHandoffEvents.length > 0) {
               yield* eventSink.writeWithEffects({
@@ -1412,6 +1403,9 @@ export const layer: Layer.Layer<
                   input.providerTurnOrdinal * 100 + 1,
                 ),
                 failureItemPersisted: false,
+                ...(input.loadRunInterruptReason === undefined
+                  ? {}
+                  : { loadRunInterruptReason: input.loadRunInterruptReason }),
                 refreshAfterTurn,
                 writeIfRunCurrent: {
                   activeAttemptId: input.attemptId,
@@ -2700,6 +2694,9 @@ export const layer: Layer.Layer<
                       ...(recoveredHandoffs === undefined
                         ? {}
                         : { restoredHandoffs: recoveredHandoffs }),
+                      ...(input.loadRunInterruptReason === undefined
+                        ? {}
+                        : { loadRunInterruptReason: input.loadRunInterruptReason }),
                       lostToolCalls,
                       completedAt,
                       terminal: {
@@ -2921,6 +2918,9 @@ export const layer: Layer.Layer<
                             activeAttemptId: input.attempt.id,
                             expectedStatus: "running",
                           },
+                          ...(input.loadRunInterruptReason === undefined
+                            ? {}
+                            : { loadRunInterruptReason: input.loadRunInterruptReason }),
                           openRunOwnedSubagents: openSubagents,
                           terminal: makeFailedTerminalEvent(
                             makeProviderFailure({
