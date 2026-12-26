@@ -151,6 +151,7 @@ export function parseAddProjectRemoteSource(
   return (value ? sourceControlClients.find(value)?.kind : undefined) ?? "url";
 }
 
+const DOTTED_HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const REPOSITORY_SHORTHAND = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]+(?:\.git)?$/;
 
 /**
@@ -219,11 +220,21 @@ function knownProviderKind(
 export function normalizePastedCloneUrl(input: string, known?: KnownSourceControlHosts): string {
   const trimmed = input.trim();
   if (REPOSITORY_SHORTHAND.test(trimmed)) return defaultHostCloneUrl(trimmed) ?? trimmed;
+  const [host, owner, repo] = trimmed.split(/[?#]/, 1)[0]!.split("/", 3);
+  const candidate =
+    host &&
+    host.length <= 253 &&
+    DOTTED_HOSTNAME.test(host) &&
+    owner &&
+    repo &&
+    !/[\s:\\]/.test(trimmed)
+      ? "https://" + trimmed
+      : trimmed;
   return (
     sourceControlClients.repositoryUrlFromPage(
-      trimmed,
-      known && knownProviderKind(trimmed, known),
-    ) ?? trimmed
+      candidate,
+      known && knownProviderKind(candidate, known),
+    ) ?? candidate
   );
 }
 
