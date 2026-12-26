@@ -1,9 +1,10 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ThreadShell, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { foldSearchText } from "@t3tools/shared/path";
+import * as Atom from "effect/reactivity/Atom";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -102,6 +103,42 @@ export function threadGroupPinTargets<T extends Pinnable>(
   return heading.section === "pinned"
     ? (pinnedByGroup.get(heading.groupId) ?? NO_PIN_TARGETS)
     : members;
+}
+
+/**
+ * Groups with a pinned thread on a machine where this connection cannot unpin it, also when the
+ * list hides that thread. Only those machines' threads are read, so updates elsewhere cost nothing.
+ */
+export function createUnpinBlockedGroupIdsAtom<Permissions>(input: {
+  /** Every enabled machine's permissions, in the client's own shape. */
+  readonly permissionsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, Permissions>>;
+  readonly canOperate: (permissions: Permissions) => boolean;
+  readonly listEnvironmentsAtom: Atom.Atom<{
+    readonly pinningEnvironmentIds: ReadonlySet<EnvironmentId>;
+  }>;
+  /** Unfiltered, as the threads Unpin group acts on are. */
+  readonly environmentThreadsAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
+}) {
+  return Atom.make((get): ReadonlySet<string> => {
+    const groupIds = new Set<string>();
+    const { pinningEnvironmentIds } = get(input.listEnvironmentsAtom);
+    for (const [environmentId, permissions] of get(input.permissionsAtom)) {
+      if (input.canOperate(permissions) && pinningEnvironmentIds.has(environmentId)) continue;
+      for (const { archivedAt, group, pinnedAt } of get(
+        input.environmentThreadsAtom(environmentId),
+      )) {
+        if (archivedAt === null && pinnedAt != null && group) groupIds.add(group.id);
+      }
+    }
+    return groupIds;
+  }).pipe(
+    Atom.withEquality<ReadonlySet<string>>(
+      (left, right) => left.size === right.size && [...left].every((id) => right.has(id)),
+    ),
+    Atom.withLabel("unpin-blocked-group-ids"),
+  );
 }
 
 type GroupMember = Pick<

@@ -23,6 +23,7 @@ import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
+import { createUnpinBlockedGroupIdsAtom } from "./threadGroups.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
@@ -117,6 +118,49 @@ describe("v2 thread shell lists", () => {
 
     registry.set(threadGroupsEnabledAtom(remoteEnvironmentId), true);
     expect(groups()).toEqual([group, group]);
+  });
+
+  it("blocks Unpin group for a tag-hidden pin on a machine this connection cannot change", () => {
+    const harness = makeHarness([environmentId, remoteEnvironmentId]);
+    const { registry, snapshotAtom } = harness;
+    const threads = createEnvironmentThreadShellAtoms({
+      ...harness,
+      hiddenThreadTagsAtom: () => Atom.make(["private"]),
+    });
+    const group = { id: "launch", name: "Launch week" };
+    const pin = { ...v2ThreadShell, group, pinnedAt: v2Now };
+    const setRemote = (thread: OrchestrationV2ThreadShell) =>
+      registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [thread] });
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [pin] });
+    setRemote({ ...pin, tags: ["private"] });
+    const read: EnvironmentId[] = [];
+    const blockedGroupIdsAtom = createUnpinBlockedGroupIdsAtom({
+      permissionsAtom: Atom.make(
+        new Map([
+          [environmentId, true],
+          [remoteEnvironmentId, false],
+        ]),
+      ),
+      canOperate: (allowed) => allowed,
+      listEnvironmentsAtom: Atom.make({
+        pinningEnvironmentIds: new Set([environmentId, remoteEnvironmentId]),
+      }),
+      environmentThreadsAtom: (id) => {
+        read.push(id);
+        return threads.environmentThreadsAtom(id);
+      },
+    });
+
+    expect(
+      registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.environmentId),
+    ).toEqual([environmentId]);
+    expect([...registry.get(blockedGroupIdsAtom)]).toEqual([group.id]);
+    // Unpin leaves an unpinned member alone, so it blocks nothing.
+    setRemote({ ...pin, pinnedAt: null });
+    expect([...registry.get(blockedGroupIdsAtom)]).toEqual([]);
+    expect(new Set(read), "machines whose threads were read").toEqual(
+      new Set([remoteEnvironmentId]),
+    );
   });
 
   it("hides a moved thread's copy only once its continuation is known to be archived or deleted", () => {

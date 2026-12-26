@@ -7,6 +7,7 @@ import {
   createEnvironmentServerConfigsAtom,
   createEnvironmentShellSummaryAtom,
 } from "@t3tools/client-runtime/state/shell";
+import { createUnpinBlockedGroupIdsAtom } from "@t3tools/client-runtime/state/thread-groups";
 import { nextSnoozeWakeAfter } from "@t3tools/client-runtime/state/thread-list";
 import { createThreadListEnvironmentsAtom } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
@@ -37,7 +38,7 @@ import { useSyncExternalStoreWhileVisible } from "../lib/useAtomValueWhileVisibl
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
-import { olderSettledThreads, threadFamilies } from "./threads.ts";
+import { environmentThreadShells, olderSettledThreads, threadFamilies } from "./threads.ts";
 
 export interface OperateScopeState {
   readonly canOperate: boolean;
@@ -73,6 +74,13 @@ export const threadListEnvironmentsAtom = createThreadListEnvironmentsAtom(
   environmentServerConfigsAtom,
   connectedEnvironmentIdsAtom,
 );
+
+export const unpinBlockedGroupIdsAtom = createUnpinBlockedGroupIdsAtom({
+  permissionsAtom: environmentOperateScopesAtom,
+  canOperate: (scope) => scope.canOperate,
+  listEnvironmentsAtom: threadListEnvironmentsAtom,
+  environmentThreadsAtom: environmentThreadShells.environmentThreadsAtom,
+});
 
 export const workspaceConnections = createWorkspaceConnectionAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,

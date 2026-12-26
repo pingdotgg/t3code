@@ -24,6 +24,7 @@ import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
+import { unpinBlockedGroupIdsAtom } from "../../state/thread-row-permissions-atom";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -51,6 +52,7 @@ import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thre
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
+import * as Atom from "effect/reactivity/Atom";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
   type M,
@@ -778,6 +780,8 @@ export type ThreadGroupHeadingActions = Pick<
   | "unsnoozeThreads"
 >;
 
+const NO_BLOCKED_GROUPS = Atom.make<ReadonlySet<string>>(new Set<string>());
+
 /**
  * A thread group's heading: toggles its rows, and long press or ⋯ starts a thread in it, pins,
  * settles, snoozes, renames or ungroups it.
@@ -825,6 +829,9 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
+  const unpinBlockedGroupIds = useAtomValue(pinned ? unpinBlockedGroupIdsAtom : NO_BLOCKED_GROUPS);
+  // Unpin also changes pinned members the list hides, and leaves unpinned members alone.
+  const canPin = pinned ? !unpinBlockedGroupIds.has(heading.group.id) : props.canPin;
   const destinations = props.newThreadDestinations;
   const newThreadTitle = gt`New thread in group`;
   const menuActions: MenuAction[] = [
@@ -851,7 +858,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
             id: GROUP_MENU_ACTION_IDS.pin,
             title: pinned ? gt`Unpin group` : gt`Pin group`,
             image: pinned ? "pin.slash" : "pin",
-            attributes: { disabled: !props.canPin },
+            attributes: { disabled: !canPin },
           } satisfies MenuAction,
         ]
       : []),
@@ -914,7 +921,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
     }
     if (event === GROUP_MENU_ACTION_IDS.edit) navigation.navigate("ThreadGroupEdit", heading.group);
     if (event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group, m);
-    if (event === GROUP_MENU_ACTION_IDS.pin && props.canPin) run("pin");
+    if (event === GROUP_MENU_ACTION_IDS.pin && canPin) run("pin");
     if (event === GROUP_MENU_ACTION_IDS.settle && props.canSettle) run("settle");
     if (event === GROUP_MENU_ACTION_IDS.wake && props.canSnooze) run("wake");
     if (!props.canSnooze) return;
