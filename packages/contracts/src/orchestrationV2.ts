@@ -1913,6 +1913,8 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   ordinalWithinScope: NonNegativeInt,
   appRunOrdinal: Schema.NullOr(PositiveInt),
   ref: CheckpointRef,
+  /** How the folder was when the run began, if the thread had moved there since the checkpoint before. */
+  startRef: Schema.optional(CheckpointRef),
   conversationOnly: Schema.optional(Schema.Literal(true)),
   status: Schema.Literals(["ready", "missing", "error", "stale"]),
   files: Schema.Array(OrchestrationV2CheckpointFileSummary),

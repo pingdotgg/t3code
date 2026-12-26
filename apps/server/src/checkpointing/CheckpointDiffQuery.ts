@@ -113,7 +113,9 @@ function repositoryDiffRange(
     .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope);
   const from = ready[0];
   const to = ready.findLast((checkpoint) => checkpoint.runId !== null);
-  return from === undefined || to === undefined || from === to ? undefined : { from, to };
+  if (from === undefined || to === undefined || from === to) return undefined;
+  const startRef = ready[1]?.startRef;
+  return { from: startRef == null ? from : { ...from, ref: startRef }, to };
 }
 
 /** @public */
@@ -427,6 +429,14 @@ export const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => false));
       const isSingleTurn = input.fromTurnCount > 0 && input.toTurnCount === input.fromTurnCount + 1;
 
+      // The range's first turn began in a folder the thread had just moved to.
+      const startRef = projection.checkpoints.find(
+        (checkpoint) =>
+          checkpoint.status !== "stale" &&
+          checkpoint.scopeId === toCheckpoint.scopeId &&
+          checkpoint.ordinalWithinScope === input.fromTurnCount + 1,
+      )?.startRef;
+
       // Capture compares against the preceding scope ordinal, even when that
       // checkpoint belongs to a stopped run, has no run, or kept a non-ready run row
       // whose baseline ref was later captured in Git.
@@ -450,7 +460,8 @@ export const make = Effect.gen(function* () {
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
       let fromCheckpointRef =
-        input.fromTurnCount === 0
+        startRef ??
+        (input.fromTurnCount === 0
           ? firstScope === undefined
             ? undefined
             : yield* checkpointRefForScopeOrdinal({
@@ -459,7 +470,7 @@ export const make = Effect.gen(function* () {
               }).pipe(Effect.provideService(Digest.Digest, digest))
           : (parentCheckpointRef ??
             readyCheckpoints.find((checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount)
-              ?.ref);
+              ?.ref));
       const missingBaseline =
         input.fromTurnCount === 0 &&
         firstScope !== undefined &&

@@ -777,14 +777,17 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
   ),
 );
 
-it.live(
-  "a file rewind after a move restores only what was snapshotted in the new task folder",
-  () =>
+it.live.each([
+  { to: 1, left: [null, null, null], unrestored: undefined },
+  // Only `api` was unchanged in the old folder, so only its later snapshot still stands for it.
+  { to: 0, left: ["2", "2", null], unrestored: ["shop", "web"] },
+])(
+  "a turn after a move is compared with the new task folder, and a rewind to $to keeps its files",
+  (row) =>
     withThread({ projectIsRepository: true }, (thread) =>
       Effect.gen(function* () {
         const { path, folders, write, read } = thread;
         const store = yield* ProjectionStore.ProjectionStoreV2;
-        // The turn leaves `api` clean, which is only remembered; `shop` and `web` get snapshots.
         yield* thread.turn(
           1,
           Effect.all([
@@ -793,24 +796,25 @@ it.live(
           ]),
         );
         const moved = yield* thread.move("feature/other");
-        const own = Object.values(moved).map((folder) => path.join(folder, "README.md"));
+        const files = (name: string) =>
+          [moved.shop, moved.web, moved.api].map((folder) => path.join(folder, name));
+        // `web` stays clean until the turn, so its start is snapshotted only when the turn ends.
+        const own = [path.join(moved.shop, "README.md"), path.join(moved.api, "README.md")];
         yield* Effect.forEach(own, (file) => write(file, "own edit\n"));
-        yield* thread.turn(2, write(path.join(moved.api, "a.txt"), "2"));
+        const changed = yield* thread.turn(
+          2,
+          Effect.forEach(files("b.txt"), (file) => write(file, "2")),
+        );
+        assert.deepEqual(changed, { shop: ["b.txt"], web: ["b.txt"], api: ["b.txt"] });
+
         const requestId = CommandId.make("command:rewind:moved");
-
-        yield* thread.rewind(1, requestId);
-
-        assert.deepEqual(yield* Effect.forEach(own, read), [
-          "own edit\n",
-          "own edit\n",
-          "own edit\n",
-        ]);
-        // `api` was snapshotted in the new folder when the turn began, so its turn is undone.
-        assert.isNull(yield* read(path.join(moved.api, "a.txt")));
-        assert.deepEqual((yield* store.getThread(threadId)).rollbackUnrestored, {
-          requestId,
-          repositories: ["shop", "web"],
-        });
+        yield* thread.rewind(row.to, requestId);
+        assert.deepEqual(yield* Effect.forEach(files("b.txt"), read), row.left);
+        assert.deepEqual(yield* Effect.forEach(own, read), ["own edit\n", "own edit\n"]);
+        assert.deepEqual(
+          (yield* store.getThread(threadId)).rollbackUnrestored?.repositories,
+          row.unrestored,
+        );
       }),
     ),
 );

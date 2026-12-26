@@ -48,6 +48,9 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 export const ROLLBACK_FAILED_MESSAGE =
   "The provider could not roll back this conversation. Try again; if it keeps failing, check the provider and server logs.";
 
+const FILES_FROM_ELSEWHERE_MESSAGE =
+  "T3 Code cannot confirm that this snapshot was taken in the thread's current folder, so nothing was rewound. Rewind the conversation without restoring files instead.";
+
 export class CheckpointRollbackExecutionError extends Schema.TaggedError<CheckpointRollbackExecutionError>()(
   "CheckpointRollbackExecutionError",
   {
@@ -57,6 +60,7 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
+      "files-from-elsewhere",
     ]),
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -74,6 +78,8 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
         return `Provider turn for rollback target ${this.checkpointId} is unavailable on provider thread ${this.providerThreadId}.`;
       case "shared-workspace":
         return SHARED_WORKSPACE_RESTORE_MESSAGE;
+      case "files-from-elsewhere":
+        return FILES_FROM_ELSEWHERE_MESSAGE;
       case "unexpected-failure":
         return ROLLBACK_FAILED_MESSAGE;
     }
@@ -86,12 +92,13 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
 /**
- * The message clients see when a rollback fails. Only a held Git index lock
- * gets its own explanation; other reasons carry internal ids or raw Git
+ * The message clients see when a rollback fails. A refused file restore and a held
+ * Git index lock get their own explanation; other reasons carry internal ids or raw Git
  * output, so they fall back to the generic message.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
+  if (error.reason === "files-from-elsewhere") return error.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
     ? GIT_INDEX_LOCKED_DETAIL
@@ -182,29 +189,21 @@ export const layer: Layer.Layer<
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
       let setAside: { readonly worktreePath: string; readonly aside: string } | undefined;
-      const putBack = Effect.suspend(() => {
+      yield* Effect.addFinalizer(() => {
         if (setAside === undefined) return Effect.void;
         const { worktreePath, aside } = setAside;
         return fileSystem.remove(worktreePath, { recursive: true, force: true }).pipe(
           Effect.andThen(fileSystem.rename(path.join(aside, "folder"), worktreePath)),
-          // From here a second attempt would delete the folder it just put back.
-          Effect.andThen(Effect.sync(() => (setAside = undefined))),
-          Effect.andThen(
-            fileSystem.remove(aside, { recursive: true, force: true }).pipe(Effect.ignore),
-          ),
-        );
-      }).pipe(Effect.uninterruptible);
-      yield* Effect.addFinalizer(() =>
-        putBack.pipe(
+          Effect.andThen(fileSystem.remove(aside, { recursive: true, force: true })),
           Effect.catchCause((cause) =>
             Effect.logWarning("Edit from here left a worktree folder set aside", {
-              worktreePath: setAside?.worktreePath,
-              setAside: setAside && path.join(setAside.aside, "folder"),
+              worktreePath,
+              setAside: path.join(aside, "folder"),
               cause,
             }),
           ),
-        ),
-      );
+        );
+      });
       const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
       if (context.thread.deletedAt !== null) return;
       if (context.hasActiveRun === true) {
@@ -446,16 +445,34 @@ export const layer: Layer.Layer<
         });
       }
       const targets = [
-        ...(restoreFiles && checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
+        ...(checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
         ...repositoryTargets,
-      ];
+      ].map((target) => {
+        // The first discarded turn may have begun in a folder the thread moved to just before.
+        const next = context.staleCheckpoints.find(
+          ({ scopeId, ordinalWithinScope }) =>
+            scopeId === target.scope.id &&
+            ordinalWithinScope > target.checkpoint.ordinalWithinScope,
+        );
+        return next?.startRef === undefined
+          ? target
+          : { ...target, checkpoint: { ...target.checkpoint, ref: next.startRef } };
+      });
       if (restoreFiles && targets.length === 0) return yield* invalidTarget();
       // Work in the folder a thread moved to is in no snapshot of the folder it left.
-      const fromElsewhere = yield* Effect.filter(targets, checkpoints.isFromElsewhere);
+      const fromElsewhere = restoreFiles
+        ? yield* Effect.filter(targets, checkpoints.isFromElsewhere)
+        : [];
       const restoreTargets = targets.filter((target) => !fromElsewhere.includes(target));
+      if (restoreFiles && restoreTargets.length === 0) {
+        return yield* new CheckpointRollbackExecutionError({
+          reason: "files-from-elsewhere",
+          threadId: input.threadId,
+          providerThreadId: input.providerThreadId,
+          checkpointId: input.checkpointId,
+        });
+      }
       const unrestored = [...fromElsewhere.map((target) => target.scope), ...unrestorable];
-      // Without a restore the new checkout would replace the edits in the folder set aside for it.
-      if (fromElsewhere.some((target) => target.scope === scope)) yield* putBack;
 
       const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({

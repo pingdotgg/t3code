@@ -4,7 +4,6 @@ import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
-  CommandId,
   EventId,
   NodeId,
   ProjectId,
@@ -360,8 +359,12 @@ const seedRealGitRollbackThread = (input: {
     });
   });
 
-/** Rewrites a snapshot as one from before snapshots named their folder. */
-const forgetSnapshotFolder = Effect.fnUntraced(function* (cwd: string, scopeId: CheckpointScopeId) {
+/** Rewrites a snapshot as one from before snapshots named their folder, or HEAD's last move. */
+const forgetSnapshotFolder = Effect.fnUntraced(function* (
+  cwd: string,
+  scopeId: CheckpointScopeId,
+  forgetMove = false,
+) {
   const ref = yield* CheckpointService.checkpointRefForScopeOrdinal({
     scopeId,
     ordinalWithinScope: 0,
@@ -372,7 +375,7 @@ const forgetSnapshotFolder = Effect.fnUntraced(function* (cwd: string, scopeId: 
       .run({ operation: "CheckpointRestoreSafety.test.git", command: "git", cwd, args })
       .pipe(Effect.map((result) => result.stdout.trim()));
   const message = yield* git("log", "-1", "--format=%B", ref);
-  const older = message.replace(/^T3-Folder: .*\n/m, "");
+  const older = message.replace(forgetMove ? /^T3-.*\n?/gm : /^T3-Folder: .*\n/m, "");
   assert.notEqual(older, message);
   const commit = yield* git("commit-tree", `${ref}^{tree}`, "-p", `${ref}^1`, "-m", older);
   yield* git("update-ref", ref, commit);
@@ -1018,13 +1021,16 @@ it.effect.each([
         yield* fs.writeFileString(path.join(worktreePath, ".env.local"), "SECRET=1\n");
 
         const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
-        yield* service.execute({
-          threadId,
-          providerThreadId,
-          checkpointId,
-          scopeId,
-          restoreFiles: true,
-        });
+        const rewind = yield* Effect.result(
+          service.execute({
+            threadId,
+            providerThreadId,
+            checkpointId,
+            scopeId,
+            restoreFiles: true,
+          }),
+        );
+        assert.equal(rewind._tag, checkedOut ? "Success" : "Failure");
         assert.equal(yield* fs.readFileString(path.join(worktreePath, "README.md")), readme);
         assert.equal(yield* fs.readFileString(path.join(worktreePath, ".env.local")), "SECRET=1\n");
         assert.equal(yield* fs.exists(path.join(worktreePath, ".git")), checkedOut);
@@ -1111,9 +1117,11 @@ it.effect.each([
   { snapshot: "was taken before snapshots named their folder" },
   { snapshot: "is an older one and both worktrees were made at once", twin: true },
   { snapshot: "is an older one of a removed twin worktree", twin: true, removed: true },
+  { snapshot: "is one of the oldest, on a commit made in its folder", oldest: true, commit: true },
+  { snapshot: "is one of the oldest, on a commit other folders share", oldest: true },
 ])(
-  "a file rewind leaves the worktree a thread moved to alone when the snapshot $snapshot",
-  ({ snapshot, twin = false, removed = false }) =>
+  "a file rewind is refused in the worktree a thread moved to when the snapshot $snapshot",
+  ({ snapshot, twin = false, removed = false, oldest = false, commit = false }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1152,6 +1160,9 @@ it.effect.each([
         yield* fs.writeFileString(path.join(second, "committed.txt"), "second\n");
         yield* gitIn(second, 1_790_000_002, "add", ".");
         yield* gitIn(second, 1_790_000_002, "commit", "-m", "second");
+        if (commit) {
+          yield* gitIn(first, 1_790_000_003, "commit", "--allow-empty", "-m", "first");
+        }
         yield* seedRealGitRollbackThread({
           prefix: "moved",
           threadId,
@@ -1165,7 +1176,9 @@ it.effect.each([
           worktreePath: first,
           branch: "first",
         });
-        if (snapshot !== "names its folder") yield* forgetSnapshotFolder(repoDir, scopeId);
+        if (snapshot !== "names its folder") {
+          yield* forgetSnapshotFolder(repoDir, scopeId, oldest);
+        }
         yield* fs.writeFileString(path.join(first, "README.md"), "edit\n");
         yield* fs.writeFileString(path.join(second, "README.md"), "edit\n");
         yield* fs.writeFileString(path.join(second, "new.txt"), "new\n");
@@ -1173,7 +1186,7 @@ it.effect.each([
         const eventSink = yield* EventSink.EventSinkV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
-        const requestId = CommandId.make("command:restore-moved");
+        const target = { threadId, providerThreadId, checkpointId, scopeId };
         const rewindIn = Effect.fnUntraced(function* (worktreePath: string) {
           yield* eventSink.write({
             events: [
@@ -1193,31 +1206,34 @@ it.effect.each([
               ),
             ],
           });
-          yield* service.execute({ threadId, providerThreadId, checkpointId, scopeId, requestId });
+          return yield* Effect.result(service.execute(target));
         });
+        const runStatus = projections
+          .getThreadRecords(threadId, ["runs"])
+          .pipe(Effect.map(({ runs }) => runs.map((run) => run.status)));
 
         if (removed) yield* git("worktree", "remove", "--force", first);
-        yield* rewindIn(second);
+        const refused = yield* rewindIn(second);
+        assert.equal(
+          refused._tag === "Failure" ? refused.failure.reason : refused._tag,
+          "files-from-elsewhere",
+        );
+        assert.deepEqual(yield* runStatus, ["completed"]);
         assert.equal(yield* fs.readFileString(path.join(second, "README.md")), "edit\n");
         assert.isTrue(yield* fs.exists(path.join(second, "new.txt")));
         assert.isTrue(yield* fs.exists(path.join(second, "committed.txt")));
-        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
-        assert.deepEqual(
-          runs.map((run) => run.status),
-          ["rolled_back"],
-        );
-        assert.deepEqual((yield* projections.getThread(threadId)).rollbackUnrestored, {
-          requestId,
-          repositories: ["second"],
-        });
 
         // Back in the folder the snapshot is from, it still restores unless either could be it.
-        if (removed) return;
-        yield* rewindIn(first);
-        assert.equal(
-          yield* fs.readFileString(path.join(first, "README.md")),
-          twin ? "edit\n" : "start\n",
-        );
+        const provable = !twin && (!oldest || commit);
+        if (!removed) {
+          yield* rewindIn(first);
+          assert.equal(
+            yield* fs.readFileString(path.join(first, "README.md")),
+            provable ? "start\n" : "edit\n",
+          );
+        }
+        if (!provable) yield* service.execute({ ...target, restoreFiles: false });
+        assert.deepEqual(yield* runStatus, ["rolled_back"]);
       }).pipe(Effect.provide(makeRealGitRollbackLayer({ worktreesDir, instanceId })));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
