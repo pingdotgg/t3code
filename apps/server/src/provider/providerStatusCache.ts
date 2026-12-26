@@ -97,6 +97,12 @@ export const hydrateCachedProvider = (input: {
     // Not from a probe of this run. An older build can have saved it without an endpoint marker,
     // so analytics does not trust its model names. The first probe replaces it.
     modelsIncomplete: true,
+    // The modes belong to the cached version. A driver that lists none before its check, such as
+    // Codex, stays unrestricted: its organization's rules can have changed since.
+    ...(input.fallbackProvider.supportedRuntimeModes === undefined ||
+    input.cachedProvider.supportedRuntimeModes === undefined
+      ? {}
+      : { supportedRuntimeModes: input.cachedProvider.supportedRuntimeModes }),
   };
 
   return input.cachedProvider.message

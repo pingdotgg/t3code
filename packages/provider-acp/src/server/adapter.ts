@@ -631,10 +631,14 @@ export interface AcpAdapterFlavor {
         ) => EffectAcpSchema.RequestPermissionResponse | undefined;
       }
     | undefined;
-  /** An agent's own Auto mode asks only about what it refused to run; T3 policy must not auto-approve that. */
+  /**
+   * An agent's own Auto mode asks only about what it refused to run; T3 policy must not auto-approve that.
+   * `advertisedModes` are the session's mode ids, for a policy mode the session may not offer.
+   */
   readonly permissionDisposition?: (
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
     request: EffectAcpSchema.RequestPermissionRequest,
+    advertisedModes: ReadonlyArray<string>,
   ) => AcpPermissionDisposition;
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
@@ -9660,10 +9664,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 flavor.answerablePermissionOptions === undefined
                   ? params
                   : { ...params, options: flavor.answerablePermissionOptions(params) };
+              const advertisedModes =
+                (yield* targetRuntime.getModeState)?.availableModes.map((mode) => mode.id) ?? [];
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
-              ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              ) =>
+                flavor.permissionDisposition?.(policy, request, advertisedModes) ??
+                acpPermissionDisposition(policy, request);
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so

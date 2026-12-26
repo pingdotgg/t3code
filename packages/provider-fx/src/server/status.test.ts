@@ -15,7 +15,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { FxSettings } from "../settings.ts";
-import { checkFxProviderStatus, readFxDefaultChoice } from "./status.ts";
+import {
+  buildInitialFxProviderSnapshot,
+  checkFxProviderStatus,
+  readFxDefaultChoice,
+} from "./status.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
@@ -112,7 +116,8 @@ const check = (
           ? backendValue
           : Redacted.value(backendValue);
       invoked.push({ args, backend, cwd: standard?.options.cwd });
-      const output = args === "--version" ? "fx 0.0.15\n" : outputs[`${backend ?? ""} ${args}`];
+      const output =
+        outputs[`${backend ?? ""} ${args}`] ?? (args === "--version" ? "fx 0.0.15\n" : undefined);
       const resolved =
         typeof output === "string"
           ? { stdout: output, stderr: "", code: 0 }
@@ -314,7 +319,7 @@ describe("checkFxProviderStatus", () => {
     }),
   );
 
-  it.effect("offers Full access only when `fx status` lists that mode", () =>
+  it.effect("offers Full access unless the installed fx is known to lack it", () =>
     Effect.gen(function* () {
       const backends = {
         "gateway status --json": status("fx login"),
@@ -338,6 +343,21 @@ describe("checkFxProviderStatus", () => {
         "auto",
         "full-access",
       ]);
+      // A run resumed before the first check, or while the status is unreadable, keeps Full access.
+      const initial = yield* buildInitialFxProviderSnapshot(settings);
+      assert.deepEqual(initial.supportedRuntimeModes, ["approval-required", "auto", "full-access"]);
+      const unreadableStatus = yield* check({ ...backends, " status --json": "not json" });
+      assert.deepEqual(unreadableStatus.draft.supportedRuntimeModes, [
+        "approval-required",
+        "auto",
+        "full-access",
+      ]);
+      const unreadableOldFx = yield* check({
+        ...backends,
+        " --version": "fx 0.0.13\n",
+        " status --json": "not json",
+      });
+      assert.deepEqual(unreadableOldFx.draft.supportedRuntimeModes, ["approval-required", "auto"]);
     }),
   );
 
