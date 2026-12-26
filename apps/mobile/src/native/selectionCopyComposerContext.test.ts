@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import type { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
@@ -22,6 +26,18 @@ const fragment: ComposerContextClipboardFragment = {
 };
 
 describe("writeCopiedSelectionComposerContext", () => {
+  it("keeps the thread reference when a renamed title has escaped brackets", () => {
+    const record = threadContextRecord(
+      { environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("release") },
+      "Draft",
+    );
+    const selection = { ...fragment, records: [record] };
+    const copied = String.raw`[Release \[v2\]](t3-context://v1/thread/${record.contextId})`;
+    const attach = vi.fn().mockResolvedValue(undefined);
+    writeCopiedSelectionComposerContext({ format: "markdown", text: copied }, selection, attach);
+    expect(attach).toHaveBeenCalledWith(formatComposerContextReference(record), selection, copied);
+  });
+
   it("attaches context metadata and canonicalizes matched record labels for plain and markdown copies", () => {
     const attach = vi.fn().mockResolvedValue(undefined);
     const copied =

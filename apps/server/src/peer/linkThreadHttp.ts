@@ -7,6 +7,7 @@ import {
 import {
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
+  PEER_LINK_THREAD_TITLE_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
 } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
@@ -70,6 +71,7 @@ const admitLink = Effect.gen(function* () {
   }
   return {
     threadId: shell.value.id,
+    title: shell.value.title,
     params,
     linkExpiresAt: client.value.linkExpiresAt,
     /** Completes once the link's session no longer admits it. */
@@ -160,6 +162,19 @@ const historyRoute = HttpRouter.add(
   }),
 );
 
+const titleRoute = HttpRouter.add(
+  "GET",
+  PEER_LINK_THREAD_TITLE_ROUTE,
+  Effect.gen(function* () {
+    const admitted = yield* admitLink;
+    if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    return withLinkExpiry(
+      HttpServerResponse.jsonUnsafe(admitted.title, { headers: NO_STORE }),
+      admitted.linkExpiresAt,
+    );
+  }),
+);
+
 const itemRoute = HttpRouter.add(
   "GET",
   PEER_LINK_THREAD_ITEM_ROUTE,
@@ -181,4 +196,4 @@ const itemRoute = HttpRouter.add(
 );
 
 /** What an environment serves of its threads to the environments linked to it. */
-export const layer = Layer.mergeAll(streamRoute, historyRoute, itemRoute);
+export const layer = Layer.mergeAll(streamRoute, historyRoute, titleRoute, itemRoute);

@@ -60,6 +60,7 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
+import { relabelMentions } from "@t3tools/client-runtime/state/peerLinks";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
@@ -83,6 +84,7 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
+import { threadMentionTitles } from "../../state/threadMentionTitles.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -672,8 +674,11 @@ const AutomationMessage = memo(function AutomationMessage(props: {
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
   const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
+  const titles = useAtomValue(
+    threadMentionTitles.messageTitlesAtom(threadRef.environmentId, message.context?.records),
+  );
   const body = splitUserMessageFileQuotes(
-    withSecretNames(presentation.text),
+    withSecretNames(relabelMentions(presentation.text, titles)),
     message.context?.records,
   );
   const citations = collectAssistantCitations(body.text);
@@ -795,6 +800,9 @@ const UserMessage = memo(function UserMessage(props: {
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
+  const titles = useAtomValue(
+    threadMentionTitles.messageTitlesAtom(threadRef.environmentId, message.context?.records),
+  );
   if (isThreadMoveMessage(message)) {
     return (
       <View>
@@ -816,7 +824,11 @@ const UserMessage = memo(function UserMessage(props: {
   const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(
     withSecretNames(
-      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+      withoutVoiceReferences(
+        relabelMentions(presentation.text, titles),
+        message.context,
+        message.attachments ?? [],
+      ),
     ),
     message.context?.records,
   );

@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isMovedThreadId,
@@ -8,9 +9,14 @@ import {
 import type { PeerLinkSummary, PeerLinkThreadInput } from "@t3tools/contracts/peerLink";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import {
+  formatComposerContextReference,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -27,10 +33,12 @@ import {
   keepLinkedThreadView,
   type LinkedThreadView,
 } from "../linkedThread.ts";
-import { request, subscribe } from "../rpc/client.ts";
+import { currentSession, request, requestInSession, subscribe } from "../rpc/client.ts";
 import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import type { createOrchestrationEnvironmentAtoms } from "./orchestration.ts";
 import {
+  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   followStreamInEnvironment,
@@ -122,6 +130,16 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
   return {
     list,
     names,
+    /** A linked environment's thread title, or null where the linking server cannot read it alone. */
+    threadTitle: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:peer-links:thread-title",
+      execute: Effect.fn("peerLinks.threadTitle")(function* (input: PeerLinkThreadInput) {
+        const session = yield* currentSession();
+        const config = yield* session.initialConfig;
+        if (!config.environment.capabilities.linkThreadTitle) return null;
+        return yield* requestInSession(session, WS_METHODS.peerLinksThreadTitle, input);
+      }),
+    }),
     /**
      * Rereads `environmentId`'s link names when they lack one of `wanted`, however fresh they
      * are. Links made elsewhere (the CLI, another client, a batch) are not pushed, so a reader
@@ -187,6 +205,110 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       },
       onSuccess: ({ environmentId }, registry) => refreshLinks(registry, environmentId),
     }),
+  };
+}
+
+/** A sent message's text with its thread mentions renamed to `titles`, keyed by context id. */
+export function relabelMentions(text: string, titles: ReadonlyMap<string, string>) {
+  if (titles.size === 0) return text;
+  return replaceComposerContextReferences(text, (reference) => {
+    const label = titles.get(reference.contextId);
+    return label ? formatComposerContextReference({ ...reference, label }) : reference.source;
+  });
+}
+
+interface MentionedThread {
+  readonly contextId: string;
+  readonly ref: ScopedThreadRef;
+}
+
+const NO_MENTION_TITLES: ReadonlyMap<string, string> = new Map();
+const NO_MENTION_TITLES_ATOM = Atom.make(NO_MENTION_TITLES).pipe(
+  Atom.withLabel("thread-mention-titles:none"),
+);
+
+/** The current titles of the threads a sent message mentions, whose text keeps the titles of then. */
+export function createThreadMentionTitles(input: {
+  readonly connectionPhaseAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentThreadShell["connectionPhase"]>;
+  readonly shells: {
+    readonly quietThreadShellAtom: (
+      ref: ScopedThreadRef,
+    ) => Atom.Atom<EnvironmentThreadShell | null>;
+  };
+  readonly peers: Pick<ReturnType<typeof createPeerLinkEnvironmentAtoms>, "threadTitle">;
+  readonly orchestration: Pick<
+    ReturnType<typeof createOrchestrationEnvironmentAtoms>,
+    "threadLinkMetadata"
+  >;
+}) {
+  /**
+   * The title `via` reads over its link, for a thread this client is not connected to, else null.
+   * It goes before a cached shell's title, which is from when this client was last connected.
+   */
+  const linkedTitleAtom = Atom.family(
+    ({ via, ref }: { readonly via: EnvironmentId; readonly ref: ScopedThreadRef }) =>
+      Atom.make((get): string | null => {
+        if (ref.environmentId === via) return null;
+        if (get(input.connectionPhaseAtom(ref.environmentId)) === "connected") return null;
+        const linked = get(
+          input.peers.threadTitle({
+            environmentId: via,
+            input: { environmentId: ref.environmentId, threadId: ref.threadId },
+          }),
+        );
+        return AsyncResult.getOrElse(linked, () => null)?.trim() || null;
+      }).pipe(Atom.withLabel("thread-mention-title:linked")),
+  );
+  const messageTitlesAtom = Atom.family(
+    ({
+      via,
+      mentions,
+    }: {
+      readonly via: EnvironmentId;
+      readonly mentions: ReadonlyArray<MentionedThread>;
+    }) =>
+      Atom.make((get) => {
+        const titles = new Map<string, string>();
+        for (const { contextId, ref } of mentions) {
+          const known =
+            get(linkedTitleAtom({ via, ref })) ??
+            get(input.shells.quietThreadShellAtom(ref))?.title.trim();
+          const title =
+            known ||
+            AsyncResult.getOrElse(
+              get(
+                input.orchestration.threadLinkMetadata({
+                  environmentId: ref.environmentId,
+                  input: { threadIds: [ref.threadId] },
+                }),
+              ),
+              () => null,
+            )?.[ref.threadId]?.title.trim();
+          if (title) titles.set(contextId, title);
+        }
+        return titles;
+      }).pipe(Atom.withEquality(Equal.equals), Atom.withLabel("thread-mention-titles")),
+  );
+  return {
+    linkedTitleAtom,
+    messageTitlesAtom: (
+      via: EnvironmentId,
+      records: ReadonlyArray<ComposerContextRecord> | undefined,
+    ): Atom.Atom<ReadonlyMap<string, string>> => {
+      const mentions = (records ?? []).flatMap((record): MentionedThread[] =>
+        record.kind === "thread" && "threadId" in record
+          ? [
+              {
+                contextId: record.contextId,
+                ref: scopeThreadRef(record.environmentId, record.threadId),
+              },
+            ]
+          : [],
+      );
+      return mentions.length === 0 ? NO_MENTION_TITLES_ATOM : messageTitlesAtom({ via, mentions });
+    },
   };
 }
 

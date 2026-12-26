@@ -121,6 +121,7 @@ import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRunt
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
+  escapeThreadLinkLabel,
   hasThreadLinks,
   hostedThreadLink,
   parseThreadLinkHref,
@@ -399,6 +400,7 @@ import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { threadMentionTitles } from "../../state/threadMentionTitles";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -1842,7 +1844,10 @@ function AgentMessageFoldHeader(props: {
   readonly senderThreadId?: ThreadId;
   /** A linked environment's sender title, for when this client cannot reach it. */
   readonly senderTitle?: string;
-  readonly summary: string;
+  /** The environment of the thread the message is in, which its mentions are read through. */
+  readonly messageEnvironmentId: EnvironmentId;
+  readonly text: string;
+  readonly context: OrchestrationMessageContext | undefined;
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly iconSubtleColor: ColorValue;
@@ -1853,10 +1858,22 @@ function AgentMessageFoldHeader(props: {
   );
   const gt = useGT();
   const label = senderShellTitle || props.senderTitle?.trim() || gt`Agent`;
+  const mentionTitles = useAtomValue(
+    threadMentionTitles.messageTitlesAtom(props.messageEnvironmentId, props.context?.records),
+  );
+  const summary = composerFileLinksToPlainText(
+    replaceComposerContextReferences(
+      props.text,
+      (reference) => mentionTitles.get(reference.contextId) ?? reference.label,
+    )
+      .split(/\r?\n/)
+      .find((line) => line.trim().length > 0)
+      ?.trim() ?? "",
+  ).trim();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`${{ label }}: ${{ summary: props.summary }}`}
+      accessibilityLabel={gt`${{ label }}: ${{ summary }}`}
       accessibilityHint={
         props.expanded ? gt`Double tap to hide the message.` : gt`Double tap to show the message.`
       }
@@ -1882,7 +1899,7 @@ function AgentMessageFoldHeader(props: {
         {label}
       </Text>
       <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
-        {props.summary}
+        {summary}
       </Text>
       <ThreadDisclosureChevron
         expanded={props.expanded}
@@ -2992,12 +3009,9 @@ function renderFeedEntry(
                   environmentId={senderRef?.environmentId ?? props.environmentId}
                   senderThreadId={senderRef?.threadId}
                   {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
-                  summary={composerFileLinksToPlainText(
-                    replaceComposerContextReferences(renderedText, (ref) => ref.label)
-                      .split(/\r?\n/)
-                      .find((line) => line.trim().length > 0)
-                      ?.trim() ?? "",
-                  ).trim()}
+                  messageEnvironmentId={props.environmentId}
+                  text={renderedText}
+                  context={message.context}
                   expanded={foldExpanded}
                   onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
                   iconSubtleColor={iconSubtleColor}
@@ -3322,6 +3336,9 @@ function UserMessageContent(props: UserMessageContentProps) {
   );
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
   const checkpoints = useFileLinkCheckpoints(props.text, props.linkHandlers, props.reply);
+  const titles = useAtomValue(
+    threadMentionTitles.messageTitlesAtom(props.environmentId, props.context?.records),
+  );
   const displayLabel = (label: string, contextId: string) => {
     const record = props.context?.records.find((item) => item.contextId === contextId);
     return record?.kind === "review-comment" && "rangeLabel" in record
@@ -3335,7 +3352,9 @@ function UserMessageContent(props: UserMessageContentProps) {
       const label = available
         ? displayLabel(ref.label, ref.contextId)
         : gt`${{ label: ref.label }} (unavailable)`;
-      return `[${label}](t3-context://v1/${ref.kind}/${ref.contextId})`;
+      const linkText =
+        ref.kind === "thread" ? escapeThreadLinkLabel(titles.get(ref.contextId) ?? label) : label;
+      return `[${linkText}](t3-context://v1/${ref.kind}/${ref.contextId})`;
     }),
   );
   const onLinkPress = (href: string) => {
