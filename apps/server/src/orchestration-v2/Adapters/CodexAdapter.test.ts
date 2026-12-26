@@ -51,6 +51,7 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -2616,6 +2617,372 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             ],
           ],
         );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "releases MCP startup failures once a shared-session thread confirms unload, archive, or session close",
+    () =>
+      Effect.gen(function* () {
+        let unsubscribeMode: "unsubscribed" | "notLoaded" | "notSubscribed" | "fail" =
+          "unsubscribed";
+        let holdUnsubscribe:
+          | {
+              readonly entered: Deferred.Deferred<void>;
+              readonly release: Deferred.Deferred<void>;
+            }
+          | undefined;
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "mcp-startup-unload-lifecycle",
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/unsubscribe") {
+                if (unsubscribeMode === "fail") {
+                  return Effect.fail(codexRpcError(method, -32603, "unload failed"));
+                }
+                const hold = holdUnsubscribe;
+                if (hold !== undefined) {
+                  const status = unsubscribeMode;
+                  return Deferred.succeed(hold.entered, undefined).pipe(
+                    Effect.andThen(Deferred.await(hold.release)),
+                    Effect.as({ status }),
+                  );
+                }
+                return Effect.succeed({ status: unsubscribeMode });
+              }
+              if (method === "thread/archive") {
+                return Effect.succeed({});
+              }
+              return fallback();
+            },
+          },
+        });
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const threadB = yield* harness.ensureThread({
+          threadId: ThreadId.make("thread-mcp-startup-unload-sibling"),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const nativeA = nativeThreadId();
+        const nativeB = threadB.currentProviderThread().nativeThreadRef!.nativeId!;
+        for (const threadId of [thread.threadId, threadB.threadId]) {
+          yield* sessions.set({
+            environmentId: EnvironmentId.make("test"),
+            threadId,
+            providerSessionId: `provider-session-${threadId}`,
+            providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+            endpoint: "http://127.0.0.1:43123/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+          });
+        }
+        const emitStatus = (targetNativeId: string, status: "failed" | "ready") =>
+          controller.emitNotification("mcpServer/startupStatus/updated", {
+            threadId: targetNativeId,
+            name: "docs",
+            status,
+            error: status === "failed" ? "MCP client for `docs` failed to start" : null,
+            failureReason: null,
+          });
+        const failureNames = sessions.startupFailures.pipe(
+          Effect.map((rows) => rows.map((row) => row.name)),
+        );
+
+        // 1. While A is loaded, B reporting ready must keep A's warning.
+        yield* emitStatus(nativeA, "failed");
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        yield* emitStatus(nativeB, "ready");
+        assert.deepEqual(yield* failureNames, ["docs"]);
+
+        // 2. Unsubscribing A without thread/closed keeps A live (and binds any late failure before
+        //    thread/closed to the same closing load).
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        yield* emitStatus(nativeB, "ready");
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        yield* emitStatus(nativeA, "failed");
+
+        // 3. Once thread/closed confirms A unloaded, A's cached MCP config stays intact and the
+        //    row remains visible on its own, late failures after close are rejected, and B ready clears it.
+        yield* controller.emitNotification("thread/closed", { threadId: nativeA });
+        assert.isDefined(yield* sessions.read(thread.threadId));
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        yield* emitStatus(nativeA, "failed");
+        yield* emitStatus(nativeB, "ready");
+        assert.deepEqual(yield* failureNames, []);
+        yield* emitStatus(nativeA, "failed");
+        assert.deepEqual(yield* failureNames, []);
+
+        // 4. Resuming A starts a fresh load whose failure stays live if unload fails, and clears
+        //    once unsubscribe confirms notLoaded.
+        yield* thread.resume();
+        yield* emitStatus(nativeA, "failed");
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        unsubscribeMode = "fail";
+        const unloadFailure = yield* Effect.flip(
+          harness.session.unloadThread!({ providerThread: thread.currentProviderThread() }),
+        );
+        assert.equal(unloadFailure._tag, "ProviderAdapterProtocolError");
+        yield* emitStatus(nativeB, "ready");
+        assert.deepEqual(yield* failureNames, ["docs"]);
+
+        unsubscribeMode = "notLoaded";
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        yield* emitStatus(nativeB, "ready");
+        assert.deepEqual(yield* failureNames, []);
+
+        // 5. Synchronous archive (without thread/closed) also ends A's load.
+        yield* thread.resume();
+        yield* emitStatus(nativeA, "failed");
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        yield* harness.session.unloadThread!({
+          providerThread: thread.currentProviderThread(),
+          archive: true,
+        });
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        yield* emitStatus(nativeB, "ready");
+        assert.deepEqual(yield* failureNames, []);
+
+        // 6. A stale thread/unsubscribe reply (notLoaded or notSubscribed) arriving after
+        //    thread/closed and a subsequent resume must not end the new load's warning.
+        for (const staleStatus of ["notLoaded", "notSubscribed"] as const) {
+          yield* thread.resume();
+          const entered = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          unsubscribeMode = staleStatus;
+          holdUnsubscribe = { entered, release };
+          const staleUnloadFiber = yield* Effect.forkChild(
+            harness.session.unloadThread!({ providerThread: thread.currentProviderThread() }),
+          );
+          yield* Deferred.await(entered);
+          yield* controller.emitNotification("thread/closed", { threadId: nativeA });
+          yield* thread.resume();
+          yield* emitStatus(nativeA, "failed");
+          assert.deepEqual(yield* failureNames, ["docs"]);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(staleUnloadFiber);
+          holdUnsubscribe = undefined;
+          yield* emitStatus(nativeB, "ready");
+          assert.deepEqual(yield* failureNames, ["docs"]);
+          yield* controller.emitNotification("thread/closed", { threadId: nativeA });
+          yield* emitStatus(nativeB, "ready");
+          assert.deepEqual(yield* failureNames, []);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "isolates MCP startup failures across two native threads on one app thread and ends loads when a session closes",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const threadA = ThreadId.make("thread-mcp-two-native-a");
+        const threadB = ThreadId.make("thread-mcp-two-native-b");
+        for (const threadId of [threadA, threadB]) {
+          yield* sessions.set({
+            environmentId: EnvironmentId.make("test"),
+            threadId,
+            providerSessionId: `shared-cred-${threadId}`,
+            providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+            endpoint: "http://127.0.0.1:43123/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+          });
+        }
+        const failureNames = sessions.startupFailures.pipe(
+          Effect.map((rows) => rows.map((row) => row.name)),
+        );
+
+        const sessionScope = yield* Scope.make();
+        const { harness, controller } = yield* openCodexHarness({
+          scenario: "mcp-two-native-and-close",
+          ensureThread: false,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/unsubscribe"
+                ? Effect.succeed({ status: "unsubscribed" })
+                : fallback(),
+          },
+        }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+
+        const native1 = yield* harness.ensureThread({
+          threadId: threadA,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const native2 = yield* harness.ensureThread({
+          threadId: threadA,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const siblingB = yield* harness.ensureThread({
+          threadId: threadB,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const id1 = native1.currentProviderThread().nativeThreadRef!.nativeId!;
+        const id2 = native2.currentProviderThread().nativeThreadRef!.nativeId!;
+        const idB = siblingB.currentProviderThread().nativeThreadRef!.nativeId!;
+        const emitStatus = (targetNativeId: string, status: "failed" | "ready") =>
+          controller.emitNotification("mcpServer/startupStatus/updated", {
+            threadId: targetNativeId,
+            name: "docs",
+            status,
+            error: status === "failed" ? "MCP client for `docs` failed to start" : null,
+            failureReason: null,
+          });
+
+        // Direction 1: old native thread fails while a replacement native thread is already loaded;
+        // closing the old native thread lets the replacement thread's ready clear the old warning.
+        yield* emitStatus(id1, "failed");
+        yield* emitStatus(id2, "ready");
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        yield* controller.emitNotification("thread/closed", { threadId: id1 });
+        yield* emitStatus(id2, "ready");
+        assert.deepEqual(yield* failureNames, []);
+
+        // Direction 2: replacement native thread fails and an older native thread closes;
+        // closing the older thread must not drop the newer thread's failure.
+        const native3 = yield* harness.ensureThread({
+          threadId: threadA,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const id3 = native3.currentProviderThread().nativeThreadRef!.nativeId!;
+        yield* emitStatus(id3, "failed");
+        yield* controller.emitNotification("thread/closed", { threadId: id2 });
+        yield* emitStatus(idB, "ready");
+        assert.deepEqual(yield* failureNames, ["docs"]);
+
+        // Closing the Codex session scope ends remaining loads even when the thread's cached
+        // MCP session config stays (e.g. reused by a replacement session).
+        yield* Scope.close(sessionScope, Exit.void);
+        assert.isDefined(yield* sessions.read(threadA));
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        yield* sessions.reportStartup(threadB, CODEX_DEFAULT_INSTANCE_ID, "docs", null);
+        assert.deepEqual(yield* failureNames, []);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "preserves a live MCP startup failure across concurrent resume rejection or cancelled resume",
+    () =>
+      Effect.gen(function* () {
+        let resumeCalls = 0;
+        const firstResumeStarted = yield* Deferred.make<void>();
+        const releaseFirstResume = yield* Deferred.make<void>();
+        const thirdResumeStarted = yield* Deferred.make<void>();
+        const thirdResumeGate = yield* Deferred.make<void>();
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "mcp-resume-concurrency",
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method === "thread/unsubscribe") {
+                return Effect.succeed({ status: "notLoaded" });
+              }
+              if (method === "thread/resume") {
+                const current = ++resumeCalls;
+                const targetId = (params as { readonly threadId: string }).threadId;
+                if (current === 1) {
+                  return Effect.gen(function* () {
+                    yield* ctrl.emitNotification("mcpServer/startupStatus/updated", {
+                      threadId: targetId,
+                      name: "docs",
+                      status: "failed",
+                      error: "MCP client for `docs` failed to start",
+                      failureReason: null,
+                    });
+                    yield* Deferred.succeed(firstResumeStarted, undefined);
+                    yield* Deferred.await(releaseFirstResume);
+                    return yield* fallback();
+                  });
+                }
+                if (current === 2) {
+                  return Effect.fail(codexRpcError(method, -32603, "concurrent resume rejected"));
+                }
+                if (current === 3) {
+                  return Effect.gen(function* () {
+                    yield* Deferred.succeed(thirdResumeStarted, undefined);
+                    yield* Deferred.await(thirdResumeGate);
+                    return yield* fallback();
+                  });
+                }
+              }
+              return fallback();
+            },
+          },
+        });
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const sibling = yield* harness.ensureThread({
+          threadId: ThreadId.make("thread-mcp-resume-concurrency-sibling"),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        const nativeA = nativeThreadId();
+        const nativeB = sibling.currentProviderThread().nativeThreadRef!.nativeId!;
+        for (const threadId of [thread.threadId, sibling.threadId]) {
+          yield* sessions.set({
+            environmentId: EnvironmentId.make("test"),
+            threadId,
+            providerSessionId: `provider-session-${threadId}`,
+            providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+            endpoint: "http://127.0.0.1:43123/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+          });
+        }
+        const failureNames = sessions.startupFailures.pipe(
+          Effect.map((rows) => rows.map((row) => row.name)),
+        );
+        const emitReady = (targetNativeId: string) =>
+          controller.emitNotification("mcpServer/startupStatus/updated", {
+            threadId: targetNativeId,
+            name: "docs",
+            status: "ready",
+            error: null,
+            failureReason: null,
+          });
+
+        // Start from a cleanly unloaded native thread.
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+
+        // 1. Concurrent resumes on the same native thread: the 1st reports failed before its RPC
+        //    response arrives while the 2nd is explicitly rejected. The 2nd's rejection must NOT
+        //    end the 1st's live load.
+        const firstResumeFiber = yield* Effect.forkChild(thread.resume());
+        yield* Deferred.await(firstResumeStarted);
+        assert.deepEqual(yield* failureNames, ["docs"]);
+        const secondErr = yield* Effect.flip(thread.resume());
+        assert.equal(secondErr._tag, "ProviderAdapterResumeThreadError");
+        yield* Deferred.succeed(releaseFirstResume, undefined);
+        yield* Fiber.join(firstResumeFiber);
+        yield* emitReady(nativeB);
+        assert.deepEqual(yield* failureNames, ["docs"]);
+
+        // Cleanly unload via notLoaded so B clears the first failure.
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        yield* emitReady(nativeB);
+        assert.deepEqual(yield* failureNames, []);
+
+        // 2. Cancelling a single in-flight resume leaves Codex's outcome unknown: if Codex still
+        //    loads the thread and reports failed, the warning must remain live.
+        const cancelledFiber = yield* Effect.forkChild(thread.resume());
+        yield* Deferred.await(thirdResumeStarted);
+        yield* Fiber.interrupt(cancelledFiber);
+        yield* controller.emitNotification("mcpServer/startupStatus/updated", {
+          threadId: nativeA,
+          name: "docs",
+          status: "failed",
+          error: "MCP client for `docs` failed to start",
+          failureReason: null,
+        });
+        yield* emitReady(nativeB);
+        assert.deepEqual(yield* failureNames, ["docs"]);
+
+        // Once Codex confirms notLoaded, B clears it.
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        yield* emitReady(nativeB);
+        assert.deepEqual(yield* failureNames, []);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

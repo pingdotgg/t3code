@@ -3785,3 +3785,174 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
     );
   }),
 );
+
+it.effect(
+  "ProviderSessionManagerV2 detach clears MCP warnings only for confirmed native unloads and preserves pending-work threads on handoff",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const loadsByNativeId = new Map<string, object>();
+      let mcpSessionsService: McpProviderSessions.McpProviderSessions["Service"] | undefined;
+      const unloadStarted = yield* Deferred.make<void>();
+      const confirmUnload = yield* Deferred.make<void>();
+      const busyWorkerNativeId = "native-detach-busy-worker";
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        mcpSessionsService = mcpSessions;
+        const now = yield* DateTime.now;
+        const parentThreadId = ThreadId.make("thread-detach-mcp-parent");
+        const siblingThreadId = ThreadId.make("thread-detach-mcp-sibling");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const parentRunId = idAllocator.derive.run({ threadId: parentThreadId, ordinal: 1 });
+        const parentProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: parentThreadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-detach-parent",
+        });
+        const busyWorkerProviderThread: OrchestrationV2ProviderThread = {
+          ...makeProviderThread({
+            idAllocator,
+            threadId: parentThreadId,
+            providerSessionId,
+            now,
+            nativeThreadId: busyWorkerNativeId,
+          }),
+          ownerNodeId: idAllocator.derive.rootNode({ runId: parentRunId }),
+        };
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: siblingThreadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+              type: "provider-thread.updated",
+              threadId: parentThreadId,
+              occurredAt: now,
+              payload: parentProviderThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: parentThreadId }),
+              type: "provider-thread.updated",
+              threadId: parentThreadId,
+              occurredAt: now,
+              payload: busyWorkerProviderThread,
+            },
+          ],
+        });
+
+        const loadParent = {};
+        const loadWorker = {};
+        const loadSibling = {};
+        loadsByNativeId.set("native-detach-parent", loadParent);
+        loadsByNativeId.set(busyWorkerNativeId, loadWorker);
+
+        yield* manager.open({
+          threadId: parentThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* manager.open({
+          threadId: siblingThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* mcpSessions.reportStartup(
+          parentThreadId,
+          modelSelection.instanceId,
+          "docs",
+          { canDisable: true },
+          undefined,
+          loadParent,
+        );
+        yield* mcpSessions.reportStartup(
+          parentThreadId,
+          modelSelection.instanceId,
+          "worker-mcp",
+          { canDisable: true },
+          undefined,
+          loadWorker,
+        );
+
+        const detachFiber = yield* Effect.forkChild(
+          manager.detach({
+            providerSessionId,
+            threadId: parentThreadId,
+            handoffProviderThread: parentProviderThread,
+          }),
+        );
+        yield* Deferred.await(unloadStarted);
+        // Before unload confirms, sibling ready must not clear the parent's failure.
+        yield* mcpSessions.reportStartup(
+          siblingThreadId,
+          modelSelection.instanceId,
+          "docs",
+          null,
+          undefined,
+          loadSibling,
+        );
+        assert.deepEqual((yield* mcpSessions.startupFailures).map(({ name }) => name).toSorted(), [
+          "docs",
+          "worker-mcp",
+        ]);
+
+        // Once parent's native unload confirms, parent's cached MCP config stays intact and
+        // sibling ready clears `docs`, while the busy thread kept loaded by handoff preserves `worker-mcp`.
+        yield* Deferred.succeed(confirmUnload, undefined);
+        yield* Fiber.join(detachFiber);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.isDefined(yield* mcpSessions.read(parentThreadId));
+        yield* mcpSessions.reportStartup(
+          siblingThreadId,
+          modelSelection.instanceId,
+          "docs",
+          null,
+          undefined,
+          loadSibling,
+        );
+        yield* mcpSessions.reportStartup(
+          siblingThreadId,
+          modelSelection.instanceId,
+          "worker-mcp",
+          null,
+          undefined,
+          loadSibling,
+        );
+        assert.deepEqual(
+          (yield* mcpSessions.startupFailures).map(({ name }) => name),
+          ["worker-mcp"],
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            runtime: {
+              hasPendingBackgroundWorkForThread: (providerThread) =>
+                Effect.succeed(providerThread.nativeThreadRef?.nativeId === busyWorkerNativeId),
+              unloadThread: ({ providerThread }) =>
+                Effect.gen(function* () {
+                  const nativeId = providerThread.nativeThreadRef?.nativeId;
+                  if (nativeId === "native-detach-parent") {
+                    yield* Deferred.succeed(unloadStarted, undefined);
+                    yield* Deferred.await(confirmUnload);
+                  }
+                  const load = nativeId == null ? undefined : loadsByNativeId.get(nativeId);
+                  if (load !== undefined && mcpSessionsService !== undefined) {
+                    yield* mcpSessionsService.endStartupLoad(load);
+                  }
+                }),
+            },
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);

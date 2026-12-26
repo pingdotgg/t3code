@@ -6561,6 +6561,8 @@ interface ClaudeLiveQueryContext {
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
   readonly backgroundWorkPolicyKey: string;
   readonly mcpToolsFingerprint: string | undefined;
+  /** Identifies this CLI process's MCP startup reports until the process exits or closes. */
+  readonly mcpStartupLoad: object;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -7531,6 +7533,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const steeredTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
+        let sessionClosed = false;
+        const activeMcpStartupLoads = new Set<object>();
+        const endMcpStartupLoad = Effect.fnUntraced(function* (load: object) {
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (!activeMcpStartupLoads.delete(load)) return;
+              yield* mcpSessions.endStartupLoad(load);
+            }),
+          );
+        });
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
         const resultLedgerUsage = new WeakMap<SDKMessage, ClaudeLedgerUsage>();
         const resultsReportingNewContextWindow = new WeakSet<SDKMessage>();
@@ -8552,6 +8564,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           yield* finalizeActiveTurnAfterQueryExit(liveQuery);
           yield* endSubagentCallsOfClosedQuery(liveQuery.nativeThreadId, "interrupted");
+          yield* endMcpStartupLoad(liveQuery.mcpStartupLoad);
           yield* Deferred.succeed(liveQuery.closed, undefined);
         });
 
@@ -11055,6 +11068,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   adapterOptions.instanceId,
                   status.name,
                   null,
+                  undefined,
+                  liveQuery.mcpStartupLoad,
                 );
               if (status.status !== "needs-auth" && status.status !== "failed") continue;
               const threadId = context.input.threadId;
@@ -11072,6 +11087,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     : {}),
                 },
                 yield* currentSettings,
+                liveQuery.mcpStartupLoad,
               );
             }
           },
@@ -17161,27 +17177,49 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : Effect.void,
             ),
           );
+          if (sessionClosed) {
+            yield* querySession.close.pipe(Effect.ignore);
+            return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+              driver: CLAUDE_PROVIDER,
+            });
+          }
           // A new session's spawn applied this turn's title. A resume keeps the session's stored
           // title, so the last applied one stays authoritative until a turn compares again.
           if (!shouldResume) {
             appliedSessionTitles.set(nativeThreadId, turnInput.appThread.title);
           }
-          for (const server of querySession.unavailableMcpServers ?? []) {
-            yield* mcpSessions.reportStartup(
-              turnInput.threadId,
-              adapterOptions.instanceId,
-              server,
-              {
-                canDisable: true,
-              },
-              yield* currentSettings,
-            );
-          }
-          yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
-            status: "active",
-            exitedUnexpectedly:
-              closedExistingNativeThreadId === nativeThreadId && (yield* hasUnhandledExit),
-          });
+          const mcpStartupLoad = {};
+          activeMcpStartupLoads.add(mcpStartupLoad);
+          yield* Effect.gen(function* () {
+            for (const server of querySession.unavailableMcpServers ?? []) {
+              yield* mcpSessions.reportStartup(
+                turnInput.threadId,
+                adapterOptions.instanceId,
+                server,
+                {
+                  canDisable: true,
+                },
+                yield* currentSettings,
+                mcpStartupLoad,
+              );
+            }
+            if (sessionClosed) {
+              return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+                driver: CLAUDE_PROVIDER,
+              });
+            }
+            yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
+              status: "active",
+              exitedUnexpectedly:
+                closedExistingNativeThreadId === nativeThreadId && (yield* hasUnhandledExit),
+            });
+          }).pipe(
+            Effect.onError(() =>
+              endMcpStartupLoad(mcpStartupLoad).pipe(
+                Effect.andThen(querySession.close.pipe(Effect.ignore)),
+              ),
+            ),
+          );
           const closed = yield* Deferred.make<void, never>();
           // A new process reads its own compaction point; the old one's is not carried over.
           autoCompactThresholds.delete(nativeThreadId);
@@ -17196,6 +17234,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
+            mcpStartupLoad,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
@@ -17317,6 +17356,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                           adapterOptions.instanceId,
                           server.name,
                           null,
+                          undefined,
+                          context.mcpStartupLoad,
                         );
                       }
                     }
@@ -17451,9 +17492,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 // A continuation can still be replaying buffered frames, which may include its result.
               }, sdkMessageLock.withPermits(1)),
             ),
-            Effect.ensuring(Deferred.succeed(closed, undefined)),
+            Effect.ensuring(
+              endMcpStartupLoad(mcpStartupLoad).pipe(
+                Effect.andThen(Deferred.succeed(closed, undefined)),
+              ),
+            ),
             Effect.forkIn(sessionScope),
           );
+          if (sessionClosed) {
+            yield* endMcpStartupLoad(mcpStartupLoad);
+            yield* querySession.close.pipe(Effect.ignore);
+            return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+              driver: CLAUDE_PROVIDER,
+            });
+          }
           return context;
         });
 
@@ -18373,6 +18425,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         );
 
         const closeSession = Effect.fnUntraced(function* () {
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              sessionClosed = true;
+              const remainingLoads = [...activeMcpStartupLoads];
+              activeMcpStartupLoads.clear();
+              for (const load of remainingLoads) {
+                yield* mcpSessions.endStartupLoad(load);
+              }
+            }),
+          );
           const existing = yield* Ref.get(queryContext);
           if (existing !== null) {
             // Marked first so a concurrent Stop skips or tolerates writes to the closing CLI;
@@ -18422,6 +18484,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           } else {
             yield* endSubagentsOfReplacedQuery(existing);
           }
+          yield* endMcpStartupLoad(existing.mcpStartupLoad);
           yield* Deferred.succeed(existing.closed, undefined);
         });
         yield* Effect.addFinalizer(() => closeSession());

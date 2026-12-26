@@ -2970,7 +2970,36 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         // Codex reports MCP startup on thread start, usually before the turn context exists.
-        const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
+        const pendingMcpStartup = new Map<
+          string,
+          { readonly load: object; readonly statuses: Map<string, boolean | null> }
+        >();
+        // Each live native thread load gets its own token so unload/archive/session-close ends
+        // only that load's startup failures while keeping the thread's cached MCP config intact.
+        const mcpStartupLoads = new Map<string, object>();
+        const closedMcpStartupThreads = new Set<string>();
+        let mcpSessionClosed = false;
+        const currentMcpStartupLoad = (nativeThreadId: string): object | undefined => {
+          if (mcpSessionClosed || closedMcpStartupThreads.has(nativeThreadId)) return undefined;
+          let load = mcpStartupLoads.get(nativeThreadId);
+          if (load === undefined) {
+            load = {};
+            mcpStartupLoads.set(nativeThreadId, load);
+          }
+          return load;
+        };
+        const endMcpStartupLoad = Effect.fnUntraced(function* (nativeThreadId: string) {
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              pendingMcpStartup.delete(nativeThreadId);
+              closedMcpStartupThreads.add(nativeThreadId);
+              const load = mcpStartupLoads.get(nativeThreadId);
+              if (load === undefined) return;
+              mcpStartupLoads.delete(nativeThreadId);
+              yield* mcpSessions.endStartupLoad(load);
+            }),
+          );
+        });
         // By server name: the shared app-server signs a server in for every thread at once.
         const mcpSignIns = new Map<string, CodexMcpSignIn>();
         const turnTokenUsageByThread = new Map<string, CodexTurnTokenUsageState>();
@@ -3056,6 +3085,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           backgroundCompaction: boolean,
           hasT3Mcp: boolean,
         ) => {
+          closedMcpStartupThreads.delete(id);
+          currentMcpStartupLoad(id);
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
@@ -3076,6 +3107,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // queues the thread's later requests, like turn/start, behind it. It cannot be cancelled,
         // so a rename waits here until the last resume ends; the latest name per thread wins.
         let nativeResumesInFlight = 0;
+        const nativeResumesInFlightByThread = new Map<string, number>();
         const deferredThreadNames = new Map<string, string>();
         const applyThreadName = Effect.fn("CodexAdapter.applyThreadName")(function* (
           threadId: string,
@@ -3181,9 +3213,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const rootProviderThreads = new Map<string, OrchestrationV2ProviderThread>();
         yield* Scope.addFinalizer(
           scope,
-          Effect.sync(() => {
-            for (const thread of rootProviderThreads.values()) threadCwds.delete(thread.id);
-          }),
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              for (const thread of rootProviderThreads.values()) threadCwds.delete(thread.id);
+              mcpSessionClosed = true;
+              pendingMcpStartup.clear();
+              const loads = [...mcpStartupLoads.values()];
+              mcpStartupLoads.clear();
+              for (const load of loads) {
+                yield* mcpSessions.endStartupLoad(load);
+              }
+            }),
+          ),
         );
         const goalHolds = new Map<string, CodexGoalHold>();
         const continuedRuns = new Map<ProviderTurnId, Array<ActiveCodexTurnContext>>();
@@ -3467,15 +3508,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const reportMcpStartup = Effect.fn("CodexAdapter.reportMcpStartup")(function* (
           nativeThreadId: string,
         ) {
-          const failures = pendingMcpStartup.get(nativeThreadId);
-          if (failures === undefined) return;
+          const entry = pendingMcpStartup.get(nativeThreadId);
+          if (entry === undefined) return;
           const root = rootProviderThreads.get(nativeThreadId);
           const threadId = root?.appThreadId ?? appThreadByNativeThread.get(nativeThreadId);
           if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
-          for (const [name, needsAuth] of failures) {
+          for (const [name, needsAuth] of entry.statuses) {
             if (needsAuth === null) {
-              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null);
+              yield* mcpSessions.reportStartup(
+                threadId,
+                adapterOptions.instanceId,
+                name,
+                null,
+                undefined,
+                entry.load,
+              );
               continue;
             }
             const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
@@ -3492,6 +3540,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
               },
               yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined)),
+              entry.load,
             );
           }
         });
@@ -4715,7 +4764,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
             // Startup can arrive before Codex identifies the thread as a child.
             startingMcpServers.delete(input.nativeThreadId);
-            pendingMcpStartup.delete(input.nativeThreadId);
+            yield* endMcpStartupLoad(input.nativeThreadId);
             yield* emitProviderEvent({
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
@@ -4918,7 +4967,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ) {
                 messagedSubagents.set(input.item.agentThreadId, { context, item: input.item });
                 startingMcpServers.delete(input.item.agentThreadId);
-                pendingMcpStartup.delete(input.item.agentThreadId);
+                yield* endMcpStartupLoad(input.item.agentThreadId);
                 return;
               }
               const ordinal =
@@ -6581,18 +6630,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             else startingMcpServers.set(payload.threadId, starting);
             yield* reportStartupPhase();
             if (CODEX_T3_MCP_SERVERS.has(payload.name)) return;
-            const pending =
-              pendingMcpStartup.get(payload.threadId) ?? new Map<string, boolean | null>();
+            const load = currentMcpStartupLoad(payload.threadId);
+            if (load === undefined) return;
+            const existing = pendingMcpStartup.get(payload.threadId);
+            const statuses =
+              existing?.load === load ? existing.statuses : new Map<string, boolean | null>();
             if (payload.status !== "failed" && payload.status !== "ready") {
-              pending.delete(payload.name);
-              if (!pending.size) pendingMcpStartup.delete(payload.threadId);
+              statuses.delete(payload.name);
+              if (!statuses.size) pendingMcpStartup.delete(payload.threadId);
+              else pendingMcpStartup.set(payload.threadId, { load, statuses });
               return;
             }
-            pending.set(
+            statuses.set(
               payload.name,
               payload.status === "failed" ? codexMcpStartupNeedsSignIn(payload) : null,
             );
-            pendingMcpStartup.set(payload.threadId, pending);
+            pendingMcpStartup.set(payload.threadId, { load, statuses });
             yield* reportMcpStartup(payload.threadId);
           }),
         );
@@ -6923,6 +6976,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             loadedConfig.delete(payload.threadId);
             const closedThread = rootProviderThreads.get(payload.threadId);
             if (closedThread !== undefined) threadCwds.delete(closedThread.id);
+            yield* endMcpStartupLoad(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -9384,11 +9438,28 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           mcpServerNames: CodexMcpServerNames,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
+          const hadLoadBeforeResume = mcpStartupLoads.has(threadId);
           const resume = Effect.acquireUseRelease(
-            Effect.sync(() => nativeResumesInFlight++),
+            Effect.sync(() => {
+              nativeResumesInFlight++;
+              nativeResumesInFlightByThread.set(
+                threadId,
+                (nativeResumesInFlightByThread.get(threadId) ?? 0) + 1,
+              );
+              // Codex's stdio JSON-RPC stream delivers thread/closed before any follow-up resume,
+              // while thread/resume may emit the new load's mcpServer/startupStatus/updated frames
+              // (keyed only by threadId) before its RPC response arrives.
+              if (!threadClosings.has(threadId)) closedMcpStartupThreads.delete(threadId);
+            }),
             () => client.raw.request("thread/resume", { threadId, ...params }),
             () =>
               Effect.suspend(() => {
+                const remainingForThread = (nativeResumesInFlightByThread.get(threadId) ?? 1) - 1;
+                if (remainingForThread > 0) {
+                  nativeResumesInFlightByThread.set(threadId, remainingForThread);
+                } else {
+                  nativeResumesInFlightByThread.delete(threadId);
+                }
                 nativeResumesInFlight--;
                 if (nativeResumesInFlight > 0 || deferredThreadNames.size === 0) return Effect.void;
                 // Read each name when it is sent: a newer rename may have replaced or sent it.
@@ -9406,6 +9477,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
                 if (/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)) {
+                  if (!loadedConfig.has(threadId) && !nativeResumesInFlightByThread.has(threadId)) {
+                    closedMcpStartupThreads.add(threadId);
+                  }
                   return client.raw.request("thread/unarchive", { threadId }).pipe(
                     // The retried resume can still fail, and the thread is unarchived either way.
                     Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
@@ -9423,6 +9497,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return Effect.fail(cause);
               },
             }),
+            // Only an explicit server-side rejection with no other live/in-flight resume for this
+            // native thread proves no load started; cancellations or transport losses may still
+            // have loaded the thread on Codex.
+            Effect.tapError((cause) =>
+              cause._tag === "CodexAppServerRequestError" &&
+              !hadLoadBeforeResume &&
+              !loadedConfig.has(threadId) &&
+              !threadClosings.has(threadId) &&
+              !nativeResumesInFlightByThread.has(threadId)
+                ? endMcpStartupLoad(threadId)
+                : Effect.void,
+            ),
             Effect.tap(() =>
               Effect.sync(() => {
                 archivedThreads.delete(threadId);
@@ -9468,11 +9554,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               threadId: nativeThreadId,
             });
             if (status === "notLoaded" || (status === "notSubscribed" && pending === undefined)) {
-              if (threadClosings.get(nativeThreadId) === closing) {
-                threadClosings.delete(nativeThreadId);
-              }
-              loadedConfig.delete(nativeThreadId);
-              yield* Deferred.succeed(closing, undefined);
+              yield* Effect.uninterruptible(
+                Effect.gen(function* () {
+                  if (threadClosings.get(nativeThreadId) === closing) {
+                    threadClosings.delete(nativeThreadId);
+                    loadedConfig.delete(nativeThreadId);
+                    yield* endMcpStartupLoad(nativeThreadId);
+                  }
+                  yield* Deferred.succeed(closing, undefined);
+                }),
+              );
             }
             return closing;
           },
@@ -10713,7 +10804,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   );
                   archivedThreads.add(nativeThreadId);
                 }
-                loadedConfig.delete(nativeThreadId);
+                yield* Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    loadedConfig.delete(nativeThreadId);
+                    yield* endMcpStartupLoad(nativeThreadId);
+                  }),
+                );
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
