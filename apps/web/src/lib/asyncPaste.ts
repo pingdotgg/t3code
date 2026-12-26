@@ -1,16 +1,18 @@
-import { focusedThreadPopout } from "../threadPopoutStore";
+import { isVKey } from "@t3tools/client-runtime/text-paste";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
+
+import { randomUUID } from "./utils";
 
 const CLIPBOARD_TIMEOUT_MS = 5_000;
-const NATIVE_PASTE_TIMEOUT_MS = 1_000;
 
 export function isPasteShortcut(event: KeyboardEvent): boolean {
   return (
+    isVKey(event) &&
     event.ctrlKey &&
     !event.altKey &&
     !event.shiftKey &&
     !event.metaKey &&
-    !event.isComposing &&
-    event.key.toLowerCase() === "v"
+    !event.isComposing
   );
 }
 
@@ -20,23 +22,42 @@ const within = <T>(work: Promise<T>, timeoutMs: number): Promise<T> => {
   return Promise.race([work, timeout.promise]).finally(() => clearTimeout(timer));
 };
 
+async function takeFiles(take: NonNullable<DesktopBridge["takeClipboardFiles"]>) {
+  const input = document.createElement("input");
+  Object.assign(input, { type: "file", multiple: true, hidden: true, id: randomUUID() });
+  document.body.append(input);
+  try {
+    const isFolder = await take(input.id);
+    const files = Array.from(input.files ?? []);
+    return {
+      files: files.filter((_, index) => !isFolder[index]),
+      folders: files.filter((_, index) => isFolder[index]),
+    };
+  } finally {
+    input.remove();
+  }
+}
+
 /**
  * Reads what a native paste would deliver, without blocking the page while the app that owns the
- * clipboard answers. "files" means copied files, which only a native paste can hand over.
+ * clipboard answers. Folders come separately: a `DataTransfer` made here cannot mark them.
  */
-export function readClipboardForPaste(
+export async function readClipboardForPaste(
   // TypeScript's Clipboard type has no `unsanitized` yet.
   clipboard: { read(options: { unsanitized: string[] }): Promise<ClipboardItem[]> },
-  hasFiles: () => Promise<boolean>,
-): Promise<DataTransfer | "files" | "empty"> {
+  bridge: Pick<DesktopBridge, "takeWslImagePaste"> &
+    Required<Pick<DesktopBridge, "takeClipboardFiles">>,
+): Promise<{ data: DataTransfer; folders: File[] }> {
+  const data = new DataTransfer();
   const read = async () => {
-    const [files, items] = await Promise.all([
-      hasFiles(),
-      // Sanitized HTML loses the comments and attributes that carry copied composer context.
-      clipboard.read({ unsanitized: ["text/html"] }),
-    ]);
-    const data = new DataTransfer();
-    for (const item of items) {
+    // Sanitized HTML loses the comments and attributes that carry copied composer context.
+    const reading = clipboard.read({ unsanitized: ["text/html"] });
+    // Copied files do not wait for this read, so its failure must not go unhandled.
+    reading.catch(() => {});
+    const { files, folders } = await takeFiles(bridge.takeClipboardFiles);
+    for (const file of files) data.items.add(file);
+    if (files.length > 0 || folders.length > 0) return folders;
+    for (const item of await reading) {
       for (const type of item.types) {
         if (type === "image/png") {
           data.items.add(new File([await item.getType(type)], "image.png", { type }));
@@ -45,25 +66,13 @@ export function readClipboardForPaste(
         }
       }
     }
-    // Decided after the read, so the native paste asks an app that has just answered.
-    if (files) return "files";
-    return data.types.length > 0 ? data : "empty";
+    return folders;
   };
-  return within(read(), CLIPBOARD_TIMEOUT_MS);
-}
-
-/** Resolves true once the native paste arrived, false if the focus has left `editor`. */
-export async function requestNativePaste(view: Window, editor: HTMLElement): Promise<boolean> {
-  const popout = focusedThreadPopout();
-  if (!view.document.hasFocus() || view.document.activeElement !== editor) return false;
-  const delivered = Promise.withResolvers<boolean>();
-  const onPaste = () => delivered.resolve(true);
-  // On the window, because the composer stops the events it handles before they reach the editor.
-  view.addEventListener("paste", onPaste, { capture: true, once: true });
-  try {
-    await window.desktopBridge?.pasteAsText(popout?.name);
-    return await within(delivered.promise, NATIVE_PASTE_TIMEOUT_MS);
-  } finally {
-    view.removeEventListener("paste", onPaste, true);
+  const folders = await within(read(), CLIPBOARD_TIMEOUT_MS);
+  if (data.types.length === 0 && folders.length === 0) {
+    // WSLg offers a Windows screenshot only as a bitmap, which Chromium does not read.
+    const png = await bridge.takeWslImagePaste?.();
+    if (png) data.items.add(new File([Uint8Array.from(png)], "image.png", { type: "image/png" }));
   }
+  return { data, folders };
 }

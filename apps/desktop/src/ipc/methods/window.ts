@@ -39,6 +39,7 @@ import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
+import * as ClipboardFiles from "../../electron/clipboardFiles.ts";
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronAudio from "../../electron/ElectronAudio.ts";
 import * as ElectronClipboard from "../../electron/ElectronClipboard.ts";
@@ -542,13 +543,16 @@ export const takeWslImagePaste = DesktopIpc.makeIpcMethod({
   }),
 });
 
-export const clipboardHasFiles = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.CLIPBOARD_HAS_FILES_CHANNEL,
-  payload: Schema.Void,
-  result: Schema.Boolean,
-  handler: Effect.fn("desktop.ipc.window.clipboardHasFiles")(() =>
-    Effect.promise(() => Electron.clipboard.has("text/uri-list")),
-  ),
+export const takeClipboardFiles = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.TAKE_CLIPBOARD_FILES_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Array(Schema.Boolean),
+  handler: Effect.fn("desktop.ipc.window.takeClipboardFiles")(function* (inputId) {
+    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+    if (Option.isNone(window) || window.value.isDestroyed()) return [];
+    const { webContents } = window.value;
+    return yield* Effect.promise(() => ClipboardFiles.takeClipboardFiles(webContents, inputId));
+  }),
 });
 
 export const writeClipboardPng = DesktopIpc.makeIpcMethod({

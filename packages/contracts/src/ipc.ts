@@ -1276,10 +1276,11 @@ export interface DesktopBridge {
   /** Consumes a native Ctrl+V in a WSL desktop window when Chromium supplied no paste data. */
   takeWslImagePaste?: () => Promise<Uint8Array | null>;
   /**
-   * Whether the clipboard offers copied files, which the page's own clipboard API hides. Present
-   * only on native Wayland, where a native paste blocks the page until the copying app answers.
+   * Puts copied files, which the page's own clipboard API hides, in the file input `inputId` and
+   * says for each whether it is a folder. Empty without copied files. Present only on native
+   * Wayland, where a native paste blocks the page until the copying app answers.
    */
-  clipboardHasFiles?: () => Promise<boolean>;
+  takeClipboardFiles?: (inputId: string) => Promise<readonly boolean[]>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;

@@ -292,11 +292,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   ...(clientPlatform === "linux" && (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)
     ? { takeWslImagePaste: () => ipcRenderer.invoke(IpcChannels.TAKE_WSL_IMAGE_PASTE_CHANNEL) }
     : {}),
-  ...(process.argv.includes("--ozone-platform=wayland") &&
-  !(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)
+  ...(process.argv.includes("--ozone-platform=wayland")
     ? {
-        clipboardHasFiles: () =>
-          ipcRenderer.invoke(IpcChannels.CLIPBOARD_HAS_FILES_CHANNEL, undefined),
+        takeClipboardFiles: (inputId: string) =>
+          ipcRenderer.invoke(IpcChannels.TAKE_CLIPBOARD_FILES_CHANNEL, inputId),
       }
     : {}),
   writeClipboardPng: (png: Uint8Array) =>
