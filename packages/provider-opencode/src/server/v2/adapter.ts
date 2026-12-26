@@ -4853,6 +4853,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if ((yield* takeReports(state)).stopped) {
           // Interrupting this wake also sends a cancellation report to the next parent.
           state.subagent.call.state.stoppedChildren.add(state.sessionId);
+          // Not when only one of its commands was stopped: that report is news to the parent.
+          if (
+            state.subagent.call.stopped ||
+            !isOrchestrationV2WorkActive(state.subagent.call.status)
+          )
+            state.subagent.call.state.owedCancels.add(state.sessionId);
           state.subagent.queued = undefined;
           return;
         }

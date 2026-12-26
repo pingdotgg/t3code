@@ -2884,6 +2884,98 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect(
+    "keeps the parent asleep when a stopped subagent's interrupted wake reports after a new call",
+    () =>
+      Effect.gen(function* () {
+        const offered = yield* Deferred.make<string | null>();
+        const { w, turn, thread } = yield* watchedTurn([
+          ...launchedAndRunning,
+          ...subagentStart(CHILD, "call-grand", GRAND, "Grand"),
+          returnedRunning("call-grand", GRAND, CHILD),
+          execStart(GRAND),
+          ...interruptSeq(CHILD),
+          ...interruptSeq(GRAND),
+          ...interruptSeq(),
+          execInt(),
+          execInt(CHILD, { reason: "user" }),
+          stoppedReport,
+          execInt(GRAND, { reason: "user" }),
+          grandReport("msg_grand_stopped", "Subagent cancelled", { state: "cancelled" }),
+          // The grandchild's report starts the child again, and the adapter stops that run.
+          execStart(CHILD),
+          ...interruptSeq(CHILD),
+          ...promptSeq(),
+          execStart(),
+          delivered("msg_report"),
+          ...callAgain(),
+          execOk(),
+          execInt(CHILD, { reason: "user" }),
+          childReport("msg_report_2", "Subagent cancelled", { state: "cancelled" }),
+          execStart(),
+          ...interruptSeq(),
+          execInt(),
+          execStart(CHILD),
+          childStep(2),
+          childSaid("AGAIN_OK", 2),
+          execOk(CHILD),
+          childReport("msg_report_3", "AGAIN_OK"),
+          execStart(),
+        ]).pipe(offerLayer((request) => Deferred.succeed(offered, request.detail)));
+        yield* w.until(
+          () =>
+            w.roster()?.filter((task) => task.kind === "subagent" && task.childThreadId).length ===
+            2,
+        );
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        yield* turn.awaitTerminal();
+        yield* advance("1 second");
+        yield* thread.turn("hi");
+        assert.equal(yield* Deferred.await(offered), "AGAIN_OK");
+      }),
+  );
+
+  it.effect(
+    "keeps the parent asleep when a Stop interrupts the wake of a subagent that had already failed",
+    () =>
+      Effect.gen(function* () {
+        const offered = yield* Deferred.make<string | null>();
+        const { w, turn, thread } = yield* watchedTurn([
+          ...launchedAndRunning,
+          ...subagentStart(CHILD, "call-grand", GRAND, "Grand"),
+          returnedRunning("call-grand", GRAND, CHILD),
+          execStart(GRAND),
+          execFail({ type: "unknown", message: "Cursor stream aborted" }, CHILD),
+          childReport("msg_report", "Cursor stream aborted", { state: "error" }),
+          delivered("msg_report"),
+          execOk(),
+          ...req("session.update", { sessionID: GRAND, permissions: "<any>" }),
+          ...promptSeq(),
+          execStart(),
+          ...interruptSeq(GRAND),
+          ...interruptSeq(),
+          execInt(),
+          execInt(GRAND, { reason: "user" }),
+          grandReport("msg_grand_stopped", "Subagent cancelled", { state: "cancelled" }),
+          execStart(CHILD),
+          ...interruptSeq(CHILD),
+          execInt(CHILD, { reason: "user" }),
+          childReport("msg_report_2", "Subagent cancelled", { state: "cancelled" }),
+          execStart(),
+          ...interruptSeq(),
+          execInt(),
+        ]).pipe(offerLayer((request) => Deferred.succeed(offered, request.detail)));
+        yield* turn.awaitTerminal();
+        assert.equal(w.call("Sleep")?.status, "failed");
+        const next = yield* thread.startTurn("go on");
+        yield* advance("1 second");
+        yield* next.interrupt({ requestRuntimeRestart: true });
+        yield* next.awaitTerminal();
+        yield* advance("1 second");
+        assert.isFalse(yield* Deferred.isDone(offered));
+      }),
+  );
+
+  it.effect(
     "releases a kept subagent with its text when the command it left running is stopped",
     () =>
       Effect.gen(function* () {
