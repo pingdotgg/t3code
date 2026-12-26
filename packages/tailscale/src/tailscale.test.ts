@@ -395,10 +395,16 @@ describe("tailscale", () => {
     readonly serveStatusDelay?: Duration.Input;
     readonly stallOnShutdown?: "status" | "off";
   }) => {
-    const state = { currentRoot: null as string | null, serveStatusCalls: 0, serveBgCalls: 0 };
+    const state = {
+      currentRoot: null as string | null,
+      serveStatusCalls: 0,
+      serveBgCalls: 0,
+      cliCalls: 0,
+    };
     const layer = Layer.mergeAll(
       layerSpawner(
         ChildProcessSpawner.make((command) => {
+          state.cliCalls += 1;
           const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
           if (args[0] === "status") {
             return Effect.succeed(mockHandle({ stdout: tailscaleStatusJson }));
@@ -462,6 +468,46 @@ describe("tailscale", () => {
     }),
   );
 
+  const macTailnet = {
+    utun4: [
+      {
+        address: "fd7a:115c:a1e0::1",
+        netmask: "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+        family: "IPv6" as const,
+        mac: "00:00:00:00:00:00",
+        internal: false,
+        cidr: "fd7a:115c:a1e0::1/128",
+        scopeid: 0,
+      },
+    ],
+  };
+
+  it.effect("macOS Serve waits for a tailnet interface and leaves a disconnected VPN alone", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({});
+      const scope = yield* Scope.make("sequential");
+      let connected = false;
+      const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.NetworkInterfaces, () => (connected ? macTailnet : {})),
+        Effect.provide(layer),
+      );
+      assert.isFalse(published);
+      yield* TestClock.adjust("30 seconds");
+      assert.equal(state.cliCalls, 0);
+
+      connected = true;
+      yield* TestClock.adjust("30 seconds");
+      assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      const connectedCalls = state.cliCalls;
+      connected = false;
+      yield* TestClock.adjust("30 seconds");
+      yield* Scope.close(scope, Exit.void);
+      assert.equal(state.cliCalls, connectedCalls);
+    }),
+  );
+
   it.effect.each(["status", "off"] as const)(
     "macOS shutdown finishes if the daemon hangs during Serve %s",
     (stallOnShutdown) =>
@@ -471,6 +517,7 @@ describe("tailscale", () => {
         yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
           Scope.provide(scope),
           Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(HostProcess.NetworkInterfaces, () => macTailnet),
           Effect.provide(layer),
         );
         const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
