@@ -12,6 +12,8 @@ import {
   clearPendingKeysWhere,
   hasPendingKeys,
   movePendingKeys,
+  pendingKeyOwners,
+  subscribePendingKeys,
 } from "./components/chat/pendingKeys";
 import {
   countPreparingComposerImages,
@@ -5035,14 +5037,19 @@ export function subscribeComposerDraftModelReconciliation(input: {
 export function subscribeMovedComposerDrafts(
   input: Omit<Parameters<typeof subscribeMovedThreadDrafts>[0], "draftKeysAtom" | "move">,
 ): () => void {
-  const draftKeysOf = (drafts: ComposerDraftStoreState["draftsByThreadKey"]) =>
-    Object.entries(drafts).flatMap(([key, draft]) =>
-      composerDraftHasUserContent(draft) ? [key] : [],
-    );
-  const draftKeysAtom = Atom.make(draftKeysOf(composerDraftStore.getState().draftsByThreadKey));
-  const unsubscribeDrafts = composerDraftStore.subscribe((state) =>
-    input.registry.set(draftKeysAtom, draftKeysOf(state.draftsByThreadKey)),
-  );
+  const readDraftKeys = () => {
+    const drafts = composerDraftStore.getState().draftsByThreadKey;
+    return [
+      ...Object.entries(drafts).flatMap(([key, draft]) =>
+        composerDraftHasUserContent(draft) ? [key] : [],
+      ),
+      ...[...pendingKeyOwners()].filter((key) => !composerDraftHasUserContent(drafts[key])),
+    ];
+  };
+  const draftKeysAtom = Atom.make(readDraftKeys());
+  const updateDraftKeys = () => input.registry.set(draftKeysAtom, readDraftKeys());
+  const unsubscribeDrafts = composerDraftStore.subscribe(updateDraftKeys);
+  const unsubscribeKeys = subscribePendingKeys(updateDraftKeys);
   const unsubscribeMoves = subscribeMovedThreadDrafts({
     ...input,
     draftKeysAtom,
@@ -5054,6 +5061,8 @@ export function subscribeMovedComposerDrafts(
       ) {
         return;
       }
+      // Keys go first: a source still listed for its key would start this move again on every write.
+      movePendingKeys(composerTargetKey(from), composerTargetKey(to));
       store.moveComposerContent(from, to);
       // A finished image joining the draft can trigger this move while its placeholder is still
       // listed; the intake drops that one in the same tick, and only the unfinished ones follow.
@@ -5062,6 +5071,7 @@ export function subscribeMovedComposerDrafts(
   });
   return () => {
     unsubscribeMoves();
+    unsubscribeKeys();
     unsubscribeDrafts();
   };
 }

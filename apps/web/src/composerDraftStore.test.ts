@@ -59,6 +59,8 @@ function toSelections(
   }
   return result;
 }
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   clearAllComposerDraftHistory,
@@ -89,9 +91,15 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "./composerDraftStore";
+import {
+  clearPendingKeysWhere,
+  getPendingKeys,
+  usePendingKeys,
+} from "./components/chat/pendingKeys";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import {
   addPreparingComposerImages,
+  cancelPreparingComposerImages,
   getPreparingComposerImages,
 } from "./components/chat/preparingComposerImages";
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -1518,7 +1526,7 @@ function draftPromotionHarness() {
   };
 }
 
-it("takes an unsent draft along when its thread moves to another machine", async () => {
+function movedDraftHarness() {
   resetComposerDraftStore();
   const here = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-moving"));
   const there = scopeThreadRef(EnvironmentId.make("environment-there"), ThreadId.make("moved"));
@@ -1540,6 +1548,36 @@ it("takes an unsent draft along when its thread moves to another machine", async
       catalogValueAtom: Atom.make({ isReady: true, entries: new Map() }),
     }),
   );
+  onTestFinished(() => {
+    clearPendingKeysWhere(() => true);
+    cancelPreparingComposerImages(composerTargetKey(there));
+  });
+  return {
+    here,
+    there,
+    depart: () =>
+      registry.set(shellAtom, {
+        handoff: { ...move, state: "departed", threadId: there.threadId },
+      }),
+  };
+}
+
+function pasteKey(ref: ScopedThreadRef) {
+  const pastedKey = { id: 1, name: "OPENAI_API_KEY", value: "sk-test", text: "sk-test" };
+  const owner = composerTargetKey(ref);
+  let updateKeys!: ReturnType<typeof usePendingKeys>[1];
+  renderToStaticMarkup(
+    createElement(() => {
+      updateKeys = usePendingKeys(owner, owner)[1];
+      return null;
+    }),
+  );
+  updateKeys(() => [pastedKey]);
+  return pastedKey;
+}
+
+it("takes an unsent draft along when its thread moves to another machine", async () => {
+  const { here, there, depart } = movedDraftHarness();
   const store = useComposerDraftStore.getState();
   store.setPrompt(here, "Half-written message");
   const preparing = {
@@ -1549,11 +1587,10 @@ it("takes an unsent draft along when its thread moves to another machine", async
     hidden: false,
   };
   addPreparingComposerImages(composerTargetKey(here), [preparing]);
+  const pastedKey = pasteKey(here);
   expect(store.getComposerDraft(here)?.prompt).toBe("Half-written message");
 
-  registry.set(shellAtom, {
-    handoff: { ...move, state: "departed", threadId: there.threadId },
-  });
+  depart();
 
   expect(store.getComposerDraft(there)?.prompt).toBe("Half-written message");
   expect(store.getComposerDraft(here)).toBeNull();
@@ -1561,6 +1598,20 @@ it("takes an unsent draft along when its thread moves to another machine", async
   await Promise.resolve();
   expect(getPreparingComposerImages(composerTargetKey(here))).toEqual([]);
   expect(getPreparingComposerImages(composerTargetKey(there))).toEqual([preparing]);
+  expect(getPendingKeys(composerTargetKey(there))).toEqual([pastedKey]);
+  expect(getPendingKeys(composerTargetKey(here))).toEqual([]);
+});
+
+it("takes a pasted API key along when the moved draft holds nothing else", () => {
+  const { here, there, depart } = movedDraftHarness();
+  // A saved setting keeps the emptied source draft in the store.
+  useComposerDraftStore.getState().setRuntimeMode(here, "approval-required");
+  const pastedKey = pasteKey(here);
+
+  depart();
+
+  expect(getPendingKeys(composerTargetKey(there))).toEqual([pastedKey]);
+  expect(getPendingKeys(composerTargetKey(here))).toEqual([]);
 });
 
 describe("composerDraftStore draft promotion", () => {

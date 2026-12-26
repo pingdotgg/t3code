@@ -15,6 +15,10 @@ export function pendingKeyOwners() {
   return useKeys.getState().keys();
 }
 
+export function subscribePendingKeys(listener: () => void) {
+  return useKeys.subscribe(listener);
+}
+
 export function getPendingKeys(owner: string) {
   return useKeys.getState().get(owner)?.keys ?? empty;
 }
