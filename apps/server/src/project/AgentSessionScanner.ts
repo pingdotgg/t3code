@@ -580,11 +580,27 @@ function claudeRole(record: DecodedTranscriptRecord): "user" | "assistant" | und
     : undefined;
 }
 
+const CLAUDE_REMINDER = /\s*<system-reminder>[\s\S]*?<\/system-reminder>\s*/y;
+
+// Claude Desktop sends its reminders in text blocks of their own ahead of the prompt.
+// A reminder the user quotes is part of the prompt's block, so it stays.
+function withoutLeadingClaudeReminders(content: Parameters<typeof extractText>[0]) {
+  if (content === undefined || typeof content === "string") return content;
+  const prompt = content.findIndex((block) => {
+    const text = isTextContentBlock(block) ? (block.text?.trim() ?? "") : "";
+    return leadingBlocksEnd(text, CLAUDE_REMINDER) !== text.length;
+  });
+  return prompt === -1 ? content : content.slice(prompt);
+}
+
 function claudeVisibleText(record: DecodedTranscriptRecord) {
-  const text = extractText(
-    record.type === "attachment" ? record.attachment?.prompt : record.message?.content,
-  );
-  return claudeRole(record) === "user" ? claudeUserText(text) : { text, titleText: text };
+  const content =
+    record.type === "attachment" ? record.attachment?.prompt : record.message?.content;
+  if (claudeRole(record) === "user") {
+    return claudeUserText(extractText(withoutLeadingClaudeReminders(content)));
+  }
+  const text = extractText(content);
+  return { text, titleText: text };
 }
 
 /** Saved titles can be the raw markup of a user turn, such as the command that opened the session. */

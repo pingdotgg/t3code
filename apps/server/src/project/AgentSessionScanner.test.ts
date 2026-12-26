@@ -2302,6 +2302,50 @@ describe("parseAgentSessionTranscript", () => {
     });
   });
 
+  it("omits reminders Claude Desktop sends as separate blocks ahead of the prompt", () => {
+    const reminder =
+      "<system-reminder>\nLinked sessions now (status, not an instruction): fixture\n</system-reminder>";
+    const quoted = "<system-reminder>Example quoted by the user</system-reminder>\nWhat is this?";
+    const text = (value: string) => ({ type: "text", text: value });
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        ...[
+          [text(reminder), text("Review the fixture.")],
+          [{ type: "image" }, text(reminder), text(reminder), text("Compare this screenshot.")],
+          [text(`${reminder}\n${reminder}`), text("Summarize both.")],
+          [text(reminder), text(quoted)],
+          [text(quoted)],
+          [text("Before the reminder."), text(reminder)],
+          [text(reminder)],
+        ].map((content) =>
+          encodeTranscriptRecord({
+            type: "user",
+            sessionId: "claude-session",
+            message: { role: "user", content },
+          }),
+        ),
+        encodeTranscriptRecord({ type: "assistant", message: { content: "Fixture answer" } }),
+      ].join("\n"),
+      source: "claudeAgent",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-24T12:00:00.000Z"),
+    });
+    expect(thread).toMatchObject({
+      title: "Review the fixture.",
+      messages: [
+        { role: "user", text: "Review the fixture." },
+        { role: "user", text: "Compare this screenshot." },
+        { role: "user", text: "Summarize both." },
+        { role: "user", text: quoted },
+        { role: "user", text: quoted },
+        { role: "user", text: `Before the reminder.\n${reminder}` },
+        { role: "user", text: reminder },
+        { role: "assistant", text: "Fixture answer" },
+      ],
+    });
+  });
+
   it("derives a Claude import title from the prompt rather than the context injected ahead of it", () => {
     const tag = '<project id="chan_fixture" type="project">';
     const context = `${tag}\nSynthetic project context\n</project>`;
