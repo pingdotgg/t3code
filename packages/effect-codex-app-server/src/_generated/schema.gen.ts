@@ -7000,6 +7000,8 @@ export type V2ThreadItem =
       readonly id: string;
       readonly kind: V2SubAgentActivityKind;
       readonly type: "subAgentActivity";
+      readonly model?: string | null;
+      readonly reasoningEffort?: V2ReasoningEffort | null;
     }
   | {
       readonly action?: V2WebSearchAction | null;
@@ -7262,6 +7264,8 @@ export const V2ThreadItem = Schema.suspend(() =>
         type: Schema.Literal("subAgentActivity").annotate({
           title: "SubAgentActivityThreadItemType",
         }),
+        model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        reasoningEffort: Schema.optionalKey(Schema.Union([V2ReasoningEffort, Schema.Null])),
       }).annotate({ title: "SubAgentActivityThreadItem" }),
       Schema.Struct({
         action: Schema.optionalKey(Schema.Union([V2WebSearchAction, Schema.Null])),

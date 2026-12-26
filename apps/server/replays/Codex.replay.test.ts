@@ -104,6 +104,63 @@ describe("Codex replay fixtures", () => {
     }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
   );
 
+  it.effect(
+    "shows a native child's launch model and effort when metadata lookups return none",
+    () => {
+      const fixture = findReplayFixture("subagent_v2")!;
+      const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
+      return runReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver: {
+          ...driver,
+          assertOutput: (result) => {
+            const subagent = projectionFor(result, fixture.name).subagents[0]!;
+            const child = result.shellSnapshot.threads.find(
+              (thread) => thread.id === subagent.childThreadId,
+            );
+            assert.equal(subagent.model, "gpt-6-astra");
+            assert.deepEqual(child?.modelSelection, {
+              instanceId: subagent.providerInstanceId,
+              model: "gpt-6-astra",
+              options: [{ id: "reasoningEffort", value: "medium" }],
+            });
+          },
+        },
+        harness: CodexOrchestratorReplayHarness,
+        materializeWorkspace: (transcript, workspace) =>
+          Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
+        // The recording predates Codex 0.162, which added these two fields to both launch items.
+        transformTranscript: (transcript) => ({
+          ...transcript,
+          entries: transcript.entries.map((entry) =>
+            entry.type === "emit_inbound" &&
+            Predicate.isObject(entry.frame) &&
+            Predicate.isObject(entry.frame.params) &&
+            Predicate.isObject(entry.frame.params.item) &&
+            entry.frame.params.item.type === "subAgentActivity" &&
+            entry.frame.params.item.kind === "started"
+              ? {
+                  ...entry,
+                  frame: {
+                    ...entry.frame,
+                    params: {
+                      ...entry.frame.params,
+                      item: {
+                        ...entry.frame.params.item,
+                        model: "gpt-6-astra",
+                        reasoningEffort: "medium",
+                      },
+                    },
+                  },
+                }
+              : entry,
+          ),
+        }),
+      }).pipe(Effect.provide(NodeCrypto.layerSecureRandom));
+    },
+  );
+
   it.effect("persists the recorded Sound result as one playable assistant message", () => {
     const fixture = findReplayFixture("simple")!;
     const driver = fixture.providers.find((provider) => provider.driver === "codex")!;
