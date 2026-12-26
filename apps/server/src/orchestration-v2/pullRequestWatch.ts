@@ -355,8 +355,7 @@ export function evaluatePullRequestWatch(
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
-  // Without a viewer or author there is no "own" login, so nothing counts as the viewer's own
-  // remark — otherwise a deleted author's remark would compare undefined !== undefined and drop.
+  // A deleted account has no login, so without an own login its remarks would pass for the viewer's.
   const fresh = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
     return (
