@@ -201,6 +201,8 @@ export class EnvironmentRegistry extends Context.Service<
     readonly setCompatibility: (
       environmentId: EnvironmentId,
       error: ConnectionBlockedError | null,
+      /** Also replaces the running connection, which drops what its earlier attempts still report. */
+      options?: { readonly restart?: boolean },
     ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>;
     readonly state: (
       environmentId: EnvironmentId,
@@ -448,7 +450,9 @@ export const make = Effect.gen(function* () {
             initialPreferredRouteId,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
             followLabel: (label) => followServerLabel(environmentId, label),
-            rememberConnectedRoute: (routeId) => rememberConnectedRoute(environmentId, routeId),
+            // A route change closes this scope under the same lock, which drops a save still waiting.
+            rememberConnectedRoute: (routeId) =>
+              withLeaseLock(environmentId, rememberConnectedRoute(environmentId, routeId)),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
@@ -1410,17 +1414,17 @@ export const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  const setCompatibility = Effect.fn("EnvironmentRegistry.setCompatibility")(function* (
-    environmentId: EnvironmentId,
-    error: ConnectionBlockedError | null,
-  ) {
+  const setCompatibility: EnvironmentRegistry["Service"]["setCompatibility"] = Effect.fn(
+    "EnvironmentRegistry.setCompatibility",
+  )(function* (environmentId, error, options) {
     yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
           entry === undefined ||
-          (entry.unsupportedReason === (error?.message ?? undefined) &&
+          (options?.restart !== true &&
+            entry.unsupportedReason === (error?.message ?? undefined) &&
             entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined))
         )
           return;
@@ -1438,6 +1442,7 @@ export const make = Effect.gen(function* () {
                 unsupportedReason: error.message,
                 ...(error.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
               };
+        if (options?.restart === true) return yield* installEntryLocked(next);
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
         if (lease !== undefined) {
           yield* SubscriptionRef.update(serviceScopes, (current) =>
