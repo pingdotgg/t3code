@@ -274,6 +274,29 @@ describe("Spec: Steering & Completion Races", () => {
   });
 
   it.effect(
+    "keeps a declined ordinary steer ahead of later queued messages after a reorder",
+    () => {
+      const t1 = Thread.ref("ordinary-steer-declined-after-reorder");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "one")),
+        Story.when(Thread.steer(t1, "steer")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
+        Story.when(Thread.queue(t1, "two")),
+        Story.when(Thread.queue(t1, "three")),
+        // Moving "three" before "two" leaves "steer" between "one" and both later messages.
+        Story.when(Thread.reorderQueued(t1, 2, 1)),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+        ...["one", "steer", "three", "two"].flatMap((text) => [
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.turnStarts(t1, text),
+        ]),
+      );
+    },
+  );
+
+  it.effect(
     "queues a steering message when the provider supports neither native steering nor interrupt-restart",
     () => {
       const noSteerStory = Story.make({

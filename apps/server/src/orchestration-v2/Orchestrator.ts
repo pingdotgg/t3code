@@ -14987,6 +14987,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Queue target ${command.beforeRunId} is not queued.`,
       });
     }
+    if (reorderableRuns.indexOf(moving) === beforeIndex) {
+      return;
+    }
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     for (const run of moveQueuedRun(runs, moving, withoutMoving[beforeIndex])) {

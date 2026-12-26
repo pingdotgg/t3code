@@ -39,9 +39,10 @@ export const lastQueuePosition = (runOrdinal: number): number => runOrdinal * QU
 export const steerQueuePosition = (afterRunOrdinal: number, itemOrdinal: number): number =>
   (afterRunOrdinal + 0.5) * QUEUE_GAP + (itemOrdinal % 1_000_000);
 
+const positionOf = (run: OrchestrationV2Run): number => run.queuePosition ?? run.ordinal;
+
 const byQueuePosition = (left: OrchestrationV2Run, right: OrchestrationV2Run): number =>
-  (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-  left.ordinal - right.ordinal;
+  positionOf(left) - positionOf(right) || left.ordinal - right.ordinal;
 
 /** Moves a run in front of `next` (`"first"` for the front, `undefined` for the end). Returns changed runs. */
 export function moveQueuedRun(
@@ -49,7 +50,7 @@ export function moveQueuedRun(
   moving: OrchestrationV2Run,
   next: OrchestrationV2Run | "first" | undefined,
 ): ReadonlyArray<OrchestrationV2Run> {
-  if (next !== "first" && next?.id === moving.id) return [moving];
+  if (next !== "first" && next?.id === moving.id) return [];
   const others = runs
     .filter((run) => run.id !== moving.id && (run.status === "queued" || run.queuePosition != null))
     .toSorted(byQueuePosition);
@@ -60,9 +61,27 @@ export function moveQueuedRun(
         ? others.length
         : others.findIndex((run) => run.id === next.id);
   const index = found < 0 ? others.length : found;
+  const before = others[index - 1];
+  const after = others[index];
+  const minPosition = before === undefined ? 1 : positionOf(before) + 1;
+  if (
+    next !== "first" &&
+    moving.queuePosition != null &&
+    moving.queuePosition >= minPosition &&
+    (after === undefined || moving.queuePosition < positionOf(after))
+  ) {
+    return [];
+  }
+  // Place right before `after` so ordinary steers in the gap behind `before` keep their order.
+  const target =
+    next === "first"
+      ? 1
+      : after === undefined
+        ? minPosition
+        : Math.max(minPosition, positionOf(after) - 1);
   let previous = 0;
   return others.toSpliced(index, 0, moving).flatMap((run) => {
-    previous = Math.max(run === moving ? 0 : (run.queuePosition ?? run.ordinal), previous + 1);
+    previous = Math.max(run === moving ? target : positionOf(run), previous + 1);
     return run.queuePosition === previous ? [] : [{ ...run, queuePosition: previous }];
   });
 }
