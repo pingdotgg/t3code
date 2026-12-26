@@ -73,6 +73,7 @@ import {
 import { DiffStats } from "../pull-requests/PullRequestUI.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
+import { CommandOutputNotice } from "./Timeline.tsx";
 
 const REVIEW_LABELS = {
   "changes-requested": msg("Changes requested"),
@@ -271,6 +272,8 @@ function AgentRow(props: {
   );
 }
 
+const OUTPUT_NOTICE_LAYOUT = { marginLeft: 12, marginRight: 12, marginBottom: 8 } as const;
+
 /**
  * A running command's output, live. It alone subscribes, so each chunk re-renders this one text
  * and nothing else in the sheet; unmounting ends the subscription.
@@ -303,19 +306,27 @@ function CommandOutput(props: {
           : view.running
             ? null
             : m(msg("No output."));
-  return text === null ? null : (
+  const savedOutputPath = view?.savedOutputPath;
+  return text === null && savedOutputPath === undefined ? null : (
     <View>
       <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
-      <Text
-        fontSize={11}
-        lineHeight={16}
-        color={theme.muted}
-        numberOfLines={0}
-        layout={{ marginLeft: 12, marginRight: 12, marginTop: 8, marginBottom: 8 }}
-        {...(monoFont === undefined ? {} : { font: monoFont })}
-      >
-        {text}
-      </Text>
+      {text === null ? null : (
+        <Text
+          fontSize={11}
+          lineHeight={16}
+          color={theme.muted}
+          numberOfLines={0}
+          layout={{ marginLeft: 12, marginRight: 12, marginTop: 8, marginBottom: 8 }}
+          {...(monoFont === undefined ? {} : { font: monoFont })}
+        >
+          {text}
+        </Text>
+      )}
+      {savedOutputPath === undefined ? null : (
+        <View layout={OUTPUT_NOTICE_LAYOUT}>
+          <CommandOutputNotice path={savedOutputPath} />
+        </View>
+      )}
     </View>
   );
 }
