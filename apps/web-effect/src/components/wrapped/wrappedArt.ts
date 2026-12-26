@@ -4,7 +4,19 @@ import {
   awayMoment,
   type AwayRun,
 } from "@t3tools/client-runtime/state/wrapped-away";
-import { clamp, transportBottom, type Vp } from "@t3tools/client-runtime/state/wrapped-stage";
+import * as format from "@t3tools/client-runtime/state/wrapped-format";
+import {
+  clamp,
+  prefersReducedMotion,
+  transportBottom,
+  type Vp,
+} from "@t3tools/client-runtime/state/wrapped-stage";
+import {
+  blockAt,
+  layThread,
+  paintThread,
+  type Thread,
+} from "@t3tools/client-runtime/state/wrapped-thread";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -316,3 +328,198 @@ export const awaySlide = <Msg>(
     ),
   });
 };
+
+const THREAD_START = 300;
+const THREAD_TIME = 2300;
+/** Starts and stops gently, so the first lap can be seen. */
+const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
+
+const LongestThread = Schema.declare(
+  (input: unknown): input is NonNullable<WrappedReport["longestThread"]> =>
+    typeof input === "object" && input !== null,
+);
+
+export const ThreadPoint = Schema.NullOr(
+  Schema.Struct({
+    day: Schema.Number,
+    x: Schema.Number,
+    y: Schema.Number,
+    thick: Schema.Number,
+    w: Schema.Number,
+  }),
+);
+export type ThreadPoint = typeof ThreadPoint.Type;
+
+/**
+ * The longest thread on its canvas: laid out to fill the box, grown once over its first seconds,
+ * painted again for each day pointed at, and read by a pointer once it has grown.
+ */
+export const PaintWrappedThread = Mount.makeStream(
+  "PaintWrappedThread",
+  { args: { longest: LongestThread, day: Schema.NullOr(Schema.Number) } },
+  (node: HTMLElement, args, changes) =>
+    Stream.callback<ThreadPoint>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const canvas = node.querySelector("canvas");
+          const context = canvas?.getContext("2d");
+          let thread: Thread | null = null;
+          let day = args.day;
+          let frame = 0;
+          const startedAt = performance.now();
+          const paint = () => {
+            cancelAnimationFrame(frame);
+            if (!context || !thread) return;
+            const ratio = Math.min(window.devicePixelRatio || 1, 2);
+            context.canvas.width = Math.round(thread.w * ratio);
+            context.canvas.height = Math.round(thread.h * ratio);
+            const tick = (now: number) => {
+              if (!thread) return;
+              const t = prefersReducedMotion()
+                ? 1
+                : clamp(0, (now - startedAt - THREAD_START) / THREAD_TIME, 1);
+              paintThread(context, thread, ratio, easeInOut(t) * thread.length, day);
+              if (t < 1) frame = requestAnimationFrame(tick);
+            };
+            tick(performance.now());
+          };
+          const lay = () => {
+            if (node.clientWidth === 0 || node.clientHeight === 0) return;
+            Queue.offerUnsafe(queue, null);
+            thread = layThread(args.longest, node.clientWidth, node.clientHeight);
+            paint();
+          };
+          const read = (event: PointerEvent | MouseEvent) => {
+            if (!thread || performance.now() - startedAt < THREAD_START + THREAD_TIME) return;
+            const box = node.getBoundingClientRect();
+            const block = blockAt(thread, event.clientX - box.left, event.clientY - box.top);
+            Queue.offerUnsafe(
+              queue,
+              block === null ? null : { ...block, thick: thread.thick, w: thread.w },
+            );
+          };
+          const move = (event: PointerEvent) => {
+            if (event.pointerType === "mouse") read(event);
+          };
+          const leave = () => Queue.offerUnsafe(queue, null);
+          const observer = new ResizeObserver(lay);
+          observer.observe(node);
+          node.addEventListener("pointermove", move);
+          node.addEventListener("click", read);
+          node.addEventListener("pointerleave", leave);
+          const stop = () => {
+            cancelAnimationFrame(frame);
+            observer.disconnect();
+            node.removeEventListener("pointermove", move);
+            node.removeEventListener("click", read);
+            node.removeEventListener("pointerleave", leave);
+          };
+          const pointAt = (next: number | null) => {
+            if (next === day) return;
+            day = next;
+            paint();
+          };
+          return { stop, pointAt };
+        }),
+        ({ stop }) => Effect.sync(stop),
+      ).pipe(
+        Effect.flatMap(({ pointAt }) =>
+          Effect.forkScoped(
+            Stream.runForEach(changes, (next) => Effect.sync(() => pointAt(next.day))),
+          ),
+        ),
+      ),
+    ),
+);
+
+/** The thread itself, a block for every prompt, folded until it fits. A new day changes color. */
+export const longestThreadSlide = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly report: WrappedReport;
+    readonly vp: Vp;
+    readonly m: M;
+    readonly locale: string;
+    readonly title: string;
+    readonly point: ThreadPoint;
+    readonly threadTitle: (threadId: string) => string | undefined;
+    readonly onPoint: (point: ThreadPoint) => Msg;
+  },
+) => {
+  const { report, vp, m, locale, point } = options;
+  const longest = report.longestThread!;
+  const { days } = longest;
+  const sent = point === null ? null : (days[point.day] ?? null);
+  const title = point === null ? undefined : options.threadTitle(longest.threadId);
+  // The first rows have the sentence right above them.
+  const above = point !== null && point.y - point.thick / 2 > 110;
+  const date = sent === null ? "" : format.shortDay(sent.day, locale);
+  return slideFrame(h, vp, {
+    title: options.title,
+    chart: h.div.class("contents").children(
+      h.div
+        .attr("data-wrapped-art", "longestThread")
+        .style({ position: "relative", flex: "1", minHeight: "0" })
+        .onMount(
+          PaintWrappedThread({ longest, day: point?.day ?? null }).pipe(Mount.map(options.onPoint)),
+        )
+        .children(
+          h.canvas
+            .attr("aria-hidden", "true")
+            .style({ position: "absolute", inset: "0", width: "100%", height: "100%" }),
+          point === null || sent === null
+            ? null
+            : h.div
+                .class("hz-abs wr-tag")
+                .attr("data-pointed", "true")
+                .attr("data-wrapped-pointed", "")
+                .style({
+                  left: "0",
+                  top: "0",
+                  maxWidth: "360px",
+                  // Close to the edge of the screen, the label moves in as far as it is wide.
+                  transform: `translate(${point.x}px, ${point.y + (above ? -1 : 1) * (point.thick / 2 + 10)}px) translate(-${clamp(0, 50 + (50 * (Math.max(0, point.x + 180 - point.w) - Math.max(0, 180 - point.x))) / 180, 100)}%, ${above ? -100 : 0}%)`,
+                })
+                .children(
+                  h.div.style({ boxShadow: "0 0 0 4px var(--hg-bg)" }).children(
+                    h.div
+                      .style({ fontSize: `${tagSize(vp) * 0.72}px` })
+                      .children(format.count(sent.prompts, locale)),
+                    h.div
+                      .style({ fontSize: `${labelSize(vp)}px` })
+                      .children(
+                        m(
+                          msg`${plural({ count: sent.prompts }, { one: part`prompt on ${{ date }}`, other: part`prompts on ${{ date }}` })}`,
+                        ),
+                      ),
+                    title === undefined
+                      ? null
+                      : h.div
+                          .style({
+                            marginTop: "4px",
+                            fontSize: `${labelSize(vp)}px`,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          })
+                          .children(title),
+                  ),
+                ),
+        ),
+      h.div
+        .style({ marginTop: vp.portrait ? "18px" : "22px" })
+        .children(
+          label(
+            h,
+            vp,
+            false,
+            {},
+            m(
+              msg`${{ range: format.longDays(days[0]!.day, days.at(-1)!.day, locale) }}, ${plural({ count: days.length }, { one: part`${{ days: days.length.toLocaleString(locale) }} active day`, other: part`${{ days: days.length.toLocaleString(locale) }} active days` })}`,
+            ),
+          ),
+        ),
+    ),
+  });
+};
+
+const tagSize = (vp: Vp) => (vp.portrait ? 24 : clamp(24, vp.w * 0.026, 46));

@@ -20,7 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { MeasureWrappedCanvas } from "../src/components/WrappedView.ts";
-import { PointWrappedArt } from "../src/components/wrapped/wrappedArt.ts";
+import { PaintWrappedThread, PointWrappedArt } from "../src/components/wrapped/wrappedArt.ts";
 import { slidesOf } from "@t3tools/client-runtime/state/wrapped-slides";
 import { buildWrappedReport } from "@t3tools/shared/wrappedReport";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
@@ -625,7 +625,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(button("Start"));
-      yield* play.expect(firstSlide).toExist();
+      yield* play.expect(heading(/^42 prompts since /)).toExist();
       const report = buildWrappedReport(
         [WRAPPED_AWAY_HISTORY],
         new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
@@ -640,6 +640,42 @@ it.effect(
       // Between the runs the pointer reads the moment, and how many agents worked then.
       yield* play.mounted(PointWrappedArt, { share: 0.5, threadId: null });
       yield* play.expect(pointed).toHaveText(/, 2 agents$/);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            primary: {
+              wrapped: { history: WRAPPED_AWAY_HISTORY },
+              shell: { threads: WRAPPED_AWAY_THREADS },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a pointer on the longest thread shows that day's prompts and the thread's title, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Start"));
+      yield* play.expect(heading(/^42 prompts since /)).toExist();
+      const report = buildWrappedReport(
+        [WRAPPED_AWAY_HISTORY],
+        new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      );
+      for (let index = 0; index < slidesOf(report).indexOf("longestThread"); index += 1) {
+        yield* play.press("ArrowRight");
+      }
+      yield* play.expect(heading(/^One thread\. /)).toExist();
+      yield* play.mounted(PaintWrappedThread, { day: 0, x: 120, y: 200, thick: 24, w: 900 });
+      const pointed = Locator.attr("data-wrapped-pointed");
+      yield* play.expect(pointed).toHaveText(/^\d+prompts? on .+Port the importer$/);
+      yield* play.mounted(PaintWrappedThread, null);
+      yield* play.expect(pointed).toBeAbsent();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

@@ -93,7 +93,7 @@ import {
   sceneSvg,
   shareCopy,
 } from "./wrapped/wrappedCard.ts";
-import { ArtPoint, awaySlide } from "./wrapped/wrappedArt.ts";
+import { ArtPoint, awaySlide, longestThreadSlide, ThreadPoint } from "./wrapped/wrappedArt.ts";
 import { slideHeadline, titleSlide } from "./wrapped/wrappedCopy.ts";
 import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
@@ -168,6 +168,7 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   CompletedSaveAccess: { keys: Schema.Array(Schema.String), error: Schema.NullOr(Schema.String) },
   ClosedAccess: {},
   PointedArt: { point: ArtPoint },
+  PointedThread: { point: ThreadPoint },
   ReadTitles: { titles: Schema.Record(Schema.String, Schema.String) },
 });
 
@@ -225,6 +226,8 @@ const WrappedModel = Schema.Struct({
   declined: Schema.Array(Schema.String),
   /** Where a pointer reads the slide's chart. */
   pointed: ArtPoint,
+  /** The longest thread's day under a pointer. */
+  threadPoint: ThreadPoint,
   /** Titles by thread id, for the slides that show one while a pointer is on it. */
   titles: Schema.Record(Schema.String, Schema.String),
 });
@@ -507,6 +510,7 @@ const stepTo = ($: { readonly model: WrappedModel }, index: number) => {
         played: 0,
         playedFrom: null,
         pointed: null,
+        threadPoint: null,
         curtain: $.model.reducedMotion
           ? null
           : {
@@ -601,6 +605,7 @@ const WrappedViewBase = Html.component({
     dismissedPrompts: [],
     declined: [],
     pointed: null,
+    threadPoint: null,
     titles: {},
   }),
   update: {
@@ -753,6 +758,7 @@ const WrappedViewBase = Html.component({
     CompletedSaveAccess: ($, { keys, error }) =>
       error === null ? $.evolve({ dismissedPrompts: (dismissed) => [...dismissed, ...keys] }) : $,
     PointedArt: ($, { point }) => $.evolve({ pointed: point }),
+    PointedThread: ($, { point }) => $.evolve({ threadPoint: point }),
     ReadTitles: ($, { titles }) => $.evolve({ titles: (known) => ({ ...known, ...titles }) }),
     ClosedAccess: ($) => {
       const { openPrompts } = startState($.props, $.model, $.queries);
@@ -1304,24 +1310,37 @@ const storyView = (
               onPoint: (point) => WrappedMessage.PointedArt({ point }),
             }),
           ]
-        : id === "title"
-          ? (() => {
-              const title = titleSlide(m, report, locale);
-              return [
+        : id === "longestThread"
+          ? [
+              longestThreadSlide(h, {
+                report,
+                vp,
+                m,
+                locale,
+                title: slideHeadline(m, id, report, locale),
+                point: model.threadPoint,
+                threadTitle: (threadId) => model.titles[threadId],
+                onPoint: (point) => WrappedMessage.PointedThread({ point }),
+              }),
+            ]
+          : id === "title"
+            ? (() => {
+                const title = titleSlide(m, report, locale);
+                return [
+                  h.h2
+                    .class("text-[clamp(40px,8vw,140px)] leading-none font-bold tracking-[-0.05em]")
+                    .style({ color: look.accent })
+                    .children(title.name),
+                  h.p.class("mt-6 max-w-[32em] text-[clamp(18px,2vw,28px)]").children(title.line),
+                ];
+              })()
+            : [
                 h.h2
-                  .class("text-[clamp(40px,8vw,140px)] leading-none font-bold tracking-[-0.05em]")
-                  .style({ color: look.accent })
-                  .children(title.name),
-                h.p.class("mt-6 max-w-[32em] text-[clamp(18px,2vw,28px)]").children(title.line),
+                  .class(
+                    "max-w-[14em] text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em] text-balance",
+                  )
+                  .children(slideHeadline(m, id, report, locale)),
               ];
-            })()
-          : [
-              h.h2
-                .class(
-                  "max-w-[14em] text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em] text-balance",
-                )
-                .children(slideHeadline(m, id, report, locale)),
-            ];
   const hideTransport = id === "finale" && !finaleLayout(vp).bar;
   const curtain = model.curtain;
   return h.div
@@ -1348,7 +1367,7 @@ const storyView = (
             .key(`slide:${model.run}`)
             .class("hz-beat")
             .children(
-              id === "finale" || id === "away"
+              id === "finale" || id === "away" || id === "longestThread"
                 ? body
                 : h.div
                     .class("absolute inset-x-[var(--hz-m)]")

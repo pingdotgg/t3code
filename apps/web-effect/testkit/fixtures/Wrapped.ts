@@ -116,12 +116,21 @@ export const WRAPPED_USAGE_SCANNING: UsageSummary = {
 const at = (hour: number, minute = 0) => FIRST_DAY + hour * 3_600_000 + minute * 60_000;
 
 /**
- * WRAPPED_HISTORY with two threads' agents at work through the first afternoon's five hours
- * without a prompt, so the story has its away slide.
+ * Two threads' agents at work through the first afternoon's five hours without a prompt, so the
+ * story has its away slide, and three prompts a day in one thread, so it has its longest thread.
  */
 export const WRAPPED_AWAY_HISTORY: WrappedHistory = {
   ...WRAPPED_HISTORY,
   threads: ["thread-wrapped", "thread-away"],
+  // A third prompt each evening makes thread-wrapped the year's longest thread.
+  prompts: Array.from({ length: 14 }, (_, day) =>
+    [10, 15, 18].map((hour) => ({
+      t: 0,
+      at: FIRST_DAY + day * DAY_MS + hour * 3_600_000,
+      f: "claude" as const,
+      m: 0,
+    })),
+  ).flat(),
   turns: [
     [0, at(10, 5), at(12, 55)],
     [0, at(13), at(14, 55)],
