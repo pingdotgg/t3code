@@ -1946,8 +1946,8 @@ export function findProviderHandoffAtRewindBoundary(
   handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
 ): OrchestrationV2ContextHandoff | undefined {
   if (
-    predecessor?.status !== "failed" ||
-    predecessor.checkpointId !== null ||
+    predecessor === undefined ||
+    predecessor.status === "rolled_back" ||
     predecessor.providerThreadId === null ||
     predecessor.providerThreadId === providerThread.id ||
     providerThread.firstRunOrdinal !== predecessor.ordinal + 1

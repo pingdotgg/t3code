@@ -1013,6 +1013,58 @@ describe("deriveAvailableRevertTurnCounts", () => {
     },
   );
 
+  it("offers edit on the first prompt after an inline handoff from a completed run", () => {
+    const base = projection({ providerSessionId: ProviderSessionId.make("session") });
+    const [a, b] = [base.runs[0]!, base.runs[1]!];
+    const handoffId = ContextHandoffId.make("handoff");
+    const available = deriveAvailableRevertTurnCounts({
+      ...base,
+      providerThreads: base.providerThreads.map((pt) => ({ ...pt, firstRunOrdinal: 2 })),
+      runs: [
+        {
+          ...a,
+          status: "completed",
+          checkpointId: CheckpointId.make("after-a"),
+          providerThreadId: otherProviderThreadId,
+        },
+        { ...b, status: "interrupted", contextHandoffId: handoffId, providerThreadId },
+      ],
+      providerTurns: base.providerTurns.flatMap((turn) =>
+        turn.runAttemptId === a.activeAttemptId
+          ? [{ ...turn, providerThreadId: otherProviderThreadId }]
+          : turn.runAttemptId === b.activeAttemptId && turn.providerThreadId === providerThreadId
+            ? [turn]
+            : [],
+      ),
+      checkpoints: base.checkpoints.slice(0, 2).map((checkpoint, index) => ({
+        ...checkpoint,
+        id: CheckpointId.make(index === 0 ? "after-a" : "after-b"),
+        scopeId: CheckpointScopeId.make("root"),
+        ordinalWithinScope: index + 1,
+        status: "missing",
+      })),
+      contextHandoffs: [
+        {
+          id: handoffId,
+          threadId: base.thread.id,
+          createdAt: base.updatedAt,
+          updatedAt: base.updatedAt,
+          createdByProviderInstanceId: null,
+          summaryMessageId: null,
+          summaryText: "",
+          targetRunId: b.id,
+          toProviderThreadId: providerThreadId,
+          fromProviderThreadIds: [otherProviderThreadId],
+          coveredRunOrdinals: { from: 1, to: 1 },
+          strategy: "full_thread_summary",
+          status: "ready",
+          delivery: { nativeThreadId: "native", status: "inline", itemIds: [] },
+        },
+      ],
+    });
+    expect(available.get(a.id)).toBe(1);
+  });
+
   it("offers the thread start and runs whose latest turn is on the active provider thread", () => {
     const available = deriveAvailableRevertTurnCounts(
       projection({ providerSessionId: ProviderSessionId.make("session") }),
