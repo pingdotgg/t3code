@@ -73,6 +73,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
+import * as McpRegistration from "./mcpRegistration.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -363,26 +364,24 @@ interface ThreadState {
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
   mcp:
-    | {
-        readonly name: string;
-        readonly directory: string;
+    | (McpRegistration.Registration & {
         readonly credential: string;
         /** Undefined until OpenCode first lists it connected, false once its status changed since. */
         connected?: boolean;
         statusChanged?: Deferred.Deferred<void>;
         start?: { readonly fiber: Fiber.Fiber<boolean> };
-      }
+      })
     | undefined;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
-  userMcp: Array<{
-    readonly name: string;
-    readonly directory: string;
-    start?: {
-      readonly fiber: Fiber.Fiber<void>;
-      /** Ends with the start, or before it when that takes too long. */
-      readonly wait: Fiber.Fiber<unknown>;
-    };
-  }>;
+  userMcp: Array<
+    McpRegistration.Registration & {
+      start?: {
+        readonly fiber: Fiber.Fiber<void>;
+        /** Ends with the start, or before it when that takes too long. */
+        readonly wait: Fiber.Fiber<unknown>;
+      };
+    }
+  >;
   instructions: string | undefined;
   readonly deliveredAppNotes: DeliveredAppNotes;
 }
@@ -5634,19 +5633,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return files;
     });
 
-    // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
-    const removeMcp = (mcp: {
-      readonly name: string;
-      readonly directory: string;
-      readonly start?: { readonly fiber: Fiber.Fiber<unknown> };
-    }) =>
+    const removeMcp = (
+      mcp: McpRegistration.Registration & {
+        readonly start?: { readonly fiber: Fiber.Fiber<unknown> };
+      },
+    ) =>
       Effect.suspend(() => (mcp.start ? Fiber.interrupt(mcp.start.fiber) : Effect.void)).pipe(
         Effect.andThen(() =>
           client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
         ),
-        Effect.catchTags({ McpServerNotFoundError: () => Effect.void }),
         Effect.timeout("5 seconds"),
         Effect.as(true),
+        Effect.catchTags({
+          McpServerNotFoundError: () =>
+            mcp.unconfirmed ? McpRegistration.removeLateAdd(client, mcp) : Effect.succeed(true),
+          TimeoutError: (error) =>
+            mcp.unconfirmed ? McpRegistration.removeLateAdd(client, mcp) : Effect.fail(error),
+        }),
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not remove an MCP server from OpenCode.", {
             server: mcp.name,
@@ -5656,8 +5659,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
 
-    // User servers an unloaded thread failed to remove, retried at shutdown.
-    const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
+    // Only user servers survive unload for retry. A replacement may reuse the T3 server name.
+    const pendingUserMcpRemovals = new Set<McpRegistration.Registration>();
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
@@ -5666,7 +5669,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(state.mcp === undefined ? [] : [state.mcp]),
             ...state.userMcp,
           ]),
-          ...strandedUserMcp,
+          ...pendingUserMcpRemovals,
         ],
         removeMcp,
         { concurrency: 8, discard: true },
@@ -5737,7 +5740,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   });
             const target = { server: mcp.name, location: { directory } };
             const reconnecting = yield* Deferred.make<void>();
-            const fiber = yield* client.mcp.add({ ...target, config }).pipe(
+            const fiber = yield* McpRegistration.add(client, mcp, config).pipe(
               Effect.andThen(client.mcp.list({ location: { directory } })),
               // The answer can get lost, and asking again changes nothing.
               Effect.retry({ times: 2 }),
@@ -5809,15 +5812,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       let settle = mcp.connected === undefined;
       // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
       // Re-adding an unchanged config keeps its existing connection, or its failure.
-      yield* client.mcp.add({
-        ...target,
-        config: new Mcp.RemoteConfig({
+      yield* McpRegistration.add(
+        client,
+        mcp,
+        new Mcp.RemoteConfig({
           type: "remote",
           url: endpoint,
           headers: { Authorization: mcp.credential },
           oauth: false,
         }),
-      });
+      );
       if (mcp.connected) return true;
       // An add or connect cut short leaves the server pending for good on OpenCode 2.4.0.
       let status = yield* readStatus.pipe(
@@ -7077,14 +7081,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
-        strandedUserMcp.push(
-          ...(yield* Effect.filter(
-            state.userMcp,
-            (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-            { concurrency: 8 },
-          )),
-        );
+        // Record user servers before the first wait: late-add polling can outlast unload.
+        const removals = state.userMcp.map((mcp) => {
+          const retry = {
+            name: mcp.name,
+            directory: mcp.directory,
+            unconfirmed: mcp.unconfirmed === true,
+          };
+          pendingUserMcpRemovals.add(retry);
+          return Effect.gen(function* () {
+            if (yield* removeMcp(mcp)) pendingUserMcpRemovals.delete(retry);
+          });
+        });
+        if (state.mcp !== undefined) removals.unshift(Effect.asVoid(removeMcp(state.mcp)));
+        yield* Effect.all(removals, { concurrency: "unbounded", discard: true });
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {
