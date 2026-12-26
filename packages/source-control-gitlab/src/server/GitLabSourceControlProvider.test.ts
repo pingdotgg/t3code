@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -123,6 +124,63 @@ it.effect.each([
       });
       if (expectedProvider === "github") assert.strictEqual(authCalls, 0);
     }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
+);
+
+// regression: #20226
+it.effect.each([
+  {
+    name: "names an SSH checkout as its project's web address does",
+    path: "team/repo",
+    webUrl: "https://code.example.test/gitlab/team/repo",
+    refined: {
+      displayName: "gitlab/team/repo",
+      serverPath: "gitlab",
+      webUrl: "https://code.example.test/gitlab/team/repo",
+    },
+  },
+  {
+    name: "tells the server's path from an HTTPS checkout's name",
+    remote: "https://code.example.test/gitlab/gitlab/repo.git",
+    displayName: "gitlab/gitlab/repo",
+    path: "gitlab/repo",
+    webUrl: "https://code.example.test/gitlab/gitlab/repo",
+    refined: { serverPath: "gitlab" },
+  },
+  {
+    name: "keeps the name in the remote of a project that has moved",
+    path: "team/platform/repo",
+    webUrl: "https://code.example.test/team/platform/repo",
+    refined: {},
+  },
+  {
+    name: "keeps an SSH checkout on its own host when the web server has another",
+    path: "team/repo",
+    webUrl: "https://web.example.test/team/repo",
+    refined: {},
+  },
+])("$name", ({ remote, displayName = "team/repo", path, webUrl, refined }) =>
+  Effect.gen(function* () {
+    const provider = yield* makeProvider({
+      projectOfRemote: () => Effect.succeed({ path, webUrl: new URL(webUrl) }),
+    });
+    const identity: RepositoryIdentity = {
+      canonicalKey: `code.example.test/${displayName}`,
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: remote ?? "git@code.example.test:team/repo.git",
+      },
+      displayName,
+      provider: SourceControlProviderKind.make("gitlab"),
+    };
+    assert.deepStrictEqual(
+      yield* provider.refineRepositoryIdentity!({
+        identity,
+        resolveContext: () => Effect.succeed(null),
+      }),
+      { ...identity, ...refined },
+    );
+  }),
 );
 
 it.effect.each(["merge_requests"])(
@@ -344,4 +402,33 @@ it.effect(
       upstream = "upstream\thttps://gitlab.com/team/source.git (fetch)\n";
       assert.isNull(yield* provider.publishHost!({ cwd }));
     }),
+);
+
+it.effect("notes the name of a fork's SSH origin when its upstream gives no server path", () =>
+  Effect.gen(function* () {
+    const kept: Array<string> = [];
+    const provider = yield* makeProvider({
+      projectOfRemote: () => Effect.succeed(null),
+      keepRemoteName: ({ host, path }) => Effect.sync(() => void kept.push(`${host}/${path}`)),
+    });
+    yield* provider.refineRepositoryIdentity!({
+      identity: {
+        canonicalKey: "code.example.test/gitlab/team/app",
+        locator: {
+          source: "git-remote",
+          remoteName: "upstream",
+          remoteUrl: "https://code.example.test/gitlab/team/app.git",
+        },
+        displayName: "gitlab/team/app",
+        provider: SourceControlProviderKind.make("gitlab"),
+        origin: {
+          canonicalKey: "code.example.test/gitlab/me/app",
+          remoteUrl: "git@code.example.test:gitlab/me/app.git",
+          displayName: "gitlab/me/app",
+        },
+      },
+      resolveContext: () => Effect.succeed(null),
+    });
+    assert.deepStrictEqual(kept, ["code.example.test/gitlab/me/app"]);
+  }),
 );

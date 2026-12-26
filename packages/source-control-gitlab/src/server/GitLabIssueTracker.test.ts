@@ -157,6 +157,7 @@ function tracker(
   return GitLabIssueTracker.make.pipe(
     Effect.provide(
       Layer.mock(GitLabCli.GitLabCli)({
+        apiProjectPath: ({ repository }) => Effect.succeed(repository),
         execute: (input) => {
           const output = onExecute(input.args, input);
           return Effect.succeed(

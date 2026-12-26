@@ -8,6 +8,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { useRepositoryLabel } from "../../state/entities";
 import { ListRowLabel } from "../pull-requests/PullRequestListRow";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import {
@@ -24,6 +25,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
   readonly sidebar: boolean;
 }) {
   const gt = useGT();
+  const repositoryLabel = useRepositoryLabel();
   const { item } = props;
   const foreground = props.selected
     ? selectedThreadRowColors.foregroundClassName
@@ -81,7 +83,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
           <View className="flex-row items-center gap-1.5">
             <PullRequestAvatar actor={item.author} size={16} />
             <Text className={cn("min-w-0 flex-1 text-xs", muted)} numberOfLines={1}>
-              {issueDisplayKey(item)}
+              {issueDisplayKey(item, repositoryLabel)}
             </Text>
             <Text className={cn("text-2xs tabular-nums", muted)}>
               <RelativeTime timestamp={item.updatedAt} />

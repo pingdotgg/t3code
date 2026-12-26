@@ -3,11 +3,13 @@ import {
   SourceControlProviderError,
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
   parseGitRemoteHost,
+  projectChangeRequestHost,
   unknownRemoteProvider as unknownHostProvider,
 } from "@t3tools/source-control-core/shared/definition";
 
@@ -130,9 +132,9 @@ function unknownRemoteProvider(remoteUrl: string) {
 }
 
 // A glab login confirms a self-hosted GitLab whose hostname does not identify its provider.
-const refineRepositoryIdentity: NonNullable<
+const confirmGitLabIdentity: NonNullable<
   SourceControlProvider.SourceControlProvider["Service"]["refineRepositoryIdentity"]
-> = Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(function* ({
+> = Effect.fn("GitLabSourceControlProvider.confirmGitLabIdentity")(function* ({
   identity,
   resolveContext,
 }) {
@@ -298,7 +300,39 @@ export const make = Effect.gen(function* () {
         return GitLabChangeRequestTemplate.detect(cwd, treeish, git.execute);
       },
     ),
-    refineRepositoryIdentity,
+    // Links name the project by its web address, which an SSH remote does not contain. Which part of
+    // that address is the server's path is known only to the server, for an HTTPS remote too.
+    refineRepositoryIdentity: Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(
+      function* (input) {
+        const identity = yield* confirmGitLabIdentity(input);
+        const { displayName: path, locator, origin, provider } = identity;
+        const host = projectChangeRequestHost(identity, "gitlab.com");
+        if (provider !== "gitlab" || host === "gitlab.com" || !path) return identity;
+        const isWebPath = !isSshRemoteUrl(locator.remoteUrl);
+        // A web address below a path has at least three parts.
+        if (isWebPath && path.split("/").length < 3) return identity;
+        const project = yield* gitlab.projectOfRemote({ host, path, isWebPath });
+        // Links find their project by host, so a server with another web host keeps its own.
+        if (project?.webUrl.hostname !== host) {
+          // Without the server's path, a fork's SSH `origin` keeps its name too.
+          if (
+            origin?.displayName &&
+            isSshRemoteUrl(origin.remoteUrl ?? "") &&
+            projectChangeRequestHost(origin, undefined) === host
+          ) {
+            yield* gitlab.keepRemoteName({ host, path: origin.displayName });
+          }
+          return identity;
+        }
+        const displayName = project.webUrl.pathname.slice(1);
+        const refined = displayName.endsWith(`/${project.path}`)
+          ? { ...identity, serverPath: displayName.slice(0, -project.path.length - 1) }
+          : identity;
+        // GitLab still answers to a moved project's old name, which its issues here are filed under.
+        if (isWebPath || !GitLabCli.isNamedByRemote(project, { host, path })) return refined;
+        return { ...refined, displayName, webUrl: project.webUrl.href };
+      },
+    ),
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.
       if (input.url.host !== "gitlab.com") return undefined;

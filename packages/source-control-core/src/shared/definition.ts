@@ -919,10 +919,15 @@ export function makeSourceControlDefinitionRegistry(
         (primaryUrl === null ? originUrl.host !== host : originUrl.origin !== primaryUrl.origin))
     )
       return [primary];
+    const originName = origin.displayName ?? origin.canonicalKey.split("/").slice(1).join("/");
     const originScope = issueScope({
       provider: tracker,
       canonicalKey: origin.canonicalKey,
-      displayName: origin.displayName ?? origin.canonicalKey.split("/").slice(1).join("/"),
+      // An SSH remote does not contain the path its server is mounted below.
+      displayName:
+        originUrl === null && identity.serverPath
+          ? `${identity.serverPath}/${originName}`
+          : originName,
     });
     if (originScope === null || originScope.toLowerCase() === scope.toLowerCase()) return [primary];
     return [primary, { tracker, host, scope: originScope }];

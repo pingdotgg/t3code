@@ -19,6 +19,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { repositoryLabel } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
@@ -565,9 +566,13 @@ function unavailableRequirement(
 }
 
 function repositoryReadError(
-  repository: string,
+  project: Pick<SupportedProject, "project" | "repository">,
   error: PullRequestProviderError | null | undefined,
 ): string {
+  const repository = repositoryLabel(
+    project.repository,
+    project.project.repositoryIdentity?.serverPath,
+  );
   if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
     return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
   }
@@ -1948,7 +1953,7 @@ const make = Effect.gen(function* () {
                   {
                     projectId: project.project.id,
                     projectTitle: project.project.title,
-                    message: repositoryReadError(project.repository, error),
+                    message: repositoryReadError(project, error),
                     ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
@@ -2178,7 +2183,7 @@ const make = Effect.gen(function* () {
       .map((project) => ({
         projectId: project.project.id,
         projectTitle: project.project.title,
-        message: repositoryReadError(project.repository, viewerErrorFor(project)),
+        message: repositoryReadError(project, viewerErrorFor(project)),
       }));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {

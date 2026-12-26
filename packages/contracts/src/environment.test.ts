@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import { ExecutionEnvironmentDescriptor, repositoryGroupingDisplayNameOf } from "./environment.ts";
 
 const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
 
@@ -48,4 +48,35 @@ describe("ExecutionEnvironmentDescriptor", () => {
       ).toBeUndefined();
     }
   });
+});
+
+// regression: #20226
+it.each([
+  { remoteUrl: undefined, label: "team/app" },
+  { remoteUrl: "https://code.example.test/gitlab/tools/app.git", label: "tools/app" },
+  // Neither an SSH remote nor another server has this server's path, so this `gitlab` is a group.
+  { remoteUrl: "ssh://git@code.example.test/gitlab/tools/app.git", label: "gitlab/tools/app" },
+  { remoteUrl: "https://gitlab.com/gitlab/tools/app.git", label: "gitlab/tools/app" },
+])("names the repository of $remoteUrl as its server does", ({ remoteUrl, label }) => {
+  expect(
+    repositoryGroupingDisplayNameOf({
+      canonicalKey: "code.example.test/team/app",
+      locator: {
+        source: "git-remote",
+        remoteName: "upstream",
+        remoteUrl: "git@code.example.test:team/app.git",
+      },
+      displayName: "gitlab/team/app",
+      serverPath: "gitlab",
+      ...(remoteUrl
+        ? {
+            origin: {
+              canonicalKey: `${new URL(remoteUrl).host}/gitlab/tools/app`,
+              remoteUrl,
+              displayName: "gitlab/tools/app",
+            },
+          }
+        : {}),
+    }),
+  ).toBe(label);
 });

@@ -15,6 +15,7 @@ import {
 } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
+import { useRepositoryLabel } from "~/state/entities";
 import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useEnvironmentQuery } from "~/state/query";
@@ -59,6 +60,7 @@ export function PullRequestLinkPreview({
   fallback?: ReactNode;
 }) {
   const messages = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const [open, setOpen] = useState(false);
   const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
   const [resolvingClick, setResolvingClick] = useState(false);
@@ -155,7 +157,9 @@ export function PullRequestLinkPreview({
             ) : (
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-                  <span className="min-w-0 truncate">{card.repository}</span>
+                  <span className="min-w-0 truncate">
+                    {repositoryLabel(target.input.host, card.repository)}
+                  </span>
                   <span className="shrink-0">#{card.number}</span>
                   <span aria-hidden>·</span>
                   {state === null ? null : (

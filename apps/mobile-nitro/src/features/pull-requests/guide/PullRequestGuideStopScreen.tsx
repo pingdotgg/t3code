@@ -17,6 +17,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { pullRequests } from "../../../state/forge.ts";
+import { useRepositoryLabel } from "../../../state/projects.ts";
 import { Icon } from "../../../ui/Icon.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
@@ -40,6 +41,7 @@ const ATTENTION_LABELS = {
 /** apps/mobile's PullRequestGuideStopScreen: one stop of the review guide's tour. */
 export function PullRequestGuideStopScreen() {
   const m = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestGuideStop"];
@@ -267,7 +269,7 @@ export function PullRequestGuideStopScreen() {
             text: m(
               msg`Stop ${{ position: params.position + 1 }} of ${{ total: guide?.stops.length ?? "…" }}`,
             ),
-            subtitle: `#${params.number} · ${params.repository}`,
+            subtitle: `#${params.number} · ${repositoryLabel(params.host, params.repository)}`,
           }}
         />
         <ScrollPage

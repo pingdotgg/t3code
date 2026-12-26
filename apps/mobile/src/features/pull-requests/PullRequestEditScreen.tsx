@@ -10,6 +10,7 @@ import { useMessages, useGT, select } from "gt-react-native";
 import { useRef, useState } from "react";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { useRepositoryLabel } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -40,6 +41,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   const pr = detail.data;
   const permissions = usePullRequestPermissions(params, pr);
   const gt = useGT();
+  const repositoryLabel = useRepositoryLabel();
   const update = useAtomCommand(composerPullRequests.update, { reportFailure: false });
   const updateComment = useAtomCommand(composerPullRequests.updateComment, {
     reportFailure: false,
@@ -141,7 +143,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
     <PullRequestSheetContent
       busy={busy}
       title={title}
-      subtitle={`#${params.number} · ${params.repository}`}
+      subtitle={`#${params.number} · ${repositoryLabel(params.host, params.repository)}`}
       footer={
         <Button
           fullWidth

@@ -22,6 +22,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentProjects } from "../../state/projects";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -1753,7 +1754,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         }),
       );
     if (issues.length === 1) return openIssue(firstIssue);
-    const labels = issueChoiceLabels(issues);
+    const labels = issueChoiceLabels(
+      issues,
+      appAtomRegistry.get(environmentProjects.repositoryLabelAtom),
+    );
     void Dialog.choose(
       issueBadgeLabel,
       issues.map((issue, index) => ({

@@ -17,6 +17,7 @@ import {
   PullRequestLabelChip,
   PullRequestActorAvatar,
 } from "../pullRequest/pullRequestPresentation";
+import { useRepositoryLabel } from "~/state/entities";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 export type IssueRowTarget = Pick<
@@ -46,6 +47,7 @@ function IssueRowImpl({
   onIntent?: (entry: IssueRowTarget | null) => void;
 }) {
   const locale = useFormattingLocale();
+  const repositoryLabel = useRepositoryLabel();
   const tracker = issueTrackerPresentation(entry.tracker);
   return (
     <div
@@ -110,7 +112,9 @@ function IssueRowImpl({
                   <span className="sr-only">{tracker.providerName}</span>
                 </span>
               ) : null}
-              {showScope ? <span className="truncate">{entry.scope}</span> : null}
+              {showScope ? (
+                <span className="truncate">{repositoryLabel(entry.host, entry.scope)}</span>
+              ) : null}
               {environmentLabel ? (
                 <span dir="auto" className="truncate">
                   {environmentLabel}

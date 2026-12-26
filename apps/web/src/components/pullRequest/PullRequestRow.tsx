@@ -15,6 +15,7 @@ import { memo, type ReactNode, type RefCallback } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
+import { useRepositoryLabel } from "~/state/entities";
 
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
@@ -208,6 +209,7 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const m = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   const resolve = useMessages();
   return (
@@ -334,7 +336,9 @@ function PullRequestRowImpl({
                 className="min-w-3.5 max-w-40"
                 labelClassName="sr-only @xs/pr-row-meta:not-sr-only @xs/pr-row-meta:truncate"
               />
-              {showProjectTitle ? <span className="truncate">{entry.repository}</span> : null}
+              {showProjectTitle ? (
+                <span className="truncate">{repositoryLabel(entry.host, entry.repository)}</span>
+              ) : null}
               {environmentLabel ? (
                 <span dir="auto" className="min-w-0 max-w-32 truncate">
                   {environmentLabel}

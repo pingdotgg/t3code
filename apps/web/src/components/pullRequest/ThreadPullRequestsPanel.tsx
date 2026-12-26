@@ -52,7 +52,12 @@ import {
 } from "~/state/pullRequests";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
-import { useProjects, useServerConfigs, useQuietThreadShell } from "~/state/entities";
+import {
+  useProjects,
+  useQuietThreadShell,
+  useRepositoryLabel,
+  useServerConfigs,
+} from "~/state/entities";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
@@ -166,6 +171,7 @@ function LinkRowImpl({
     ? { getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0) }
     : undefined;
   const { link, depth, stack } = line;
+  const repository = useRepositoryLabel()(link.host, link.repository);
   const snapshot = link.snapshot;
   const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
     restoreDetail: true,
@@ -269,7 +275,7 @@ function LinkRowImpl({
               }
               label={
                 <span className="flex flex-col gap-0.5">
-                  <span>{link.repository}</span>
+                  <span>{repository}</span>
                   <span>{resolve(SOURCE_LABELS[link.source])}</span>
                   <span>
                     <T context="followed by a relative time such as 5m ago or just now">
@@ -282,11 +288,11 @@ function LinkRowImpl({
                 </span>
               }
             >
-              {showRepository ? null : <span className="sr-only">{`${link.repository} `}</span>}
+              {showRepository ? null : <span className="sr-only">{`${repository} `}</span>}
               {`#${link.number}`}
             </SharedTooltipTrigger>
           }
-          title={status?.title ?? link.repository}
+          title={status?.title ?? repository}
           signals={
             open ? (
               <>
@@ -378,13 +384,9 @@ function LinkRowImpl({
                   {showRepository ? (
                     <SharedTooltipTrigger
                       render={<span className="flex min-w-0 max-w-32 font-mono" />}
-                      label={link.repository}
+                      label={repository}
                     >
-                      <MiddleTruncate
-                        value={link.repository}
-                        showTitle={false}
-                        variant="cap-aligned"
-                      />
+                      <MiddleTruncate value={repository} showTitle={false} variant="cap-aligned" />
                     </SharedTooltipTrigger>
                   ) : null}
                   <PullRequestRowBranches head={status.headBranch} base={status.baseBranch} />
@@ -557,6 +559,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const thread = useQuietThreadShell(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
+  const repositoryLabel = useRepositoryLabel();
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
   const rawLinks = thread?.pullRequests ?? [];
   const links = visibleThreadPullRequests(rawLinks);
@@ -564,7 +567,11 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const linkCount = links.length;
   const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
   // Rows drop a lone repository, so name it once where keyboard and touch users can read it.
-  const sharedRepository = showRepository ? null : (links[0]?.repository ?? null);
+  const [firstLink] = links;
+  const sharedRepository =
+    showRepository || firstLink === undefined
+      ? null
+      : repositoryLabel(firstLink.host, firstLink.repository);
   const sharedRepositoryLabel =
     sharedRepository === null ? null : (
       <span className="flex min-w-0 font-mono font-normal">

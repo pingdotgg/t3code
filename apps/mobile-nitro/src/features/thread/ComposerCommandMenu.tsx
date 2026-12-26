@@ -99,7 +99,7 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { formatQueryError, pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { projectEnvironment } from "../../state/projects.ts";
+import { projectEnvironment, useRepositoryLabel } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
@@ -814,6 +814,7 @@ function MenuPopover(props: {
     query: trigger.kind === "pull-request" ? trigger.query : null,
     resolve: m,
   });
+  const repositoryLabel = useRepositoryLabel();
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(
@@ -880,7 +881,7 @@ function MenuPopover(props: {
               description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
                 entry.repository.toLowerCase() === props.repository?.toLowerCase()
                   ? ""
-                  : `${entry.repository} · `
+                  : `${repositoryLabel(entry.host, entry.repository)} · `
               }${entry.title}`,
             }))
           : [

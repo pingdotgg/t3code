@@ -18,7 +18,6 @@ interface CrumbsPullRequest {
   readonly url: string;
   readonly provider: string;
   readonly number: number;
-  readonly repository: string;
   readonly title: string;
 }
 
@@ -121,6 +120,7 @@ export function PullRequestDetailCrumbs({
   threadRef,
   toneClassName,
   condensed,
+  repository,
   repositoryUrl,
   openOnHostText,
   onBack,
@@ -129,6 +129,8 @@ export function PullRequestDetailCrumbs({
   threadRef: ScopedThreadRef | null;
   toneClassName: string | null;
   condensed: boolean;
+  /** As its server names it, for people to read. */
+  repository: string;
   repositoryUrl: string | null;
   openOnHostText: string;
   onBack: (() => void) | undefined;
@@ -166,19 +168,15 @@ export function PullRequestDetailCrumbs({
                     }}
                     className="min-w-0 cursor-pointer truncate text-left font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                   >
-                    {detail.repository}
+                    {repository}
                   </button>
                 ) : (
                   <span className="min-w-0 truncate font-medium text-muted-foreground">
-                    {detail.repository}
+                    {repository}
                   </span>
                 )
               }
-              label={
-                repositoryUrl
-                  ? gt`Open ${{ repository: detail.repository }} repository`
-                  : detail.repository
-              }
+              label={repositoryUrl ? gt`Open ${{ repository }} repository` : repository}
             />
             <NumberLink
               detail={detail}
