@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -296,6 +296,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* writeTextFile(cwd, "src/foo{bar}.ts");
         yield* writeTextFile(cwd, "src/main.ts");
         yield* writeTextFile(cwd, "src/notes.md");
+        // Windows does not allow "?" in a file name.
+        const platform = yield* HostProcess.Platform;
+        if (platform !== "win32") yield* writeTextFile(cwd, "docs/What is new?.md");
 
         const search = (query: string) =>
           searchWorkspaceEntries({ cwd, query, limit: 10 }).pipe(
@@ -306,6 +309,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           expect(yield* search(query)).toContain("src/app/game/[id]/index.tsx");
         }
         expect(yield* search("foo{bar}.ts")).toContain("src/foo{bar}.ts");
+        if (platform !== "win32") {
+          expect(yield* search("what is new?")).toEqual(["docs/What is new?.md"]);
+        }
+        expect(yield* search("src/ma?n.ts")).toEqual(["src/main.ts"]);
+        expect(yield* search("src/main.ts?")).toEqual([]);
         expect((yield* search("*.{ts,tsx}")).toSorted()).toEqual([
           "src/app/game/[id]/index.tsx",
           "src/foo{bar}.ts",
@@ -507,6 +515,61 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         );
 
         expect(listings).toHaveLength(1);
+      }),
+    );
+
+    it.effect("asks Git for nested worktrees only when the checkout may have some", () =>
+      Effect.gen(function* () {
+        const vcsProcess = yield* VcsProcess.VcsProcess;
+        const listedIn: Array<string> = [];
+        const wrappedVcsProcess = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => {
+              // Count only the first `-z` call; pre-2.36 Git retries without it.
+              if (
+                input.operation === "WorkspaceEntries.listWorktrees" &&
+                input.args.includes("-z")
+              ) {
+                listedIn.push(input.cwd);
+              }
+              return vcsProcess.run(input);
+            },
+          }),
+        );
+        const workspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(wrappedVcsProcess),
+        );
+        const search = (cwd: string) =>
+          searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 }).pipe(
+            Effect.map((result) => result.entries),
+            Effect.provide(workspaceEntriesLayer),
+          );
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, ".gitignore", ".worktrees/\nwt/\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"]);
+
+        expect(yield* search(cwd)).toEqual([]);
+        expect(listedIn).toEqual([]);
+
+        yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
+        yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
+        expect(yield* search(cwd)).toEqual([{ path: ".worktrees/x/src/only.ts", kind: "file" }]);
+        expect(listedIn).toEqual([cwd]);
+
+        // Git skips an inner `.git` without HEAD and objects and finds the parent repository.
+        const inner = (yield* Path.Path).join(cwd, "sub");
+        yield* writeTextFile(inner, ".gitignore", "wt/\n");
+        yield* writeTextFile(inner, ".git/refs/heads/main");
+        yield* git(cwd, ["worktree", "add", "sub/wt"]);
+        yield* writeTextFile(inner, "wt/src/only.ts");
+        expect(yield* search(inner)).toEqual([{ path: "wt/src/only.ts", kind: "file" }]);
+        expect(listedIn).toEqual([cwd, inner]);
       }),
     );
 

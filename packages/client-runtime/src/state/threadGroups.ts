@@ -1,5 +1,9 @@
 import { resolveSidebarRowLayout, type SidebarRowLayout } from "../threadRowLayout.ts";
-import type { ProjectIconColor, ThreadGroup } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -66,6 +70,40 @@ export function placePinnedGroups<T extends Grouped>(pinned: T[], active: T[]) {
   active.push(...stay);
 }
 
+type Pinnable = Grouped & {
+  readonly archivedAt: string | null;
+  readonly pinnedAt?: string | null | undefined;
+};
+
+const NO_PIN_TARGETS: readonly never[] = [];
+
+/** Pinning promotes snoozed and settled threads, so those group headings do not offer it. */
+export function threadGroupPinnable(section: ThreadListSection) {
+  return section !== "snoozed" && section !== "settled";
+}
+
+/** Every unarchived pinned thread, by group. */
+export function pinnedThreadsByGroup<T extends Pinnable>(threads: readonly T[]) {
+  return threadGroups(
+    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
+  );
+}
+
+/**
+ * What a group heading's Pin group acts on: the threads under it. Under Pinned it unpins, and also
+ * reaches pinned members the list hides (other projects, snoozed, settled), since any of them would
+ * bring the group back to Pinned.
+ */
+export function threadGroupPinTargets<T extends Pinnable>(
+  heading: { readonly section: ThreadListSection; readonly groupId: string },
+  members: readonly T[],
+  pinnedByGroup: ReadonlyMap<string, readonly T[]>,
+): readonly T[] {
+  return heading.section === "pinned"
+    ? (pinnedByGroup.get(heading.groupId) ?? NO_PIN_TARGETS)
+    : members;
+}
+
 type GroupMember = Pick<
   EnvironmentThreadShell,
   | "environmentId"
@@ -99,6 +137,8 @@ export interface GroupDifferences {
   readonly layout: SidebarRowLayout;
 }
 
+const DIFFERENCES_WITH_SUBAGENTS = new WeakMap<GroupDifferences, SidebarRowLayout>();
+
 // One shared object for each combination, so a row re-renders only when its traits change.
 const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, mask) => {
   const [environment, model, pullRequest, project] = [1, 2, 4, 8].map((bit) => (mask & bit) !== 0);
@@ -108,15 +148,14 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
     "title",
     ...(pullRequest ? ["pullRequest"] : []),
   ];
-  const detail = [...(environment ? ["environment:wide"] : []), ...(model ? ["agents"] : [])];
-  return {
-    environment: environment!,
-    model: model!,
-    pullRequest: pullRequest!,
-    project: project!,
-    multiline,
+  const layoutFor = (subagents: boolean) => {
+    const detail = [
+      ...(environment ? ["environment:wide"] : []),
+      ...(subagents ? ["subagents"] : []),
+      ...(model ? ["agents"] : []),
+    ];
     // An item takes its first place, so a trait placed above is not hidden.
-    layout: resolveSidebarRowLayout({
+    return resolveSidebarRowLayout({
       top: multiline ? top : [...top, ...detail],
       bottom: multiline ? detail : [],
       keep: multiline ? ["bottom"] : [],
@@ -132,9 +171,28 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
         "agents",
         "time",
       ],
-    }),
+    });
   };
+  const differences: GroupDifferences = {
+    environment: environment!,
+    model: model!,
+    pullRequest: pullRequest!,
+    project: project!,
+    multiline,
+    layout: layoutFor(false),
+  };
+  DIFFERENCES_WITH_SUBAGENTS.set(differences, layoutFor(true));
+  return differences;
 });
+
+export function threadGroupRowLayout(
+  differences: GroupDifferences,
+  rowLayout: SidebarRowLayout,
+): SidebarRowLayout {
+  return rowLayout.hidden.some((token) => token.id === "subagents")
+    ? differences.layout
+    : (DIFFERENCES_WITH_SUBAGENTS.get(differences) ?? differences.layout);
+}
 
 function groupDifferences<T extends GroupMember>(
   members: readonly T[],
@@ -299,6 +357,121 @@ export function threadGroupName(raw: string) {
     .replace(/\p{Cc}/gu, " ")
     .trim()
     .slice(0, 80)
+    .replace(/\p{Surrogate}$/u, "")
     .trim();
   return name.length > 0 ? name : null;
+}
+
+/** Groups with their names prepared for `threadGroupSearch`, so typing does not fold them again. */
+export function searchableThreadGroups(groups: readonly ThreadGroup[]) {
+  return groups.map((group) => {
+    const lowercaseName = group.name.toLowerCase();
+    const foldedName = foldSearchText(group.name);
+    // Null when folding changes nothing, so most names need only one search.
+    return { group, lowercaseName, foldedName: foldedName === lowercaseName ? null : foldedName };
+  });
+}
+
+/** Whether a group's name contains `query`, as typed or without Latin accents, ignoring case. */
+export function threadGroupSearch(query: string) {
+  const lowercaseQuery = query.toLowerCase();
+  const foldedQuery = foldSearchText(query);
+  return ({
+    lowercaseName,
+    foldedName,
+  }: ReturnType<typeof searchableThreadGroups>[number]): boolean =>
+    foldedName === null
+      ? lowercaseName.includes(foldedQuery)
+      : // Folding composes か + U+3099 into が, which alone would hide it from か.
+        lowercaseName.includes(lowercaseQuery) || foldedName.includes(foldedQuery);
+}
+
+export interface ThreadGroupDestination {
+  readonly projectRef: ScopedProjectRef;
+  readonly projectLabel: string;
+  /** The machine's name, when the destinations are on more than one machine. */
+  readonly environmentLabel: string | null;
+}
+
+/**
+ * Where "New thread in group" can start a thread: each project and machine that holds a member
+ * of the group, in member order. `projectLabel` returns null where a thread cannot start: the
+ * project is gone or archived, or its machine is offline, has Thread groups off, or does not
+ * let this client start threads.
+ */
+export function threadGroupDestinations(input: {
+  readonly members: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }>;
+  readonly projectLabel: (projectRef: ScopedProjectRef) => string | null;
+  readonly environmentLabel: (environmentId: EnvironmentId) => string | null;
+}): ThreadGroupDestination[] {
+  const seen = new Set<string>();
+  const destinations: Array<Omit<ThreadGroupDestination, "environmentLabel">> = [];
+  for (const { environmentId, projectId } of input.members) {
+    const key = `${environmentId}:${projectId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const projectRef = { environmentId, projectId };
+    const projectLabel = input.projectLabel(projectRef);
+    if (projectLabel !== null) destinations.push({ projectRef, projectLabel });
+  }
+  const machines = new Set(destinations.map(({ projectRef }) => projectRef.environmentId));
+  return destinations.map((destination) => ({
+    ...destination,
+    environmentLabel:
+      machines.size > 1 ? input.environmentLabel(destination.projectRef.environmentId) : null,
+  }));
+}
+
+/**
+ * The group a new thread joins under the group's current name and icon: a member's copy with an
+ * icon, else any member's copy, else `group` as the draft stored it.
+ */
+export function currentThreadGroup(group: ThreadGroup, threads: readonly Grouped[]): ThreadGroup {
+  let copy: ThreadGroup | undefined;
+  for (const thread of threads) {
+    if (thread.group?.id !== group.id) continue;
+    if (thread.group.icon) return thread.group;
+    copy ??= thread.group;
+  }
+  return copy ?? group;
+}
+
+const NO_DESTINATIONS: readonly ThreadGroupDestination[] = [];
+
+/**
+ * `threadGroupDestinations` for every group, by group id. A group whose destinations stay the
+ * same keeps its previous array, so a heading that takes it re-renders only when they change.
+ */
+export function createThreadGroupDestinationsCache() {
+  let previous = new Map<string, { key: string; destinations: ThreadGroupDestination[] }>();
+  return (input: {
+    readonly threads: ReadonlyArray<{
+      readonly group?: ThreadGroup | null | undefined;
+      readonly archivedAt: string | null;
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+    }>;
+    readonly projectLabel: (projectRef: ScopedProjectRef) => string | null;
+    readonly environmentLabel: (environmentId: EnvironmentId) => string | null;
+  }) => {
+    const next = new Map<string, { key: string; destinations: ThreadGroupDestination[] }>();
+    const live = input.threads.filter((thread) => thread.archivedAt === null);
+    for (const [groupId, members] of threadGroups(live)) {
+      const destinations = threadGroupDestinations({ ...input, members });
+      const key = destinations
+        .map(({ projectRef, projectLabel, environmentLabel }) =>
+          [projectRef.environmentId, projectRef.projectId, projectLabel, environmentLabel].join(
+            "\u0000",
+          ),
+        )
+        .join("\n");
+      const prior = previous.get(groupId);
+      next.set(groupId, prior?.key === key ? prior : { key, destinations });
+    }
+    previous = next;
+    return (groupId: string) => next.get(groupId)?.destinations ?? NO_DESTINATIONS;
+  };
 }

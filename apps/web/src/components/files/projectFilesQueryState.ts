@@ -1,24 +1,27 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type ProjectListEntriesResult,
-  ProjectReadFileError,
   type ProjectReadFileResult,
-  T3_PROJECT_FILE_NAME,
-} from "@t3tools/contracts";
+  ProjectReadFileError,
+} from "@t3tools/contracts/project";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
+import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 
 const EMPTY_PROJECT_FILE_PATH = "";
 const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
@@ -55,6 +58,10 @@ interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult>
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
   readonly isFile: boolean;
+  /** A save was refused, because the file has another text on disk. */
+  readonly changedOnDisk: boolean;
+  /** The person decided to save over that text, and the save has no answer yet. */
+  readonly isOverwriting: boolean;
 }
 
 function getProjectEntriesQueryAtom(
@@ -83,18 +90,23 @@ export function getProjectFileQueryAtom(
   });
 }
 
+/** `shown` is the text that the edit was made in, which is what its save may replace on disk. */
 export function setProjectFileQueryData(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
   contents: string,
+  shown: string,
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
+  const previous = appAtomRegistry.get(atom);
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
   appAtomRegistry.set(atom, {
-    saved: false,
+    ...(previous?.saved === false
+      ? previous
+      : { saved: false, replaces: [fileContentRevision(shown)], changedOnDisk: false }),
     data: {
       relativePath,
       contents,
@@ -124,14 +136,44 @@ export function getProjectFileContents(
   return data?.exists === false ? undefined : data?.contents;
 }
 
-export function getUnsavedProjectFileQueryData(
+type UnsavedProjectFile = OptimisticProjectFile & { readonly saved: false };
+
+export function getUnsavedProjectFile(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
-): ProjectReadFileResult | null {
+): UnsavedProjectFile | null {
   const optimistic = appAtomRegistry.get(optimisticFileAtom(environmentId, cwd, relativePath));
-  return !optimistic?.saved ? (optimistic?.data ?? null) : null;
+  return optimistic?.saved === false ? optimistic : null;
 }
+
+export function updateUnsavedProjectFile(
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string,
+  update: Partial<Pick<UnsavedProjectFile, "replaces" | "changedOnDisk">>,
+): void {
+  const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
+  if (unsaved === null) return;
+  appAtomRegistry.set(optimisticFileAtom(environmentId, cwd, relativePath), {
+    ...unsaved,
+    ...update,
+  });
+}
+
+/** Whether a file has typed text that is not on disk, going by the finished saves. */
+export const hasUnsavedProjectFile = (): boolean =>
+  [...unsavedFileMounts.keys()].some((atom) => {
+    const file = appAtomRegistry.get(atom);
+    if (file?.saved !== false) return false;
+    // An edit taken back leaves the text the file already holds.
+    const revision = fileContentRevision(file.data.contents);
+    const isFileText =
+      !file.changedOnDisk &&
+      !!file.replaces?.length &&
+      file.replaces.every((replaced) => replaced === revision);
+    return !isFileText;
+  });
 
 export function confirmProjectFileQueryData(
   environmentId: EnvironmentId,
@@ -141,11 +183,21 @@ export function confirmProjectFileQueryData(
 ): boolean {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   const optimisticFile = appAtomRegistry.get(atom);
-  if (optimisticFile?.data.contents !== contents) return false;
+  if (optimisticFile?.data.contents !== contents) {
+    // A newer draft now replaces what this save left on disk.
+    if (optimisticFile?.saved === false) {
+      appAtomRegistry.set(atom, {
+        ...optimisticFile,
+        replaces: [fileContentRevision(contents)],
+        changedOnDisk: false,
+      });
+    }
+    return false;
+  }
 
   const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath);
   appAtomRegistry.set(atom, {
-    ...optimisticFile,
+    data: optimisticFile.data,
     saved: true,
     confirmingQuery: queryAtom,
   });
@@ -277,7 +329,10 @@ export function useProjectFileQuery(
   const optimisticResult = useAtomValue(
     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
   );
-  const optimisticFile = relativePath === null ? null : optimisticResult;
+  const optimisticFile =
+    !enabled || relativePath === null || (readError !== null && optimisticResult?.saved)
+      ? null
+      : optimisticResult;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
   const isNotFile = readError?.failure === "path_not_file";
 
@@ -295,6 +350,8 @@ export function useProjectFileQuery(
     readError,
     isNotFile,
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
+    changedOnDisk: optimisticFile?.saved === false && optimisticFile.changedOnDisk,
+    isOverwriting: optimisticFile?.saved === false && optimisticFile.replaces === null,
     refresh,
   };
 }

@@ -7,7 +7,12 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
+import {
+  answeredAgo,
+  answeredByAgo,
+  answeredByYouAgo,
+  formatRelativeTimeSentence,
+} from "@t3tools/client-runtime/relative-time";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
@@ -21,15 +26,13 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import {
-  EnvironmentId,
-  ThreadId,
-  type ScopedThreadRef,
-  type WorkflowRunDetail,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { WorkflowRunDetail } from "@t3tools/contracts/workflow";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -98,11 +101,6 @@ export function WorkflowChip(props: { readonly name: string }) {
       </Text>
     </View>
   );
-}
-
-/** apps/mobile's RelativeTime as text; the screens re-render with every change to their run. */
-export function timeAgo(timestamp: string, resolve: MessageResolver): string {
-  return relativeTime(timestamp, Date.now(), resolve);
 }
 
 export function Card(props: { readonly tone?: "input" | "failed"; readonly children: ReactNode }) {
@@ -257,11 +255,15 @@ export function BeatCard(props: {
       )}
       {answer === null || answeredAt === null ? null : (
         <Text fontSize={12} color={theme.muted}>
-          {isOwnWorkflowAnswer(answer, props.sessionId)
-            ? m(msg`by you, ${{ time: timeAgo(answeredAt, m) }}`)
-            : answer.answeredBy === null
-              ? m(msg`answered ${{ time: timeAgo(answeredAt, m) }}`)
-              : m(msg`by ${{ who: answer.answeredBy }}, ${{ time: timeAgo(answeredAt, m) }}`)}
+          {formatRelativeTimeSentence(
+            answeredAt,
+            isOwnWorkflowAnswer(answer, props.sessionId)
+              ? answeredByYouAgo
+              : answer.answeredBy === null
+                ? answeredAgo
+                : answeredByAgo(answer.answeredBy),
+            m,
+          )}
         </Text>
       )}
       {withdrawal === null ? null : (

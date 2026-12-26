@@ -3,13 +3,14 @@ import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t3tools/
 /**
  * apps/mobile's mcpAppRelayDocument. Android exposes ReactNativeWebView to every frame; only the
  * relay knows the secret and can attest activation. Host messages arrive as `{t3Host}` events this
- * window posts to itself, a source no frame can claim.
+ * window posts to itself, a source no frame can claim. The frame is fixed because heights in flow,
+ * `vh` included, are zero in the Android view.
  */
 export function mcpAppRelayDocument(src: string, allow: string, secret: string, proof: string) {
   const scriptValue = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
   // oxlint-disable-next-line t3code/no-untranslated-copy -- The relay contains only HTML and JavaScript.
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{margin:0;height:100%;background:transparent}iframe{border:0;display:block;width:100%;height:100%}</style></head>
+<style>html,body{margin:0;height:100%;background:transparent}iframe{border:0;position:fixed;width:100%;height:100%}</style></head>
 <body><script>(function(){
 var frame=document.createElement("iframe"),secret=${scriptValue(secret)},proof=${scriptValue(proof)};
 var port,live=true,loaded=false,timeout,unconfirmed=new Map(),probe=0;

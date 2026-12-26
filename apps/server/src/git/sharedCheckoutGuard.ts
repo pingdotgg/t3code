@@ -1,8 +1,6 @@
-import {
-  GitCommandError,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { isNetworkPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -107,8 +105,36 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     checkoutPaths.some((checkoutPath) => samePath(folderPath, checkoutPath));
   const matchesRoot = (folderPath: string) =>
     rootPaths.some((rootPath) => samePath(folderPath, rootPath));
+  const matchesThreadPath = (folderPath: string) =>
+    threadPaths.some((threadPath) => samePath(folderPath, threadPath));
   const isInsideRoot = (folderPath: string) =>
     rootPaths.some((rootPath) => isStrictlyInside(folderPath, rootPath));
+  const isInsideSameRepository = Effect.fnUntraced(function* (folderPath: string) {
+    if (root === null || !isInsideRoot(folderPath)) return false;
+    const folderRoot = yield* gitWorkflow
+      .repositoryRoot(folderPath)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (folderRoot === null) return false;
+    return matchesRoot(folderRoot) || matchesRoot(yield* realPath(folderRoot));
+  });
+  const worktreePathsToCheck = [
+    ...new Set(
+      activeThreads.flatMap((thread) =>
+        thread.worktreePath === null || matchesThreadPath(thread.worktreePath)
+          ? []
+          : [thread.worktreePath],
+      ),
+    ),
+  ];
+  const matchedWorktreePaths = yield* Effect.forEach(
+    worktreePathsToCheck,
+    Effect.fnUntraced(function* (worktreePath) {
+      const resolved = yield* realPath(worktreePath);
+      if (matchesThreadPath(resolved)) return [worktreePath];
+      return (yield* isInsideSameRepository(resolved)) ? [worktreePath] : [];
+    }),
+    { concurrency: PROJECT_PROBE_CONCURRENCY },
+  );
   // Only projects with a running local thread can make the checkout busy, so idle projects on
   // slow volumes are never probed on disk.
   const activeLocalProjectIds = new Set(
@@ -143,19 +169,14 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
       }
       // A project folder inside the checkout shares it unless it is its own nested repository.
       for (const folderPath of new Set(resolvedPaths)) {
-        if (!isInsideRoot(folderPath)) continue;
-        const projectRoot = yield* gitWorkflow
-          .repositoryRoot(folderPath)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (projectRoot === null) continue;
-        if (matchesRoot(projectRoot) || matchesRoot(yield* realPath(projectRoot))) return [id];
+        if (yield* isInsideSameRepository(folderPath)) return [id];
       }
       return [];
     }),
     { concurrency: PROJECT_PROBE_CONCURRENCY },
   );
   const busy = busyThreadsInCheckout({
-    checkoutPaths: threadPaths,
+    checkoutPaths: [...threadPaths, ...matchedWorktreePaths.flat()],
     projectIds: new Set(matchedProjectIds.flat()),
     threads: activeThreads,
   });
