@@ -21,6 +21,8 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
+const MAX_SLEEP_MS = 60_000;
+
 function continuesThread(task: ScheduledTask, threadId: ThreadId): boolean {
   return task.enabled && task.threadId === threadId && scheduledTaskThreadMode(task) === "continue";
 }
@@ -163,7 +165,12 @@ export const make = Effect.gen(function* () {
         }
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
         if (!compactNow && nowMs < window.startMs) {
-          yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
+          // Timers can run slower than the wall clock, so one long sleep could end after expiry.
+          let remainingMs = window.startMs - nowMs;
+          while (remainingMs > 0) {
+            yield* Effect.sleep(Duration.millis(Math.min(remainingMs, MAX_SLEEP_MS)));
+            remainingMs = window.startMs - DateTime.toEpochMillis(yield* DateTime.now);
+          }
           continue;
         }
         // Dispatch treats the run as busy until its turn-end capture commits, and that commit
