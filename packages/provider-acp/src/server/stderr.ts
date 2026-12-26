@@ -1,4 +1,6 @@
+// Trimmed to half only when full, so most chunks are appended without a copy.
 const ACP_STDERR_TAIL_MAX_CHARS = 16_384;
+const ACP_STDERR_TAIL_KEPT_CHARS = 8_192;
 const ACP_STDERR_EXCERPT_MAX_CHARS = 4_096;
 
 // A value stops at the next label, so that credential keeps its label and is matched by its own pattern.
@@ -28,17 +30,36 @@ const API_KEY_HEADER_PATTERN = new RegExp(String.raw`\bx-api-key:\s*${VALUE}`, "
 const SECRET_TOKEN_PATTERN =
   /\b(?:sk-[A-Za-z0-9][A-Za-z0-9_-]{7,}|ghp_[A-Za-z0-9]+|xox[a-zA-Z]-[A-Za-z0-9-]+)\b/g;
 
-const CUT_OFF_START_PATTERN = new RegExp(
-  String.raw`^\s*(?:\S[^\n]{0,${ACP_STDERR_TAIL_MAX_CHARS - ACP_STDERR_EXCERPT_MAX_CHARS - 2}}\n|\S+)`,
-);
+const LABEL_AT_END_PATTERN = /(?:x-api-key:|Authorization:|\bBasic|\bBearer)$/i;
 
-export function appendAcpStderrTail(current: string, chunk: string): string {
-  const next = `${current}${chunk}`;
-  return next.length <= ACP_STDERR_TAIL_MAX_CHARS ? next : next.slice(-ACP_STDERR_TAIL_MAX_CHARS);
+export interface AcpStderrTail {
+  readonly text: string;
+  /** The text before it was discarded in the middle of a line, or right behind a credential label. */
+  readonly startsCutOff: boolean;
+}
+
+export const EMPTY_ACP_STDERR_TAIL: AcpStderrTail = { text: "", startsCutOff: false };
+
+export function appendAcpStderrTail(current: AcpStderrTail, chunk: string): AcpStderrTail {
+  const next = `${current.text}${chunk}`;
+  if (next.length <= ACP_STDERR_TAIL_MAX_CHARS) {
+    return { text: next, startsCutOff: current.startsCutOff };
+  }
+  const discarded = next.slice(0, -ACP_STDERR_TAIL_KEPT_CHARS);
+  const discardedWords = discarded.trimEnd();
+  const text = next.slice(-ACP_STDERR_TAIL_KEPT_CHARS);
+  const betweenLines = discarded.includes("\n", discardedWords.length) || /^[^\S\n]*\n/.test(text);
+  return {
+    text,
+    startsCutOff:
+      discardedWords === ""
+        ? current.startsCutOff
+        : !betweenLines || LABEL_AT_END_PATTERN.test(discardedWords.slice(-32)),
+  };
 }
 
 export function sanitizeAcpStderrExcerpt(
-  text: string,
+  { text, startsCutOff }: AcpStderrTail,
   homeDirectory: string,
   environment: NodeJS.ProcessEnv = process.env,
 ): string {
@@ -58,10 +79,14 @@ export function sanitizeAcpStderrExcerpt(
     .replace(OTHER_AUTH_PATTERN, "Authorization: [redacted]")
     .replace(API_KEY_HEADER_PATTERN, "x-api-key: [redacted]")
     .replace(SECRET_TOKEN_PATTERN, "[redacted]");
-  // A full tail can start inside a credential or its label, so its first line goes, or only the first
-  // word when that line is long enough to reach into the excerpt.
-  if (text.length >= ACP_STDERR_TAIL_MAX_CHARS) {
-    result = result.replace(CUT_OFF_START_PATTERN, "");
+  if (startsCutOff) {
+    // The first line can be the rest of a credential or of its label. Only its start goes, up
+    // to a blank or quote, when the line is long enough to reach into the excerpt.
+    const lineEnd = result.indexOf("\n", result.search(/\S/));
+    result =
+      lineEnd !== -1 && lineEnd < text.length - ACP_STDERR_EXCERPT_MAX_CHARS
+        ? result.slice(lineEnd)
+        : result.replace(/^\s*[^\s"']*/, "");
   }
   return result.slice(-ACP_STDERR_EXCERPT_MAX_CHARS).trim();
 }
