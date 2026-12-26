@@ -18,7 +18,7 @@ import {
   createCloudLinkStateAtom,
   requireRelayClient,
 } from "@t3tools/client-runtime/cloud-link";
-import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
+import { environmentWriteFailure, sharesName } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
@@ -128,29 +128,31 @@ export function AccessSettingsSection(props: {
           />
         );
       })}
-      {tunnelProblems(settings, messages).map(({ environmentId, label, message, helpUrl }) => (
-        <ListRow
-          key={environmentId}
-          icon="exclamationmark.triangle"
-          label={gt`Tunnel not working`}
-          description={label}
-          oneLine
-          onPress={() =>
-            Dialog.alert(gt`Tunnel not working`, message, [
-              { text: gt`Close`, style: "cancel" },
-              { text: gt`More info`, onPress: () => void Linking.openURL(helpUrl) },
-            ])
-          }
-        />
-      ))}
-      {settings.map(({ environment: { environmentId, label }, linkFailure }) =>
-        linkFailure === null ? null : (
+      {tunnelProblems(settings, messages).map(
+        ({ environmentId, label, sharedName, message, helpUrl }) => (
           <ListRow
             key={environmentId}
             icon="exclamationmark.triangle"
+            label={gt`Tunnel not working`}
+            description={label}
+            oneLine={!sharedName}
+            onPress={() =>
+              Dialog.alert(gt`Tunnel not working`, message, [
+                { text: gt`Close`, style: "cancel" },
+                { text: gt`More info`, onPress: () => void Linking.openURL(helpUrl) },
+              ])
+            }
+          />
+        ),
+      )}
+      {settings.map(({ environment, linkFailure }) =>
+        linkFailure === null ? null : (
+          <ListRow
+            key={environment.environmentId}
+            icon="exclamationmark.triangle"
             label={gt`Couldn't check T3 Connect`}
-            description={linkFailure.retrying ? gt`Checking…` : label}
-            oneLine
+            description={linkFailure.retrying ? gt`Checking…` : environment.label}
+            oneLine={!sharesName(environment)}
             disabled={linkFailure.retrying}
             onPress={() =>
               Dialog.alert(
@@ -159,7 +161,7 @@ export function AccessSettingsSection(props: {
                   gt`The environment request failed.`,
                 [
                   { text: gt`Close`, style: "cancel" },
-                  { text: gt`Try again`, onPress: () => refreshLink(environmentId) },
+                  { text: gt`Try again`, onPress: () => refreshLink(environment.environmentId) },
                 ],
               )
             }

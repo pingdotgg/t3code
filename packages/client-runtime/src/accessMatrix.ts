@@ -20,7 +20,10 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import { toServerClock } from "./clock.ts";
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import {
+  connectionCatalogDisplayUrl,
+  type EnvironmentPresentation,
+} from "./connection/presentation.ts";
 import { managedCapabilityDenial } from "./contractLabels.ts";
 import {
   type AccessClientSession,
@@ -35,6 +38,7 @@ import {
   revokeClientConsequence,
   revokesConnectDevices,
 } from "./environmentAccess.ts";
+import { settingsScopeEnvironmentLabel } from "./environmentLabels.ts";
 import {
   type EnvironmentWriteOutcome,
   type MatrixEnvironment,
@@ -53,6 +57,7 @@ const MCP_CLIENT_SUBJECT = "mcp-client";
 const LINKED_MACHINE_PREFIX = "T3 Code · ";
 
 export interface AccessEnvironment extends MatrixEnvironment {
+  readonly name: string;
   /** "denied": this client may not see who has access. "pending" also while offline. */
   readonly read: "ready" | "pending" | "failed" | "denied";
   readonly failure: { readonly error: unknown } | null;
@@ -87,6 +92,12 @@ export function refreshAccessEnvironment(
   else registry.refresh(reads.accessChanges({ environmentId, input: null }));
 }
 
+const named = (environmentId: EnvironmentId, { entry }: EnvironmentPresentation) => ({
+  environmentId,
+  label: entry.target.label,
+  displayUrl: connectionCatalogDisplayUrl(entry),
+});
+
 /** Who can reach each environment that is switched on, whatever the Settings filter shows. */
 export function createAccessEnvironmentsAtom(
   input: AccessReads & {
@@ -104,8 +115,10 @@ export function createAccessEnvironmentsAtom(
   );
   const environmentAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): AccessEnvironment | null => {
-      const presentation = get(input.presentationsAtom).get(environmentId);
+      const presentations = get(input.presentationsAtom);
+      const presentation = presentations.get(environmentId);
       if (presentation === undefined || !presentation.entry.enabled) return null;
+      const known = [...presentations].map(([id, other]) => named(id, other));
       const online = presentation.connection.phase === "connected";
       const config = presentation.serverConfig;
       const sessionResult = online ? get(input.sessionStateAtom(environmentId)) : null;
@@ -127,7 +140,8 @@ export function createAccessEnvironmentsAtom(
               : null;
       return {
         environmentId,
-        label: presentation.entry.target.label,
+        name: presentation.entry.target.label,
+        label: settingsScopeEnvironmentLabel(named(environmentId, presentation), known),
         machine: resolveEnvironmentMachineKind(config),
         online,
         read:
@@ -568,7 +582,7 @@ export function buildAccessClientRows(
       machine:
         linked === null
           ? null
-          : (environments.find(({ label }) => label === linked)?.machine ?? "server"),
+          : (environments.find((environment) => environment.name === linked)?.machine ?? "server"),
       proofKey,
       places,
       states: statesOf((environment) => {

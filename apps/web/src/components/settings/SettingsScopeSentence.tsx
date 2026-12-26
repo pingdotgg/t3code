@@ -7,6 +7,11 @@ import { Fragment, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import {
+  settingsScopeEnvironmentAddress,
+  settingsScopeEnvironmentLabel,
+  settingsScopeEnvironmentLabels,
+} from "@t3tools/client-runtime/environment-labels";
+import {
   handleHighlightedPinKeyDown,
   isPinnedSectionBoundary,
   useSetEnvironmentPinned,
@@ -55,9 +60,6 @@ import {
   selectProjectAxis,
   settingsScopeCheckoutChoices,
   settingsScopeCheckoutLabel,
-  settingsScopeEnvironmentAddress,
-  settingsScopeEnvironmentLabel,
-  settingsScopeEnvironmentLabels,
   settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";

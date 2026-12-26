@@ -33,6 +33,7 @@ import { createRuntimeCommand } from "./state/runtime.ts";
 const PHONE: ReadonlyArray<AuthEnvironmentScope> = [AuthRelayReadScope, AuthRelayWriteScope];
 const environment = (label: string, scopes = PHONE): AccessSettingsEnvironment["environment"] => ({
   environmentId: EnvironmentId.make(label),
+  name: label,
   label,
   machine: "server",
   online: true,

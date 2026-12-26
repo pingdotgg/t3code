@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { settingsScopeEnvironmentLabels } from "@t3tools/client-runtime/environment-labels";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -51,7 +52,6 @@ import {
   scopeProjectSettingsGroup,
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
-import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
 

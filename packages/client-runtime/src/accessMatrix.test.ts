@@ -58,6 +58,7 @@ const environment = (
   approvedKeys: string[] = [],
 ): AccessEnvironment => ({
   environmentId: EnvironmentId.make(id),
+  name: id,
   label: id,
   machine: "server",
   online: true,
@@ -285,6 +286,37 @@ describe("access clients", () => {
     expect(read()).toEqual(["failed", null, true]);
     registry.set(changes, snapshot);
     expect(read()).toEqual(["ready", 1, false]);
+  });
+
+  it("tells environments with the same name apart by their address", () => {
+    const presentation = (id: string, label: string, httpBaseUrl: string) =>
+      [
+        EnvironmentId.make(id),
+        {
+          entry: {
+            enabled: true,
+            target: { _tag: "PrimaryConnectionTarget", label, httpBaseUrl },
+          },
+          connection: { phase: "offline" },
+          serverConfig: null,
+        } as unknown as EnvironmentPresentation,
+      ] as const;
+    const atom = createAccessEnvironmentsAtom({
+      presentationsAtom: Atom.make(
+        new Map([
+          presentation("a", "devbox", "http://first.test"),
+          presentation("b", "devbox", "http://second.test"),
+          presentation("c", "mac", "http://third.test"),
+        ]),
+      ),
+      sessionStateAtom: () => Atom.make(AsyncResult.initial()),
+      accessChanges: () => Atom.make(AsyncResult.initial()),
+    });
+    expect(
+      AtomRegistry.make()
+        .get(atom)
+        .map(({ label }) => label),
+    ).toEqual(["devbox · first.test", "devbox · second.test", "mac"]);
   });
 
   it("does not take an environment's word for which key is this device's", () => {

@@ -16,6 +16,7 @@ import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
 import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 
+import { settingsScopeEnvironmentLabels } from "@t3tools/client-runtime/environment-labels";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
@@ -32,7 +33,6 @@ import {
   overrideChangesField,
   pickSettingField,
 } from "./scopedSettings";
-import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "../../textDirection";

@@ -1,47 +1,14 @@
+import {
+  type NamedEnvironment,
+  settingsScopeEnvironmentAddress,
+  settingsScopeEnvironmentLabels,
+} from "@t3tools/client-runtime/environment-labels";
 import { fileDisplayName } from "@t3tools/shared/path";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope";
 
 type ScopeCheckout = SidebarProjectSnapshot["memberProjects"][number];
-type ScopeEnvironment = Pick<EnvironmentPresentation, "environmentId" | "label" | "displayUrl">;
-
-export function settingsScopeEnvironmentAddress(environment: ScopeEnvironment) {
-  if (!environment.displayUrl) return environment.environmentId;
-  try {
-    return new URL(environment.displayUrl).host || environment.displayUrl;
-  } catch {
-    return environment.displayUrl;
-  }
-}
-
-export function settingsScopeEnvironmentLabels(
-  environment: ScopeEnvironment,
-  environments: readonly ScopeEnvironment[],
-) {
-  const duplicates = environments.filter(
-    (other) =>
-      other.environmentId !== environment.environmentId && other.label === environment.label,
-  );
-  const address = settingsScopeEnvironmentAddress(environment);
-  const secondary = duplicates.some((other) => other.displayUrl === environment.displayUrl)
-    ? environment.environmentId
-    : duplicates.some((other) => settingsScopeEnvironmentAddress(other) === address)
-      ? environment.displayUrl || environment.environmentId
-      : address;
-  return {
-    primary: environment.label,
-    secondary: duplicates.length ? secondary : "",
-  };
-}
-
-export function settingsScopeEnvironmentLabel(
-  environment: ScopeEnvironment,
-  environments: readonly ScopeEnvironment[],
-) {
-  const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
-  return secondary ? `${primary} · ${secondary}` : primary;
-}
 
 export function countProjectDisplayNames(
   groups: readonly Pick<SidebarProjectSnapshot, "displayName">[],
@@ -55,7 +22,7 @@ export function countProjectDisplayNames(
 
 export function settingsScopeProjectMachines(
   group: SidebarProjectSnapshot,
-  environments: readonly ScopeEnvironment[],
+  environments: readonly NamedEnvironment[],
   includeAddresses = false,
 ) {
   const machines = group.memberProjects.map((member) => {

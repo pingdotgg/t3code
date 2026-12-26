@@ -1,6 +1,6 @@
 import { type M, msg, type Msg } from "gt-i18n";
 
-import type { MatrixEnvironment } from "./environmentMatrix.ts";
+import { type MatrixEnvironment, sharesName } from "./environmentMatrix.ts";
 
 /** A switch's value on one environment, and why this client can't change it there. */
 export interface SwitchTarget<Environment extends MatrixEnvironment> {
@@ -19,6 +19,8 @@ export interface ScopedSwitch<Environment extends MatrixEnvironment> {
   readonly mixed: boolean;
   /** Which environments differ, or can't be changed, in one line. */
   readonly note: string | null;
+  /** Some environments share a name, so `note` must not be cut off. */
+  readonly sharedName: boolean;
   readonly disabled: boolean;
   /** Where a change to `on` writes. */
   readonly writes: (on: boolean) => ReadonlyArray<Environment>;
@@ -58,6 +60,7 @@ export function scopedSwitch<Environment extends MatrixEnvironment>(
     value: mixed === null && shown.length > 0 && shown.every(({ on }) => on),
     mixed: mixed !== null,
     note,
+    sharedName: targets.some(({ environment }) => sharesName(environment)),
     disabled: movable.length === 0,
     writes: (on) => movable.flatMap((target) => (target.on === on ? [] : [target.environment])),
     details:

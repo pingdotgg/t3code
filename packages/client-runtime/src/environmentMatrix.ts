@@ -13,9 +13,15 @@ import { msg, part, plural, type M, type Msg } from "gt-i18n";
 export interface MatrixEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  /** Its own name, when `label` can add an address to tell it from others with that name. */
+  readonly name?: string;
   readonly machine: EnvironmentMachineKind;
   readonly online: boolean;
 }
+
+/** Whether `label` ends in the address that tells it apart, so it must not be cut off. */
+export const sharesName = ({ label, name = label }: Pick<MatrixEnvironment, "label" | "name">) =>
+  label !== name;
 
 export type MatrixState =
   /** `text` replaces the usual word for it. */

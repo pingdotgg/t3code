@@ -37,6 +37,7 @@ import { connectionRouteId, connectionRoutes, signsInThroughConnect } from "./co
 import {
   type EnvironmentWriteOutcome,
   type RefusedWrite,
+  sharesName,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
 import { managedRelaySessionAtom } from "./relay/index.ts";
@@ -373,10 +374,11 @@ export const tunnelProblems = (
 ): ReadonlyArray<{
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly sharedName: boolean;
   readonly message: string;
   readonly helpUrl: string;
 }> =>
-  environments.flatMap(({ environment: { environmentId, label }, link, relayProviderKind }) => {
+  environments.flatMap(({ environment, link, relayProviderKind }) => {
     const found = link?.reachability;
     if (
       !link ||
@@ -387,8 +389,9 @@ export const tunnelProblems = (
     }
     return [
       {
-        environmentId,
-        label,
+        environmentId: environment.environmentId,
+        label: environment.label,
+        sharedName: sharesName(environment),
         message: [found.reason, found.hint, resolve(msg`Fix: ${{ fix: found.fix }}`)]
           .filter(Boolean)
           .join("\n\n"),

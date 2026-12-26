@@ -15,6 +15,7 @@ import {
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
+import { sharesName } from "@t3tools/client-runtime/environment-matrix";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -233,7 +234,7 @@ function PlaceRow(props: {
   const { environment, details, value, onRevoke } = props;
   return (
     <MatrixListRow
-      oneLine
+      oneLine={!sharesName(environment)}
       leading={
         <EnvironmentMachineSymbol
           kind={environment.machine}

@@ -9,6 +9,7 @@ import {
   type MatrixState,
   matrixState,
   matrixStateLabel,
+  sharesName,
 } from "@t3tools/client-runtime/environment-matrix";
 import type { ProviderNote } from "@t3tools/client-runtime/providers-matrix";
 import { type Msg, useMessages } from "gt-react-native";
@@ -175,7 +176,7 @@ function ColumnHeader(props: {
           />
           <Text
             textRole="micro"
-            numberOfLines={2}
+            numberOfLines={sharesName(environment) ? undefined : 2}
             className="px-0.5 text-center text-foreground-muted"
           >
             {labels[index]}

@@ -15,6 +15,7 @@ import {
   atomCommandFailureMessage,
 } from "@t3tools/client-runtime/state/runtime";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
+import { settingsScopeEnvironmentLabel } from "@t3tools/client-runtime/environment-labels";
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { useAnyEnvironmentHiding, useEnvironmentThreadRefs } from "../../state/entities";
@@ -60,7 +61,6 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 
 export function WorktreesDirectoryRow() {

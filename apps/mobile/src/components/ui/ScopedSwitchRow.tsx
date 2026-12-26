@@ -39,7 +39,7 @@ export function ScopedSwitchRow(props: {
         : { icon: props.icon })}
       label={label}
       description={description}
-      oneLine
+      oneLine={state.note === null || !state.sharedName}
       accessory={
         <View className="flex-row items-center gap-2">
           {details === null ? null : (

@@ -9,6 +9,7 @@ import {
   type MatrixState,
   matrixState,
   matrixStateLabel,
+  sharesName,
 } from "@t3tools/client-runtime/environment-matrix";
 import type { ProviderNote } from "@t3tools/client-runtime/providers-matrix";
 import { msg, type Msg } from "gt-i18n";
@@ -167,7 +168,12 @@ function ColumnHeader(props: {
           }}
         >
           <Icon name={MACHINE_SYMBOLS[environment.machine]} size={20} color={theme.iconMuted} />
-          <Text fontSize={size("micro")} color={theme.muted} numberOfLines={2} textAlign="center">
+          <Text
+            fontSize={size("micro")}
+            color={theme.muted}
+            numberOfLines={sharesName(environment) ? 0 : 2}
+            textAlign="center"
+          >
             {labels[index]!}
           </Text>
         </View>

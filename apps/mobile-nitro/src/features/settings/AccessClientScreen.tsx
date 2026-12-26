@@ -14,6 +14,7 @@ import {
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
+import { sharesName } from "@t3tools/client-runtime/environment-matrix";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -174,7 +175,7 @@ function Client({
               key={sessions[0]?.sessionId ?? environment.environmentId}
               leading={<MachineIcon environment={environment} />}
               title={environment.label}
-              oneLine
+              oneLine={!sharesName(environment)}
               {...(revoke === undefined
                 ? {
                     note: summary === null ? null : { tone: "muted" as const, text: summary },

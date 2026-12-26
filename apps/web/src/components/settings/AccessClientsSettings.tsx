@@ -58,7 +58,6 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { authEnvironment } from "../../state/auth";
-import { useEnvironments } from "../../state/environments";
 import { readEnvironmentScope } from "../../state/session";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -91,7 +90,6 @@ import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
 import { accessEnvironmentsAtom, refreshAccess } from "./accessEnvironments";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 
 export const ALL_CLIENTS_SECTION_ID = "all-clients";
 
@@ -105,23 +103,13 @@ const CLIENT_ICONS: Record<AccessClientRow["deviceType"], LucideIcon> = {
 
 function useAccessClients(environmentId: EnvironmentId | null) {
   const m = useMessages();
-  const { environments: known } = useEnvironments();
   const reported = useAtomValue(accessEnvironmentsAtom);
   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
-  // Two machines can share a name; the picker tells them apart the same way.
-  const inScope =
+  const environments =
     environmentId === null
       ? reported
       : reported.filter((environment) => environment.environmentId === environmentId);
-  const environments = inScope.map((environment) => {
-    const presentation = known.find(
-      ({ environmentId }) => environmentId === environment.environmentId,
-    );
-    return presentation === undefined
-      ? environment
-      : { ...environment, label: settingsScopeEnvironmentLabel(presentation, known) };
-  });
   return {
     environments,
     deviceKey,

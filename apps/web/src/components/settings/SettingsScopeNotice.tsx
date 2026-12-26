@@ -5,6 +5,10 @@ import { useGT } from "gt-react";
 import { ChevronRightIcon, LayersIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import {
+  settingsScopeEnvironmentAddress,
+  settingsScopeEnvironmentLabels,
+} from "@t3tools/client-runtime/environment-labels";
 import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
@@ -20,8 +24,6 @@ import {
   countProjectDisplayNames,
   projectScopeMenuGroups,
   selectProjectAxis,
-  settingsScopeEnvironmentAddress,
-  settingsScopeEnvironmentLabels,
   settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";

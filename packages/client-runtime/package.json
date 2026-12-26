@@ -55,6 +55,7 @@
     "./acp-agents": "./src/acpAgents.ts",
     "./acp-sessions": "./src/acpSessions.ts",
     "./environment-form": "./src/environmentForm.ts",
+    "./environment-labels": "./src/environmentLabels.ts",
     "./environment-matrix": "./src/environmentMatrix.ts",
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",

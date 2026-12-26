@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { Fragment, useRef, useState, type ReactNode, type RefObject } from "react";
 import { type M, mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { settingsScopeEnvironmentLabel } from "@t3tools/client-runtime/environment-labels";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -50,7 +51,6 @@ import {
 } from "./easDeviceHostsSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
-import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
 import {
   newSimlockDeviceHost,

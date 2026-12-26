@@ -1,8 +1,8 @@
 import { resolveAccessEnvironmentId } from "@t3tools/client-runtime/environment-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
+import { settingsScopeEnvironmentLabel } from "@t3tools/client-runtime/environment-labels";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 
 /**
  * The environments Sharing & access manages, the one `requested` resolves to, and its name.
