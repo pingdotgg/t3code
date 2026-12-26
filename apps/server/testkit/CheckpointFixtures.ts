@@ -163,6 +163,7 @@ export function checkpointStoreTestLayer(
     restoreCheckpoint: unused("CheckpointStore.restoreCheckpoint"),
     saveIndex: unused("CheckpointStore.saveIndex"),
     diffCheckpoints: unused("CheckpointStore.diffCheckpoints"),
+    resolveDiffBase: (input) => Effect.succeed(input.fromCheckpointRef),
     listAuthoredPaths: () => Effect.succeed(null),
     deleteCheckpointRefs: () => Effect.void,
     ...overrides,

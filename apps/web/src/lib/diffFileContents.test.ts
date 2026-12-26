@@ -3,7 +3,11 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createGitDiffFileContentsLoader } from "./diffFileContents";
+import {
+  claimHighlightContextLoad,
+  createGitDiffFileContentsLoader,
+  releaseHighlightContextLoad,
+} from "./diffFileContents";
 import { getRenderablePatch } from "./diffRendering";
 
 const originalLines = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`);
@@ -110,4 +114,18 @@ describe("createGitDiffFileContentsLoader", () => {
 
     expect(loaded.oldFile?.contents).toBe("a\nb\n  c\nd\ne");
   });
+});
+
+it("claims a highlight load once per mount and never again after it failed", async () => {
+  const fileDiff = partialFileDiff();
+
+  expect(claimHighlightContextLoad(fileDiff)).toBe(true);
+  expect(claimHighlightContextLoad(fileDiff)).toBe(false);
+  releaseHighlightContextLoad(fileDiff);
+  expect(claimHighlightContextLoad(fileDiff)).toBe(true);
+
+  const loader = loaderReturning(toContents(originalLines), toContents(originalLines));
+  await expect(loader(fileDiff)).rejects.toThrow("changed since the diff was loaded");
+  releaseHighlightContextLoad(fileDiff);
+  expect(claimHighlightContextLoad(fileDiff)).toBe(false);
 });

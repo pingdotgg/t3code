@@ -28,6 +28,13 @@ import * as Atom from "effect/reactivity/Atom";
 import { reviewFileGroupSize, reviewFilePatchQueries } from "@t3tools/client-runtime/state/review";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { reviewEnvironment } from "../../state/review";
+import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  createDiffHighlightCache,
+  createReviewDiffHighlightFiles,
+  reviewDiffContentsSource,
+} from "@t3tools/client-runtime/review-diff-source";
+import { diffHighlightTrace } from "../diffs/nativeReviewDiffTrace";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   filterPullRequestTestFiles,
@@ -349,12 +356,45 @@ export function useReviewDiffData(input: {
         ? parsedDiff.fileCount - shownDiff.fileCount
         : 0,
   };
-  const nativeReviewDiffData = getCachedNativeReviewDiffData({
-    parsedDiff: fileFilter.parsed,
+  const baseNativeReviewDiffData = getCachedNativeReviewDiffData({
+    parsedDiff: shownDiff,
     comments: selectedSectionInlineComments,
     locale,
     resolve: messages,
   });
+  const fetchContents = useAtomCommand(reviewEnvironment.diffFileContents, {
+    reportFailure: false,
+  });
+  const [highlightCache] = useState(() => createDiffHighlightCache(diffHighlightTrace));
+  const turnSource = selectedSection?.turnSource;
+  const nativeReviewDiffData = useMemo(() => {
+    const contentsSource = reviewDiffContentsSource({
+      environmentId,
+      sectionId: selectedSectionId,
+      cwd,
+      turnSource,
+      gitSource: source,
+    });
+    if (!contentsSource) return baseNativeReviewDiffData;
+    const files = createReviewDiffHighlightFiles(
+      contentsSource,
+      shownDiff,
+      baseNativeReviewDiffData.files,
+      fetchContents,
+      highlightCache,
+    );
+    return { ...baseNativeReviewDiffData, files };
+  }, [
+    environmentId,
+    selectedSectionId,
+    turnSource,
+    source,
+    cwd,
+    shownDiff,
+    baseNativeReviewDiffData,
+    fetchContents,
+    highlightCache,
+  ]);
   const pendingReviewCommentCount = inlineReviewComments.length;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records review perf marks and diagnostic logs once a parsed diff has committed

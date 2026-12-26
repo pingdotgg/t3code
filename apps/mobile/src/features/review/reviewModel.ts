@@ -3,6 +3,7 @@ import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import { createReviewMetadataCache } from "@t3tools/client-runtime/review-diff-reuse";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges, turnHasChanges } from "@t3tools/client-runtime/state/thread-repositories";
+import type { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
 import type { ReviewDiffPreviewSource } from "@t3tools/contracts/review";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
@@ -41,6 +42,8 @@ export interface ReviewSectionItem {
   readonly files?: ReviewDiffPreviewSource["files"];
   readonly truncated?: boolean;
   readonly source?: ReviewGitSource;
+  /** The revisions a turn diff compares; absent from older servers. */
+  readonly turnSource?: OrchestrationGetTurnDiffResult["source"];
   /** Set when a turn's patch spans more than one folder. */
   readonly repositoryGroups?: ReadonlyArray<ReviewRepositoryGroup>;
   /** Repositories the turn changed that have nothing recorded before it to compare with. */
@@ -839,7 +842,10 @@ function withReviewDiffMetadata(
   }
   const shown = previewDiff.files.map((file) => {
     const stat = stats.get(file.path);
-    return stat ? { ...file, additions: stat.additions, deletions: stat.deletions } : file;
+    // An unchanged file keeps its identity; the whole-file loaders are kept per file object.
+    return stat && (stat.additions !== file.additions || stat.deletions !== file.deletions)
+      ? { ...file, additions: stat.additions, deletions: stat.deletions }
+      : file;
   });
   return { ...previewDiff, ...totals, files: shown, fileCount: files.length, notice };
 }
