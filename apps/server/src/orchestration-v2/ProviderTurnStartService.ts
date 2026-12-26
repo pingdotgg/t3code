@@ -1685,7 +1685,12 @@ export const layer: Layer.Layer<
             }),
           );
           if (recovered._tag === "Failure") {
-            if (input.willRetry === true) return yield* recovered.failure;
+            // An agent that ignored one stop for its whole wait ignores the next: show it now.
+            if (
+              input.willRetry === true &&
+              recovered.failure._tag !== "ProviderAdapterInterruptTimeoutError"
+            )
+              return yield* recovered.failure;
             yield* settleStartFailure({
               signal: "provider-turn-recovery-failure",
               title: "Provider turn recovery failed",

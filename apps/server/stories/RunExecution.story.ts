@@ -621,6 +621,45 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
+  it.effect("stops a turn that began before its start failed", () => {
+    const t1 = Thread.ref("start-failed-after-turn");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.call(Provider.startTurn, { threadId: t1 }),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.fail(Provider.startTurn, Provider.startError("turn/start failed")),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => assert.equal(p.providerTurns[0]?.status, "interrupted")),
+
+      // The next message gets a turn of its own, which nothing stops.
+      Story.when(Thread.send(t1, "second")),
+      Story.turnStarts(t1),
+      Story.advance("1 minute"),
+      Story.runs(t1, ["failed", "running"]),
+    );
+  });
+
+  it.effect("shows a failed start while its turn ignores the stop, and a restart ends it", () => {
+    const t1 = Thread.ref("start-failed-stop-hangs");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.call(Provider.startTurn, { threadId: t1 }),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.fail(Provider.startTurn, Provider.startError("turn/start failed")),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.advance("3 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.advance("15 seconds"),
+      Story.projection(t1, (p) => assert.equal(p.providerTurns[0]?.status, "running")),
+      Story.reconcile("startup"),
+      Story.projection(t1, (p) => assert.equal(p.providerTurns[0]?.status, "cancelled")),
+    );
+  });
+
   it.effect.each([
     { name: "below the trigger", from: 3_000, count: 60, keeps: [3_000] },
     { name: "across the trigger", from: 64_960, count: 128, keeps: [64_960, 65_000] },

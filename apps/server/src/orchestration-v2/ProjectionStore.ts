@@ -8056,6 +8056,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND node.kind = 'root_turn'
                   )
                 UNION ALL
+                -- A turn can outlive its run when the provider never confirmed the stop.
+                SELECT thread_id FROM orchestration_v2_projection_provider_turns
+                  INDEXED BY orchestration_v2_projection_provider_turns_live_idx
+                WHERE status IN ('starting', 'running', 'waiting') AND run_attempt_id IS NOT NULL
+                UNION ALL
                 -- No native subagent outlives the provider process that ran it.
                 SELECT thread_id FROM orchestration_v2_projection_subagents
                   INDEXED BY orchestration_v2_projection_subagents_settled_idx
@@ -9179,15 +9184,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE provider_turn.thread_id = ${threadId}
                 AND provider_turn.status IN ('pending', 'starting', 'running', 'waiting')
                 AND (
-                  provider_turn.run_attempt_id IN (
-                    SELECT attempt_id FROM orchestration_v2_projection_run_attempts
-                    WHERE thread_id = ${threadId}
-                      AND run_id IN (
-                        SELECT run_id FROM orchestration_v2_projection_runs
-                        WHERE thread_id = ${threadId}
-                          AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-                      )
-                  )
+                  provider_turn.run_attempt_id IS NOT NULL
                   OR (
                     provider_turn.run_attempt_id IS NULL
                     AND provider_turn.node_id IN (
