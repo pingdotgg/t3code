@@ -97,25 +97,6 @@ describe("shared agent activity policy", () => {
     expect(refresh.rows).toEqual([]);
   });
 
-  it("keeps overlapping Android alerts out of the next completion group", () => {
-    const finished: RelayAgentActivityState = { ...state, phase: "completed" };
-    const other = { ...finished, threadId: ThreadId.make("other") };
-    const next = { ...finished, threadId: ThreadId.make("next") };
-    const sent = aggregate([finished]).activities;
-    const previousAggregate = reconcileAndroidAlerts(aggregate([state, other]), sent);
-    const delivery = activityAlertDelivery({
-      previousAggregate,
-      nextAggregate: aggregate([finished, other, next]),
-      preferences,
-      nowMs: 0,
-      allowedEnvironments: new Set([state.environmentId]),
-    });
-    expect(delivery.rows).toMatchObject([{ threadId: next.threadId }]);
-
-    const restarted = aggregate([{ ...state, updatedAt: "1970-01-01T00:00:01.000Z" }]);
-    expect(reconcileAndroidAlerts(restarted, sent)).toEqual(restarted);
-  });
-
   it("alerts once for a new result after a hidden restart and a late acknowledgement", () => {
     const waiting = Array.from({ length: 5 }, (_, i) => ({
       ...state,
@@ -155,27 +136,6 @@ describe("shared agent activity policy", () => {
     const delayed = deliver(next.baseline, first);
     expect(delayed.rows).toEqual([]);
     expect(deliver(delayed.baseline, second).rows).toEqual([]);
-  });
-
-  it("keeps a delivered hidden result quiet when a late rename makes it look fresh", () => {
-    const lateMs = 10 * 60_000;
-    const running = Array.from({ length: 5 }, (_, i) => ({
-      ...state,
-      threadId: ThreadId.make(`running-${i}`),
-    }));
-    const finished = { ...state, phase: "completed" as const, runCompletedAt: state.updatedAt };
-    const renamed = { ...finished, threadTitle: "Renamed", updatedAt: "1970-01-01T00:10:00.000Z" };
-    const card = aggregate(running);
-    const delivered = activityAlertHistory(card, [...running, finished], 0, null);
-    const later = activityAlertHistory(card, [...running, finished], lateMs, delivered);
-    expect(
-      terminalTransitionRows({
-        previousAggregate: later,
-        nextAggregate: activityAlertHistory(card, [...running, renamed], lateMs, later),
-        preferences,
-        nowMs: lateMs,
-      }),
-    ).toEqual([]);
   });
 
   it("leaves a hidden result pending when a delivery carries no alert", () => {

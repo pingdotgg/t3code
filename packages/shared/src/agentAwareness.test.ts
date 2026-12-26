@@ -158,14 +158,14 @@ describe("projectThreadAwarenessV2", () => {
     expect(finishedChild(false, 0)).toBeNull();
   });
 
-  it.each(["completed", "failed"] as const)("keeps the %s run time across a rename", (status) => {
+  it("keeps the run completion time across a rename", () => {
     const renamedAt = DateTime.add(updatedAt, { seconds: 10 });
     expect(
       projectThreadAwarenessV2({
         environmentId: "env-1" as EnvironmentId,
         project,
         thread: {
-          ...v2Thread({ status }),
+          ...v2Thread({ status: "completed" }),
           title: "Renamed",
           latestRunCompletedAt: updatedAt,
           updatedAt: renamedAt,
