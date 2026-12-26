@@ -43,15 +43,25 @@ export function installWaylandComposerPaste(pasteNative: () => Promise<boolean>)
       return;
 
     event.preventDefault();
-    // Discard a late reply if the user has moved on, including a second paste.
+    // Discard a late reply if the user has moved on, including a second paste. Typing alone keeps
+    // an image: some apps encode it only when asked, and dropping it would lose the attachment.
+    let caretMoved = false;
     const pending = new AbortController();
     const signal = AbortSignal.any([pending.signal, AbortSignal.timeout(5_000)]);
     const cancel = () => pending.abort();
     window.addEventListener("blur", cancel, { signal });
     editor.addEventListener("blur", cancel, { signal });
-    editor.addEventListener("keydown", cancel, { signal });
-    editor.addEventListener("beforeinput", cancel, { signal });
-    document.addEventListener("selectionchange", cancel, { signal });
+    const onKeyDown = (key: KeyboardEvent) => {
+      if (key.key === "Enter" || key.ctrlKey || key.altKey || key.metaKey || key.isComposing) {
+        cancel();
+      }
+    };
+    const onCaretMove = () => {
+      caretMoved = true;
+    };
+    editor.addEventListener("keydown", onKeyDown, { signal });
+    editor.addEventListener("beforeinput", onCaretMove, { signal });
+    document.addEventListener("selectionchange", onCaretMove, { signal });
     const isCurrent = () =>
       !signal.aborted &&
       document.activeElement === editor &&
@@ -60,7 +70,11 @@ export function installWaylandComposerPaste(pasteNative: () => Promise<boolean>)
     void readComposerPaste()
       .catch(() => null)
       .then(async (clipboardData) => {
-        if (!isCurrent()) return;
+        const isImage = clipboardData !== null && clipboardData.files.length > 0;
+        if (!isCurrent() || (caretMoved && !isImage)) {
+          cancel();
+          return;
+        }
         if (clipboardData) {
           cancel();
           editor.dispatchEvent(
@@ -74,7 +88,7 @@ export function installWaylandComposerPaste(pasteNative: () => Promise<boolean>)
         const guard = (paste: ClipboardEvent) => {
           if (!paste.isTrusted) return;
           // Chromium can target the paragraph containing the caret.
-          if (!isCurrent() || !paste.composedPath().includes(editor)) {
+          if (!isCurrent() || caretMoved || !paste.composedPath().includes(editor)) {
             paste.preventDefault();
             paste.stopImmediatePropagation();
           }
