@@ -869,7 +869,7 @@ export function WorktreeCleanupSection() {
                     ]
                       .filter(Boolean)
                       .join(". ")}
-                    description={gt`Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.`}
+                    description={gt`Remove worktrees this many days after their thread settles or is archived. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.`}
                     serverScoped={!isProjectScope}
                     control={
                       <RetentionControl

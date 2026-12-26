@@ -10964,7 +10964,7 @@
   "637c45d691822ab4": "Supprime les worktrees dont les fils sont inactifs depuis ce nombre de jours. Les branches et l’historique des fils sont conservés.",
   "7050cd507ede0fab": "Supprimer les worktrees clos",
   "9ecd713745bf4623": "Les machines hors ligne ne recevront pas ce paramètre",
-  "3d0e295b86d9e213": "Supprime les worktrees ce nombre de jours après la clôture de leur fil. Réglez sur 0 jour pour les supprimer au prochain nettoyage. Les branches et l’historique des fils sont conservés.",
+  "ce2fa85d3b20f5c2": "Supprime les worktrees ce nombre de jours après la clôture ou l’archivage de leur fil. Réglez sur 0 jour pour les supprimer au prochain nettoyage. Les branches et l’historique des fils sont conservés.",
   "4b1741f3c194a123": "Supprimer les worktrees inchangés",
   "c05ccb338ab7c6a5": "Supprime les worktrees sans commits au-delà de la branche par défaut.",
   "bcd03e39c08fb78a": "Inclut les fichiers ignorés, sauf node_modules. Les worktrees conservés ne perdent que node_modules.",

@@ -10869,7 +10869,7 @@
   "637c45d691822ab4": "Remove worktrees depois que as threads deles ficam inativas por esta quantidade de dias. Os branches e o histórico das threads são mantidos.",
   "7050cd507ede0fab": "Excluir worktrees concluídos",
   "9ecd713745bf4623": "Máquinas offline não receberão esta configuração",
-  "3d0e295b86d9e213": "Remove worktrees esta quantidade de dias após a thread deles ser concluída. Defina 0 dias para removê-los na próxima limpeza. Os branches e o histórico das threads são mantidos.",
+  "ce2fa85d3b20f5c2": "Remove worktrees esta quantidade de dias após a thread deles ser concluída ou arquivada. Defina 0 dias para removê-los na próxima limpeza. Os branches e o histórico das threads são mantidos.",
   "4b1741f3c194a123": "Excluir worktrees sem alterações",
   "c05ccb338ab7c6a5": "Remove worktrees sem commits além do branch padrão.",
   "bcd03e39c08fb78a": "Inclui arquivos ignorados, exceto node_modules. Os worktrees mantidos perdem apenas node_modules.",

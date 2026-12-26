@@ -11155,7 +11155,7 @@
   "637c45d691822ab4": "Worktrees entfernen, nachdem ihre Threads so viele Tage inaktiv waren. Branches und Thread-Verlauf bleiben erhalten.",
   "7050cd507ede0fab": "Erledigte Worktrees löschen",
   "9ecd713745bf4623": "Offline-Rechner erhalten diese Einstellung nicht",
-  "3d0e295b86d9e213": "Worktrees so viele Tage nach dem Erledigen ihres Threads entfernen. Bei 0 Tagen werden sie bei der nächsten Bereinigung entfernt. Branches und Thread-Verlauf bleiben erhalten.",
+  "ce2fa85d3b20f5c2": "Worktrees so viele Tage nach dem Erledigen oder Archivieren ihres Threads entfernen. Bei 0 Tagen werden sie bei der nächsten Bereinigung entfernt. Branches und Thread-Verlauf bleiben erhalten.",
   "4b1741f3c194a123": "Unveränderte Worktrees löschen",
   "c05ccb338ab7c6a5": "Worktrees ohne Commits über den Standard-Branch hinaus entfernen.",
   "bcd03e39c08fb78a": "Einschließlich ignorierter Dateien, außer node_modules. Behaltene Worktrees verlieren nur node_modules.",

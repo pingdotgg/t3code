@@ -10377,7 +10377,7 @@
   "637c45d691822ab4": "Remove worktrees after their threads have been inactive for this many days. Branches and thread history are kept.",
   "7050cd507ede0fab": "Delete settled worktrees",
   "9ecd713745bf4623": "Offline machines will not get this setting",
-  "3d0e295b86d9e213": "Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.",
+  "ce2fa85d3b20f5c2": "Remove worktrees this many days after their thread settles or is archived. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.",
   "4b1741f3c194a123": "Delete unchanged worktrees",
   "c05ccb338ab7c6a5": "Remove worktrees with no commits beyond the default branch.",
   "bcd03e39c08fb78a": "Includes ignored files, except node_modules. Kept worktrees lose only node_modules.",

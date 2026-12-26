@@ -10907,7 +10907,7 @@
   "637c45d691822ab4": "Quita los worktrees cuando sus hilos llevan inactivos este número de días. Se conservan las ramas y el historial de los hilos.",
   "7050cd507ede0fab": "Eliminar los worktrees resueltos",
   "9ecd713745bf4623": "Las máquinas sin conexión no recibirán este ajuste",
-  "3d0e295b86d9e213": "Quita los worktrees este número de días después de que se resuelva su hilo. Pon 0 días para quitarlos en la siguiente limpieza. Se conservan las ramas y el historial de los hilos.",
+  "ce2fa85d3b20f5c2": "Quita los worktrees este número de días después de que se resuelva o archive su hilo. Pon 0 días para quitarlos en la siguiente limpieza. Se conservan las ramas y el historial de los hilos.",
   "4b1741f3c194a123": "Eliminar los worktrees sin cambios",
   "c05ccb338ab7c6a5": "Quita los worktrees sin commits más allá de la rama predeterminada.",
   "bcd03e39c08fb78a": "Incluye los archivos ignorados, excepto node_modules. Los worktrees conservados solo pierden node_modules.",

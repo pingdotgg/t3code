@@ -320,6 +320,22 @@ function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineag
   return owner;
 }
 
+function threadFinishedAt(thread: OrchestrationV2ThreadShell): {
+  readonly at: number;
+  readonly via: "settled" | "archived";
+} | null {
+  if (thread.settledAt === null && thread.archivedAt === null) return null;
+  if (thread.settledAt === null)
+    return { at: DateTime.toEpochMillis(thread.archivedAt!), via: "archived" };
+  if (thread.archivedAt === null)
+    return { at: DateTime.toEpochMillis(thread.settledAt), via: "settled" };
+  const settledMs = DateTime.toEpochMillis(thread.settledAt);
+  const archivedMs = DateTime.toEpochMillis(thread.archivedAt);
+  return settledMs <= archivedMs
+    ? { at: settledMs, via: "settled" }
+    : { at: archivedMs, via: "archived" };
+}
+
 function worktreeSettlementChain(
   thread: OrchestrationV2ThreadShell,
   byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>,
@@ -328,7 +344,7 @@ function worktreeSettlementChain(
 ) {
   const chain = [thread];
   let current = thread;
-  while (current.settledAt === null) {
+  while (current.settledAt === null && current.archivedAt === null) {
     if (
       current.lineage.relationshipToParent !== "subagent" ||
       current.settledOverride === "active" ||
@@ -2145,31 +2161,29 @@ const make = Effect.gen(function* () {
           !deleted &&
           settings.worktreeAfterDays !== null &&
           activityAt < now - settings.worktreeAfterDays * DAY_MS;
-        const settledFor =
-          settledThread?.settledAt == null
-            ? null
-            : now - Math.max(DateTime.toEpochMillis(settledThread.settledAt), activityAt);
+        const finished = settledThread === undefined ? null : threadFinishedAt(settledThread);
+        const finishedLabel = finished?.via === "archived" ? "archived" : "settled";
+        const settledFor = finished === null ? null : now - Math.max(finished.at, activityAt);
         const settledDays = settledFor === null ? null : Math.floor(settledFor / DAY_MS);
         const settled =
           settledFor !== null &&
           settings.worktreeSettledAfterDays !== null &&
           settledFor >= settings.worktreeSettledAfterDays * DAY_MS;
         // A worktree is unchanged before its first commit, so only finished threads qualify.
-        const unchangedApplies =
-          settings.worktreeUnchanged && (settledThread !== undefined || thread.archivedAt !== null);
+        const unchangedApplies = settings.worktreeUnchanged && settledThread !== undefined;
         let eligible = deleted || old || settled;
         let removalReason = deleted
           ? "thread was deleted"
           : old
             ? `inactive for ${formatDays(Math.floor((now - activityAt) / DAY_MS))}`
-            : `settled for ${formatDays(settledDays)}`;
+            : `${finishedLabel} for ${formatDays(settledDays)}`;
         const notDueReason =
           !deleted && settings.worktreeAfterDays !== null
             ? `inactive for ${Math.floor((now - activityAt) / DAY_MS)} of ${formatDays(settings.worktreeAfterDays)}`
             : settings.worktreeSettledAfterDays !== null
               ? settledFor === null
                 ? "not settled"
-                : `settled for ${settledDays} of ${formatDays(settings.worktreeSettledAfterDays)}`
+                : `${finishedLabel} for ${settledDays} of ${formatDays(settings.worktreeSettledAfterDays)}`
               : settings.worktreeOnMerge
                 ? "not merged"
                 : unchangedApplies
@@ -2250,6 +2264,7 @@ const make = Effect.gen(function* () {
                   previous === undefined ||
                   shell.branch !== thread.branch ||
                   !Equal.equals(shell.settledAt, previous.settledAt) ||
+                  !Equal.equals(shell.archivedAt, previous.archivedAt) ||
                   (shell.settledAt !== null &&
                     !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
                   !storageCleanupThreadIdle(shell, now, serverSettings) ||
@@ -2278,6 +2293,7 @@ const make = Effect.gen(function* () {
               if (
                 latestSettlement?.id !== settledThread?.id ||
                 !Equal.equals(latestSettlement?.settledAt, settledThread?.settledAt) ||
+                !Equal.equals(latestSettlement?.archivedAt, settledThread?.archivedAt) ||
                 !Equal.equals(latestSettlement?.updatedAt, settledThread?.updatedAt)
               )
                 return "parent settlement changed since check";

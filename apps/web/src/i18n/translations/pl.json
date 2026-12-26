@@ -11579,7 +11579,7 @@
   "637c45d691822ab4": "Usuwaj worktree po tylu dniach bezczynności ich wątków. Gałęzie i historia wątków są zachowywane.",
   "7050cd507ede0fab": "Usuwaj dokończone worktree",
   "9ecd713745bf4623": "Komputery offline nie otrzymają tego ustawienia",
-  "3d0e295b86d9e213": "Usuwaj worktree po tylu dniach od dokończenia ich wątku. Ustaw 0 dni, aby usuwać je przy następnym czyszczeniu. Gałęzie i historia wątków są zachowywane.",
+  "ce2fa85d3b20f5c2": "Usuwaj worktree po tylu dniach od dokończenia lub zarchiwizowania ich wątku. Ustaw 0 dni, aby usuwać je przy następnym czyszczeniu. Gałęzie i historia wątków są zachowywane.",
   "4b1741f3c194a123": "Usuwaj niezmienione worktree",
   "c05ccb338ab7c6a5": "Usuwaj worktree bez commitów poza domyślną gałęzią.",
   "bcd03e39c08fb78a": "Uwzględnia pliki ignorowane, poza node_modules. Zachowane worktree tracą tylko node_modules.",

@@ -10649,7 +10649,7 @@
   "637c45d691822ab4": "Ta bort worktrees när deras trådar har varit inaktiva i så här många dagar. Grenar och trådhistorik behålls.",
   "7050cd507ede0fab": "Ta bort klara worktrees",
   "9ecd713745bf4623": "Datorer som är offline får inte den här inställningen",
-  "3d0e295b86d9e213": "Ta bort worktrees så här många dagar efter att deras tråd markerats som klar. Ange 0 dagar för att ta bort dem vid nästa rensning. Grenar och trådhistorik behålls.",
+  "ce2fa85d3b20f5c2": "Ta bort worktrees så här många dagar efter att deras tråd markerats som klar eller arkiverats. Ange 0 dagar för att ta bort dem vid nästa rensning. Grenar och trådhistorik behålls.",
   "4b1741f3c194a123": "Ta bort oförändrade worktrees",
   "c05ccb338ab7c6a5": "Ta bort worktrees utan commits utöver standardgrenen.",
   "bcd03e39c08fb78a": "Inkluderar ignorerade filer, utom node_modules. Worktrees som behålls förlorar bara node_modules.",
