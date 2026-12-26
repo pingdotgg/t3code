@@ -447,9 +447,10 @@ export interface SourceControlDefinition {
   readonly repositoryKeyFromRemote?: (key: string) => string | null;
   /**
    * For a host with more than one spelling of a repository key: the one every spelling compares
-   * equal under. Null when the key is not this host's.
+   * equal under. Null when the key is not this host's. `known` is set when the caller already knows
+   * this host serves the repository.
    */
-  readonly canonicalRepositoryKey?: (key: string) => string | null;
+  readonly canonicalRepositoryKey?: (key: string, known?: boolean) => string | null;
   /**
    * Null when `url` is not media this host keeps behind a credential. A client cannot load such
    * media itself, so it asks the server, whose driver for this host fetches it.
