@@ -454,7 +454,7 @@ const measureShellReactivityAndCacheWrites = Effect.fn("reactivityBenchmark.shel
           shellEmissionsFor50Deltas = Array.from(emissions).length;
 
           // Flush the real edit save first so we measure ONLY cursor-only + enrichment saves next.
-          yield* TestClock.adjust("10 seconds");
+          yield* TestClock.adjust("2 minutes");
           const savesBeforeNoise = state.storage.counters.shellSaves;
           const currentSnap = Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot);
 
@@ -480,7 +480,7 @@ const measureShellReactivityAndCacheWrites = Effect.fn("reactivityBenchmark.shel
             );
             yield* TestClock.adjust("2 seconds");
           }
-          yield* TestClock.adjust("10 seconds");
+          yield* TestClock.adjust("2 minutes");
           shellWritesForCursorAndEnrichment = state.storage.counters.shellSaves - savesBeforeNoise;
         }),
     ),
