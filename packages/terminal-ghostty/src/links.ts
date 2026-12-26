@@ -42,11 +42,13 @@ const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
 // Route folders such as `[id]` and `(home)` are part of a path; `a.ts[4]` and `a.ts(3,7)` are not.
 const ROUTE_PART = String.raw`(?:\[{1,2}[${WORD}.\-]+\]{1,2}(?=[${WORD}./\\\-])|\([${WORD}.\-]+\)(?=[/\\]))`;
+// Next.js puts `(.)`, `(..)` or `(...)` in front of the folder name of an intercepting route.
+const INTERCEPT = String.raw`(?:(?:\(\.{1,3}\)){1,9}(?=[${WORD}\-([]))?`;
 const PATH_CHAR = String.raw`(?:[${WORD}.~@$+\-#=%]|${ROUTE_PART})`;
 const LINE_AND_COLUMN = String.raw`(?::\d+){0,2}`;
 // `dir/file`, `/dir`, `~/dir`, `../..` or `C:\dir`, or a lone `file.ext` that a position follows.
 const PATH_PATTERN = new RegExp(
-  String.raw`${TOKEN_START}(${ROUTE_PART})?(?:(?:[A-Za-z]:|${FIRST_CHAR}+)?(?:[/\\]${PATH_CHAR}+)+(?:(?<!\.)|(?<=[/\\]\.{1,2}))|${FIRST_CHAR}*\.\p{L}[${WORD}]*(?=:\d|\(\d+[,:)]|[,:]?(?: on)? line \d))${LINE_AND_COLUMN}`,
+  String.raw`${TOKEN_START}(${INTERCEPT}${ROUTE_PART}?)(?:(?:[A-Za-z]:|${FIRST_CHAR}+)?(?:[/\\]${INTERCEPT}${PATH_CHAR}+)+(?:(?<!\.)|(?<=[/\\]\.{1,2}))|${FIRST_CHAR}*\.\p{L}[${WORD}]*(?=:\d|\(\d+[,:)]|[,:]?(?: on)? line \d))${LINE_AND_COLUMN}`,
   "gu",
 );
 const QUOTED_PATTERN = new RegExp(
