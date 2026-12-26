@@ -334,6 +334,9 @@ export function McpAppFrame(props: {
         if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
+        // Desktop opens links over IPC, which leaves the click's activation usable for more links.
+        // The shell denies this blank window, but asking for it spends the activation.
+        if (window.desktopBridge) window.open("", "_blank");
         const { environmentId } = readLive().props;
         const link = parseThreadLinkHref(url);
         if (link !== null && (link.environmentId ?? environmentId) === environmentId) {

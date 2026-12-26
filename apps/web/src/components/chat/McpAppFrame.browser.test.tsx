@@ -309,6 +309,66 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       open.mockRestore();
     }
   });
+
+  it("opens at most one link on desktop for a single tap in the app", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+const open = (id) => parent.postMessage({ jsonrpc: "2.0", id, method: "ui/open-link", params: { url: "https://example.com/" + id } }, "*");
+addEventListener("message", (event) => {
+  if (event.data === "tap") open("first");
+  else if (event.data?.id === "init") ${sizeChanged(200)}
+  else if (event.data?.id === "first") open("second");
+  else if (event.data?.id === "second") parent.postMessage({ answered: event.data }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    const openExternal = vi.fn(async (_url: string) => true);
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "200px" });
+    const answered = new Promise((resolve) =>
+      addEventListener("message", (event) => event.data?.answered && resolve(event.data.answered)),
+    );
+    frame.focus();
+    // Electron's openExternal, unlike window.open, leaves the tap's activation in place.
+    const activation = { isActive: true, hasBeenActive: true };
+    Object.defineProperty(navigator, "userActivation", { configurable: true, value: activation });
+    using _open = vi.spyOn(window, "open").mockImplementation(() => {
+      activation.isActive = false;
+      return null;
+    });
+    Object.defineProperty(window, "desktopBridge", {
+      configurable: true,
+      value: { openExternal, getClientSettings: async () => null },
+    });
+    try {
+      frame.contentWindow!.postMessage("tap", "*");
+      await answered;
+      expect(openExternal.mock.calls).toEqual([["https://example.com/first"]]);
+    } finally {
+      Reflect.deleteProperty(navigator, "userActivation");
+      Reflect.deleteProperty(window, "desktopBridge");
+    }
+  });
 });
 
 describe("McpApp document link", () => {
