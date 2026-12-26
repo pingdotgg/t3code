@@ -80,8 +80,6 @@ const PURGE_BATCH_SIZE = 50;
 // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
 // holds the newest legacy thread receipt a pass left, and later passes read no further.
 const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
-// Stands in for EVENT_LOG_PRUNE_MARK while that one is dated in the future.
-const EVENT_LOG_INTERIM_PRUNE_MARK = "event-log-interim-prune-mark";
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -839,9 +837,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         ),
       );
 
-    // When this process wrote the interim mark, by a clock no wall-clock change moves.
-    let interimMarkWritten: { readonly updatedAt: string; readonly monotonicNanos: bigint } | null =
-      null;
+    // Stands in for the stored prune mark while that one is dated in the future. It is timed by
+    // the monotonic clock and not stored: a date written by a clock known to be wrong cannot
+    // show that a day has passed, and after a restart the date would be all that is left.
+    let interimMark: { readonly sequence: number; readonly monotonicNanos: bigint } | null = null;
 
     // A pass prunes through the mark the previous pass left once that mark is a day old, so
     // at least RETAINED_EVENT_HISTORY of events always remains. Receipts stay for idempotency.
@@ -857,22 +856,19 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT projection_name, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
-            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_INTERIM_PRUNE_MARK},
-            ${EVENT_LOG_PRUNED_THROUGH}, ${LEGACY_RECEIPTS_THROUGH}
+            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
+            ${LEGACY_RECEIPTS_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
         const projected = read("thread-projections")?.last_sequence ?? 0;
-        const ageMs = (row: MetadataRow) =>
-          DateTime.toEpochMillis(now) - Date.parse(row.updated_at);
-        const regularMark = read(EVENT_LOG_PRUNE_MARK);
-        const interimMark = read(EVENT_LOG_INTERIM_PRUNE_MARK);
+        const mark = read(EVENT_LOG_PRUNE_MARK);
+        const markAgeMs =
+          mark === undefined ? 0 : DateTime.toEpochMillis(now) - Date.parse(mark.updated_at);
         // A mark from the future is never due. The clock was ahead then or is behind now, and
-        // nothing tells which, so the mark stays for when it is right again and an interim one,
-        // dated by the clock as it reads now, takes its place until then.
-        const useInterim = regularMark !== undefined && ageMs(regularMark) < 0;
-        const markName = useInterim ? EVENT_LOG_INTERIM_PRUNE_MARK : EVENT_LOG_PRUNE_MARK;
-        const mark = useInterim ? interimMark : regularMark;
+        // nothing tells which, so the mark stays for when it is right again.
+        const markIsAhead = markAgeMs < 0;
+        if (!markIsAhead) interimMark = null;
         const prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
         // Fixed bounds: foreground commits during the pass wait for the next one.
         const bounds = yield* sql<{ readonly sequence: number; readonly receipt_row_id: number }>`
@@ -883,22 +879,17 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const head = bounds[0]?.sequence ?? 0;
 
         let deletedEventCount = 0;
-        // The interim mark is dated by a clock known to be unreliable, and a clock set forward
-        // between two passes makes it look a day old. While the process that wrote it runs, the
-        // time it has really waited is known. After a restart only its date is left.
-        const interimWaitedNanos =
-          useInterim &&
-          interimMarkWritten !== null &&
-          interimMarkWritten.updatedAt === mark?.updated_at
-            ? monotonicNanos - interimMarkWritten.monotonicNanos
-            : null;
-        const markIsDue =
-          mark !== undefined &&
-          ageMs(mark) >= Duration.toMillis(RETAINED_EVENT_HISTORY) &&
-          (interimWaitedNanos === null ||
-            interimWaitedNanos >= Duration.toNanosUnsafe(RETAINED_EVENT_HISTORY));
-        if (mark !== undefined && markIsDue) {
-          const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
+        const dueSequence = markIsAhead
+          ? interimMark !== null &&
+            monotonicNanos - interimMark.monotonicNanos >=
+              Duration.toNanosUnsafe(RETAINED_EVENT_HISTORY)
+            ? interimMark.sequence
+            : undefined
+          : mark !== undefined && markAgeMs >= Duration.toMillis(RETAINED_EVENT_HISTORY)
+            ? mark.last_sequence
+            : undefined;
+        if (dueSequence !== undefined) {
+          const throughSequence = Math.max(Math.min(dueSequence, projected), prunedThrough);
           if (throughSequence > prunedThrough) {
             // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
@@ -907,20 +898,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             ? yield* pruneEventsOffline(throughSequence, head)
             : yield* pruneEvents(throughSequence, head, betweenPages);
         }
-        // An interim mark from the future starts over, or it would stall the same way.
-        if (mark === undefined || markIsDue || ageMs(mark) < 0) {
-          yield* writeMetadata(markName, head, now);
-          if (useInterim) {
-            interimMarkWritten = { updatedAt: DateTime.formatIso(now), monotonicNanos };
+        if (markIsAhead) {
+          if (interimMark === null || dueSequence !== undefined) {
+            interimMark = { sequence: head, monotonicNanos };
           }
-        }
-        if (!useInterim && interimMark !== undefined) {
-          // Dated by a clock that has since changed: the next wrong clock could read it as a day
-          // old and prune events that are not.
-          yield* sql`
-            DELETE FROM orchestration_v2_projection_metadata
-            WHERE projection_name = ${EVENT_LOG_INTERIM_PRUNE_MARK}
-          `;
+        } else if (mark === undefined || dueSequence !== undefined) {
+          yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
         }
 
         // Catches threads deleted before purging existed, and any purge a crash interrupted.

@@ -1600,6 +1600,13 @@ it.effect.each([
       { real: 12, reads: 12 - 24, deleted: 0 },
     ],
   },
+  {
+    name: "a day slow after a restart",
+    passes: [
+      { real: 6, reads: 6 - 48, deleted: 0 },
+      { real: 12, reads: 12 - 24, deleted: 0, restarted: true },
+    ],
+  },
 ])("a clock two days slow does not get recent events pruned: $name", ({ passes }) =>
   Effect.gen(function* () {
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -1607,11 +1614,14 @@ it.effect.each([
     const threadId = ThreadId.make("thread:clock-behind");
     const now = yield* DateTime.now;
     const start = DateTime.toEpochMillis(now);
-    const passAt = (realHour: number, readHour: number) => {
+    const restarted = yield* ProjectionMaintenance.ProjectionMaintenanceV2.pipe(
+      Effect.provide(Layer.fresh(ProjectionMaintenance.layer)),
+    );
+    const passAt = (realHour: number, readHour: number, service = maintenance) => {
       const millis = () => start + readHour * 3_600_000;
       const nanos = () => BigInt(millis()) * 1_000_000n;
       const monotonic = () => BigInt(realHour) * 3_600_000_000_000n;
-      return maintenance.pruneEventStore().pipe(
+      return service.pruneEventStore().pipe(
         Effect.provideService(Clock.Clock, {
           currentTimeMillisUnsafe: millis,
           currentTimeMillis: Effect.sync(millis),
@@ -1629,8 +1639,13 @@ it.effect.each([
     yield* ingest([itemEvent(threadId, now, itemSpecs[0], 0)]);
     yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
 
-    for (const { real, reads, deleted } of passes) {
-      assert.equal(yield* passAt(real, reads), deleted, `real hour ${real}`);
+    for (const pass of passes) {
+      const service = "restarted" in pass ? restarted : maintenance;
+      assert.equal(
+        yield* passAt(pass.real, pass.reads, service),
+        pass.deleted,
+        `real hour ${pass.real}`,
+      );
     }
   }).pipe(Effect.provide(layerTest)),
 );
