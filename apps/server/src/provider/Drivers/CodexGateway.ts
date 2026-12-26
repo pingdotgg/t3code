@@ -227,6 +227,7 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
       !enabled ||
       !apiKey ||
       !baseUrl ||
+      rejected ||
       current.status === "error" ||
       !current.models.some(({ slug }) => slug === model)
     ) {
@@ -250,6 +251,8 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
         Effect.provideService(HttpClient.TracerPropagationEnabled, false),
         Effect.flatMap((response) => {
           if (response.status < 200 || response.status >= 300) {
+            // A 403 on /responses can be specific to the selected model.
+            if (response.status === 401) rejected = true;
             return Effect.succeed<ApiGatewayTestResult>({
               status: "failed",
               httpStatus: response.status,
@@ -287,7 +290,7 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
       );
   });
   const checkModelAccess = Effect.gen(function* () {
-    if ((yield* snapshot.getSnapshot).gatewayStatus === "rejected")
+    if (rejected || (yield* snapshot.getSnapshot).gatewayStatus === "rejected")
       return yield* new ProviderSetupError({
         instanceId,
         operation: "runtime",

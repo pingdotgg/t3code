@@ -180,6 +180,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
       > = [];
       let status = 200;
       let name = "First";
+      let testStatus = 200;
       let testRequests = 0;
       let precedingEvent = 'data: {"type":"response.failed"}\n\n';
       const instance = yield* CodexDriver.create({
@@ -238,7 +239,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
                 });
                 return HttpClientResponse.fromWeb(
                   request,
-                  new Response(stream, { headers: { "Content-Type": "text/event-stream" } }),
+                  new Response(stream, {
+                    status: testStatus,
+                    headers: { "Content-Type": "text/event-stream" },
+                  }),
                 );
               }
               expect(request.url).toBe("https://gateway.test/api/v1/models");
@@ -319,9 +323,24 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(testRequests).toBe(4);
       status = 200;
       expect((yield* instance.snapshot.refresh).gatewayStatus).toBe("listed");
-      expect((yield* testModel("manual")).status).toBe("ok");
+      testStatus = 403;
+      expect(yield* testModel("shared")).toEqual({ status: "failed", httpStatus: 403 });
       yield* open;
       expect(launches).toHaveLength(2);
+      testStatus = 401;
+      expect(yield* testModel("manual")).toEqual({ status: "failed", httpStatus: 401 });
+      yield* open;
+      expect(launches).toHaveLength(2);
+      testStatus = 200;
+      expect((yield* testModel("shared")).status).toBe("unavailable");
+      expect(testRequests).toBe(6);
+      status = 503;
+      expect((yield* instance.snapshot.refresh).gatewayStatus).toBe("rejected");
+      status = 200;
+      expect((yield* instance.snapshot.refresh).gatewayStatus).toBe("listed");
+      expect((yield* testModel("manual")).status).toBe("ok");
+      yield* open;
+      expect(launches).toHaveLength(3);
     }).pipe(Effect.scoped),
   );
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
