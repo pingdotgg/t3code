@@ -33,8 +33,8 @@ export function ProjectMachineNote({
       }
     >
       {shows === "list"
-        ? gt`Only projects on ${{ environment: name }}. Changes apply there.`
-        : gt`Changes apply only on ${{ environment: name }}. This project is on other environments too.`}
+        ? gt`Showing projects on ${{ environment: name }}.`
+        : gt`These settings apply on ${{ environment: name }}. This project is on other environments too.`}
     </SettingsNote>
   );
 }

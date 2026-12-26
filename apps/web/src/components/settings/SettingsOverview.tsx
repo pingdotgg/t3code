@@ -10,7 +10,7 @@ import {
   settingsNavGroups,
 } from "./settingsSearch";
 import { SETTINGS_SECTION_ICONS } from "./settingsSectionIcons";
-import { focusSettingsPageTitle } from "./settingsPageTitle";
+import { focusSettingsPageTitle, settingsPageTitleRef } from "./settingsPageTitle";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { useHasSecretProvidersEnvironment } from "./useAvailableSettingsSearchItems";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
@@ -23,7 +23,12 @@ export function SettingsOverview() {
   return (
     <div className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto">
       <WorkspacePageContainer width="wide" className="gap-8">
-        <h1 className="text-2xl font-semibold tracking-tight">
+        <h1
+          ref={settingsPageTitleRef}
+          tabIndex={-1}
+          data-settings-page-title="/settings"
+          className="-mx-1 rounded-sm px-1 text-2xl font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
           <T>Settings</T>
         </h1>
         <SettingsSearch pathname="/settings" variant="page">

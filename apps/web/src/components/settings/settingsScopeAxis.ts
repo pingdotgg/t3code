@@ -54,7 +54,7 @@ export function countProjectDisplayNames(
 }
 
 export function settingsScopeProjectMachines(
-  group: SidebarProjectSnapshot,
+  group: Pick<SidebarProjectSnapshot, "memberProjects">,
   environments: readonly ScopeEnvironment[],
   includeAddresses = false,
 ) {

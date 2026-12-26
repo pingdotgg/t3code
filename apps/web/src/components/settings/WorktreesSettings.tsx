@@ -5,6 +5,7 @@ import { BranchNamingSettings } from "./BranchNamingSettings";
 import { WorktreeSubmodulesRow } from "./ProjectDefaultsSettings";
 import { BetaBadge } from "./SettingsFields";
 import { ScopedSwitch } from "./ScopedSwitch";
+import { SETTINGS_TARGET_SUPPORT } from "./settingsTargetSupport";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   SettingResetButton,
@@ -74,10 +75,7 @@ export function FastWorktreeCheckoutRow() {
     scope.kind === "project" ||
     scope.kind === "checkout" ||
     connectedEnvironments.length === 0 ||
-    connectedEnvironments.some(
-      (environment) =>
-        environment.serverConfig?.environment.capabilities.fastWorktreeCheckout !== true,
-    )
+    !connectedEnvironments.every(SETTINGS_TARGET_SUPPORT["worktree-fast-checkout"].on)
   )
     return null;
   return (

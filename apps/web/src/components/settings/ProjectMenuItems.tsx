@@ -8,6 +8,8 @@ import type {
   SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { useEnvironmentsWithScope } from "../../state/session";
+import { useEnvironments } from "../../state/environments";
+import { settingsScopeProjectMachines } from "./settingsScopeAxis";
 import { MenuItem, MenuSeparator } from "../ui/menu";
 
 /** What can be done to a whole project, in its row's menu and on its own page. */
@@ -23,6 +25,7 @@ export function ProjectMenuItems({
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
+  const { environments } = useEnvironments();
   const { updateProjectGroup, canOrganizeProjectGroup } = useProjectGroupUpdate();
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canOrganize = allMembers.every((member) => editableIds.has(member.environmentId));
@@ -31,6 +34,11 @@ export function ProjectMenuItems({
     <>
       {canOrganizeProjectGroup(allMembers) ? (
         <>
+          {group.memberProjects.length < allMembers.length ? (
+            <p className="max-w-56 px-2 py-1.5 text-xs text-muted-foreground">
+              {gt`Pinning and archiving apply to the whole project: ${{ machines: settingsScopeProjectMachines({ memberProjects: allMembers }, environments).join(", ") }}.`}
+            </p>
+          ) : null}
           <MenuItem
             disabled={!canOrganize}
             onClick={() =>

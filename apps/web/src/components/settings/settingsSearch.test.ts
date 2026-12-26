@@ -1,3 +1,5 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { machinesForMissingSettingsTarget } from "./settingsTargetSupport";
 import { describe, expect, it } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
 
@@ -184,5 +186,24 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
+  });
+});
+
+describe("results only some machines have", () => {
+  const machine = (id: string, fastWorktreeCheckout: boolean) => ({
+    environmentId: EnvironmentId.make(id),
+    connection: { phase: "connected" },
+    serverConfig: { environment: { capabilities: { fastWorktreeCheckout } } },
+  });
+  const environments = [machine("new", true), machine("old", false)] as never;
+  const missing = (...ids: string[]) =>
+    machinesForMissingSettingsTarget("worktree-fast-checkout", environments, {
+      environmentIds: ids.map((id) => EnvironmentId.make(id)),
+    });
+
+  it("offers the supporting machines only when the row is not on the page", () => {
+    expect(missing("new")).toBeNull();
+    expect(missing("new", "old")).toEqual(["new"]);
+    expect(missing("old")).toEqual(["new"]);
   });
 });

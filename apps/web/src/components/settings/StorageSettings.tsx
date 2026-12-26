@@ -54,6 +54,7 @@ import { DatabaseStorageNotice } from "./DatabaseStorageNotice";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import type { ScopedSettingsTarget } from "./scopedSettings";
 import { SaveMark, useSaveFeedback } from "./SaveFeedback";
+import { SETTINGS_TARGET_SUPPORT } from "./settingsTargetSupport";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -1179,10 +1180,7 @@ export function StorageCleanupSections() {
   const cleanupMachines = connectedEnvironments.filter(supportsCleanupRun);
   const canDeleteToolCalls =
     connectedEnvironments.length > 0 &&
-    connectedEnvironments.every(
-      (environment) =>
-        environment.serverConfig?.environment.capabilities.deleteOldToolCalls === true,
-    );
+    connectedEnvironments.every(SETTINGS_TARGET_SUPPORT["delete-old-tool-calls"].on);
   // Machines report reclaimable space after the page renders, so that notice goes last to push nothing down.
   const databaseSections = (
     <>

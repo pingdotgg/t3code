@@ -66,7 +66,6 @@ import { DEFAULT_THEME_ID } from "../../themePalette";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
-  useScopedSettingsWriteAllowed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
@@ -133,7 +132,7 @@ import { BrowserLinkTargetSetting, PullRequestLinksOpenInAppSetting } from "./In
 import { DeviceSelectRow, DeviceSwitchRow } from "./SettingsFields";
 import { ReviewGuideSettings, SourceControlWriterModelRow } from "./SourceControlWritingSettings";
 import { TelemetryExportSettings } from "./TelemetryExportSettings";
-import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
+import { MachineTextGenerators } from "./TextGeneratorsSettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { StorageCleanupSections } from "./StorageSettings";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
@@ -1466,11 +1465,6 @@ export function ThreadsSettingsPanel() {
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
-  // The server drops text generators under a provider allow-list.
-  const canUseTextGenerators =
-    environment?.serverConfig != null &&
-    environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined;
-  const writable = useScopedSettingsWriteAllowed();
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
@@ -1813,15 +1807,7 @@ export function ThreadsSettingsPanel() {
         <PromptSuggestionsRow />
       </SettingsSection>
 
-      {!isProjectScope && environment && canUseTextGenerators ? (
-        <TextGeneratorsSettings
-          key={environment.environmentId}
-          environmentId={environment.environmentId}
-          environmentLabel={environment.label}
-          providers={serverProviders}
-          readOnly={!writable}
-        />
-      ) : null}
+      <MachineTextGenerators />
 
       <SettingsSection
         id="threads-advanced"

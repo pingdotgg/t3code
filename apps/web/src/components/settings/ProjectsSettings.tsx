@@ -152,8 +152,10 @@ function ProjectList({ query, setQuery }: { query: string; setQuery: (value: str
     ? groups.filter(
         (group) =>
           foldSearchText(group.displayName).includes(term) ||
-          group.memberProjects.some((member) =>
-            foldSearchText(member.workspaceRoot).includes(term),
+          group.memberProjects.some(
+            (member) =>
+              (search.machine === undefined || member.environmentId === search.machine) &&
+              foldSearchText(member.workspaceRoot).includes(term),
           ),
       )
     : groups;

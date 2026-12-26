@@ -7,6 +7,7 @@ import {
   textGeneratorKeyNote,
   textGeneratorKeyProblem,
 } from "@t3tools/client-runtime/text-generators";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { secretForUrl } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -25,13 +26,18 @@ import { formatEnvironmentQueryError } from "~/state/query";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { PlusIcon, ServerIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useServerConfigs } from "../../state/entities";
-import { serverEnvironment } from "../../state/server";
+import {
+  useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironments,
+} from "../../state/environments";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useEnvironmentsWithScope } from "../../state/session";
 import {
   checkTextGeneratorConfig,
   rereadTextGeneratorModels,
@@ -56,6 +62,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { MenuItem } from "../ui/menu";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
@@ -67,7 +74,10 @@ import {
   SettingsItemRow,
   useSaveEnvironmentSettings,
 } from "./SettingsItemRow";
+import { useSettingsScope } from "./SettingsScopeContext";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useSearchableSetting } from "./settingsSearch";
+import { SETTINGS_TARGET_SUPPORT } from "./settingsTargetSupport";
 import { ChoiceTile, ChoiceTileGroup } from "./ChoiceTile";
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsInset } from "./SettingsInset";
@@ -79,17 +89,63 @@ const decodeTextGenerator = Schema.decodeUnknownOption(TextGeneratorConfig);
 type Saved = { readonly id: ProviderInstanceId; readonly config: TextGeneratorConfig };
 type Editing = Saved | "new";
 
+/** Each machine keeps its own generators, so the section names the one it lists. */
+export function MachineTextGenerators() {
+  const gt = useGT();
+  const { connectedEnvironments, environment } = useSettingsScope();
+  const { environments } = useEnvironments();
+  const providers = useEnvironmentProvidersIgnoringCheckedAt();
+  const machines = connectedEnvironments.filter(SETTINGS_TARGET_SUPPORT["text-generators"].on);
+  const writableIds = useEnvironmentsWithScope(machines, AuthSettingsWriteScope);
+  const [picked, setPicked] = useState<string | null>(null);
+  const shown =
+    machines.find(({ environmentId }) => environmentId === picked) ??
+    machines.find(({ environmentId }) => environmentId === environment?.environmentId) ??
+    machines[0];
+  if (!shown) return null;
+  const label = settingsScopeEnvironmentLabel(shown, environments);
+  return (
+    <TextGeneratorsSettings
+      key={shown.environmentId}
+      environmentId={shown.environmentId}
+      environmentLabel={label}
+      providers={providers.get(shown.environmentId) ?? EMPTY_SERVER_PROVIDERS}
+      readOnly={!writableIds.has(shown.environmentId)}
+      machine={
+        machines.length > 1 ? (
+          <Select value={shown.environmentId} onValueChange={setPicked}>
+            <SelectTrigger size="sm" className="w-52" aria-label={gt`Text generators on`}>
+              <SelectValue>{label}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {machines.map((machine) => (
+                <SelectItem key={machine.environmentId} value={machine.environmentId}>
+                  {settingsScopeEnvironmentLabel(machine, environments)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        ) : environments.length > 1 ? (
+          <span className="text-xs text-muted-foreground">{label}</span>
+        ) : null
+      }
+    />
+  );
+}
+
 /** Rows that list, add, edit, and remove one environment's text generators. */
-export function TextGeneratorsSettings({
+function TextGeneratorsSettings({
   environmentId,
   environmentLabel,
   providers,
   readOnly,
+  machine,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly readOnly: boolean;
+  readonly machine: ReactNode;
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -115,12 +171,15 @@ export function TextGeneratorsSettings({
         {...setting("text-generators")}
         description={gt`Model APIs that write titles, commit messages and other short text.`}
         headerAction={
-          !readOnly ? (
-            <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
-              <PlusIcon aria-hidden />
-              <T>Add generator</T>
-            </Button>
-          ) : null
+          <div className="flex items-center gap-2">
+            {machine}
+            {!readOnly ? (
+              <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
+                <PlusIcon aria-hidden />
+                <T>Add generator</T>
+              </Button>
+            ) : null}
+          </div>
         }
       >
         {generators.length === 0 ? (

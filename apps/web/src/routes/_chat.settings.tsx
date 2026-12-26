@@ -26,6 +26,7 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
+import { machinesForMissingSettingsTarget } from "../components/settings/settingsTargetSupport";
 
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
   const { scope, connectedEnvironments, configPending } = useSettingsScope();
@@ -59,6 +60,21 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         {targetAvailability.eligibleEnvironmentIds.length > 0
           ? gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Choose one to continue.`
           : gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Connect or update an environment to continue.`}
+      </SettingsScopeNotice>
+    );
+  }
+  const supportingMachines =
+    scope.kind === "unavailable" || configPending
+      ? null
+      : machinesForMissingSettingsTarget(hash, environments, scope);
+  if (searchTarget && supportingMachines) {
+    return (
+      <SettingsScopeNotice
+        target="environment"
+        targetId={hash}
+        eligibleEnvironmentIds={supportingMachines}
+      >
+        {gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Choose one to continue.`}
       </SettingsScopeNotice>
     );
   }
