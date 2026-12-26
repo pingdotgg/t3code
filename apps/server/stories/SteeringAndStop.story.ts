@@ -360,6 +360,80 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  /** A provider that can tell whether a message needs its own turn only from the second turn report on. */
+  const undecidedStory = () => {
+    let reports = 0;
+    return Story.make({
+      name: "own-turn-undecided",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => {
+            // The orchestrator asks with no text when the turn is reported while promotions wait.
+            if (text === "") reports += 1;
+            return Effect.succeed(reports < 2 ? ("undecided" as const) : text.includes("$review"));
+          },
+        },
+      },
+    });
+  };
+
+  it.effect(
+    "keeps promotions waiting in order while the provider cannot decide, then runs the skill next",
+    () => {
+      const run = undecidedStory();
+      const t1 = Thread.ref("promote-undecided");
+      return run(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "ordinary")),
+        Story.when(Thread.queue(t1, "use $review")),
+        Story.when(Thread.queue(t1, "explain that")),
+
+        // Both answer at once and wait; neither reaches the provider ahead of the other.
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.when(Thread.promoteQueued(t1, 2)),
+        Story.runs(t1, ["running", "queued", "queued", "queued"]),
+
+        // A scheduled task's promotion is refused in place instead.
+        Story.when(Thread.promoteQueued(t1, 0, { unattended: true })),
+        Story.rejected("OrchestratorDispatchError", /stays queued/),
+
+        // Reported while still undecided: they keep waiting.
+        Story.emit(Provider.turnRunning(t1)),
+        Story.runs(t1, ["running", "queued", "queued", "queued"]),
+
+        // Decided: the plain one steers, the skill stays first for its own turn.
+        Story.emit(Provider.turnRunning(t1)),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.succeed(Provider.steerTurn),
+
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "use $review"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "ordinary"),
+      );
+    },
+  );
+
+  it.effect(
+    "runs an undecided promotion next when the turn ends before the provider decides",
+    () => {
+      const run = undecidedStory();
+      const t1 = Thread.ref("promote-undecided-turn-ends");
+      return run(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "ordinary")),
+        Story.when(Thread.queue(t1, "use $review")),
+        Story.when(Thread.promoteQueued(t1, 1)),
+
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "use $review"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "ordinary"),
+      );
+    },
+  );
+
   it.effect("steers a promoted reply whose quoted response names a skill", () => {
     const skillStory = Story.make({
       name: "reply-quotes-skill",

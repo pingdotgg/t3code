@@ -1198,14 +1198,15 @@ export class ProviderAdapter extends Context.Service<
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterError>;
     /**
-     * True when `steerTurn` on the provider thread's running turn would decline this text, so
-     * promoting it can only run it next. Runs inside a command decision, so it must not do I/O.
-     * `text` is the expanded prompt `steerTurn` would receive, not the stored message.
+     * True when `steerTurn` would decline this text, so promoting it can only run it next. Runs
+     * inside a command decision: no I/O. `text` is the expanded prompt `steerTurn` would receive.
+     * `"undecided"` while the turn still loads what decides it: the promotion waits, and the
+     * adapter reports the turn as running again once it can answer.
      */
     readonly needsOwnTurn?: (input: {
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
-    }) => Effect.Effect<boolean>;
+    }) => Effect.Effect<boolean | "undecided">;
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;

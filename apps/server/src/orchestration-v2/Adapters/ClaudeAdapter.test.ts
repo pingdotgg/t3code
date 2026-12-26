@@ -4461,7 +4461,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  /** A session that has read its skills once; later reads of `review` wait for `release`. */
+  /** Installed skills whose `review` file is read only after `release`. */
   const slowSkillHarness = Effect.fn("slowSkillHarness")(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -4473,17 +4473,16 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       return file;
     });
     const review = yield* install("review");
-    yield* install("plain");
+    yield* install("guard", "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks: []\n");
     const reads = yield* Queue.unbounded<void>();
     const release = yield* Deferred.make<void>();
-    let slow = false;
     const h = yield* makeClaudeHarness({
       settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
       runtimePolicy: { cwd: homePath },
       fileSystem: {
         ...fs,
         readFileString: (file, encoding) =>
-          slow && file === review
+          file === review
             ? Queue.offer(reads, undefined).pipe(
                 Effect.andThen(Deferred.await(release)),
                 Effect.andThen(fs.readFileString(file, encoding)),
@@ -4491,11 +4490,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
             : fs.readFileString(file, encoding),
       },
     });
-    yield* h.startTurn("Warm up.");
-    yield* h.finishTurn();
-    // Installed after the session's last read, so only a new read knows it.
-    yield* install("added", "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks: []\n");
-    slow = true;
     const needsOwnTurn = (text: string) =>
       h.adapter.needsOwnTurn!({ text, providerThreadId: h.providerThread.id });
     const runSkill = Effect.fnUntraced(function* (skill: string) {
@@ -4505,34 +4499,47 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         F.toolResult({ toolUseId: id, content: `Launching skill: ${skill}` }),
       );
     });
-    return { ...h, needsOwnTurn, runSkill, nextRead: Queue.take(reads), release };
+    // The adapter reports the turn again once a promotion that waited can be decided.
+    const skillsLoaded = Effect.suspend(() => {
+      const earlier = new Set(h.harness.eventsOf("provider_turn.updated"));
+      return Deferred.succeed(release, undefined).pipe(
+        Effect.andThen(
+          h.harness.awaitEventOf(
+            "provider_turn.updated",
+            // Usage snapshots carry counters and may be recorded late; this report has none.
+            (event) =>
+              !earlier.has(event) &&
+              event.providerTurn.status === "running" &&
+              event.providerTurn.tokenUsage === undefined,
+          ),
+        ),
+      );
+    });
+    return { ...h, needsOwnTurn, runSkill, nextRead: Queue.take(reads), skillsLoaded };
   });
 
-  it.effect(
-    "sends a plain prompt on the session's last skill list while skills are read again",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* slowSkillHarness();
-        const turn = yield* h.startTurn("Start the long task.");
-        assert.equal(h.claude.offers()[1]?.message.content, "Ultrathink:\nStart the long task.");
-        yield* h.nextRead;
-        assert.isTrue(yield* h.needsOwnTurn("then $review it"));
-        assert.isFalse(yield* h.needsOwnTurn("also print $HOME"));
-        assert.isFalse(yield* h.needsOwnTurn("then $added it"));
+  it.effect("sends a session's first plain prompt while its skills are still read", () =>
+    Effect.gen(function* () {
+      const h = yield* slowSkillHarness();
+      yield* h.startTurn("Explain this repository.");
+      assert.equal(h.claude.offers()[0]?.message.content, "Ultrathink:\nExplain this repository.");
+      yield* h.nextRead;
+      // Nothing can be decided yet, so every promotion waits, in order.
+      assert.equal(yield* h.needsOwnTurn("then $review it"), "undecided");
+      assert.equal(yield* h.needsOwnTurn("also run the tests"), "undecided");
 
-        // The steer reads the skills itself, so one the last list missed still gets its own turn.
-        yield* Deferred.succeed(h.release, undefined);
-        const declined = yield* h.steerTurn(turn, "then $added it").pipe(Effect.flip);
-        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
-        assert.lengthOf(h.claude.offers(), 2);
-      }).pipe(Effect.provide(layerAdapterTest)),
+      yield* h.skillsLoaded;
+      assert.isTrue(yield* h.needsOwnTurn("then $review it"));
+      assert.isFalse(yield* h.needsOwnTurn("also print $HOME"));
+      assert.isFalse(yield* h.needsOwnTurn("also run the tests"));
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
-    { skill: "added", hooks: true },
-    { skill: "plain", hooks: false },
+    { skill: "guard", hooks: true },
+    { skill: "review", hooks: false },
   ] as const)(
-    "holds the process when Claude runs $skill while skills are read again, until its hooks are known",
+    "holds the process when Claude runs $skill while skills are read, until its hooks are known",
     ({ skill, hooks }) =>
       Effect.gen(function* () {
         const h = yield* slowSkillHarness();
@@ -4541,11 +4548,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.isFalse(yield* h.runtime.holdsSkillHooks!);
         yield* h.runSkill(skill);
         assert.isTrue(yield* h.runtime.holdsSkillHooks!);
-        yield* h.finishTurn();
 
-        // A prompt naming a skill waits for its own read, which settles the earlier run.
-        yield* Deferred.succeed(h.release, undefined);
-        yield* h.startTurn("$plain");
+        yield* h.needsOwnTurn("then go on");
+        yield* h.skillsLoaded;
         assert.equal(yield* h.runtime.holdsSkillHooks!, hooks);
       }).pipe(Effect.provide(layerAdapterTest)),
   );

@@ -14811,7 +14811,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       target !== undefined &&
       target.providerThreadId !== askingSession.id;
     // The agent would decline this steer and queue it again, so it runs next like a command.
-    const needsOwnTurn =
+    const ownTurn =
       !isCommand && target !== undefined && isLiveRun(target)
         ? yield* providerAdapters.get(target.providerInstanceId).pipe(
             Effect.flatMap(
@@ -14829,6 +14829,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.orElseSucceed(() => false),
           )
         : false;
+    const needsOwnTurn = ownTurn === true;
+    // The agent still loads what decides this. Send now waits first in the queue, so it runs next
+    // if the turn ends before then; a scheduled task's message keeps its place.
+    const undecided = ownTurn === "undecided" && !answerForAnotherSession;
+    if (undecided && command.unattended === true) return yield* unattendedRefusal;
     if (isCommand || needsOwnTurn || answerForAnotherSession) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
@@ -14848,7 +14853,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
         )?.id === queuedRun.id;
-      if (!stops && alreadyFirst) {
+      // It waited first in the queue for this answer and runs next; it no longer waits to steer.
+      const { steerWhenReadyRunId: parkedOnRunId, ...unparkedRun } = queuedRun;
+      const decidedWhileParked = needsOwnTurn && parkedOnRunId === target?.id;
+      if (!stops && alreadyFirst && !decidedWhileParked) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -14866,7 +14874,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: queuedRootNode.id,
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: { ...queuedRun, queuePosition: 1 },
+        payload: { ...(decidedWhileParked ? unparkedRun : queuedRun), queuePosition: 1 },
       });
       return yield* stopRunForQueuedCommand({
         command,
@@ -14880,14 +14888,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
-      (target?.status === "preparing" ||
-        target?.status === "starting" ||
-        (target?.status === "running" &&
+      target !== undefined &&
+      (undecided ||
+        target.status === "preparing" ||
+        target.status === "starting" ||
+        (target.status === "running" &&
           !projection.providerTurns.some(
             (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
           ))) &&
       !(yield* stopReachedRun(command, command.threadId, target.id))
     ) {
+      // Parked already: the agent has not decided since.
+      if (undecided && queuedRun.steerWhenReadyRunId === target.id) return;
       if (yield* limitForbidsParkedSteer) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -14908,6 +14920,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           capabilities,
         })
         .pipe(mapDispatchError(command));
+      if (undecided) {
+        // First in the queue, behind the promotions already waiting on this turn.
+        const others = queuedRunsInDeliveryOrder(projection).filter(
+          (run) => run.id !== queuedRun.id && !isAutomaticCompletionRun(projection, run),
+        );
+        const waiting = others.filter((run) => run.steerWhenReadyRunId === target.id);
+        const order = [
+          ...waiting,
+          { ...queuedRun, steerWhenReadyRunId: target.id },
+          ...others.filter((run) => run.steerWhenReadyRunId !== target.id),
+        ];
+        for (const [index, run] of order.entries()) {
+          if (run.id !== queuedRun.id && run.queuePosition === index + 1) continue;
+          yield* emitEvent({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...run, queuePosition: index + 1 },
+          });
+        }
+        return;
+      }
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
@@ -21189,6 +21226,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               );
             if (pending.length === 0 && turn.runAttemptId !== null)
               checkedSteers.set(threadId, turn.runAttemptId);
+            // Promoting now would only park them again; the agent reports the turn once it decides.
+            if (
+              pending.length > 0 &&
+              run.providerThreadId !== null &&
+              (yield* providerAdapters.get(run.providerInstanceId).pipe(
+                Effect.flatMap(
+                  (adapter) =>
+                    adapter.needsOwnTurn?.({
+                      text: "",
+                      providerThreadId: run.providerThreadId!,
+                    }) ?? Effect.succeed(false),
+                ),
+                Effect.orElseSucceed(() => false),
+              )) === "undecided"
+            )
+              return;
             for (const queued of pending) {
               yield* dispatchWithReceiptEffect({
                 type: "queued-message.promote-to-steer",
