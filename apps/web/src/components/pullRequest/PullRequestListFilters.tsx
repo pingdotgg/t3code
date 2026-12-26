@@ -340,7 +340,7 @@ function PullRequestAuthorChoices({
     ...pullRequestAuthorChoices(options, hosted.authors, query).filter(
       (option) => option.actor.login.toLowerCase() !== login,
     ),
-  ].slice(0, 30);
+  ];
   const select = (next: string) => next.toLowerCase() !== login && onChange(next || undefined);
   return (
     <>
