@@ -955,7 +955,7 @@ export const AntigravityDriver: ProviderDriver<
         "getEvents" | "drainEvents" | "setModel"
       >,
     ) {
-      yield* provider.onSessionStarted(started);
+      yield* provider.onSessionStarted(started, undefined, { fromCatalogProbe: true });
       yield* authFlow.onSignedInElsewhere;
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
         if (event._tag === "EventStreamBarrier") {

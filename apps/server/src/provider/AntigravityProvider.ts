@@ -66,6 +66,9 @@ const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
 const isOtherAccount = (draft: ServerProviderDraft, email: string | undefined) =>
   draft.auth.email?.toLowerCase() !== email?.toLowerCase() &&
   (draft.auth.email !== undefined || !!draft.usageLimits?.windows.length);
+// A failed or address-less read says nothing about whose models are listed.
+const isKnownOtherAccount = (known: string | undefined, email: string | undefined) =>
+  !!known && !!email && known.toLowerCase() !== email.toLowerCase();
 
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
@@ -182,6 +185,36 @@ export function buildAntigravityModelsFromSession(
       },
     ];
   });
+}
+
+const omitsKnownModels = (
+  known: ReadonlyArray<ServerProviderModel>,
+  listed: ReadonlyArray<ServerProviderModel>,
+) => known.some((model) => !listed.some((entry) => entry.slug === model.slug));
+
+/**
+ * agy lists a smaller fallback catalog when its model discovery times out. A session may add
+ * models and update their levels; only a catalog probe (sign-in, Refresh) or another account
+ * drops the ones other threads share.
+ */
+function keepKnownModels(
+  known: ReadonlyArray<ServerProviderModel>,
+  listed: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> {
+  if (!omitsKnownModels(known, listed)) return listed;
+  return [
+    ...known.map((model) => {
+      const entry = listed.find((candidate) => candidate.slug === model.slug);
+      return entry ? { ...model, capabilities: entry.capabilities } : model;
+    }),
+    ...listed
+      .filter((entry) => !known.some((model) => model.slug === entry.slug))
+      .map(({ isDefault: _isDefault, aliases: _aliases, ...entry }) =>
+        known.some((model) => model.name === entry.name)
+          ? { ...entry, name: `${entry.name} (${entry.slug})` }
+          : entry,
+      ),
+  ];
 }
 
 function nativeCommands(
@@ -387,6 +420,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
   );
   let lastUsageReadAt: number | undefined;
+  let signInRevision = 0;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
@@ -608,31 +642,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd?: string,
-    session?: { readonly resumed?: boolean },
+    session?: { readonly resumed?: boolean; readonly fromCatalogProbe?: boolean },
   ) {
     if (!settings.enabled) return;
     const authoritative = session?.resumed !== true;
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
-    if (authoritative) {
-      const modelSlug = sessionModelSlug(started.sessionSetupResult);
-      if (modelSlug) defaultModelSlug = modelSlug;
-    }
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
+    const startedSignIn = signInRevision;
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
+    // T3 signed in or out since this session began, so its models may be the previous account's.
+    if (signInRevision !== startedSignIn) return;
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
-      if (
-        state.authRevision !== before.authRevision &&
-        state.draft.auth.status === "unauthenticated"
-      ) {
-        return [supportedRuntimeModes, state] as const;
-      }
+      if (signInRevision !== startedSignIn) return [supportedRuntimeModes, state] as const;
       const { message: _previousMessage, ...draft } = state.draft;
       const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
       const workspaces = draft.workspaceSnapshots ?? [];
@@ -641,6 +668,25 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const commands =
         (cwd ? (workspace?.slashCommands ?? workspaceCommands.get(cwd)) : undefined) ??
         draft.slashCommands;
+      // Compare with the stored list, not `before`: another session or a sign-out can land first.
+      const replacesCatalog =
+        session?.fromCatalogProbe === true || isKnownOtherAccount(draft.auth.email, email);
+      if (
+        authoritative &&
+        (replacesCatalog ||
+          !omitsKnownModels(
+            draft.models,
+            buildAntigravityModelsFromSession(started.sessionSetupResult),
+          ))
+      ) {
+        defaultModelSlug = sessionModelSlug(started.sessionSetupResult) || defaultModelSlug;
+      }
+      observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
+      const listed = buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
+        defaultModel: defaultModelSlug,
+        authoritative,
+        supportsAudioInput,
+      });
       const next = {
         authRevision: state.authRevision + 1,
         supportsAudioInput,
@@ -656,11 +702,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
           },
           checkedAt: updatedAt,
-          models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
-            defaultModel: defaultModelSlug,
-            authoritative,
-            supportsAudioInput,
-          }),
+          models: replacesCatalog ? listed : keepKnownModels(draft.models, listed),
           supportedRuntimeModes,
           supportsTextGeneration,
           ...(isOtherAccount(draft, email) ? { usageLimits: undefined } : {}),
@@ -724,11 +766,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     observeThinkingLevels(configOptions, authoritative);
     yield* SubscriptionRef.updateSome(metadata, (state) => {
       if (state.draft.auth.status !== "authenticated") return Option.none();
-      const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
+      const listed = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
         defaultModel: defaultModelSlug,
         authoritative,
         supportsAudioInput: state.supportsAudioInput,
       });
+      const models = authoritative ? listed : keepKnownModels(state.draft.models, listed);
       if (Equal.equals(state.draft.models, models)) return Option.none();
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });
@@ -775,6 +818,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    signInRevision += 1;
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
       state.draft.supportedRuntimeModes,
       {
@@ -872,6 +916,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     onSignedIn: resetUsage.pipe(
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
+          signInRevision += 1;
           const { usageLimits: _previousAccount, ...draft } = state.draft;
           return { ...state, draft };
         }),

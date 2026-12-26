@@ -453,9 +453,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("replaces live model choices and accepts an empty catalog", () =>
+  it.effect("only a catalog probe shrinks the shared model list", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness();
+      let email: string | undefined = "person@example.com";
+      const harness = yield* makeHarness({ readAccountEmail: Effect.sync(() => email) });
       yield* harness.initialize;
       yield* harness.provider.onSessionStarted(started, "/workspace");
       yield* harness.provider.onAvailableCommands(commands, "/workspace");
@@ -467,29 +468,43 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           options: modelOptions.slice(0, 3),
         },
       ];
+      // agy's fallback list after a model discovery timeout, in a new thread and then live.
+      // An unreadable account address is not another account.
+      email = undefined;
+      yield* harness.provider.onSessionStarted(
+        { ...started, sessionSetupResult: { sessionId: "session-fallback", configOptions } },
+        "/workspace",
+        { resumed: false },
+      );
+      yield* harness.provider.onConfigOptionsUpdated(configOptions);
+      yield* harness.provider.onConfigOptionsUpdated([]);
+      const fallback = yield* harness.provider.snapshot.getSnapshot;
+      const kept = fallback.models;
+      expect(kept.map((model) => model.slug)).toEqual(before.models.map((model) => model.slug));
+      expect(kept.find((model) => model.isDefault)?.slug).toBe(modelConfig.currentValue);
       const nextSnapshot = yield* Stream.toPull(
         harness.provider.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.models.length === 3),
         ),
       );
-      yield* harness.provider.onConfigOptionsUpdated(configOptions);
+      yield* harness.provider.onConfigOptionsUpdated(configOptions, { fromCatalogProbe: true });
       expect((yield* nextSnapshot)[0]).toMatchObject({
         models: buildAntigravityModelsFromSession({ configOptions }).map((model) => ({
           ...model,
           supportsAudioInput: true,
         })),
-        auth: before.auth,
+        auth: fallback.auth,
         workspaceSnapshots: before.workspaceSnapshots,
         slashCommands: expectedCommands,
       });
-      yield* harness.provider.onConfigOptionsUpdated([]);
+      yield* harness.provider.onConfigOptionsUpdated([], { fromCatalogProbe: true });
       expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
       yield* harness.provider.onSessionStarted({
         ...started,
         initializeResult: { ...initializeResult, agentCapabilities: {} },
       });
       const nextRefresh = yield* harness.nextPublish((snapshot) => snapshot.models.length === 3);
-      yield* harness.provider.onConfigOptionsUpdated(configOptions);
+      yield* harness.provider.onConfigOptionsUpdated(configOptions, { fromCatalogProbe: true });
       const refreshed = yield* nextRefresh;
       expect(refreshed.models.some((model) => model.supportsAudioInput)).toBe(false);
     }),
