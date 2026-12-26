@@ -469,7 +469,7 @@ describe("server browser element refs", () => {
       const path = new URL(route.request().url()).pathname;
       const body =
         path === "/"
-          ? `<button onclick="this.textContent = 'done'">go</button><iframe src="/shown"></iframe><iframe src="/shown"></iframe><iframe id="ad" hidden src="/ad"></iframe>`
+          ? `<button onclick="this.textContent = 'done'">go</button><iframe src="/shown"></iframe><iframe src="/shown"></iframe><iframe id="ad" hidden src="/ad"></iframe><iframe srcdoc="<button>twin</button>"></iframe><iframe id="twin" hidden srcdoc="<p>hidden</p>"></iframe><iframe id="written"></iframe><script>written.contentDocument.write("<button>written</button>"); written.contentDocument.close();</script>`
           : path === "/login"
             ? `<input type="password" value="hunter2-in-a-frame"><button>inner</button>`
             : `<button onclick="this.textContent = 'done'">inner</button>`;
@@ -504,7 +504,9 @@ describe("server browser element refs", () => {
         history.replaceState({}, "", "/?step=${step}");
         frames[0].history.pushState({}, "", "/shown?step=${step}");
         const ad = document.querySelector("#ad");
-        ad.addEventListener("load", () => resolve(), { once: true });
+        const twin = document.querySelector("#twin");
+        ad.addEventListener("load", () => (twin.srcdoc = "<p>${step}</p>"), { once: true });
+        twin.addEventListener("load", () => resolve(), { once: true });
         ad.src = "/ad?${step}";
         const short = document.createElement("iframe");
         short.hidden = true;
@@ -514,6 +516,7 @@ describe("server browser element refs", () => {
     );
     const { accessibilityTree } = await takeSnapshot();
     expect(trees()).toBe(1);
+    expect(accessibilityTree).toMatch(/button "twin"[^]*button "written"/);
     await page.evaluate(
       `history.pushState({}, "", "/?later"), frames[0].history.pushState({}, "", "/shown?later")`,
     );
@@ -547,6 +550,23 @@ describe("server browser element refs", () => {
       expect(accessibilityTree).not.toContain("hunter2");
     },
   );
+
+  it("retakes the tree when a shown iframe is gone by the time its tree is read", async () => {
+    await page.setContent("<button>go</button>");
+    const readTree = page.ariaSnapshot.bind(page);
+    let trees = 0;
+    page.ariaSnapshot = async (options) => {
+      if (++trees > 1) return readTree(options);
+      await page.setContent(`<iframe srcdoc="<button>gone</button>"></iframe><button>go</button>`);
+      await page.frameLocator("iframe").getByRole("button").waitFor();
+      const tree = await readTree(options);
+      await page.setContent("<button>go</button>");
+      return tree;
+    };
+    const { accessibilityTree } = await takeSnapshot();
+    expect(trees).toBe(2);
+    expect(accessibilityTree).not.toContain("gone");
+  });
 
   it("does not allow native refs to bypass generation validation", async () => {
     await page.setContent("<button>continue</button>");

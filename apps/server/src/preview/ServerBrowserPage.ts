@@ -375,9 +375,9 @@ const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
 
 /**
  * Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. A reader
- * answers per document, its own frame's first, with the frames the document may belong to. A
- * missing main-frame read fails; any other missing read is undefined, and `capture` decides
- * whether that frame mattered.
+ * answers per document, its own frame's first, with the frame showing the document where that
+ * is certain. A missing main-frame read fails; any other missing read is undefined, and
+ * `capture` decides whether that frame mattered.
  */
 const openReaders = async (page: Page, cdp: CDPSession) => {
   const frames = page.frames();
@@ -407,39 +407,36 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
   const sessionReader = (frame: Frame, session: CDPSession) => {
     const open = async () => {
       const { frameTree } = await session.send("Page.getFrameTree");
-      // CDP and Playwright share no frame identity, so a document is matched to the frames at
-      // the same chain of URLs below this reader's frame. With as many frames there as
-      // documents, reading every one of the documents covers every one of the frames.
-      const documents: Array<{ readonly frameId: string; readonly path: string }> = [];
-      const list = (node: typeof frameTree, path: string) => {
-        documents.push({ frameId: node.frame.id, path });
-        for (const child of node.childFrames ?? []) {
-          list(child, `${path}\n${child.frame.url}${child.frame.urlFragment ?? ""}`);
-        }
+      // CDP and Playwright share no frame identity. Both list children in creation order, CDP
+      // without those in another process, so the frames this reader opened with pair by
+      // position and later ones stay unpaired. A frame that has left for another process
+      // would shift the rest, which its origin gives away.
+      const origin = (url: string) => (URL.canParse(url) ? new URL(url).origin : url);
+      const documents: Array<{ readonly frameId: string; readonly frame: Frame | undefined }> = [];
+      const pair = (node: typeof frameTree, match: Frame | undefined) => {
+        documents.push({ frameId: node.frame.id, frame: match });
+        const children = node.childFrames ?? [];
+        if (children.length === 0) return;
+        const local =
+          match
+            ?.childFrames()
+            .filter((each) => owners.has(each) && owners.get(each) === undefined) ?? [];
+        children.forEach((child, i) => {
+          const url = local.length <= children.length ? local[i]?.url() : undefined;
+          // Playwright never learns the URL of a document a script wrote into a blank frame.
+          const same =
+            url === "" || url === "about:blank" || (url && origin(url) === origin(child.frame.url));
+          pair(child, same ? local[i] : undefined);
+        });
       };
-      list(frameTree, "");
-      const paths = new Map([["", [frame]]]);
-      const group = (parent: Frame, path: string) => {
-        // A child without a session of its own is read through its parent's.
-        for (const child of parent.childFrames().filter((each) => owners.get(each) === undefined)) {
-          const below = `${path}\n${child.url()}`;
-          paths.set(below, [...(paths.get(below) ?? []), child]);
-          group(child, below);
-        }
-      };
-      if (documents.length > 1) group(frame, "");
+      pair(frameTree, frame);
       return Promise.all(
-        documents.map(async ({ frameId, path }, i) => {
+        documents.map(async ({ frameId, frame }, i) => {
           const world = session
             .send("Page.createIsolatedWorld", { frameId, worldName: "t3-preview" })
             .then(({ executionContextId }) => executionContextId);
-          const group = paths.get(path) ?? [];
-          return {
-            frames:
-              documents.filter((each) => each.path === path).length === group.length ? group : [],
-            // A child frame may be gone already; its world is destroyed with its document.
-            contextId: await (i === 0 ? world : world.catch(() => undefined)),
-          };
+          // A child frame may be gone already; its world is destroyed with its document.
+          return { frame, contextId: await (i === 0 ? world : world.catch(() => undefined)) };
         }),
       );
     };
@@ -447,8 +444,8 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
     const read = async () => {
       const values = (contexts ??= open()).then((documents) =>
         Promise.all(
-          documents.map(async ({ frames, contextId }, i) => {
-            if (contextId === undefined) return { frames, values: undefined };
+          documents.map(async ({ frame, contextId }, i) => {
+            if (contextId === undefined) return { frame, values: undefined };
             const value = session
               .send("Runtime.evaluate", {
                 contextId,
@@ -459,7 +456,7 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
                 if (exceptionDetails) throw pageChanged();
                 return result.value as Array<string>;
               });
-            return { frames, values: await (i === 0 ? value : value.catch(() => undefined)) };
+            return { frame, values: await (i === 0 ? value : value.catch(() => undefined)) };
           }),
         ),
       );
@@ -488,7 +485,7 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
       ]);
       document ??= first;
       const same = first === document && last === document;
-      return [{ frames: [frame], values: same ? values : undefined }];
+      return [{ frame, values: same ? values : undefined }];
     };
     return { frames: [frame], read };
   };
@@ -1008,7 +1005,8 @@ const capture = async (
       Promise.all(
         shown.map(async ({ ref }) => {
           const iframe = input.page.locator(`aria-ref=${ref}`);
-          const handle = await iframe.elementHandle({ timeout: 2_000 }).catch(() => null);
+          // Not waited for: an iframe gone since the tree was read fails the capture below.
+          const handle = (await answered(iframe.elementHandles()))?.[0];
           const frame = await handle?.contentFrame().catch(() => null);
           void handle?.dispose().catch(Function.constVoid);
           return frame ? { frame, origin: await answered(frame.evaluate(DOCUMENT_ORIGIN)) } : null;
@@ -1016,32 +1014,28 @@ const capture = async (
       ),
     ),
   ]);
-  // A frame's values are known when every document it may be showing was read both times: a
-  // read reaches the same document or none, so the frame held it throughout.
+  // A frame's values are known when its document was read both times: a read reaches the same
+  // document or none, so the frame held it throughout.
   const known = new Set<Frame>();
-  const missed = new Set<Frame>();
   after.forEach((documents, i) =>
-    documents?.forEach(({ frames, values }, j) => {
+    documents?.forEach(({ frame, values }, j) => {
       const earlier = before[i]?.[j]?.values;
       // A value that changed meanwhile may be in the tree under neither reading.
       if (values && earlier && JSON.stringify(values) !== JSON.stringify(earlier)) {
         throw pageChanged();
       }
-      for (const frame of frames) (values && earlier ? known : missed).add(frame);
+      if (frame && values && earlier) known.add(frame);
     }),
   );
-  for (const frame of missed) known.delete(frame);
   const dotted = dottedPattern(
     after.flatMap((documents) => documents?.flatMap(({ values }) => values ?? []) ?? []),
   );
-  // Other frames can expose values only if their content appears in the tree, which a hidden
-  // frame's never does: one that is silent, or that comes and goes, costs the page nothing.
-  if (input.page.frames().some((frame) => !known.has(frame))) {
-    const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
-    for (const iframe of shownFrames) {
-      if (iframe && known.has(iframe.frame)) continue;
-      throw iframe && unread.includes(iframe.frame) ? frameUnanswered() : pageChanged();
-    }
+  // Only a frame with content in the tree can expose values there, which a hidden frame never
+  // has: one that is silent, or that comes and goes, costs the page nothing.
+  const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
+  for (const iframe of shownFrames) {
+    if (iframe && known.has(iframe.frame)) continue;
+    throw iframe && unread.includes(iframe.frame) ? frameUnanswered() : pageChanged();
   }
   const [page, { full, data }] = await pageAndScreenshot;
   if (state.generation !== generation) throw pageChanged();
