@@ -1,3 +1,5 @@
+import type { TimelineMinimapVisibility } from "@t3tools/client-runtime/timeline-minimap";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -6,10 +8,7 @@ import {
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
@@ -20,12 +19,25 @@ import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 export interface TimelineMinimapItem {
   readonly id: string;
   readonly rowIndex: number;
+  readonly endRowIndex?: number | undefined;
   readonly userText: string | null;
   readonly assistantText: string | null;
 }
 
+export function hasMultipleTimelineUserMessages(rows: ReadonlyArray<MessagesTimelineRow>): boolean {
+  let count = 0;
+  for (const row of rows) {
+    if (row.kind === "message" && row.message.role === "user") {
+      count += 1;
+      if (count >= 2) return true;
+    }
+  }
+  return false;
+}
+
 export function deriveTimelineMinimapItems(
   rows: ReadonlyArray<MessagesTimelineRow>,
+  visibility: TimelineMinimapVisibility,
 ): TimelineMinimapItem[] {
   const items: TimelineMinimapItem[] = [];
   for (let index = 0; index < rows.length; index += 1) {
@@ -33,35 +45,39 @@ export function deriveTimelineMinimapItems(
     if (row?.kind !== "message" || row.message.role !== "user") {
       continue;
     }
-
+    const presentation = resolveUserMessagePresentation(row.message);
+    if (!visibility[presentation.attribution ?? "user"]) {
+      continue;
+    }
+    const { assistantText, endRowIndex } = resolveTurnTail(rows, index);
     items.push({
       id: row.id,
       rowIndex: index,
-      userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
-      assistantText: resolveFinalAssistantTextForTurn(rows, index),
+      endRowIndex,
+      userText: presentation.text,
+      assistantText,
     });
   }
   return items;
 }
 
-function resolveFinalAssistantTextForTurn(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-  userRowIndex: number,
-) {
-  let finalAssistantText: string | null = null;
+function resolveTurnTail(rows: ReadonlyArray<MessagesTimelineRow>, userRowIndex: number) {
+  let assistantText: string | null = null;
+  let endRowIndex: number | undefined;
   for (let index = userRowIndex + 1; index < rows.length; index += 1) {
     const row = rows[index];
     if (row?.kind !== "message") {
       continue;
     }
     if (row.message.role === "user") {
+      endRowIndex = index;
       break;
     }
     if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
-      finalAssistantText = row.message.text;
+      assistantText = row.message.text;
     }
   }
-  return finalAssistantText;
+  return { assistantText, endRowIndex };
 }
 
 // Elements whose children run together; every other element is separated by a space.
