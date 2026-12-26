@@ -94,7 +94,27 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   return reports;
 }
 
+// A Codex session can keep reporting the previous week after an early reset.
+// Allow for the same reset time drifting by a few seconds between reports.
+const CODEX_RESET_TOLERANCE_MS = 60_000;
+
+function isOlderCodexWeek(
+  driver: ServerProvider["driver"] | undefined,
+  current: ServerProviderUsageWindow | undefined,
+  incoming: ServerProviderUsageWindow,
+): boolean {
+  return (
+    driver === "codex" &&
+    current?.kind === "weekly" &&
+    incoming.kind === "weekly" &&
+    current.resetsAt !== undefined &&
+    incoming.resetsAt !== undefined &&
+    Date.parse(current.resetsAt) - Date.parse(incoming.resetsAt) > CODEX_RESET_TOLERANCE_MS
+  );
+}
+
 export function applyUsageLimitsUpdate(input: {
+  readonly driver?: ServerProvider["driver"];
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
   readonly checkedAt: string;
@@ -108,6 +128,7 @@ export function applyUsageLimitsUpdate(input: {
   let changed = false;
   for (const window of update.windows) {
     const existing = merged.get(window.id);
+    if (isOlderCodexWeek(input.driver, existing, window)) continue;
     const next: ServerProviderUsageWindow = {
       ...window,
       usedPercent: clampPercent(window.usedPercent),
@@ -163,6 +184,7 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
 }
 
 export function resolveUsageLimitsAfterProbe(input: {
+  readonly driver?: ServerProvider["driver"];
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
   readonly retainedWorkspace?: ServerProvider | undefined;
@@ -194,12 +216,18 @@ export function resolveUsageLimitsAfterProbe(input: {
       (!previous || previous.unavailable || previous.checkedAt < probed.checkedAt)
     ) {
       const merged = new Map(probed.windows.map((window) => [window.id, window]));
+      let checkedAt = probed.checkedAt;
       for (const window of published.windows) {
-        if ((updateTimes.get(window) ?? "") > probed.checkedAt) merged.set(window.id, window);
+        const updatedAt = updateTimes.get(window);
+        if (!updatedAt || updatedAt <= probed.checkedAt) continue;
+        if (isOlderCodexWeek(input.driver, merged.get(window.id), window)) continue;
+        merged.set(window.id, window);
+        if (updatedAt > checkedAt) checkedAt = updatedAt;
       }
+      if (checkedAt === probed.checkedAt) return probed;
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return { ...probed, checkedAt, windows };
     }
     return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
   }

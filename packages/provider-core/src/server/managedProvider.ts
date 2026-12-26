@@ -364,6 +364,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                 state.snapshot.usageLimits !== usageBeforeProbe
               ? state.snapshot.usageLimits
               : resolveUsageLimitsAfterProbe({
+                  driver: state.snapshot.driver,
                   published: state.snapshot.usageLimits,
                   probed: probedSnapshot.usageLimits,
                   retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
@@ -442,7 +443,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
           : complete
             ? makeUsageLimits(update)
-            : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
+            : applyUsageLimitsUpdate({
+                driver: state.snapshot.driver,
+                previous,
+                update,
+                checkedAt: update.checkedAt,
+              });
         const { auth } = state.snapshot;
         const label = update.windows.length > 0 ? update.authLabel : undefined;
         const relabel =
@@ -539,6 +545,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const usageLimits = probedSwitched
         ? probed
         : resolveUsageLimitsAfterProbe({
+            driver: state.snapshot.driver,
             published: state.snapshot.usageLimits,
             probed,
             retainedWorkspace: probedAuth?.workspaceId ? undefined : state.snapshot,
