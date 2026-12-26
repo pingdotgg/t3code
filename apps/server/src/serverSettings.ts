@@ -408,6 +408,9 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Current settings without secret materialization, for callers checking configuration keys. */
+    readonly getSourceSettings?: Effect.Effect<ServerSettings, ServerSettingsError>;
+
     readonly updateSettings: (
       patch: ServerSettingsPatch,
       guard?: (current: ServerSettings) => boolean,
@@ -491,6 +494,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    getSourceSettings: getSettings,
     updateSettings: (patch, guard) =>
       updateTestSettings(
         (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
@@ -2012,6 +2016,7 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    getSourceSettings: getSettingsFromCache,
     updateSettings: (patch, guard) =>
       updateAndPersistSettings(
         patch,

@@ -10929,7 +10929,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   status.name !== CLAUDE_T3_MCP_SERVER &&
                   (status.status === "needs-auth" || status.status === "failed"),
               )
-                ? yield* serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+                ? yield* (serverSettings.value.getSourceSettings ?? serverSettings.value.getSettings).pipe(
+                    Effect.orElseSucceed(() => undefined),
+                  )
                 : undefined;
             const configuredServers =
               currentSettings === undefined

@@ -5835,7 +5835,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               ["removed"],
             );
 
-            yield* settings.updateSettings({ mcpServers: {} });
+            yield* settings.updateSettings({ mcpServers: { removed: null } });
             yield* sessions.clearStartupFailures((entry) => entry.name === "removed");
             assert.deepEqual(yield* sessions.startupFailures, []);
 
