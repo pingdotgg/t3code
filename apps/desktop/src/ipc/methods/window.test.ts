@@ -39,6 +39,7 @@ import {
   pickFolder,
   probeRemoteEditors,
   readMedia,
+  reloadIgnoringCache,
   syncHtmlFullscreen,
   toLocalBackendPath,
 } from "./window.ts";
@@ -487,6 +488,49 @@ describe("syncHtmlFullscreen", () => {
       assert.strictEqual(setFullScreen.mock.calls.length, 0);
     }).pipe(Effect.provide(layer));
   });
+});
+
+describe("reloadIgnoringCache", () => {
+  it.effect("clears HTTP cache before reloading only for the main window", () =>
+    Effect.gen(function* () {
+      const order: string[] = [];
+      let failClear = false;
+      const clearCache = vi.fn(async () => {
+        order.push("clearCache");
+        if (failClear) throw new Error("cache busy");
+      });
+      const reload = vi.fn(() => {
+        order.push("reloadIgnoringCache");
+      });
+      const main = {
+        isDestroyed: () => false,
+        webContents: {
+          id: 1,
+          session: { clearCache },
+          reloadIgnoringCache: reload,
+        },
+      } as unknown as Electron.BrowserWindow;
+      const invoke = (senderId: number) =>
+        reloadIgnoringCache
+          .handler(undefined, { sender: { id: senderId } })
+          .pipe(
+            Effect.provide(
+              Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(main) }),
+            ),
+          );
+
+      assert.isFalse(yield* invoke(2));
+      assert.deepEqual(order, []);
+
+      assert.isTrue(yield* invoke(1));
+      assert.deepEqual(order, ["clearCache", "reloadIgnoringCache"]);
+
+      order.length = 0;
+      failClear = true;
+      assert.isTrue(yield* invoke(1));
+      assert.deepEqual(order, ["clearCache", "reloadIgnoringCache"]);
+    }),
+  );
 });
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
