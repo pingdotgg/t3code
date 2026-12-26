@@ -2725,7 +2725,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   // `{"$peerFailure": "<kind>"}` fails the call as a linked environment's lost transport does.
   if (isRecord(mock) && typeof mock.$peerFailure === "string") {
     const failure = peerFailure(mock.$peerFailure);
-    if (failure !== undefined) return failed(valueText(failure));
+    if (failure !== undefined) {
+      // An agent gets the failure as MCP encodes it, without the attributes the server keeps.
+      const { _tag, code, message } = failure;
+      return failed(valueText({ _tag, code, message }));
+    }
   }
   // `{"$error": "..."}` fails the call with that text, as T3 reports a forge error.
   if (isRecord(mock) && typeof mock.$error === "string") return failed(mock.$error);
