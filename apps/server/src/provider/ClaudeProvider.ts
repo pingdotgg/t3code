@@ -1,4 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import type { ModelCapabilities } from "@t3tools/contracts/model";
 import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
 import type {
@@ -251,7 +252,8 @@ const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
 /**
  * The SDK's own spawn forks the whole server on Linux and hands libuv the workspace as cwd, so a
  * mount that stops answering freezes the server. The server's spawner launches the CLI from the
- * process launcher and enters the cwd in the child.
+ * process launcher and enters the cwd in the child. On macOS the same SDK hook lets the probe
+ * own a process group.
  */
 function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn, probeSignal: AbortSignal) {
   return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) => {
@@ -274,6 +276,18 @@ function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn, probeSigna
     return child as ReturnType<NonNullable<ClaudeQueryOptions["spawnClaudeCodeProcess"]>>;
   };
 }
+
+// The SDK stops the CLI, but macOS security helpers can outlive it waiting for Keychain access.
+const spawnMacClaudeProbe: LaunchedChild.Spawn = (command, args, options) => {
+  const child = LaunchedChild.spawnNative(command, args, { ...options, detached: true });
+  child.once("exit", () => {
+    if (child.pid === undefined) return;
+    try {
+      signalProcessGroup(child.pid, "SIGKILL");
+    } catch {}
+  });
+  return child;
+};
 
 /** Windows runs CreateProcess on the calling thread, so the probe launches from a launcher thread. */
 function spawnClaudeProbeOffThread({ command, args, cwd, env, signal }: ClaudeSpawnOptions) {
@@ -657,7 +671,9 @@ const probeClaudeCapabilities = (
         ? "launcher-thread"
         : platform === "linux"
           ? LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner)
-          : undefined;
+          : platform === "darwin"
+            ? spawnMacClaudeProbe
+            : undefined;
     // Load before calling the SDK: a timeout here interrupts the probe before any CLI spawns.
     const { query: claudeQuery } = yield* Effect.tryPromise({
       try: () => import("@anthropic-ai/claude-agent-sdk"),

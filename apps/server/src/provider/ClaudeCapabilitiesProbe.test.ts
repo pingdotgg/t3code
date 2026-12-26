@@ -1,3 +1,5 @@
+import * as NodeNet from "node:net";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -353,4 +355,42 @@ it.effect("drops a launch that has not started as soon as the probe is interrupt
     yield* Fiber.interrupt(probe);
     assert.isTrue(dropped);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "stops a blocked Keychain helper when the macOS Claude probe is interrupted",
+  () =>
+    Effect.gen(function* () {
+      const connected = Promise.withResolvers<NodeNet.Socket>();
+      const server = NodeNet.createServer((socket) => connected.resolve(socket));
+      yield* Effect.addFinalizer(() => Effect.sync(() => server.close()));
+      yield* Effect.callback<void>((resume) => {
+        server.once("error", (error) => resume(Effect.die(error)));
+        server.listen(0, "127.0.0.1", () => resume(Effect.void));
+      });
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const workspace = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      // The separate helper holds the socket open independently of the CLI's stdio.
+      const binaryPath = yield* writeFakeClaudeCli(
+        workspace,
+        "claude-hung-helper",
+        [
+          "#!/usr/bin/env node",
+          'import { spawn } from "node:child_process";',
+          `spawn(process.execPath, ["-e", 'require("node:net").connect(${port}, "127.0.0.1").resume()'], { stdio: "ignore" }).unref();`,
+          "process.stdin.resume();",
+        ].join("\n"),
+      );
+      const probe = yield* probeClaudeCapabilities(
+        yield* decodeClaudeSettings({ binaryPath }),
+        { PATH: hostPath, HOME: workspace },
+        workspace,
+      ).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.forkChild);
+      const helper = yield* Effect.promise(() => connected.promise);
+      yield* Effect.addFinalizer(() => Effect.sync(() => helper.destroy()));
+      const closed = Promise.withResolvers<void>();
+      helper.once("close", () => closed.resolve());
+      yield* Fiber.interrupt(probe);
+      yield* Effect.promise(() => closed.promise);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
