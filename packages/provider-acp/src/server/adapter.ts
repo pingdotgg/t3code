@@ -376,6 +376,14 @@ class AcpModelSelectionError extends Schema.TaggedError<AcpModelSelectionError>(
   }
 }
 
+const isFieldlessForm = Schema.is(
+  Schema.Struct({
+    type: Schema.optionalKey(Schema.Literal("object")),
+    properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.Never)),
+    required: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Never))),
+  }),
+);
+
 const isAcpModelSelectionError = Schema.is(AcpModelSelectionError);
 const isProviderCompactionUnsupportedError = Schema.is(
   ProviderAdapter.ProviderCompactionUnsupportedError,
@@ -8639,19 +8647,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const beginApprovalRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
-          params: EffectAcpSchema.RequestPermissionRequest,
+          {
+            nativeRequestId,
+            requestKind,
+            prompt,
+            approvalOptions,
+          }: {
+            readonly nativeRequestId: string;
+            readonly requestKind: ProviderRequestKind;
+            readonly prompt: string | undefined;
+            readonly approvalOptions: ReadonlyArray<ProviderApprovalOption> | undefined;
+          },
           generation: number,
           transportRequestId: string,
         ) {
           yield* closeTextStreams(context);
-          const parsed = parsePermissionRequest(params);
-          const tracked =
-            params.sessionId === (yield* Ref.get(activeSessionId))
-              ? context.tools.get(params.toolCall.toolCallId)
-              : undefined;
-          const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
-          const approvalOptions = flavor.approvalOptions?.(params);
-          const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
             providerTurnId: context.providerTurnId,
@@ -8669,8 +8679,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.approvalNode({ requestId });
-          const requestKind = presentation?.requestKind ?? providerRequestKind(parsed.kind);
-          const prompt = presentation?.prompt ?? parsed.detail;
           const nativeItemRef = { driver, nativeId: nativeRequestId, strength: "weak" as const };
           const ordinal = yield* resolveItemOrdinal(
             context,
@@ -8761,9 +8769,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
           return {
             context,
-            decision,
-            nativeResponseAcknowledgement,
-            requestId,
+            awaitDecision: Deferred.await(decision).pipe(
+              Effect.ensuring(
+                runRuntimeCallbackAtGeneration(
+                  generation,
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(requestId));
+                    return updated;
+                  }),
+                ).pipe(Effect.asVoid),
+              ),
+            ),
           } as const;
         });
 
@@ -9714,11 +9731,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   const approvalContext = yield* activeContext;
                   yield* applySteerBoundaryPermissionRequest(approvalContext, params);
+                  const parsed = parsePermissionRequest(params);
+                  const tracked =
+                    params.sessionId === (yield* Ref.get(activeSessionId))
+                      ? approvalContext.tools.get(params.toolCall.toolCallId)
+                      : undefined;
+                  const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
                   return {
                     _tag: "Pending" as const,
                     pending: yield* beginApprovalRequest(
                       approvalContext,
-                      params,
+                      {
+                        nativeRequestId: params.toolCall.toolCallId,
+                        requestKind: presentation?.requestKind ?? providerRequestKind(parsed.kind),
+                        prompt: presentation?.prompt ?? parsed.detail,
+                        approvalOptions: flavor.approvalOptions?.(params),
+                      },
                       handlerGeneration,
                       transportRequestId,
                     ),
@@ -9747,20 +9775,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 );
                 return Option.isSome(checked) ? checked.value : yield* Effect.never;
               }
-              const { context, decision: pendingDecision, requestId } = admitted.value.pending;
+              const { context, awaitDecision } = admitted.value.pending;
               const parsedPermission = parsePermissionRequest(params);
-              const answered = yield* Deferred.await(pendingDecision).pipe(
-                Effect.ensuring(
-                  runRuntimeCallbackAtGeneration(
-                    handlerGeneration,
-                    Ref.update(pendingRuntimeRequests, (current) => {
-                      const updated = new Map(current);
-                      updated.delete(String(requestId));
-                      return updated;
-                    }),
-                  ).pipe(Effect.asVoid),
-                ),
-              );
+              const answered = yield* awaitDecision;
               // A card that never offered "this session" (Kiro's, whose
               // allow_always saves a workspace rule) cannot be answered with
               // it by a stale client or a hand-made respond call.
@@ -9899,17 +9916,61 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       };
               if (form === undefined) return { action: "decline" } as const;
 
+              const nextFormId = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+                yield* applySteerBoundaryUserInputRequest(context);
+                const ordinal = yield* Ref.getAndUpdate(
+                  nextElicitationOrdinal,
+                  (current) => current + 1,
+                );
+                // An ACP session survives a restart, but this counter starts over.
+                return `${context.nativeTurnId}:elicitation:${ordinal}`;
+              });
+              if (form.questions.length === 0) {
+                // A fieldless form asks for consent. An empty answer is never consent.
+                if (!isFieldlessForm(params.requestedSchema) || !params.message.trim()) {
+                  return { action: "decline" } as const;
+                }
+                if (!(yield* awaitRequestTurn(handlerGeneration)))
+                  return { action: "cancel" } as const;
+                const admitted = yield* runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    const context = yield* activeContext;
+                    return yield* beginApprovalRequest(
+                      context,
+                      {
+                        nativeRequestId: yield* nextFormId(context),
+                        requestKind: "mcp-elicitation",
+                        prompt: params.message,
+                        approvalOptions: [
+                          { decision: "accept", label: "Allow once" },
+                          { decision: "decline", label: "Deny" },
+                        ],
+                      },
+                      handlerGeneration,
+                      transportRequestId,
+                    );
+                  }),
+                ).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new EffectAcpErrors.AcpTransportError({
+                        detail: "Failed to handle ACP form approval",
+                        cause,
+                      }),
+                  ),
+                );
+                if (Option.isNone(admitted)) return yield* Effect.never;
+                const decision = yield* admitted.value.awaitDecision;
+                yield* acknowledgeNativeResponse(handlerGeneration);
+                if (decision === "accept") return { action: "accept", content: {} } as const;
+                return { action: decision === "decline" ? "decline" : "cancel" } as const;
+              }
               const userInput = yield* requestUserInputWithAdmission(
                 handlerGeneration,
                 (context) =>
                   Effect.gen(function* () {
-                    yield* applySteerBoundaryUserInputRequest(context);
-                    const ordinal = yield* Ref.getAndUpdate(
-                      nextElicitationOrdinal,
-                      (current) => current + 1,
-                    );
-                    // An ACP session survives a restart, but this counter starts over.
-                    const nativeRequestId = `${context.nativeTurnId}:elicitation:${ordinal}`;
+                    const nativeRequestId = yield* nextFormId(context);
                     return {
                       nativeItemId: nativeRequestId,
                       nativeRequestId,
