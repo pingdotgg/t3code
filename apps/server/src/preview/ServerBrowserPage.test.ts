@@ -491,43 +491,55 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("button", { name: "outer" }).getAttribute("data-hit")).toBe("yes");
   });
 
-  it("masks a password a failed attempt saw after its iframe is gone", async () => {
+  it("captures at once while hidden iframes come and go, masking the passwords they held", async () => {
     await page.setContent(`
-      <p>echoed-pass</p>
-      <iframe style="display:none" srcdoc="ad"></iframe>
-      <iframe style="display:none" srcdoc="<input type=password value=echoed-pass>"></iframe>`);
-    await page.frameLocator("iframe >> nth=1").locator("input").waitFor({ state: "attached" });
+      <p>first-pass second-pass</p><iframe srcdoc="<button>inner</button>"></iframe>
+      <iframe class="ad" style="display:none" srcdoc="<input type=password value=first-pass>"></iframe>
+      <iframe class="ad" style="display:none"></iframe>`);
+    await page.frameLocator(".ad >> nth=0").locator("input").waitFor({ state: "attached" });
     const ariaSnapshot = page.ariaSnapshot.bind(page);
     const spy = vi.spyOn(page, "ariaSnapshot").mockImplementation(async (options) => {
-      await page.evaluate("document.querySelector('iframe')?.remove()");
+      await page.evaluate(`document.querySelectorAll(".ad").forEach((ad) => ad.remove());
+        document.body.insertAdjacentHTML("beforeend", '<iframe class="ad" style="display:none" srcdoc="<input type=password value=second-pass>"></iframe>')`);
+      await page.frameLocator(".ad").locator("input").waitFor({ state: "attached" });
       return ariaSnapshot(options);
     });
-    const result = await takeSnapshot();
-    expect(spy).toHaveBeenCalledTimes(3);
-    expect(result.visibleText).toContain("••••••••");
-    expect(`${result.visibleText}${result.accessibilityTree}`).not.toContain("echoed-pass");
+    const { accessibilityTree, visibleText } = await takeSnapshot();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(accessibilityTree).toContain('button "inner"');
+    expect(visibleText).toContain("•••••••• ••••••••");
+    expect(accessibilityTree).not.toMatch(/first-pass|second-pass/);
   });
 
-  it("does not return a password from a desktop iframe document replaced between its reads", async () => {
-    await page.setContent(`<iframe srcdoc="<p>first"></iframe>`);
-    const iframe = page.frameLocator("iframe");
-    await iframe.getByText("first").waitFor();
+  it("accepts history updates but not a replaced document in a desktop cross-site iframe", async () => {
+    await page.route("http://*.test/**", (route) => {
+      const { hostname, pathname } = new URL(route.request().url());
+      const body =
+        hostname === "parent.test"
+          ? '<iframe src="http://child.test/"></iframe>'
+          : pathname === "/password"
+            ? "<input type=password value=brief-pass>"
+            : "<button>inner</button>";
+      return route.fulfill({ contentType: "text/html", body });
+    });
+    await page.goto("http://parent.test/");
+    const child = page.frames()[1]!;
     // The desktop relay attaches to the page only.
     vi.spyOn(context, "newCDPSession").mockRejectedValue(
       new Error("Only this preview tab's page can be attached."),
     );
     const ariaSnapshot = page.ariaSnapshot.bind(page);
-    const load = async (html: string) => {
-      await page.locator("iframe").evaluate((element, srcdoc) => {
-        element.setAttribute("srcdoc", srcdoc);
-      }, html);
-      await iframe.locator("#loaded").waitFor({ state: "attached" });
-    };
-    vi.spyOn(page, "ariaSnapshot").mockImplementation(async (options) => {
-      await load("<input id=loaded type=password value=brief-pass>");
+    const spy = vi.spyOn(page, "ariaSnapshot").mockImplementation(async (options) => {
+      await child.evaluate("history.replaceState(null, '', '#' + Math.random())");
+      return ariaSnapshot(options);
+    });
+    expect((await takeSnapshot()).accessibilityTree).toContain('button "inner"');
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    spy.mockImplementation(async (options) => {
+      await child.goto("http://child.test/password");
       const tree = await ariaSnapshot(options);
-      await page.locator("iframe").evaluate((element) => element.removeAttribute("srcdoc"));
-      await load("<p id=loaded>last");
+      await child.goto("http://child.test/");
       return tree;
     });
     await expect(takeSnapshot()).rejects.toThrow("The page changed while capturing its snapshot");
