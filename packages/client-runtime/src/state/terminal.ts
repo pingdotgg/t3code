@@ -38,7 +38,7 @@ import {
   nextTerminalAttachSeedState,
   type TerminalBufferState,
 } from "./terminalSession.ts";
-import { terminalOutputText } from "./terminalOutput.ts";
+import { terminalOutputText, withoutTerminalQueries } from "./terminalOutput.ts";
 
 interface TerminalMetadataFeed {
   readonly terminals: ReadonlyArray<TerminalSummary>;
@@ -95,7 +95,10 @@ export function createTerminalEnvironmentAtoms<R, E>(
     if (!cached) return undefined;
     cachedBuffers.delete(key);
     cachedBuffers.set(key, cached);
-    return cached;
+    return {
+      ...cached,
+      buffer: { ...cached.buffer, output: withoutTerminalQueries(cached.buffer.output) },
+    };
   };
   const writeCachedBuffer = (
     key: string,
