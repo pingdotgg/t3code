@@ -246,18 +246,21 @@ export function evaluatePullRequestWatch(
   // workflow run, whose jobs may be required, but not for an optional job or another app's check.
   // A hold without a URL could be such a run.
   const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
+  // Another app's check counts only while held: once it runs, it can hide a required hold that
+  // has the same name.
   const isApart = (check: PullRequestCheck) =>
     required.length === 0 ||
     (check.required !== true &&
       (isRunJob(check) ||
-        (check.url !== null && workflowRunOf(check.url) === null && unfinished.includes(check))));
+        (check.status === "action-required" &&
+          check.url !== null &&
+          workflowRunOf(check.url) === null)));
+  const apart = awaitingApproval.length === 0 ? [] : checks.filter(isApart).map(approvalKey);
   const passedNow =
     gate.length > 0 &&
     // Names can repeat, so a key alone does not tell which hold it stands for.
     held.every(isApart) &&
-    awaitingApproval.every((key) =>
-      checks.some((check) => approvalKey(check) === key && isApart(check)),
-    ) &&
+    awaitingApproval.every((key) => apart.includes(key)) &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);

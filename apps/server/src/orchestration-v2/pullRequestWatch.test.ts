@@ -490,6 +490,22 @@ describe("evaluatePullRequestWatch", () => {
         assert.isFalse(blocked.next.passed);
       }
     }
+
+    // GitHub's reads show a running check over a held one of the same name from another app.
+    const gated = { ...check("CI", "action-required"), required: true };
+    const before = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [required, gated] }),
+      noRemarks,
+    );
+    const other = { ...check("CI", "pending"), url: "https://other.example/CI" };
+    const hidden = evaluatePullRequestWatch(
+      before.next,
+      detail({ checks: [{ ...required, status: "success" }, other] }),
+      noRemarks,
+    );
+    assert.deepEqual(hidden.changes, []);
+    assert.isFalse(hidden.next.passed);
   });
 
   it("tells of each held job in one workflow run, and keeps a hold that a read misses", () => {
