@@ -27,6 +27,11 @@ export function settingsListRowRef(list: string, key: string) {
       // The page head can come back right after this commit, which would push the list down.
       requestAnimationFrame(() => {
         scroller.scrollTop = from.scrollTop;
+        // It can have moved meanwhile, such as a provider that was turned off.
+        const view = scroller.getBoundingClientRect();
+        const place = row.getBoundingClientRect();
+        if (place.top < view.top || place.bottom > view.bottom)
+          row.scrollIntoView({ block: "center" });
       });
     }
     left.delete(list);

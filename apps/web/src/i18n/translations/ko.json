@@ -4038,6 +4038,7 @@
   "ed87d2a3b152b0c5": "확대",
   "5ccfc760cd68a2d6": "전체 화면으로 열기",
   "2fe2e8bfed08e676": "페이지를 사용할 수 없음",
+  "fd5581c438f1edee": "Loading page",
   "f66c9318201502e0": "전체 화면으로 열기",
   "4488906ebf9bef95": [{ "i": 1, "v": "v" }, "을(를) 불러올 수 없습니다"],
   "578398896f46bdc1": "테마 색상",
@@ -4710,6 +4711,7 @@
       { "completed": ["스레드 “", ["title"], "” 읽음"], "declined": ["스레드 “", ["title"], "” 읽기 거부됨"], "failed": ["스레드 “", ["title"], "” 읽기 실패"], "inProgress": ["스레드 “", ["title"], "” 읽는 중"], "other": ["스레드 “", ["title"], "” 읽는 중"], "stopped": ["스레드 “", ["title"], "” 읽기 중지됨"] }
     ]
   ],
+  "823ee1dcea2ab140": "Generating image",
   "f6d3932712b66fe8": [["label"], ", 도구 호출 실패"],
   "e294915783acc627": "도구 호출 실패",
   "8ecb601325fea12b": [["title"], " 열기"],
@@ -4740,7 +4742,6 @@
     { "i": 2, "v": "v" },
     { "t": "span", "i": 3, "c": "” 읽는 중" }
   ],
-  "31377eda556eaace": "Generating image",
   "91aadfc843c600de": "Google 계정 확인",
   "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "답변한 스레드:" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "채팅 열기",
@@ -8609,7 +8610,7 @@
   "baa6c85f3441bc11": "Opens a preview",
   "c383216e2247bafa": "No shared actions yet.",
   "35acc20c14babf3e": "No actions yet. An action is a command you run from the top bar, like a dev server.",
-  "90ff4edb772733ef": "Actions for every project",
+  "290f658052c32f4d": "Shared actions",
   "3892c959dcab8c3e": "Reset actions to default",
   "bb24d2f1a0eb6fa3": "Use the shared actions again",
   "d90b75f24547ecde": "Commands to run from the top bar or a shortcut, like a dev server. A project can have its own list instead.",
@@ -8966,6 +8967,7 @@
   "19def0a8e6ba5851": "인수 제거",
   "deb8ed2903a131cd": "인수 추가",
   "3b21cf1c0ea2f677": "올바른 값을 입력하세요. 저장되지 않았습니다.",
+  "b1829f1ced269247": ["This affects every project on ", ["environment"], "."],
   "1f6bf8c7cb64883d": "제공자 설정 불러오는 중",
   "1751d18a38fa7550": "이 기기에 연결할 수 없습니다",
   "f5e6fabea1e206a2": "제공자 설정을 사용할 수 없습니다",

@@ -201,7 +201,7 @@ export function ProjectActionsSettings() {
   return (
     <SettingsSection
       id="project-actions"
-      title={isEnvironmentScope ? gt`Actions for every project` : gt`Actions`}
+      title={isEnvironmentScope ? gt`Shared actions` : gt`Actions`}
       titleAction={
         ownList && actionsLock.writable ? (
           <SettingResetButton

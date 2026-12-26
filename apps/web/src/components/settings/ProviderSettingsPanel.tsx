@@ -74,7 +74,7 @@ import * as Result from "effect/Result";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { PlusIcon } from "lucide-react";
 import { type ComponentProps, useContext, useRef, useState, type ReactNode } from "react";
-import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
+import { getMessages, msg, plural, T, useGT, useMessages, Var } from "gt-react";
 
 import {
   useEnvironmentSettings,
@@ -130,10 +130,17 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 
-async function confirmProviderInstanceRemoval(row: ProviderInstanceRowModel): Promise<boolean> {
-  const { question, consequence } = providerInstanceRemovalPrompt(row, await getMessages());
+async function confirmProviderInstanceRemoval(
+  row: ProviderInstanceRowModel,
+  environment: string,
+): Promise<boolean> {
+  const resolve = await getMessages();
+  const { question, consequence } = providerInstanceRemovalPrompt(row, resolve);
+  const reach = resolve(msg`This affects every project on ${{ environment }}.`);
   const confirmed = await settlePromise(() =>
-    ensureLocalApi().dialogs.confirm(`${question}\n${consequence}`, { variant: "destructive" }),
+    ensureLocalApi().dialogs.confirm(`${question}\n${consequence} ${reach}`, {
+      variant: "destructive",
+    }),
   );
   return confirmed._tag === "Success" && confirmed.value;
 }
@@ -429,7 +436,7 @@ export function EnvironmentProviderSettings({
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
   const createdInstanceId = useRef<ProviderInstanceId | null>(null);
-  // A row that was just switched keeps its place until the list is opened again.
+  // A row that was just switched keeps its place until focus leaves the list.
   const [heldPlacements, setHeldPlacements] = useState<ReadonlyMap<ProviderInstanceId, boolean>>(
     () => new Map(),
   );
@@ -597,7 +604,7 @@ export function EnvironmentProviderSettings({
   );
 
   const removeInstance = useStableCallback(async (row: ProviderInstanceRowModel) => {
-    if (!(await confirmProviderInstanceRemoval(row))) return;
+    if (!(await confirmProviderInstanceRemoval(row, environmentLabel))) return;
     const { instanceId } = row;
     const result = await persistProviderInstance({ operation: "remove", instanceId });
     if (result._tag === "Failure") {
@@ -800,7 +807,17 @@ export function EnvironmentProviderSettings({
   return (
     <>
       {readOnlyNotice}
-      <SettingsSection {...searchableSetting("providers")} hideTitle variant="plain">
+      <SettingsSection
+        {...searchableSetting("providers")}
+        hideTitle
+        variant="plain"
+        onBlur={(event) => {
+          if (heldPlacements.size === 0 || event.currentTarget.contains(event.relatedTarget))
+            return;
+          // Waits out the click that took the focus, so no row moves from under the pointer.
+          setTimeout(() => setHeldPlacements(new Map()), 300);
+        }}
+      >
         {rows.length === 0 ? (
           <SettingsEmpty
             action={

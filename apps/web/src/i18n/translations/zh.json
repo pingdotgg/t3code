@@ -3835,6 +3835,7 @@
   "ed87d2a3b152b0c5": "放大",
   "5ccfc760cd68a2d6": "全屏打开",
   "2fe2e8bfed08e676": "页面不可用",
+  "fd5581c438f1edee": "Loading page",
   "f66c9318201502e0": "全屏打开",
   "4488906ebf9bef95": ["无法加载 ", { "i": 1, "v": "v" }],
   "578398896f46bdc1": "主题色",
@@ -4503,6 +4504,7 @@
   "7a9c5b35707022e9": [
     ["status", "select", { "completed": ["已读取会话“", ["title"], "”"], "declined": ["已拒绝读取会话“", ["title"], "”"], "failed": ["读取会话“", ["title"], "”失败"], "inProgress": ["正在读取会话“", ["title"], "”"], "other": ["正在读取会话“", ["title"], "”"], "stopped": ["已停止读取会话“", ["title"], "”"] }]
   ],
+  "823ee1dcea2ab140": "Generating image",
   "f6d3932712b66fe8": [["label"], "，工具调用失败"],
   "e294915783acc627": "工具调用失败",
   "8ecb601325fea12b": ["打开 ", ["title"]],
@@ -4533,7 +4535,6 @@
     { "i": 2, "v": "v" },
     { "t": "span", "i": 3, "c": "”" }
   ],
-  "31377eda556eaace": "Generating image",
   "91aadfc843c600de": "验证 Google 账户",
   "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "回答自" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "打开聊天",
@@ -8406,7 +8407,7 @@
   "baa6c85f3441bc11": "Opens a preview",
   "c383216e2247bafa": "No shared actions yet.",
   "35acc20c14babf3e": "No actions yet. An action is a command you run from the top bar, like a dev server.",
-  "90ff4edb772733ef": "Actions for every project",
+  "290f658052c32f4d": "Shared actions",
   "3892c959dcab8c3e": "Reset actions to default",
   "bb24d2f1a0eb6fa3": "Use the shared actions again",
   "d90b75f24547ecde": "Commands to run from the top bar or a shortcut, like a dev server. A project can have its own list instead.",
@@ -8763,6 +8764,7 @@
   "19def0a8e6ba5851": "移除参数",
   "deb8ed2903a131cd": "添加参数",
   "3b21cf1c0ea2f677": "请输入有效值，当前值未保存。",
+  "b1829f1ced269247": ["This affects every project on ", ["environment"], "."],
   "1f6bf8c7cb64883d": "正在加载提供方设置",
   "1751d18a38fa7550": "无法连接此设备",
   "f5e6fabea1e206a2": "提供方设置不可用",

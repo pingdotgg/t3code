@@ -19,6 +19,7 @@ import {
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
+import { settingsScopeCheckoutChoices, settingsScopeCheckoutLabel } from "./settingsScopeAxis";
 
 type ProjectFileMember = readonly [
   environmentId: EnvironmentId,
@@ -147,10 +148,15 @@ export function MachineScope({
   );
 }
 
-/** The name of the picked project, for a control that says which project it changes. */
+/** The picked project, and its checkout if one is, for a control that says what it changes. */
 export function useScopedProjectName(): string | undefined {
-  const scope = useOptionalSettingsScope();
-  return scope?.groups.find((group) => group.projectKey === scope.search.project)?.displayName;
+  const context = useOptionalSettingsScope();
+  const group = context?.groups.find((entry) => entry.projectKey === context.search.project);
+  if (!context || !group) return undefined;
+  if (context.scope.kind !== "checkout") return group.displayName;
+  const { checkout } = context.scope;
+  const checkouts = settingsScopeCheckoutChoices(group, context.search);
+  return `${group.displayName}, ${settingsScopeCheckoutLabel(checkout, checkouts)}`;
 }
 
 /** Server controls embedded in a device page choose their machine independently of the project. */

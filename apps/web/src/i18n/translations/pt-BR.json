@@ -4690,6 +4690,7 @@
   "ed87d2a3b152b0c5": "Aumentar zoom",
   "5ccfc760cd68a2d6": "Abrir em tela cheia",
   "2fe2e8bfed08e676": "Página indisponível",
+  "fd5581c438f1edee": "Loading page",
   "f66c9318201502e0": "Abrir em tela cheia",
   "4488906ebf9bef95": ["Não foi possível carregar ", { "i": 1, "v": "v" }],
   "578398896f46bdc1": "Cor do tema",
@@ -5369,6 +5370,7 @@
       }
     ]
   ],
+  "823ee1dcea2ab140": "Generating image",
   "f6d3932712b66fe8": [["label"], ", falha na chamada de ferramenta"],
   "e294915783acc627": "Falha na chamada de ferramenta",
   "8ecb601325fea12b": ["Abrir ", ["title"]],
@@ -5399,7 +5401,6 @@
     { "i": 2, "v": "v" },
     { "t": "span", "i": 3, "c": "”" }
   ],
-  "31377eda556eaace": "Generating image",
   "91aadfc843c600de": "Verificar conta Google",
   "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "respondida por" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "Abrir chat",
@@ -9327,7 +9328,7 @@
   "baa6c85f3441bc11": "Opens a preview",
   "c383216e2247bafa": "No shared actions yet.",
   "35acc20c14babf3e": "No actions yet. An action is a command you run from the top bar, like a dev server.",
-  "90ff4edb772733ef": "Actions for every project",
+  "290f658052c32f4d": "Shared actions",
   "3892c959dcab8c3e": "Reset actions to default",
   "bb24d2f1a0eb6fa3": "Use the shared actions again",
   "d90b75f24547ecde": "Commands to run from the top bar or a shortcut, like a dev server. A project can have its own list instead.",
@@ -9684,6 +9685,7 @@
   "19def0a8e6ba5851": "Remover argumento",
   "deb8ed2903a131cd": "Adicionar argumento",
   "3b21cf1c0ea2f677": "Informe um valor válido. Ele não foi salvo.",
+  "b1829f1ced269247": ["This affects every project on ", ["environment"], "."],
   "1f6bf8c7cb64883d": "Carregando configurações do provedor",
   "1751d18a38fa7550": "Não foi possível conectar a este dispositivo",
   "f5e6fabea1e206a2": "As configurações do provedor não estão disponíveis",

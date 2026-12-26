@@ -43,6 +43,21 @@ export function MediaUnavailableText(props: {
 }
 
 /**
+ * What an empty media frame is waiting for. The animated cover hides it, so it is seen when there is
+ * none. It waits a moment, so media that loads promptly never flashes it.
+ */
+export function MediaWaitLabel({ children }: { readonly children: string }) {
+  return (
+    <span
+      data-thread-find-ignore
+      className="[container-type:size] absolute inset-0 flex items-center justify-center text-xs text-muted-foreground transition-opacity delay-300 duration-150 starting:opacity-0"
+    >
+      <span className="media-still-text">{children}</span>
+    </span>
+  );
+}
+
+/**
  * Fills the frame of an image that cannot be shown with the loading mosaic, held still. A frame too
  * small for the words shows an icon.
  */

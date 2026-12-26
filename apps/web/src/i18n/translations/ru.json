@@ -5112,6 +5112,7 @@
   "ed87d2a3b152b0c5": "Увеличить",
   "5ccfc760cd68a2d6": "На весь экран",
   "2fe2e8bfed08e676": "Страница недоступна",
+  "fd5581c438f1edee": "Loading page",
   "f66c9318201502e0": "На весь экран",
   "4488906ebf9bef95": ["Не удалось загрузить ", { "i": 1, "v": "v" }],
   "578398896f46bdc1": "Цвет темы",
@@ -5791,6 +5792,7 @@
       }
     ]
   ],
+  "823ee1dcea2ab140": "Generating image",
   "f6d3932712b66fe8": [["label"], ", ошибка вызова инструмента"],
   "e294915783acc627": "Ошибка вызова инструмента",
   "8ecb601325fea12b": ["Открыть ", ["title"]],
@@ -5821,7 +5823,6 @@
     { "i": 2, "v": "v" },
     { "t": "span", "i": 3, "c": "»" }
   ],
-  "31377eda556eaace": "Generating image",
   "91aadfc843c600de": "Подтвердить аккаунт Google",
   "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "ответ из:" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "Открыть чат",
@@ -9945,7 +9946,7 @@
   "baa6c85f3441bc11": "Opens a preview",
   "c383216e2247bafa": "No shared actions yet.",
   "35acc20c14babf3e": "No actions yet. An action is a command you run from the top bar, like a dev server.",
-  "90ff4edb772733ef": "Actions for every project",
+  "290f658052c32f4d": "Shared actions",
   "3892c959dcab8c3e": "Reset actions to default",
   "bb24d2f1a0eb6fa3": "Use the shared actions again",
   "d90b75f24547ecde": "Commands to run from the top bar or a shortcut, like a dev server. A project can have its own list instead.",
@@ -10302,6 +10303,7 @@
   "19def0a8e6ba5851": "Удалить аргумент",
   "deb8ed2903a131cd": "Добавить аргумент",
   "3b21cf1c0ea2f677": "Введите корректное значение. Оно не сохранено.",
+  "b1829f1ced269247": ["This affects every project on ", ["environment"], "."],
   "1f6bf8c7cb64883d": "Загрузка настроек провайдера",
   "1751d18a38fa7550": "Не удалось подключиться к этому устройству",
   "f5e6fabea1e206a2": "Настройки провайдера недоступны",
