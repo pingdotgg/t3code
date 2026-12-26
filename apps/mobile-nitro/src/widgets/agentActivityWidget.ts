@@ -7,7 +7,6 @@ import {
 
 export {
   AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
-  agentActivityText,
   type AgentActivityWidgetSource,
 } from "./agentActivityWidgetTimeline.ts";
 

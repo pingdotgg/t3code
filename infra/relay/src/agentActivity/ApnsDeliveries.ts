@@ -27,7 +27,13 @@ import {
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import { makeAggregateState } from "./agentActivityAggregate.ts";
+import {
+  ALL_AGENT_ACTIVITY_COPIES,
+  type AgentActivityCopy,
+  agentActivityCopy,
+  liveActivityCopy,
+} from "./agentActivityCopy.ts";
 import * as Apns from "./ApnsClient.ts";
 import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
@@ -160,8 +166,10 @@ function shouldUpdateLiveActivity(input: {
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly lastDeliveryAt: string | null;
   readonly nowMs: number;
+  readonly localeChanged: boolean;
 }): boolean {
-  if (!input.previousAggregate) {
+  // The card's text is in the language it was last painted in; repaint after a switch.
+  if (!input.previousAggregate || input.localeChanged) {
     return true;
   }
   if (JSON.stringify(input.previousAggregate) === JSON.stringify(input.nextAggregate)) {
@@ -204,7 +212,7 @@ function notificationForState(input: {
   }
   const preferences = parsePreferences(input.target.preferences_json);
   if (!shouldAlertForActivity({ ...state, preferences, nowMs: input.nowMs })) return null;
-  return notificationForActivity({ ...state, status: statusForPhase(state.phase) });
+  return notificationForActivity(state, agentActivityCopy(input.target.locale));
 }
 
 // Suppressed Live Activity updates must not fall back to alert pushes or unchanged replays would ring.
@@ -255,6 +263,7 @@ function chooseLiveActivityDelivery(input: {
     nextAggregate,
     lastDeliveryAt: input.target.last_live_activity_delivery_at,
     nowMs: input.nowMs,
+    localeChanged: input.target.locale !== input.target.last_delivered_locale,
   })
     ? {
         kind: "live_activity_update",
@@ -266,6 +275,7 @@ function chooseLiveActivityDelivery(input: {
               previousAggregate,
               nextAggregate,
               preferences,
+              copy: agentActivityCopy(input.target.locale),
             }) ??
             alertForNewlyTerminal({
               previousAggregate,
@@ -273,6 +283,7 @@ function chooseLiveActivityDelivery(input: {
               preferences,
               nowMs: input.nowMs,
               includeUnobserved: true,
+              copy: agentActivityCopy(input.target.locale),
             }) ??
             (previousAggregate === null && state
               ? alertForFirstResult({
@@ -281,6 +292,7 @@ function chooseLiveActivityDelivery(input: {
                   nowMs: input.nowMs,
                   isPublished: (row) =>
                     row.environmentId === state.environmentId && row.threadId === state.threadId,
+                  copy: agentActivityCopy(input.target.locale),
                 })
               : null)),
       }
@@ -457,12 +469,14 @@ function makeLiveActivityDeliveryRequest(
   apns: Apns.ApnsClient["Service"],
   input: SendLiveActivityDeliveryInput,
   now: DateTime.DateTime,
+  copy: AgentActivityCopy | undefined,
 ) {
   const epochSeconds = Math.floor(now.epochMilliseconds / 1_000);
   const base = {
     token: input.token,
     nowEpochSeconds: epochSeconds,
     nowIso: DateTime.formatIso(now),
+    copy,
   };
   switch (input.kind) {
     case "live_activity_update":
@@ -547,34 +561,35 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const stateIdentityIsCurrent = Effect.fnUntraced(function* (input: {
+  const resolveCurrentNotificationState = Effect.fnUntraced(function* (input: {
     readonly userId: string;
-    readonly environmentId: string;
-    readonly threadId: string;
-    readonly phase: RelayAgentActivityAggregateState["activities"][number]["phase"];
-    readonly updatedAt: string;
+    readonly notification: ApnsNotificationPayload;
   }) {
+    if (input.notification.phase === undefined || input.notification.updatedAt === undefined) {
+      return { current: true as const, state: null };
+    }
     return yield* activityRows
       .getForUserThread({
         userId: input.userId,
-        environmentId: input.environmentId,
-        threadId: input.threadId,
+        environmentId: input.notification.environmentId,
+        threadId: input.notification.threadId,
       })
       .pipe(
-        Effect.map(
-          (current) =>
-            current !== null &&
-            current.phase === input.phase &&
-            current.updatedAt === input.updatedAt,
+        Effect.map((current) =>
+          current !== null &&
+          current.phase === input.notification.phase &&
+          current.updatedAt === input.notification.updatedAt
+            ? { current: true as const, state: current }
+            : { current: false as const, state: null },
         ),
         // Fail closed: this recheck is what stops a transferred environment's
         // content from reaching the previous owner's devices.
         Effect.catchCause((cause) =>
           Effect.logWarning("agent-activity state recheck failed; skipping queued delivery", {
             cause,
-            environmentId: input.environmentId,
-            threadId: input.threadId,
-          }).pipe(Effect.as(false)),
+            environmentId: input.notification.environmentId,
+            threadId: input.notification.threadId,
+          }).pipe(Effect.as({ current: false as const, state: null })),
         ),
       );
   });
@@ -607,22 +622,6 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.as(false)),
       ),
     );
-  });
-
-  const notificationStateIsCurrent = Effect.fnUntraced(function* (input: {
-    readonly userId: string;
-    readonly notification: ApnsNotificationPayload;
-  }) {
-    if (input.notification.phase === undefined || input.notification.updatedAt === undefined) {
-      return true;
-    }
-    return yield* stateIdentityIsCurrent({
-      userId: input.userId,
-      environmentId: input.notification.environmentId,
-      threadId: input.notification.threadId,
-      phase: input.notification.phase,
-      updatedAt: input.notification.updatedAt,
-    });
   });
 
   const currentSignedJobTarget = Effect.fnUntraced(function* (input: {
@@ -712,6 +711,7 @@ const make = Effect.gen(function* () {
               previousAggregate,
               nextAggregate: aggregate,
               preferences,
+              copy: agentActivityCopy(currentTarget.locale),
             }) ??
             alertForNewlyTerminal({
               previousAggregate,
@@ -719,19 +719,23 @@ const make = Effect.gen(function* () {
               preferences,
               nowMs: now.epochMilliseconds,
               includeUnobserved: true,
+              copy: agentActivityCopy(currentTarget.locale),
             }) ??
             (previousAggregate === null
               ? alertForFirstResult({
                   nextAggregate: aggregate,
                   preferences,
                   nowMs: now.epochMilliseconds,
-                  // The job names no thread, so its alert text identifies the published row.
-                  isPublished: (row) => {
-                    const rowAlert = alertForActivityRows([row]);
-                    return (
-                      rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
-                    );
-                  },
+                  // The job names no thread, so its alert text identifies the published row. The
+                  // text is in whatever language the device had when the job was queued.
+                  isPublished: (row) =>
+                    ALL_AGENT_ACTIVITY_COPIES.some((copy) => {
+                      const rowAlert = alertForActivityRows([row], copy);
+                      return (
+                        rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
+                      );
+                    }),
+                  copy: agentActivityCopy(currentTarget.locale),
                 })
               : null));
     }
@@ -766,6 +770,7 @@ const make = Effect.gen(function* () {
       apns,
       { ...input, aggregate, alert } as SendLiveActivityDeliveryInput,
       now,
+      liveActivityCopy(currentTarget.locale),
     );
     const result = yield* apns
       .sendLiveActivityRequest({
@@ -787,6 +792,7 @@ const make = Effect.gen(function* () {
         kind: input.kind,
         aggregate,
         deliveredAt: iso,
+        locale: currentTarget.locale,
       });
     } else if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
@@ -836,10 +842,6 @@ const make = Effect.gen(function* () {
       "relay.environment_id": notification.environmentId,
       "relay.thread_id": notification.threadId,
     });
-    const request = apns.makePushNotificationRequest({
-      token: input.token,
-      notification,
-    });
     const recoverTransportError = (cause: Apns.ApnsError) =>
       recoverApnsDeliveryTransportError(
         {
@@ -882,12 +884,11 @@ const make = Effect.gen(function* () {
         kind: "push_notification",
       });
     }
-    if (
-      !(yield* notificationStateIsCurrent({
-        userId: input.target.user_id,
-        notification,
-      }))
-    ) {
+    const stateCheck = yield* resolveCurrentNotificationState({
+      userId: input.target.user_id,
+      notification,
+    });
+    if (!stateCheck.current) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
         apnsReason: "Stale agent activity state skipped.",
@@ -916,6 +917,18 @@ const make = Effect.gen(function* () {
       });
       return staleJobResult({ deviceId: input.target.device_id, kind: "push_notification" });
     }
+    const deliveryNotification = stateCheck.state
+      ? sanitizeApnsNotificationPayload({
+          ...notificationForActivity(stateCheck.state, agentActivityCopy(currentTarget.locale)),
+          environmentId: notification.environmentId,
+          threadId: notification.threadId,
+          deepLink: notification.deepLink,
+        })
+      : notification;
+    const request = apns.makePushNotificationRequest({
+      token: input.token,
+      notification: deliveryNotification,
+    });
     const result = yield* apns
       .sendPushNotificationRequest({
         credentials: credentialsForTarget(config.apns, deliveryTarget),
@@ -1097,6 +1110,7 @@ const make = Effect.gen(function* () {
             : alertForTerminalAggregate({
                 aggregate: delivery.aggregate,
                 preferences: parsePreferences(input.target.preferences_json),
+                copy: agentActivityCopy(input.target.locale),
               })
           : delivery.alert;
       const result = yield* deliveryQueue.enqueueLiveActivity({

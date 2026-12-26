@@ -20,6 +20,7 @@ export function makeRelayDeviceRegistrationRequest(
     readonly pushToStartToken?: string;
     readonly notificationsEnabled: boolean;
     readonly preferences: Preferences;
+    readonly locale?: string;
   } & (
     | { readonly platform?: "ios"; readonly iosMajorVersion: number }
     | {
@@ -52,5 +53,6 @@ export function makeRelayDeviceRegistrationRequest(
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
       ...resolveThreadAlertKinds(input.preferences.notificationsOnlyWhenNeeded === true),
     },
+    ...(input.locale ? { locale: input.locale } : {}),
   };
 }

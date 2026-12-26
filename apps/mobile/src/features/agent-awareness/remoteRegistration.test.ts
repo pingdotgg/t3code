@@ -33,6 +33,7 @@ import {
 } from "../../persistence/mobile-preferences";
 import { MobileSecureStorageError } from "../../persistence/mobile-secure-storage";
 import * as MobileStorage from "../../persistence/mobile-storage";
+import { setActiveLocale } from "../../i18n/messages";
 import {
   __resetAgentAwarenessRemoteRegistrationForTest,
   agentAwarenessNotificationsReady,
@@ -524,6 +525,95 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
     }).pipe(Effect.provide(layerRelayTest));
   });
+
+  function setupHeldDeviceRegistration(holdOnCall: number) {
+    const fetchMock = stubRelayFetch();
+    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+    const stubbed = fetchMock.getMockImplementation()!;
+    const recordedLocales: Array<string | undefined> = [];
+    const heldStarted = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let deviceRequestCount = 0;
+    fetchMock.mockImplementation(async (request: RequestInfo | URL, init?: RequestInit) => {
+      const url = request instanceof Request ? request.url : String(request);
+      if (!url.endsWith("/v1/mobile/devices")) return stubbed(request);
+      deviceRequestCount += 1;
+      const body =
+        request instanceof Request
+          ? await request.clone().text()
+          : (init?.body as string | undefined);
+      recordedLocales.push((JSON.parse(body ?? "{}") as { locale?: string }).locale);
+      if (deviceRequestCount === holdOnCall) {
+        heldStarted.resolve();
+        await release.promise;
+      }
+      return stubbed(request);
+    });
+    return {
+      recordedLocales,
+      heldStarted: heldStarted.promise,
+      release: () => release.resolve(),
+    };
+  }
+
+  it.effect("re-registers in a language switched while a registration is in flight", () => {
+    const { recordedLocales, heldStarted, release } = setupHeldDeviceRegistration(1);
+    return Effect.gen(function* () {
+      const background = yield* Effect.forkChild(runBackgroundOperations());
+      yield* Effect.promise(() => heldStarted);
+      setActiveLocale("zh");
+      release();
+      yield* Fiber.join(background);
+      yield* runBackgroundOperations();
+      expect(recordedLocales).toEqual(["en", "zh"]);
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => setActiveLocale("en"))),
+      Effect.provide(layerRelayTest),
+    );
+  });
+
+  it.effect(
+    "replaces a pending locale when switching back to the active locale and away again",
+    () => {
+      const { recordedLocales, heldStarted, release } = setupHeldDeviceRegistration(2);
+      const thirdLookupStarted = Promise.withResolvers<void>();
+      const releaseThirdLookup = Promise.withResolvers<void>();
+      let tokenLookups = 0;
+      vi.mocked(Notifications.getDevicePushTokenAsync).mockImplementation(async () => {
+        tokenLookups += 1;
+        if (tokenLookups === 3) {
+          thirdLookupStarted.resolve();
+          await releaseThirdLookup.promise;
+        }
+        return { type: "ios", data: "apns-device-token" };
+      });
+
+      return Effect.gen(function* () {
+        yield* runBackgroundOperations();
+        expect(recordedLocales).toEqual(["en"]);
+
+        setActiveLocale("zh");
+        const secondRun = yield* Effect.forkChild(runBackgroundOperations());
+        yield* Effect.promise(() => heldStarted);
+
+        setActiveLocale("en");
+        setActiveLocale("zh");
+        release();
+
+        yield* Effect.promise(() => thirdLookupStarted.promise);
+        setActiveLocale("en");
+        releaseThirdLookup.resolve();
+
+        yield* Fiber.join(secondRun);
+        yield* runBackgroundOperations();
+        expect(recordedLocales.at(-1)).toBe("en");
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => setActiveLocale("en"))),
+        Effect.provide(layerRelayTest),
+      );
+    },
+  );
 
   it.effect("keeps a registered status when a later refresh fails", () => {
     stubRelayFetch();

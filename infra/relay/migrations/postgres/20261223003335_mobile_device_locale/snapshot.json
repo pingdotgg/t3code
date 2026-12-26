@@ -1,0 +1,63 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "b1dafbe8-9098-47d6-834c-74f98cc40b4d",
+  "prevIds": ["d6bfc09f-e879-4d70-8adc-6969ed1bfa7f"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_live_activities", "last_delivered_locale"],
+      "writes": [
+        "s|col|public.relay_live_activities.last_delivered_locale",
+        "n|col|public.relay_live_activities.last_delivered_locale",
+        "e|col|public.relay_live_activities.last_delivered_locale"
+      ],
+      "reads": ["n|tbl|public.relay_live_activities", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_mobile_devices", "locale"],
+      "writes": [
+        "s|col|public.relay_mobile_devices.locale",
+        "n|col|public.relay_mobile_devices.locale",
+        "e|col|public.relay_mobile_devices.locale"
+      ],
+      "reads": ["n|tbl|public.relay_mobile_devices", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_live_activities",
+        "name": "last_delivered_locale",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_mobile_devices",
+        "name": "locale",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

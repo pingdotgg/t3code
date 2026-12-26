@@ -46,7 +46,7 @@ describe("agentActivityWidget", () => {
     expect(result.expiries).toEqual([now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS]);
   });
 
-  it("omits staleness expiry when all rows are terminal", () => {
+  it("omits staleness expiry and translates the relay's copy when all rows are terminal", () => {
     const now = Date.parse("2026-12-01T10:00:00.000Z");
     const result = buildAgentActivityWidgetPayload(
       {
@@ -59,7 +59,7 @@ describe("agentActivityWidget", () => {
             threadTitle: "Shipped",
             modelTitle: "Claude",
             phase: "completed",
-            status: "Done",
+            status: "Fertig",
             updatedAt: "2026-12-01T10:00:00.000Z",
             deepLink: "/threads/env-1/thread-1",
           },
@@ -69,5 +69,7 @@ describe("agentActivityWidget", () => {
     );
 
     expect(result.expiries).toEqual([]);
+    expect(result.props.activities[0]?.status).toBe("Done");
+    expect(result.props.subtitle).toBe("Agent work completed");
   });
 });
