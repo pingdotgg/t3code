@@ -2747,22 +2747,6 @@ export function deriveThreadFeedPresentation(
       }
       continue;
     }
-    if (
-      liveFold?.agents &&
-      !liveFold.expanded &&
-      !fold &&
-      entry.type === "activity-group" &&
-      !entry.activities[0]?.projectedItem.workAnchorId &&
-      entry.runId === activeRunId &&
-      !staysOutOfFold(entry) &&
-      entry.activities.every(
-        ({ status, workEntry }) =>
-          status !== "failure" &&
-          (workEntry.itemType === "reasoning" ||
-            workEntryHiddenByToolCallVisibility(workEntry, "hideAll")),
-      )
-    )
-      continue;
     if (!collapsedEntryIds.has(entry.id)) {
       let visibleEntry: typeof entry | null = entry;
       if (

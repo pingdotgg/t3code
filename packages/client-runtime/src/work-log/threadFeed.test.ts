@@ -2066,7 +2066,7 @@ describe("buildThreadFeed", () => {
       opened.flatMap((entry) =>
         entry.type === "activity-group" ? entry.activities.map((a) => a.projectedItem.item.id) : [],
       ),
-    ).toEqual(["loaded"]);
+    ).toEqual(["loaded", "live"]);
     const present = (
       tail: ReadonlyArray<OrchestrationV2TurnItem>,
       toolCallVisibility: "showAll" | "zen" = "showAll",
