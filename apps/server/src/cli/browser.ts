@@ -109,7 +109,7 @@ const aptOffered = Effect.fn("browserSetup.aptOffered")(function* (names: Readon
 const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (baseDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = path.join(baseDir, "tools", "chrome-headless-shell");
+  const root = path.join(baseDir, "tools", "chrome");
   for (const platform of yield* fs.readDirectoryEntries(root).pipe(
     Effect.map(directoryCandidateNames),
     Effect.orElseSucceed(() => []),
@@ -118,7 +118,7 @@ const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (b
       Effect.map(directoryCandidateNames),
       Effect.orElseSucceed(() => []),
     )) {
-      const executable = path.join(root, platform, version, "chrome-headless-shell");
+      const executable = path.join(root, platform, version, "chrome");
       if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
         return Option.some(executable);
       }
