@@ -194,8 +194,11 @@ const WrappedViewBase = Html.component({
       return next === null ? $ : $.evolve(next);
     },
   },
-  subscriptions: ({ model }) => {
+  subscriptions: ({ model, props, queries }) => {
     const playing = model.playing;
+    // Enter starts only once every machine has been read; Start anyway is a button.
+    const readingAny =
+      playing === null && wrappedState(props.environments, queries.histories, true).isLoading;
     const last = playing === null ? 0 : slidesOf(playing).length - 1;
     return [
       !model.patience &&
@@ -221,7 +224,7 @@ const WrappedViewBase = Html.component({
           }
           if (press.key === "Escape") return WrappedMessage.PressedClose();
           if (playing === null) {
-            return press.key === "Enter" && !press.editable
+            return press.key === "Enter" && !press.editable && !readingAny
               ? WrappedMessage.PressedStart()
               : undefined;
           }
@@ -303,12 +306,25 @@ const WrappedViewBase = Html.component({
                   onPress: WrappedMessage.PressedConnectDevices(),
                 }).children(m(msg("Connect devices"))),
               ),
+              // A slow machine is still being read: Start waits for it, Start anyway does not.
+              !isTooFew &&
+                canStart &&
+                state.isLoading &&
+                Button(h, {
+                  size: "lg",
+                  variant: "ghost",
+                  onPress: WrappedMessage.PressedStart(),
+                }).children(m(msg("Start anyway"))),
               !isTooFew &&
                 Button(h, {
                   size: "lg",
-                  disabled: !canStart,
+                  disabled: !canStart || state.isLoading,
                   onPress: WrappedMessage.PressedStart(),
-                }).children(state.isPending ? m(msg("Reading your year…")) : m(msg("Start"))),
+                }).children(
+                  state.isPending || state.isLoading
+                    ? m(msg("Reading your year…"))
+                    : m(msg("Start")),
+                ),
             ),
         ),
       );

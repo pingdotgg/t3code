@@ -6,6 +6,7 @@ import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
 import { it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -109,4 +110,32 @@ it.effect(
         ]),
       ),
     ),
+);
+
+const slowBox = Deferred.makeUnsafe<void>();
+
+it.effect("Start waits for a machine still being read, and Start anyway plays without it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Slow box · reading…", { exact: true })).toExist();
+    yield* play.expect(button("Reading your year…")).toBeDisabled();
+    // Past the start page's patience the ready machines can start on their own.
+    yield* TestClock.adjust("5 seconds");
+    yield* play.expect(button("Reading your year…")).toBeDisabled();
+    // Enter waits for every machine too.
+    yield* play.press("Enter");
+    yield* play.expectIgnored();
+    yield* play.click(button("Start anyway"));
+    yield* play.expect(firstSlide).toExist();
+  }).pipe(
+    Effect.provide(
+      wrappedApp("/wrapped", { history: WRAPPED_HISTORY }, [
+        {
+          environmentId: EnvironmentId.make("slow-box"),
+          label: "Slow box",
+          wrapped: { history: WRAPPED_HISTORY, held: Deferred.await(slowBox) },
+        },
+      ]),
+    ),
+  ),
 );
