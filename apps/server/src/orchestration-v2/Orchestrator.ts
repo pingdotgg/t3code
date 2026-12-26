@@ -21511,13 +21511,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const child = yield* projectionStore
           .getThreadRecords(
             command.threadId,
-            ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
-            { messageRoles: ["user"], runtimeRequestStatuses: ["pending"] },
+            ["runs", "messages", "subagents", "providerThreads", "turnItems", "runtimeRequests"],
+            {
+              messageRoles: ["user"],
+              turnItemTypes: ["user_message"],
+              turnItemStatuses: ["pending"],
+              runtimeRequestStatuses: ["pending"],
+            },
           )
           .pipe(mapDispatchError(command));
-        const followUpRun = child.runs
-          .filter((run) => run.delegatedTaskId === input.taskId)
-          .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+        const taskRuns = delegatedTaskRuns(child, input.taskId);
+        const followUpRun = delegatedTaskResultRun(taskRuns, child.messages);
         const progress = followUpRun === undefined ? progressAfterTurn(child) : undefined;
         const awaitingRun = followUpRun ?? progress?.resultRun;
         const unsettled =
@@ -21535,9 +21539,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? child.thread.forkedFrom?.type === "node" &&
               child.thread.forkedFrom.nodeId === input.taskId &&
               progress !== undefined &&
-              progress.state !== "result_available"
+              (progress.state !== "result_available" ||
+                (progress.resultRun !== undefined &&
+                  (yield* childAwaitsFollowUp(child, child.runs, progress.resultRun).pipe(
+                    mapDispatchError(command),
+                  ))))
             : delegatedTaskTerminalStatus(runOutcome(followUpRun)) === null ||
-              delegatedTaskAwaitsWork(delegatedTaskRuns(child, input.taskId), child));
+              delegatedTaskAwaitsWork(taskRuns, child) ||
+              (yield* childAwaitsFollowUp(child, taskRuns, followUpRun).pipe(
+                mapDispatchError(command),
+              )));
         yield* threadDispatch.withLock(
           command.threadId,
           Effect.gen(function* () {
@@ -21554,9 +21565,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 { messageRoles: ["user"] },
               )
               .pipe(mapDispatchError(command));
-            const followUpRun = child.runs
-              .filter((run) => run.delegatedTaskId === input.taskId)
-              .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+            const followUpRun = delegatedTaskResultRun(
+              delegatedTaskRuns(child, input.taskId),
+              child.messages,
+            );
             const activeRun = child.runs
               .filter(isLiveRun)
               .toSorted((a, b) => b.ordinal - a.ordinal)[0];

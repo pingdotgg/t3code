@@ -1256,6 +1256,103 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       }),
   );
 
+  it.effect(
+    "cancels a task held for restart continuation even with no active or queued child run",
+    () =>
+      Effect.gen(function* () {
+        const parentThreadId = ThreadId.make("thread:mcp-cancel-held-restart-parent");
+        const childThreadId = ThreadId.make("thread:mcp-cancel-held-restart-child");
+        const childRunId = RunId.make("run:mcp-cancel-held-restart-child");
+        const taskId = NodeId.make("node:mcp-cancel-held-restart-task");
+        const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+        const now = yield* DateTime.now;
+        const parentProjection = makeThreadProjection(parentThreadId, {
+          subagents: [
+            makeSubagent({
+              id: taskId,
+              threadId: parentThreadId,
+              childThreadId,
+              model: "gpt-5.6-terra",
+              status: "running",
+              result: null,
+              completionDelivery: { state: "pending", observedByRunId: null },
+            }),
+          ],
+        });
+        const childProjection = makeThreadProjection(childThreadId, {
+          thread: { title: "Child" },
+          runs: [
+            makeRun({
+              id: childRunId,
+              threadId: childThreadId,
+              ordinal: 1,
+              status: "cancelled",
+              startedAt: now,
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "gpt-5.6-terra",
+              },
+            }),
+          ],
+        });
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:mcp-cancel-held-restart"),
+          requestNamespace: "provider-session:mcp-cancel-held-restart",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:mcp-cancel-held-restart",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const status = yield* service.taskStatus(scope, taskId);
+          assert.equal(status.status, "running");
+          assert.equal(status.workState, "working");
+          assert.isFalse(status.hasPendingChildRuns);
+
+          const cancelled = yield* service.cancelTask(scope, {
+            taskId,
+            clientRequestId: "cancel-held-restart",
+          });
+          assert.deepEqual(cancelled, { taskId, status: "cancel_requested" });
+          const commands = yield* Ref.get(dispatched);
+          assert.isTrue(
+            commands.some(
+              (command) => command.type === "thread.stop" && command.threadId === childThreadId,
+            ),
+          );
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(
+                      threadId === parentThreadId ? parentProjection : childProjection,
+                    ),
+                  getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+                  listAppOwnedChildThreadIds: () => Effect.succeed([]),
+                  delegatedTaskResultPending: () => Effect.succeed(true),
+                  stopDelegatedTasks: () => Effect.void,
+                  cancelDelegatedTask: ({ command }) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]),
+                  dispatch: (command) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                      Effect.as(emptyDispatchResult),
+                    ),
+                }),
+            }),
+          ),
+        );
+      }),
+  );
+
   it.effect("returns cancel requested when post-stop disposal fails", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-cancel-dispose-failed-parent");
@@ -5745,6 +5842,184 @@ describe("OrchestratorMcpService thread stop", () => {
           );
           assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
           assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "task_cancel settles a child waiting only on a held user message while keeping it for Resume",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("codex");
+        const instanceId = ProviderInstanceId.make("codex");
+        const modelSelection = { instanceId, model: "gpt-5.4" };
+        const cwd = yield* checkpointWorkspace("task-cancel-held-user-message");
+        const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        let onInterrupt: Effect.Effect<void> = Effect.void;
+        const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId,
+          driver,
+          model: modelSelection.model,
+          cwd,
+          capabilities: CodexProviderCapabilities,
+          turns,
+          onInterrupt: () => Effect.suspend(() => onInterrupt),
+        });
+        const layerTest = OrchestratorMcpService.layer.pipe(
+          Layer.provideMerge(
+            McpToolkitSupport.makeMcpTestBaseLayer({
+              prefix: "t3-task-cancel-held-user-",
+              name: "task-cancel-held-user-message",
+              adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+              environmentDescriptor: defaultEnvDescriptor,
+            }),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const parentThreadId = ThreadId.make("thread:task-cancel-held-user-parent");
+          const watch = (predicate: (event: OrchestrationV2StoredEvent["event"]) => boolean) =>
+            orchestrator.streamDomainEvents.pipe(
+              Stream.filter(predicate),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped,
+            );
+          const turnRunning = () =>
+            watch(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            );
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-parent"),
+            threadId: parentThreadId,
+            projectId: ProjectId.make("project:task-cancel-held-user"),
+            title: "Parent",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const parentRunning = yield* turnRunning();
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-parent"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("message:start-parent"),
+            text: "Delegate a task",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(parentRunning);
+
+          const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+          const childRunning = yield* turnRunning();
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate"),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "Inspect repo",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(childRunning);
+          const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+          const childThreadId = task.childThreadId!;
+          const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
+          const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
+            .providerTurns[0]!;
+          const now = yield* DateTime.now;
+          onInterrupt = Effect.forEach(
+            [
+              {
+                type: "provider_turn.updated",
+                driver,
+                providerTurn: { ...childTurn, status: "interrupted", completedAt: now },
+              },
+              {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: childTurn.providerThreadId,
+                providerTurnId: childTurn.id,
+                runOrdinal: child.turn.runOrdinal,
+                status: "interrupted",
+                failure: null,
+                threadDisposition: "reusable",
+              },
+            ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
+            (event) => Queue.offer(child.events, event),
+            { discard: true },
+          );
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("queue-user-child"),
+            threadId: childThreadId,
+            messageId: MessageId.make("message:user-child"),
+            text: "Wait, check this next",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("user-stop-child"),
+            threadId: childThreadId,
+            stopDelegatedTasks: false,
+          });
+          yield* worker.drain();
+
+          const scope: McpInvocationScope = {
+            environmentId: defaultEnvDescriptor.environmentId,
+            requestNamespace: "provider-session:task-cancel-held-user",
+            thread: {
+              threadId: parentThreadId,
+              providerSessionId: "provider-session:task-cancel-held-user",
+              providerInstanceId: instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 1,
+          };
+          const beforeStatus = yield* service.taskStatus(scope, task.id);
+          assert.equal(beforeStatus.status, "running");
+          assert.equal(beforeStatus.workState, "working");
+          assert.isFalse(beforeStatus.hasPendingChildRuns);
+
+          const cancelled = yield* service.cancelTask(scope, {
+            taskId: task.id,
+            clientRequestId: "cancel-held-user-msg",
+          });
+          yield* worker.drain();
+          assert.equal(cancelled.status, "cancel_requested");
+
+          const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
+          const userRun = childAfter.runs.find((run) => run.id !== child.turn.runId)!;
+          assert.equal(userRun.status, "queued");
+          assert.equal(userRun.queueHeld, true);
+
+          const afterStatus = yield* service.taskStatus(scope, task.id);
+          assert.equal(afterStatus.status, "interrupted");
+          assert.equal(afterStatus.workState, "result_available");
+          assert.isFalse(afterStatus.hasPendingChildRuns);
         }).pipe(Effect.provide(layerTest));
       }),
   );
