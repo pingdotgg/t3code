@@ -138,7 +138,7 @@ function openVsxThemeId(extensionId: string, source: string): string {
   return `ovx-theme-${shortHash(`${extensionId}:${source}`)}`;
 }
 
-function openVsxCollectionId(extensionId: string): string {
+export function openVsxCollectionId(extensionId: string): string {
   const normalized = `open-vsx:${extensionId.toLowerCase()}`;
   return /^[a-z0-9][a-z0-9.:-]{0,127}$/.test(normalized)
     ? normalized
@@ -352,6 +352,37 @@ export async function searchOpenVsxThemes(
     throw localizedError(resolve, msg("Open VSX theme details are unavailable right now."));
   }
   return completedDetails.flatMap((result) => (result.value ? [result.value] : [])).slice(0, 8);
+}
+
+/** Reads one extension's current version by its `namespace.name`. */
+export async function loadOpenVsxTheme(
+  extensionId: string,
+  signal?: AbortSignal,
+  resolve: M = mSource,
+): Promise<OpenVsxThemeExtension> {
+  const extension = await withSearchTimeout(
+    async (requestSignal) => {
+      const path = extensionId.split(".").map(encodeURIComponent).join("/");
+      const response = await fetch(`https://open-vsx.org/api/${path}`, { signal: requestSignal });
+      if (!response.ok)
+        throw localizedError(resolve, msg("Open VSX theme details are unavailable right now."));
+      const bytes = await readCappedResponse(
+        response,
+        MAX_DETAIL_BYTES,
+        resolve,
+        msg("Open VSX returned an unexpectedly large detail response."),
+      );
+      return extensionFromDetail(
+        parseJsoncObject(new TextDecoder().decode(bytes), extensionId, resolve),
+        resolve,
+      );
+    },
+    resolve,
+    signal,
+  );
+  if (extension === null)
+    throw localizedError(resolve, msg("Open VSX theme details are unavailable right now."));
+  return extension;
 }
 
 function parseJsoncObject(

@@ -289,7 +289,7 @@ import {
 } from "../composerDraftStore";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import {
   activeSearchResultIndex,
   createSearchHighlight,
@@ -1163,8 +1163,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
   const acknowledgeWoke = useMarkThreadVisited();
-  // A Settings or Usage modal keeps the thread behind it current.
-  const routeTarget = useShownThreadRouteTarget().shownTarget;
+  const routeTarget = useThreadRouteTarget();
   // Read matches, not location, so this agrees with the params routeTarget reads.
   const routeUtilityPathname = useMatches({
     select: (matches) =>

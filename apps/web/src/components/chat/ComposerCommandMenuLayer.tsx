@@ -1,7 +1,8 @@
-import { type ReactNode, useDeferredValue, useLayoutEffect, useState } from "react";
+import { type ReactNode, use, useDeferredValue, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
 import { usePortalContainer } from "../ui/portal-container";
+import { HiddenThreadContext } from "./backgroundThread";
 
 type ComposerCommandMenuPosition = {
   bottom: number;
@@ -37,6 +38,7 @@ export function ComposerCommandMenuLayer(props: {
   const { anchor, canOverflowTop = false } = props;
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null);
   const portalContainer = usePortalContainer();
+  const hiddenThread = use(HiddenThreadContext);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the menu from the composer's DOM rect, tracking window resize, scroll and ancestor resizes
   useLayoutEffect(() => {
@@ -95,7 +97,7 @@ export function ComposerCommandMenuLayer(props: {
     };
   }, [anchor, canOverflowTop]);
 
-  if (!anchor || !position) return null;
+  if (!anchor || !position || hiddenThread) return null;
 
   return createPortal(
     // An open modal (such as a sheet at z-(--z-sheet)) marks the page aria-hidden; hide with it so z-50 can't paint over.

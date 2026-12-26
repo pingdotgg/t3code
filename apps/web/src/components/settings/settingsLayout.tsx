@@ -1,12 +1,16 @@
-import { SETTINGS_ROW_DIVIDERS, SettingsGroup } from "./SettingsGroup";
+import { SettingsGroup } from "./SettingsGroup";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { SettingsDetailOpenContext } from "./SettingsDetail";
+import { SettingsPageHead } from "./SettingsPageHead";
 import { textDirection } from "../../textDirection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
-import { InfoIcon, Undo2Icon } from "lucide-react";
+import { ChevronRightIcon, InfoIcon, Undo2Icon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -14,7 +18,11 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
   useContext,
+  useEffectEvent,
   useId,
+  useLayoutEffect,
+  useRef,
+  useState,
 } from "react";
 
 import {
@@ -22,13 +30,14 @@ import {
   usePrimarySettingsAvailable,
 } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Badge } from "../ui/badge";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
-import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import {
   isProjectScopedSettingKey,
   listProjectOverrides,
@@ -172,8 +181,14 @@ export function useSettingsSearchTarget<T extends HTMLElement>(id: string | unde
   const isSearchTarget = id !== undefined && id === targetId;
   const targetRef = (target: T | null) => {
     if (target && isSearchTarget) {
-      scrollAndFocusSettingsTarget(target, highlightTarget);
-      onTargetHandled();
+      // A kept-mounted row can attach while its parent is still closed. Let the
+      // section's layout effect open it before consuming the search target.
+      const frame = requestAnimationFrame(() => {
+        if (!target.isConnected || !target.checkVisibility()) return;
+        scrollAndFocusSettingsTarget(target, highlightTarget);
+        onTargetHandled();
+      });
+      return () => cancelAnimationFrame(frame);
     }
   };
 
@@ -227,6 +242,10 @@ export function SettingsSection({
   headerAction,
   description,
   variant = "grouped",
+  collapsible = false,
+  summary,
+  open: openProp,
+  onOpenChange,
   children,
   className,
   ...sectionProps
@@ -238,68 +257,119 @@ export function SettingsSection({
   headerAction?: ReactNode;
   /** A line under the title on what the section is for, when its rows don't say. */
   description?: ReactNode;
+  /** `plain` leaves out the hairlines, for content that draws its own. */
   variant?: "grouped" | "plain";
+  /** Starts closed, for rows few people change. A search for one of them opens it. */
+  collapsible?: boolean;
+  /** What is set inside a closed section. */
+  summary?: ReactNode;
+  /** Lets the page open a collapsible section itself. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
+  const searchTargetId = useSettingsSearchTargetId();
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [ownOpen, setOwnOpen] = useState(!collapsible);
+  const open = openProp ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  };
+  const openForSearch = useEffectEvent(() => setOpen(true));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the searched row is known only once the closed panel's DOM exists
+  useLayoutEffect(() => {
+    if (!searchTargetId || !collapsible) return;
+    if (
+      searchTargetId === sectionProps.id ||
+      contentRef.current?.querySelector(`#${CSS.escape(searchTargetId)}`)
+    ) {
+      openForSearch();
+    }
+  }, [collapsible, searchTargetId, sectionProps.id]);
+  const heading = (
+    <span className="flex min-h-7 min-w-0 items-center gap-2 text-base font-semibold tracking-tight text-foreground">
+      {icon}
+      <span
+        className="text-start [overflow-wrap:anywhere]"
+        dir={typeof title === "string" ? textDirection(title) : undefined}
+      >
+        {title}
+      </span>
+    </span>
+  );
 
   return (
     <section
       {...sectionProps}
       ref={targetRef}
       tabIndex={sectionProps.id ? -1 : sectionProps.tabIndex}
-      className={cn(!hideTitle && "space-y-2.5", className)}
+      className={cn("outline-none", className)}
     >
       {hideTitle ? (
         <h2 className="sr-only">{title}</h2>
       ) : (
-        <div
-          data-settings-scroll-target
-          className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 sm:px-4"
-        >
-          <div className="flex min-w-0 items-center gap-1">
-            <h2 className="flex min-h-7 items-center gap-2 text-base font-semibold text-foreground">
-              {icon}
-              <span dir={typeof title === "string" ? textDirection(title) : undefined}>
-                {title}
-              </span>
-            </h2>
-            {titleAction}
+        <div data-settings-scroll-target className="pb-2">
+          <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <div className="flex min-w-0 flex-auto items-center gap-1">
+              <h2 className="min-w-0">
+                {collapsible ? (
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => setOpen(!open)}
+                    className="group/fold flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  >
+                    {heading}
+                    <ChevronRightIcon
+                      aria-hidden
+                      className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/fold:text-foreground motion-reduce:transition-none",
+                        open && "rotate-90",
+                      )}
+                    />
+                  </button>
+                ) : (
+                  heading
+                )}
+              </h2>
+              {titleAction}
+              {collapsible && summary ? (
+                <span
+                  className={cn(
+                    "min-w-0 truncate ps-1 text-xs text-muted-foreground transition-opacity duration-150",
+                    open && "opacity-0",
+                  )}
+                >
+                  {summary}
+                </span>
+              ) : null}
+            </div>
+            {headerAction ? (
+              <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div>
+            ) : null}
           </div>
-          {headerAction ? (
-            <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div>
-          ) : null}
           {description ? (
-            <p className="w-full text-xs text-muted-foreground">{description}</p>
+            <p className="max-w-2xl text-pretty text-xs text-muted-foreground">{description}</p>
           ) : null}
         </div>
       )}
-      <SettingsGroup data-settings-scroll-target={hideTitle ? "" : undefined} variant={variant}>
-        {children}
-      </SettingsGroup>
+      {collapsible ? (
+        <Collapsible open={open} onOpenChange={setOpen}>
+          <CollapsiblePanel keepMounted>
+            <SettingsGroup ref={contentRef} variant={variant}>
+              {children}
+            </SettingsGroup>
+          </CollapsiblePanel>
+          {open ? null : <div className="border-t border-border/60" />}
+        </Collapsible>
+      ) : (
+        <SettingsGroup data-settings-scroll-target={hideTitle ? "" : undefined} variant={variant}>
+          {children}
+        </SettingsGroup>
+      )}
     </section>
-  );
-}
-
-export function SettingsUnavailableGroup({
-  children,
-  message,
-}: {
-  children: ReactNode;
-  message?: ReactNode;
-}) {
-  if (message === undefined) return children;
-
-  return (
-    <div className="border-border/60 bg-muted/20 py-1.5">
-      <div className="flex items-start gap-2 px-3 py-2 text-xs leading-relaxed text-muted-foreground sm:px-4">
-        <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
-        <p>{message}</p>
-      </div>
-      <div className={cn(SETTINGS_ROW_DIVIDERS, "[&_h3]:opacity-64 [&_p]:opacity-64")}>
-        {children}
-      </div>
-    </div>
   );
 }
 
@@ -330,13 +400,26 @@ function projectOverrides(
   });
 }
 
+/** Marks what this device keeps, while the page is set to one machine. */
+export function ThisDeviceTag() {
+  const context = useOptionalSettingsScope();
+  if (context === null || context.deviceOnly || context.scope.kind !== "environment") return null;
+  return (
+    <Badge variant="secondary" size="sm">
+      <T>This device</T>
+    </Badge>
+  );
+}
+
 export function SettingsRow({
   title,
+  badge,
   description,
   status,
   resetAction,
   onResetOverride,
   control,
+  stacked = false,
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
@@ -349,11 +432,14 @@ export function SettingsRow({
   ...rowProps
 }: Omit<ComponentPropsWithoutRef<"div">, "title"> & {
   title: ReactNode;
+  /** After the title, outside its accessible name. */
+  badge?: ReactNode;
   description?: ReactNode;
   status?: ReactNode;
   resetAction?: ReactNode;
   onResetOverride?: () => void;
   control?: ReactNode;
+  stacked?: boolean;
   serverScoped?: boolean;
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
@@ -449,7 +535,7 @@ export function SettingsRow({
       <SettingsInertControl
         reason={inertReason}
         labelledBy={titleId}
-        className="w-full @min-[32rem]/settings-row:w-auto"
+        className="w-full has-[[data-slot=switch]]:w-auto @min-[32rem]/settings-row:w-auto"
       >
         {control}
       </SettingsInertControl>
@@ -513,17 +599,25 @@ export function SettingsRow({
       tabIndex={rowProps.tabIndex ?? -1}
       data-slot="settings-row"
       className={cn(
-        "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
-        children ? "pt-3 pb-1" : "py-3",
+        "group/settings-row @container/settings-row py-3.5 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
         className,
       )}
     >
-      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
+      <div
+        className={cn(
+          "flex flex-col gap-3",
+          // A switch stays beside its title at any width, unless an amount next to it needs the room.
+          !stacked &&
+            "has-[[data-slot=switch]]:not-has-[[data-slot=number-field]]:flex-row has-[[data-slot=switch]]:not-has-[[data-slot=number-field]]:items-center has-[[data-slot=switch]]:not-has-[[data-slot=number-field]]:justify-between @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
+        )}
+      >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3 id={titleId} className="min-w-0 text-sm font-medium text-foreground">
               {title}
             </h3>
+            {badge}
+            {devicePreference ? <ThisDeviceTag /> : null}
             {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
                 {renderedReset}
@@ -532,7 +626,8 @@ export function SettingsRow({
             {renderedInheritance ? (
               <span
                 className={cn(
-                  "inline-flex h-5 w-5 shrink-0 items-center justify-center",
+                  "inline-flex h-5 shrink-0 items-center justify-center",
+                  inheritance.state !== "overridden" && "w-5",
                   // Values set right here explain nothing new, so their marker waits for hover or focus.
                   (inheritance.state === "default" || inheritance.state === "environment") &&
                     overridingProjects.length === 0 &&
@@ -549,11 +644,13 @@ export function SettingsRow({
             </p>
           ) : null}
           {renderedStatus ? (
-            <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
+            <div className="pt-0.5 text-xs text-muted-foreground empty:hidden">
+              {renderedStatus}
+            </div>
           ) : null}
         </div>
         {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 has-[[data-slot=switch]]:w-auto @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:w-52 @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-0">
             {renderedControl}
           </div>
         ) : null}
@@ -754,14 +851,30 @@ export function SettingsLoadingNotice() {
   );
 }
 
+/** What the page is for, under its title; set by a parent that also draws the page per machine. */
+export const SettingsPageIntroContext = createContext<ReactNode>(null);
+
+/** Set where a page repeats for several machines, so each copy is a group instead of a page. */
+export const SettingsMachineGroupContext = createContext<{
+  readonly label: string;
+  readonly kind: EnvironmentMachineKind;
+  readonly first: boolean;
+} | null>(null);
+
 export function SettingsPageContainer({
+  action,
+  intro: ownIntro,
   banner,
   children,
   className,
   width = "readable",
   searchTargetFallbacks,
 }: {
-  /** Goes above the scope sentence. */
+  /** The one thing to do on this page, beside its title. */
+  action?: ReactNode;
+  /** A short word on what the page is for, under its title. */
+  intro?: ReactNode;
+  /** Goes above the first section. */
   banner?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -784,6 +897,42 @@ export function SettingsPageContainer({
     });
   };
 
+  const inheritedIntro = useContext(SettingsPageIntroContext);
+  const detailOpen = useContext(SettingsDetailOpenContext);
+  const group = useContext(SettingsMachineGroupContext);
+  const intro = ownIntro ?? inheritedIntro;
+
+  if (group) {
+    return (
+      <SettingsSearchTargetProvider
+        // Every machine has the same sections, and a search result means one place.
+        targetId={
+          targetId === null || !group.first ? null : (searchTargetFallbacks?.[targetId] ?? targetId)
+        }
+        highlightTarget={highlightTarget}
+        onTargetHandled={clearTargetHash}
+      >
+        <section aria-label={group.label} className="flex min-w-0 flex-col gap-6">
+          <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/60 py-2 ps-3.5 pe-2">
+            <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-tight">
+              <EnvironmentMachineIcon
+                aria-hidden
+                kind={group.kind}
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <span className="truncate" dir={textDirection(group.label)}>
+                {group.label}
+              </span>
+            </h2>
+            {action}
+          </div>
+          {banner}
+          {children}
+        </section>
+      </SettingsSearchTargetProvider>
+    );
+  }
+
   return (
     <SettingsSearchTargetProvider
       targetId={targetId === null ? null : (searchTargetFallbacks?.[targetId] ?? targetId)}
@@ -791,12 +940,17 @@ export function SettingsPageContainer({
       onTargetHandled={clearTargetHash}
     >
       <div
-        className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"
+        // Positioned, so hidden labels inside scroll with it instead of stretching the page around it.
+        className="topbar-scroll-fade scrollbar-gutter-both relative flex-1 overflow-y-auto"
         data-settings-page-scroll
       >
-        <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
+        <WorkspacePageContainer
+          width={width}
+          className={cn("gap-6 @lg/settings-page:gap-8", className)}
+        >
+          <SettingsPageHead action={action} />
+          {detailOpen ? null : intro}
           {banner}
-          <SettingsScopeSentence />
           {children}
         </WorkspacePageContainer>
       </div>

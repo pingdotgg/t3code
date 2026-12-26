@@ -293,9 +293,9 @@ function ProviderInstallationRow(
     runtime.running !== null || !enabled || runtime.installed
       ? null
       : program.customBinary
-        ? gt`Check the command below.`
+        ? gt`Check the command under Advanced.`
         : provider.setup?.canInstall !== true
-          ? gt`T3 Code can't install it here. Install it yourself or set its command below.`
+          ? gt`T3 Code can't install it here. Install it yourself or set its command under Advanced.`
           : installerNote === null
             ? null
             : m(installerNote);

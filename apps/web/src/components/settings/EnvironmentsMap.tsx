@@ -928,7 +928,7 @@ function FleetCanvas({
             />
           </InputGroup>
         </div>
-        <p role="status" className="min-w-0 text-2xs text-muted-foreground">
+        <p role="status" className="min-w-0 text-xs text-muted-foreground">
           {matches === null
             ? null
             : matchIds.length === 0
@@ -943,7 +943,7 @@ function FleetCanvas({
         </p>
         <div className="ml-auto flex items-center gap-2">
           {selected.size > 0 ? (
-            <span className="flex items-center gap-1 text-2xs text-foreground">
+            <span className="flex items-center gap-1 text-xs text-foreground">
               <span role="status" className="tabular-nums">
                 {gt({ context: "how many machines are selected on a map" })`${plural(
                   { count: selected.size },
@@ -1123,7 +1123,7 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
   return (
     <ul
       aria-label={gt`How to read the lines`}
-      className="flex min-w-0 items-center gap-x-3 overflow-clip text-2xs whitespace-nowrap text-muted-foreground"
+      className="flex min-w-0 items-center gap-x-3 overflow-clip text-xs whitespace-nowrap text-muted-foreground"
     >
       <li className="flex items-center gap-1.5">
         {sample("in-use")}

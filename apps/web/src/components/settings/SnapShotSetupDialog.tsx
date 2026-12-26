@@ -4,6 +4,7 @@ import type { DesktopSnapShotSetupAction, DesktopSnapShotState } from "@t3tools/
 import { isModifierPairShortcut } from "@t3tools/contracts/settings";
 import { useState, type ReactNode } from "react";
 import { MacAccessibilityIcon, MacScreenRecordingIcon } from "../Icons";
+import { SettingsNote } from "./SettingsNote";
 import { CaptureShortcutConfig } from "./CaptureShortcutConfig";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription } from "../ui/dialog";
@@ -249,7 +250,7 @@ export function SnapShotSetupDialog({
         <WizardPanel>
           <div className="space-y-4 text-sm">
             <div className="space-y-2" aria-live="polite">
-              <h3 className="flex items-center gap-2 font-medium">{title}</h3>
+              <h3 className="font-medium">{title}</h3>
               <DialogDescription>{description}</DialogDescription>
             </div>
             {step === "access" ? (
@@ -295,7 +296,7 @@ export function SnapShotSetupDialog({
                 ) : null}
                 {helperBackend && helper?.status === "error" ? (
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="outline"
                     disabled={busy}
                     onClick={() => void onAction(installHelper)}
@@ -337,18 +338,18 @@ export function SnapShotSetupDialog({
               </div>
             )}
             {step === "shortcut" && !accessReady ? (
-              <p role="alert" className="text-destructive">
+              <SettingsNote tone="danger">
                 <T>Capture needs attention. Go back to check access.</T>
-              </p>
+              </SettingsNote>
             ) : null}
             {error ? (
-              <p role="alert" className="text-destructive">
+              <SettingsNote tone="danger">
                 <T>Couldn't finish this step. Try again or check Advanced for help.</T>
-              </p>
+              </SettingsNote>
             ) : null}
             {details.length > 0 || (step === "access" && (backend === "gnome" || helperBackend)) ? (
               <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer">
+                <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                   <T>Advanced</T>
                 </summary>
                 <div className="mt-3 space-y-3">
@@ -364,7 +365,7 @@ export function SnapShotSetupDialog({
                   ) : null}
                   {step === "access" && backend === "gnome" && extension?.status === "enabled" ? (
                     <Button
-                      size="xs"
+                      size="sm"
                       variant="ghost"
                       disabled={busy}
                       onClick={() => void onAction("disable-extension")}
@@ -374,7 +375,7 @@ export function SnapShotSetupDialog({
                   ) : null}
                   {step === "access" && helperBackend && helper?.status !== "not-installed" ? (
                     <Button
-                      size="xs"
+                      size="sm"
                       variant="ghost"
                       disabled={busy}
                       onClick={() => void onAction(removeHelper)}

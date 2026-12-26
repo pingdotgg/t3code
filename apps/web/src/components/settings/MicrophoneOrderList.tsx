@@ -22,6 +22,7 @@ import {
   preferredMicrophone,
 } from "../../speech/microphoneOrder";
 import { Button } from "../ui/button";
+import { SettingsStatusDot } from "./SettingsStatusDot";
 
 /** The saved microphone order. Keyboard users reorder with the step buttons. */
 export function MicrophoneOrderList(props: {
@@ -52,10 +53,7 @@ export function MicrophoneOrderList(props: {
       onDragEnd={handleDragEnd}
     >
       <SortableContext items={keys} strategy={verticalListSortingStrategy}>
-        <ol
-          aria-label={gt`Microphones, preferred first`}
-          className="divide-y divide-border/60 rounded-lg border border-border/60"
-        >
+        <ol aria-label={gt`Microphones, preferred first`} className="divide-y divide-border/60">
           {order.map((entry, index) => {
             const key = microphoneEntryKey(entry);
             const device =
@@ -110,7 +108,7 @@ function MicrophoneRow(props: {
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
         // Phones put the marker and controls on a second line so names stay readable.
-        "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 py-1.5 ps-3 pe-1.5 @min-[32rem]/settings-row:grid-cols-[1rem_auto_minmax(0,1fr)_auto_auto]",
+        "grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2 min-h-11 py-1.5 @min-[32rem]/settings-row:grid-cols-[1rem_auto_minmax(0,1fr)_auto_auto]",
         isDragging && "relative z-10 rounded-lg bg-background shadow-md",
       )}
     >
@@ -120,58 +118,63 @@ function MicrophoneRow(props: {
       </span>
       <span className="col-start-2 flex @min-[32rem]/settings-row:col-start-auto">
         {props.inUse ? (
-          <span className="rounded-sm bg-success/12 px-1 text-2xs text-success-foreground">
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <SettingsStatusDot tone="success" />
             <T>In use</T>
           </span>
         ) : props.notConnected ? (
-          <span className="text-2xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             <T>Not connected</T>
           </span>
         ) : null}
       </span>
-      <span
-        ref={setActivatorNodeRef}
-        {...listeners}
-        aria-hidden
-        className="hidden size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 hover:text-foreground active:cursor-grabbing @min-[32rem]/settings-row:flex"
-      >
-        <GripVerticalIcon className="size-3.5" />
-      </span>
-      <span className="flex items-center gap-0.5">
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="ghost-muted"
-          disabled={props.position === 1}
-          aria-label={gt`Move ${{ name }} up`}
-          onClick={() => props.onMove(-1)}
+      {props.count > 1 ? (
+        <span
+          ref={setActivatorNodeRef}
+          {...listeners}
+          aria-hidden
+          className="hidden size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:text-foreground active:cursor-grabbing @min-[32rem]/settings-row:flex"
         >
-          <ArrowUpIcon />
-        </Button>
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="ghost-muted"
-          disabled={props.position === props.count}
-          aria-label={gt`Move ${{ name }} down`}
-          onClick={() => props.onMove(1)}
-        >
-          <ArrowDownIcon />
-        </Button>
-        {props.onForget ? (
+          <GripVerticalIcon className="size-3.5" />
+        </span>
+      ) : null}
+      {props.count > 1 ? (
+        <span className="flex items-center gap-0.5">
           <Button
             type="button"
-            size="icon-xs"
+            size="icon-sm"
             variant="ghost-muted"
-            aria-label={gt`Forget ${{ name }}`}
-            onClick={props.onForget}
+            disabled={props.position === 1}
+            aria-label={gt`Move ${{ name }} up`}
+            onClick={() => props.onMove(-1)}
           >
-            <XIcon />
+            <ArrowUpIcon />
           </Button>
-        ) : (
-          <span aria-hidden className="size-7 sm:size-6" />
-        )}
-      </span>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost-muted"
+            disabled={props.position === props.count}
+            aria-label={gt`Move ${{ name }} down`}
+            onClick={() => props.onMove(1)}
+          >
+            <ArrowDownIcon />
+          </Button>
+          {props.onForget ? (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={gt`Forget ${{ name }}`}
+              onClick={props.onForget}
+            >
+              <XIcon />
+            </Button>
+          ) : (
+            <span aria-hidden className="size-8 sm:size-7" />
+          )}
+        </span>
+      ) : null}
     </li>
   );
 }

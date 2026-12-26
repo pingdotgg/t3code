@@ -54,21 +54,6 @@ export function shouldShowResourceMonitorRetry(input: {
   );
 }
 
-export function resourceHistoryBarHeight(input: {
-  readonly value: number;
-  readonly max: number;
-  readonly minimumVisiblePercent: number;
-}): number {
-  if (input.value <= 0) return 0;
-  return Math.max(input.minimumVisiblePercent, (input.value / Math.max(1, input.max)) * 100);
-}
-
-export function resourceHistoryCpuScaleMax(
-  buckets: ReadonlyArray<{ readonly avgCpuPercent: number }>,
-): number {
-  return Math.max(1, ...buckets.map((bucket) => bucket.avgCpuPercent));
-}
-
 export function formatCpuPercent(value: number): string {
   // Round like toFixed first: ICU rounds ties such as 0.15 up to 0.2.
   return formatFixed(Number(value.toFixed(1)), 1);

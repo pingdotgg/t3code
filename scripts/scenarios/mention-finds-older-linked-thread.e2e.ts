@@ -50,7 +50,7 @@ const linkEnvironments = Effect.fn("scenario.linkEnvironments")(function* (
 test(
   "The @ picker finds an older settled thread on a linked machine",
   WEB,
-  async ({ t3, app, screen }) => {
+  async ({ t3, app, browser, screen }) => {
     const project = await t3.project("primary");
     const current = await t3.thread({ project, title: "Current work", messages: ["first"] });
     const server = startSecondServer(app.baseUrl ?? "");
@@ -73,15 +73,16 @@ test(
       await runPromise(settle(SECOND_HOME, host, threadIds));
 
       await t3.open("/settings/connections");
-      await screen.getByRole("button", "List", { exact: true }).tap();
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog");
       await dialog.getByPlaceholder("backend.example.com").fill(host);
       await dialog.getByPlaceholder("PAIRCODE").fill(token);
       await dialog.getByRole("button", "Add environment").tap();
-      await expect(screen.getByRole("button", "More actions for Scenario")).toBeVisible({
-        timeout: 60_000,
-      });
+      await expect(
+        browser
+          .locator("[data-settings-list-item]")
+          .getByRole("button", "More actions for Scenario"),
+      ).toBeVisible({ timeout: 60_000 });
 
       await t3.open(current);
       await screen.getByRole("textbox").fill("@Ancient");

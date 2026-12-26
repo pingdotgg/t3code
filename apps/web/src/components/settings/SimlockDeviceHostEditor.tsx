@@ -36,6 +36,7 @@ import {
   type SimlockHostEnvironment,
   type SimlockTokenEntry,
 } from "./simlockDeviceHostsSettings.logic";
+import { FieldProblem } from "./SettingsItemRow";
 
 const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
@@ -112,8 +113,8 @@ export function SimlockDeviceHostEditor(props: {
     min: number,
     max: number,
   ) => (
-    <label className="block space-y-1.5">
-      <span>{label}</span>
+    <label className="grid gap-1.5">
+      <span className="font-medium">{label}</span>
       <Input
         type="number"
         min={min}
@@ -144,16 +145,18 @@ export function SimlockDeviceHostEditor(props: {
           }}
         >
           <DialogHeader>
-            <DialogTitle>{props.isNew ? gt`Add Simlock host` : gt`Edit Simlock host`}</DialogTitle>
+            <DialogTitle>
+              {props.isNew ? gt`Add a Simlock pool` : gt`Edit ${{ name: props.host.label }}`}
+            </DialogTitle>
             <DialogDescription>
               {several
-                ? gt`Each selected environment's server leases devices from your Simlock gateway with its own agent token, and releases them when they close.`
-                : gt`The environment's server leases devices from your Simlock gateway and releases them when they close.`}
+                ? gt`Each environment borrows devices from your Simlock gateway with its own token.`
+                : gt`This environment borrows devices from your Simlock gateway.`}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
-            <label className="block space-y-1.5 text-sm">
-              <span>
+            <label className="grid gap-1.5 text-sm">
+              <span className="font-medium">
                 <T>Name</T>
               </span>
               <Input
@@ -167,8 +170,8 @@ export function SimlockDeviceHostEditor(props: {
                 }}
               />
             </label>
-            <label className="block space-y-1.5 text-sm">
-              <span>
+            <label className="grid gap-1.5 text-sm">
+              <span className="font-medium">
                 <T>Gateway URL</T>
               </span>
               <Input
@@ -211,23 +214,10 @@ export function SimlockDeviceHostEditor(props: {
                 />
               ))}
               <p className="text-xs text-muted-foreground">
-                {several ? (
-                  <T>
-                    Leases, drives, and streams devices. Create one per environment with{" "}
-                    <code>simlock --gateway token create --role agent</code>, or leave it blank to
-                    add it later. A blank token uses the machine's{" "}
-                    <code>AGENT_DEVICE_DAEMON_AUTH_TOKEN</code> when its{" "}
-                    <code>AGENT_DEVICE_DAEMON_BASE_URL</code> is this gateway.
-                  </T>
-                ) : (
-                  <T>
-                    Leases, drives, and streams devices. Create one with{" "}
-                    <code>simlock --gateway token create --role agent</code>, or leave it blank to
-                    add it later. A blank token uses the machine's{" "}
-                    <code>AGENT_DEVICE_DAEMON_AUTH_TOKEN</code> when its{" "}
-                    <code>AGENT_DEVICE_DAEMON_BASE_URL</code> is this gateway.
-                  </T>
-                )}
+                <T>
+                  Create one with <code>simlock --gateway token create --role agent</code>. Left
+                  empty, it uses the token agent-device already has for this gateway.
+                </T>
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3 text-sm">
@@ -239,18 +229,14 @@ export function SimlockDeviceHostEditor(props: {
                 ? gt`A lease ends after the lease minutes even while in use.`
                 : gt`A lease ends after the lease minutes even while in use. Saving restarts this host, which releases its devices.`}
             </p>
-            {problem === null || !gatewayUrl ? null : (
-              <p className="text-xs text-destructive" role="alert">
-                {problem}
-              </p>
-            )}
+            {problem === null || !gatewayUrl ? null : <FieldProblem>{problem}</FieldProblem>}
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={props.busy} onClick={props.onClose}>
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={props.busy || problem !== null}>
-              {props.busy ? <Spinner size="xs" /> : null} <T>Save host</T>
+              {props.busy ? <Spinner size="xs" /> : null} {props.isNew ? <T>Add</T> : <T>Save</T>}
             </Button>
           </DialogFooter>
         </form>
@@ -320,8 +306,8 @@ function SimlockTokenField(props: {
       </span>
     ) : null;
   return (
-    <div className="space-y-1.5 text-sm">
-      <label htmlFor={id} className="block">
+    <div className="grid gap-1.5 text-sm">
+      <label htmlFor={id} className="block font-medium">
         {props.label}
       </label>
       <div className="flex items-center gap-2">

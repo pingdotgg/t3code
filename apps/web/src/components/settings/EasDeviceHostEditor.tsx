@@ -29,6 +29,8 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { parseEasDeviceHostDraft } from "./easDeviceHostsSettings.logic";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
+import { SettingsNote } from "./SettingsNote";
+import { FieldProblem } from "./SettingsItemRow";
 
 const FROM_THREAD_PROJECT = "thread-project";
 
@@ -153,8 +155,8 @@ export function EasDeviceHostEditor(props: {
     label: string,
     max: number,
   ) => (
-    <label className="block space-y-1.5">
-      <span>{label}</span>
+    <label className="grid gap-1.5">
+      <span className="font-medium">{label}</span>
       <Input
         type="number"
         min={1}
@@ -185,17 +187,16 @@ export function EasDeviceHostEditor(props: {
           }}
         >
           <DialogHeader>
-            <DialogTitle>{props.isNew ? gt`Add Expo host` : gt`Edit Expo host`}</DialogTitle>
+            <DialogTitle>
+              {props.isNew ? gt`Add Expo Simulators` : gt`Edit ${{ name: props.host.label }}`}
+            </DialogTitle>
             <DialogDescription>
-              <T>
-                The environment's server signs in to Expo and starts the sessions. Without a token
-                here it uses EXPO_TOKEN, then its eas login.
-              </T>
+              <T>Simulators that run in Expo's cloud. This needs a paid Expo account.</T>
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
-            <label className="block space-y-1.5 text-sm">
-              <span>
+            <label className="grid gap-1.5 text-sm">
+              <span className="font-medium">
                 <T>Name</T>
               </span>
               <Input
@@ -209,8 +210,8 @@ export function EasDeviceHostEditor(props: {
                 }}
               />
             </label>
-            <div className="space-y-1.5 text-sm">
-              <label htmlFor={tokenId} className="block">
+            <div className="grid gap-1.5 text-sm">
+              <label htmlFor={tokenId} className="block font-medium">
                 <T>Expo access token</T>
               </label>
               <div className="flex items-center gap-2">
@@ -270,8 +271,11 @@ export function EasDeviceHostEditor(props: {
                   </Button>
                 ) : null}
               </div>
+              <p className="text-xs text-muted-foreground">
+                <T>Left empty, it uses EXPO_TOKEN or the eas login on the environment.</T>
+              </p>
             </div>
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-3 rounded-lg bg-foreground/[0.04] px-3 py-2.5">
               <p role="status" className="min-w-0 text-xs text-muted-foreground">
                 {account.status === "signed-in"
                   ? m(
@@ -295,8 +299,8 @@ export function EasDeviceHostEditor(props: {
                 {account.status === "checking" ? <Spinner size="xs" /> : null} <T>Check account</T>
               </Button>
             </div>
-            <div className="space-y-1.5 text-sm">
-              <span>
+            <div className="grid gap-1.5 text-sm">
+              <span className="font-medium">
                 <T>Expo project</T>
               </span>
               <Select
@@ -334,10 +338,7 @@ export function EasDeviceHostEditor(props: {
                 </SelectPopup>
               </Select>
               <p className="text-xs text-muted-foreground">
-                <T>
-                  Sessions bill the project's Expo account. "From the thread's project" reads
-                  extra.eas.projectId from the project's app config.
-                </T>
+                <T>Sessions are billed to this project's Expo account.</T>
               </p>
             </div>
             <div className="grid grid-cols-3 gap-3 text-sm">
@@ -346,11 +347,7 @@ export function EasDeviceHostEditor(props: {
               {limit("idleMinutes", gt`Idle minutes`, 60)}
             </div>
             <p className="text-xs text-muted-foreground">
-              <T>
-                Expo Simulators needs a paid Expo account. A session runs for up to 115 minutes and
-                stops early when it is idle for the idle minutes, so idle minutes must be less than
-                session minutes.
-              </T>
+              <T>A session ends after its minutes, or sooner when it sits idle.</T>
               {props.isNew ? null : (
                 <>
                   {" "}
@@ -358,15 +355,11 @@ export function EasDeviceHostEditor(props: {
                 </>
               )}
             </p>
-            {problem === null ? null : (
-              <p className="text-xs text-destructive" role="alert">
-                {problem}
-              </p>
-            )}
+            {problem === null ? null : <FieldProblem>{problem}</FieldProblem>}
             {props.removed ? (
-              <p className="text-xs text-destructive" role="alert">
-                <T>This device host no longer exists.</T>
-              </p>
+              <SettingsNote tone="danger">
+                <T>This device source no longer exists.</T>
+              </SettingsNote>
             ) : null}
           </DialogPanel>
           <DialogFooter>
@@ -374,7 +367,7 @@ export function EasDeviceHostEditor(props: {
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={props.busy || !valid || props.removed}>
-              {props.busy ? <Spinner size="xs" /> : null} <T>Save host</T>
+              {props.busy ? <Spinner size="xs" /> : null} {props.isNew ? <T>Add</T> : <T>Save</T>}
             </Button>
           </DialogFooter>
         </form>

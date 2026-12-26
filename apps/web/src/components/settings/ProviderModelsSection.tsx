@@ -1,4 +1,14 @@
-import { ArrowDownIcon, ArrowUpIcon, MoreVertical, PlusIcon, StarIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  MoreVertical,
+  PlusIcon,
+  SearchIcon,
+  StarIcon,
+  XIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+} from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -15,7 +25,7 @@ import {
   type ListedModel,
   listProviderModels,
   moveProviderModel,
-  providerModelCounts,
+  shownModelsLabel,
 } from "@t3tools/client-runtime/provider-models";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 
@@ -24,15 +34,20 @@ import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Label } from "../ui/label";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { CustomModelEditor } from "./CustomModelEditor";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsInset } from "./SettingsInset";
 import { SettingsSection } from "./settingsLayout";
 
 const UNDO_TOAST_MS = 10_000;
+const MODEL_BATCH = 40;
 const NO_SLUGS: ReadonlySet<string> = new Set();
 
 interface ProviderModelsSectionProps {
@@ -79,7 +94,13 @@ export function ProviderModelsSection({
   const [isAdding, setIsAdding] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const addAttemptRef = useRef(0);
-  const [filter, setFilter] = useState("");
+  const [filter, setQuery] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
+  const [extraRows, setExtraRows] = useState(0);
+  const setFilter = (value: string) => {
+    setQuery(value);
+    setExtraRows(0);
+  };
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
   const inputId = useId();
@@ -90,7 +111,6 @@ export function ProviderModelsSection({
   const addFormRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const [isBulkSaving, setIsBulkSaving] = useState(false);
-  const [showAll, setShowAll] = useState(false);
   // A row that was just moved or unstarred stays on screen even if it lands below the fold.
   const [keptSlugs, setKeptSlugs] = useState(NO_SLUGS);
   // A row toggled on its own keeps its placement until a bulk toggle or remount regroups the list.
@@ -113,7 +133,13 @@ export function ProviderModelsSection({
   const bulk = bulkHideModels(listing);
   const folded = foldProviderModels(shown, keptSlugs);
   const canFold = folded.length < shown.length;
-  const visibleRows = showAll ? shown : folded;
+  const visibleRows = extraRows === 0 ? folded : foldProviderModels(shown, keptSlugs, extraRows);
+  const remaining = shown.length - visibleRows.length;
+  const showAll = remaining === 0;
+  const editingEntry =
+    canManageCustomModels && editingSlug !== null
+      ? customModels.find((entry) => entry.slug === editingSlug)
+      : undefined;
   const positions = new Map(rows.map((row, index) => [row, index]));
 
   // An added model lands in a later commit, so each commit looks for the pending row.
@@ -271,7 +297,7 @@ export function ProviderModelsSection({
   const handleToggleEdit = useStableCallback((slug: string) => {
     if (!canManageCustomModels) return;
     editAttemptRef.current += 1;
-    setEditingSlug((current) => (current === slug ? null : slug));
+    setEditingSlug(slug);
   });
   const rowHandlers = {
     onToggleFavorite: useStableCallback(handleToggleFavorite),
@@ -297,67 +323,57 @@ export function ProviderModelsSection({
         ? null
         : group === "favorite"
           ? gt`Favorites`
-          : gt({ context: "group of all visible models" })`All`;
+          : gt`Other models`;
 
-  const bulkButton =
-    canWritePreferences && builtInModels.length > 1 && count > 0 ? (
-      <Button
-        type="button"
-        size="xs"
-        variant="outline"
-        disabled={isBulkSaving}
-        onClick={() => void handleBulk()}
-      >
-        {isBulkSaving ? <Spinner aria-hidden /> : null}
-        {bulkLabel}
-      </Button>
-    ) : null;
+  const isEmpty = rows.length === 0;
+  const canBulk = canWritePreferences && builtInModels.length > 1 && count > 0;
+  // A capability every model has tells none of them apart.
+  const [firstModel, ...otherModels] = builtInModels.map(
+    (model) => new Set(describeModelCapabilities(model, flagMissingReasoning, m)),
+  );
+  const sharedCapabilities =
+    otherModels.length === 0
+      ? ""
+      : [...(firstModel ?? [])]
+          .filter((label) => otherModels.every((labels) => labels.has(label)))
+          .join("\n");
 
   return (
     <SettingsSection
       title={gt`Models`}
       description={
-        rows.length === 0 ? (
-          <T>No models yet. They appear here once this provider is set up.</T>
-        ) : !canWritePreferences ? (
+        isEmpty ? undefined : !canWritePreferences ? (
           <T>This connection lacks permission to change settings on the selected environment.</T>
         ) : builtInModels.length > 0 ? (
           <T>Turn a model off to hide it from the model picker.</T>
         ) : null
       }
       headerAction={
-        <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
-          {showFilter ? null : bulkButton}
-          {canAddModels ? (
-            <Button
-              ref={addButtonRef}
-              type="button"
-              size="xs-multiline"
-              variant="outline"
-              className="max-w-full"
-              aria-expanded={isAdding}
-              onClick={() => {
-                if (isAdding) addFormRef.current?.querySelector("input")?.focus();
-                else setIsAdding(true);
-              }}
-            >
-              <PlusIcon />
-              <T>Add custom model</T>
-            </Button>
-          ) : null}
-        </div>
+        canAddModels ? (
+          <Button
+            ref={addButtonRef}
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-expanded={isAdding}
+            onClick={() => {
+              if (isAdding) addFormRef.current?.querySelector("input")?.focus();
+              else setIsAdding(true);
+            }}
+          >
+            <PlusIcon />
+            <T>Add custom model</T>
+          </Button>
+        ) : null
       }
     >
-      <div className="@container/models flex flex-col gap-2 px-3 pb-3 sm:px-4">
+      <div className="@container/models flex flex-col gap-3 pt-3">
         {canAddModels && isAdding ? (
-          <div
-            ref={addFormRef}
-            className="flex flex-col gap-3 rounded-md border border-border bg-muted/20 p-3"
-          >
-            <div className="flex flex-col gap-1">
-              <label htmlFor={inputId} className="text-xs text-muted-foreground">
+          <SettingsInset ref={addFormRef}>
+            <div className="grid gap-1.5">
+              <Label htmlFor={inputId}>
                 <T>Model ID</T>
-              </label>
+              </Label>
               <Input
                 id={inputId}
                 aria-invalid={error !== null}
@@ -401,67 +417,111 @@ export function ProviderModelsSection({
                 <T>Cancel</T>
               </Button>
             </div>
-          </div>
+          </SettingsInset>
         ) : null}
 
-        {showFilter ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-full @min-[28rem]/models:w-56">
-              <Input
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-                onKeyDown={(event) => {
-                  if (
-                    event.key !== "Escape" ||
-                    event.nativeEvent.isComposing ||
-                    event.keyCode === 229
-                  )
-                    return;
-                  if (!filter && !event.repeat) return;
-                  event.stopPropagation();
-                  setFilter("");
-                }}
-                placeholder={gt`Filter models`}
-                size="sm"
-                spellCheck={false}
-                aria-label={gt`Filter models`}
-              />
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {providerModelCounts(models, listing, m)}
+        {isEmpty ? (
+          <p className="text-sm text-muted-foreground">
+            <T>No models yet. They appear here once this provider is set up.</T>
+          </p>
+        ) : (
+          <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-2">
+            {showFilter ? (
+              <InputGroup className="w-full @min-[28rem]/models:w-64">
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+                <InputGroupInput
+                  ref={filterRef}
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key !== "Escape" ||
+                      event.nativeEvent.isComposing ||
+                      event.keyCode === 229
+                    )
+                      return;
+                    if (!filter && !event.repeat) return;
+                    event.stopPropagation();
+                    setFilter("");
+                  }}
+                  placeholder={gt`Search models`}
+                  size="sm"
+                  spellCheck={false}
+                  aria-label={gt`Search models`}
+                />
+                {filter ? (
+                  <InputGroupAddon align="inline-end">
+                    <Button
+                      size="icon-micro"
+                      variant="ghost-muted"
+                      aria-label={gt`Clear search`}
+                      onClick={() => {
+                        setFilter("");
+                        filterRef.current?.focus();
+                      }}
+                    >
+                      <XIcon />
+                    </Button>
+                  </InputGroupAddon>
+                ) : null}
+              </InputGroup>
+            ) : null}
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {isFiltering
+                ? gt`${plural(
+                    { count: shown.length },
+                    {
+                      one: part`${{ count: shown.length }} match`,
+                      other: part`${{ count: shown.length }} matches`,
+                    },
+                  )}`
+                : models.length > 0
+                  ? m(shownModelsLabel({ models, hiddenModels }))
+                  : null}
             </span>
-            {bulkButton ? <div className="ms-auto flex">{bulkButton}</div> : null}
+            {canBulk ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost-muted"
+                className="ms-auto"
+                disabled={isBulkSaving}
+                onClick={() => void handleBulk()}
+              >
+                {isBulkSaving ? <Spinner aria-hidden /> : null}
+                {bulkLabel}
+              </Button>
+            ) : null}
           </div>
-        ) : null}
+        )}
 
         {isFiltering && shown.length === 0 ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm text-muted-foreground">
-              <T>No models match.</T>
-            </p>
-            <Button size="sm" variant="outline" onClick={() => setFilter("")}>
-              <T>Clear filter</T>
-            </Button>
-          </div>
+          <SettingsEmpty
+            action={
+              <Button size="sm" variant="outline" onClick={() => setFilter("")}>
+                <T>Clear search</T>
+              </Button>
+            }
+          >
+            <T>No models match.</T>
+          </SettingsEmpty>
         ) : null}
 
-        <div ref={listRef} className="-mx-2">
+        <div ref={listRef} className="-mx-2 empty:hidden">
           {visibleRows.map((row, index) => {
             const { model, group } = row;
             const position = positions.get(row) ?? -1;
             const label =
               index === 0 || visibleRows[index - 1]?.group !== group ? groupLabel(group) : null;
-            const editingEntry =
-              canManageCustomModels && model.isCustom && editingSlug === model.slug
-                ? customModels.find((entry) => entry.slug === model.slug)
-                : undefined;
             return (
               <div key={`${instanceId}:${model.slug}`}>
                 {label === null ? null : (
                   <div
                     className={cn(
-                      "px-2 pb-1 text-xs text-muted-foreground",
-                      index === 0 ? "pt-1" : "pt-4",
+                      "px-2 pb-1 text-xs font-medium text-muted-foreground",
+                      index > 0 && "pt-4",
                     )}
                   >
                     {label}
@@ -476,45 +536,67 @@ export function ProviderModelsSection({
                   canReorder={canWritePreferences && !isFiltering}
                   hasMenuColumn={customModels.length > 0}
                   flagMissingReasoning={flagMissingReasoning}
+                  sharedCapabilities={sharedCapabilities}
                   canWritePreferences={canWritePreferences}
                   canManageCustomModels={canManageCustomModels}
                   {...rowHandlers}
                 />
-                {editingEntry ? (
-                  <CustomModelEditor
-                    instanceId={instanceId}
-                    driverKind={driverKind}
-                    entry={editingEntry}
-                    builtInModels={builtInModels}
-                    onSave={handleSaveEdit}
-                    onDraftChange={() => {
-                      editAttemptRef.current += 1;
-                    }}
-                    onCancel={() => {
-                      editAttemptRef.current += 1;
-                      setEditingSlug(null);
-                    }}
-                  />
-                ) : null}
               </div>
             );
           })}
         </div>
 
+        {editingEntry ? (
+          <CustomModelEditor
+            key={editingEntry.slug}
+            instanceId={instanceId}
+            driverKind={driverKind}
+            entry={editingEntry}
+            builtInModels={builtInModels}
+            onSave={handleSaveEdit}
+            onDraftChange={() => {
+              editAttemptRef.current += 1;
+            }}
+            onCancel={() => {
+              editAttemptRef.current += 1;
+              setEditingSlug(null);
+            }}
+          />
+        ) : null}
         {canFold ? (
-          <Button
-            size="sm"
-            variant="outline"
-            className="w-full"
-            aria-expanded={showAll}
-            onClick={() => setShowAll(!showAll)}
-          >
-            {showAll
-              ? gt`Show less`
-              : isFiltering
-                ? gt`Show all ${{ count: shown.length }} matches`
-                : gt`Show all ${{ count: shown.length }} models`}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+            {remaining > MODEL_BATCH ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setExtraRows(extraRows + MODEL_BATCH)}
+              >
+                <ChevronDownIcon />
+                {gt`Show more`}
+              </Button>
+            ) : null}
+            {!showAll ? (
+              <Button size="sm" variant="ghost-muted" onClick={() => setExtraRows(Infinity)}>
+                {isFiltering
+                  ? gt`Show all ${{ count: shown.length }} matches`
+                  : gt`Show all models`}
+              </Button>
+            ) : null}
+            {extraRows > 0 ? (
+              <Button
+                size="sm"
+                variant="ghost-muted"
+                onClick={() => {
+                  setExtraRows(0);
+                  filterRef.current?.scrollIntoView({ block: "center" });
+                  filterRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                <ChevronUpIcon />
+                {gt`Show less`}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </SettingsSection>
@@ -539,6 +621,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   canReorder,
   hasMenuColumn,
   flagMissingReasoning,
+  sharedCapabilities,
   canWritePreferences,
   canManageCustomModels,
   onToggleFavorite,
@@ -556,6 +639,8 @@ const ProviderModelRow = memo(function ProviderModelRow({
   /** Another row has a menu, so this one keeps the space and the columns line up. */
   readonly hasMenuColumn: boolean;
   readonly flagMissingReasoning: boolean;
+  /** One per line, left out here because every model has them. */
+  readonly sharedCapabilities: string;
   readonly canWritePreferences: boolean;
   readonly canManageCustomModels: boolean;
   readonly onToggleFavorite: (slug: string) => void;
@@ -566,7 +651,9 @@ const ProviderModelRow = memo(function ProviderModelRow({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const capLabels = describeModelCapabilities(model, flagMissingReasoning, m);
+  const capLabels = describeModelCapabilities(model, flagMissingReasoning, m).filter(
+    (label) => !sharedCapabilities.split("\n").includes(label),
+  );
   const pickerTooltip = model.isCustom
     ? gt`Custom models are always shown in the picker`
     : isHidden
@@ -576,7 +663,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   return (
     <div
       data-model-slug={model.slug}
-      className="group/model flex min-h-8 items-center gap-1 @min-[28rem]/models:gap-2 rounded-md px-2 py-0.5 transition-colors hover:bg-muted/30 pointer-coarse:min-h-11"
+      className="group/model flex min-h-9 items-center gap-1 @min-[28rem]/models:gap-2 rounded-md px-2 py-0.5 transition-colors hover:bg-foreground/[0.04] pointer-coarse:min-h-11"
     >
       <SharedTooltipTrigger
         render={
@@ -595,7 +682,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
             dir="auto"
             className={cn(
               "text-sm [overflow-wrap:anywhere] @min-[28rem]/models:truncate",
-              isHidden ? "text-muted-foreground" : "text-foreground/90",
+              isHidden ? "text-muted-foreground" : "text-foreground",
             )}
           >
             {model.name}
@@ -613,7 +700,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           </code>
         )}
         {capLabels.length > 0 ? (
-          <span className="hidden shrink-0 text-xs text-muted-foreground @min-[28rem]/models:inline">
+          <span className="ms-auto hidden shrink-0 text-xs text-muted-foreground @min-[28rem]/models:inline">
             {capLabels.join(", ")}
           </span>
         ) : null}
@@ -702,7 +789,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           }
           label={isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
         >
-          <StarIcon className={cn(isFavorite && "fill-current text-warning")} />
+          <StarIcon className={cn(isFavorite && "fill-current text-foreground")} />
         </SharedTooltipTrigger>
       </span>
       {/* Disabled switches receive no pointer events; wrap the tooltip trigger. */}

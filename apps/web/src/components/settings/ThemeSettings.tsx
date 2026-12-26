@@ -1,15 +1,14 @@
 import {
-  CheckIcon,
+  ChevronDownIcon,
   CopyIcon,
   MoonIcon,
-  PaintbrushIcon,
+  MoreVertical,
   PenLineIcon,
-  PlusIcon,
   SunIcon,
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
-import { useState, type ReactElement } from "react";
+import { useState } from "react";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
@@ -41,16 +40,24 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Checkbox } from "../ui/checkbox";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ThemeImportDialog } from "./ThemeImportDialog";
-import { useSearchableSetting } from "./settingsSearch";
 import { useThemeEditorStore } from "./themeEditorStore";
 import {
   STANDARD_THEME_CARDS,
   getThemeCardDefinition,
   previewColorsOf,
-  ThemePreviewCircles,
   ThemePreviewCircle,
   type ThemeCardDefinition,
   type ThemeMode,
@@ -67,6 +74,34 @@ const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
   EMBER_THEME,
   IRIS_THEME,
 ];
+
+const APPEARANCES = ["light", "dark"] as const;
+
+/** The theme each appearance uses. Null is the standard T3 Code theme. */
+function themeOwners(theme: string, halves: ThemeHalves | null) {
+  const base = getThemeDefinition(theme)?.id ?? null;
+  return { light: halves?.light ?? base, dark: halves?.dark ?? base };
+}
+
+type ThemeOwners = ReturnType<typeof themeOwners>;
+
+function cardOf(themeId: string | null): ThemeCardDefinition {
+  const definition = themeId === null ? undefined : getThemeDefinition(themeId);
+  return definition ? getThemeCardDefinition(definition) : STANDARD_THEME_CARDS[0]!;
+}
+
+function useNotifyThemeSaveFailure() {
+  const gt = useGT();
+  return () => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Couldn’t save theme selection`,
+        description: gt`Try again.`,
+      }),
+    );
+  };
+}
 
 function collectionVariantLabels(themes: ReadonlyArray<ThemeDefinition>): ReadonlyArray<string> {
   if (themes.length === 0) return [];
@@ -93,457 +128,322 @@ function downloadThemeFile(filename: string, contents: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-function ThemeVariantTooltip({
-  label,
-  children,
-  holdPositionOnExit = false,
-}: {
-  label: string;
-  children: ReactElement;
-  holdPositionOnExit?: boolean;
-}) {
-  return (
-    <SharedTooltipTrigger render={children} label={label} holdPositionOnExit={holdPositionOnExit} />
-  );
-}
-
-function ThemeLibraryCard({
+/** System, light or dark, each drawn with the themes in use. */
+export function ColorSchemePicker({
+  mode: activeMode,
+  onModeChange,
   theme,
-  isActive,
-  onUse,
-  onUseMode,
-  activeModes,
-  onEdit,
-  onDuplicate,
-  onDownload,
-  onRemove,
-  variantNavigation,
+  themeHalves,
 }: {
-  theme: ThemeCardDefinition;
-  isActive: boolean;
-  onUse: () => void;
-  onUseMode: (mode: ThemeMode) => void;
-  activeModes: ReadonlyArray<ThemeMode>;
-  onEdit?: () => void;
-  onDuplicate?: () => void;
-  onDownload?: () => void;
-  onRemove?: () => void;
-  variantNavigation?: {
-    collectionLabel: string;
-    options: ReadonlyArray<{
-      themeIndex: number;
-      label: string;
-      activeModes: ReadonlyArray<ThemeMode>;
-      preview: ThemeCardDefinition["previews"][number];
-    }>;
-    onSelectAndUse: (themeIndex: number, mode: ThemeAppearance) => void;
-  };
+  mode: ThemeMode;
+  onModeChange: (mode: ThemeMode) => boolean;
+  theme: string;
+  themeHalves: ThemeHalves | null;
 }) {
   const gt = useGT();
-  const cardModes = theme.previews.map((preview) => preview.mode);
-  const [radialModeOpen, setRadialModeOpen] = useState<ThemeAppearance | null>(null);
-  const radialModeGroups = (["light", "dark"] as const).map((mode) => {
-    const options =
-      variantNavigation?.options.flatMap((option) => {
-        const preview = option.preview;
-        return preview.mode === mode ? [{ option, preview }] : [];
-      }) ?? [];
-    return {
-      mode,
-      options,
-      selected: options.find(({ option }) => option.activeModes.includes(mode)) ?? options[0],
-    };
-  });
-  const hasOpenRadialPicker = radialModeGroups.some(
-    (group) => group.mode === radialModeOpen && group.options.length > 1,
-  );
+  const notifyThemeSaveFailure = useNotifyThemeSaveFailure();
+  const owners = themeOwners(theme, themeHalves);
+  const colorsFor = (appearance: ThemeAppearance) => {
+    const card = cardOf(owners[appearance]);
+    return previewColorsOf(card, appearance) ?? card.previews[0]!.colors;
+  };
   return (
-    <SharedTooltipTrigger
-      render={
-        <div
-          className={cn(
-            "cursor-pointer overflow-hidden rounded-xl border border-border/70 bg-card/60 transition-colors hover:bg-accent/10",
-            isActive && "bg-accent/30",
-          )}
-          data-theme-library-card={theme.id}
-          onClick={onUse}
-          style={isActive ? { boxShadow: "inset 0 0 0 1px var(--ring)" } : undefined}
-        >
-          <div className="relative">
-            {variantNavigation ? (
-              <div
-                aria-label={gt`Light and dark theme variants`}
-                className="relative h-20"
-                role="group"
-                onBlurCapture={(event) => {
-                  const nextTarget = event.relatedTarget;
-                  if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
-                    setRadialModeOpen(null);
-                  }
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape" || !hasOpenRadialPicker) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  const trigger = event.currentTarget.querySelector<HTMLButtonElement>(
-                    `[data-radial-trigger="${radialModeOpen}"]`,
-                  );
-                  // Focus first: the trigger's onFocus reopen is batched before this close.
-                  if (event.target !== trigger) trigger?.focus();
-                  setRadialModeOpen(null);
-                }}
-                onMouseLeave={() => setRadialModeOpen(null)}
-              >
-                {radialModeGroups.map(({ mode, options, selected }) => {
-                  if (!selected) return null;
-                  const rootOffsetX = mode === "light" ? -52 : 52;
-                  const isOpen = radialModeOpen === mode;
-                  const isActive = selected.option.activeModes.includes(mode);
-                  const modeLabel = mode === "light" ? gt`Light` : gt`Dark`;
-                  return (
-                    <div className="contents" key={mode}>
-                      <ThemeVariantTooltip label={`${modeLabel}: ${selected.option.label}`}>
-                        <button
-                          aria-label={
-                            options.length > 1
-                              ? mode === "light"
-                                ? gt`Choose light variant, ${{ length: options.length }} options, currently ${{ label: selected.option.label }}`
-                                : gt`Choose dark variant, ${{ length: options.length }} options, currently ${{ label: selected.option.label }}`
-                              : mode === "light"
-                                ? gt`Use light variant, currently ${{ label: selected.option.label }}`
-                                : gt`Use dark variant, currently ${{ label: selected.option.label }}`
-                          }
-                          aria-pressed={isActive}
-                          className="absolute left-1/2 top-2 z-20 flex size-14 items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-5 focus-visible:outline-foreground/60"
-                          data-radial-trigger={mode}
-                          style={{
-                            transform: `translateX(calc(-50% + ${rootOffsetX}px))`,
-                          }}
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            variantNavigation.onSelectAndUse(selected.option.themeIndex, mode);
-                          }}
-                          onFocus={() => setRadialModeOpen(mode)}
-                          onMouseEnter={() => setRadialModeOpen(mode)}
-                        >
-                          <ThemePreviewCircle
-                            colors={selected.preview.colors}
-                            planet={selected.preview.planet}
-                            mode={selected.preview.mode}
-                          />
-                          {isActive ? (
-                            <span
-                              aria-hidden
-                              className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-inset ring-ring"
-                            />
-                          ) : null}
-                          {isActive ? (
-                            <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm">
-                              {mode === "light" ? (
-                                <SunIcon className="size-2.5" />
-                              ) : (
-                                <MoonIcon className="size-2.5" />
-                              )}
-                            </span>
-                          ) : null}
-                        </button>
-                      </ThemeVariantTooltip>
-                      <span
-                        className="pointer-events-none absolute bottom-0 left-1/2 inline-flex max-w-24 -translate-x-1/2 items-center gap-1 text-2xs font-medium text-foreground"
-                        style={{ marginLeft: rootOffsetX }}
-                      >
-                        <span dir="auto" className="truncate">
-                          {selected.option.label}
-                        </span>
-                        {options.length > 1 ? (
-                          <span className="shrink-0 rounded-full bg-muted px-1 text-3xs text-muted-foreground">
-                            +{options.length - 1}
-                          </span>
-                        ) : null}
-                      </span>
-                      {options.length > 1
-                        ? options.map(({ option, preview }, optionIndex) => {
-                            const progress = optionIndex / (options.length - 1) - 0.5;
-                            const childOffsetX = rootOffsetX + progress * 68;
-                            const childOffsetY = Math.abs(progress) * 10;
-                            const optionIsActive = option.activeModes.includes(mode);
-                            return (
-                              <ThemeVariantTooltip
-                                key={option.label}
-                                holdPositionOnExit
-                                label={
-                                  mode === "light"
-                                    ? gt`Use ${{ label: option.label }} for light mode`
-                                    : gt`Use ${{ label: option.label }} for dark mode`
-                                }
-                              >
-                                <button
-                                  aria-label={
-                                    mode === "light"
-                                      ? optionIsActive
-                                        ? gt`Use ${{ label: option.label }} for light mode, currently active`
-                                        : gt`Use ${{ label: option.label }} for light mode`
-                                      : optionIsActive
-                                        ? gt`Use ${{ label: option.label }} for dark mode, currently active`
-                                        : gt`Use ${{ label: option.label }} for dark mode`
-                                  }
-                                  aria-pressed={optionIsActive}
-                                  className={cn(
-                                    "absolute left-1/2 top-1 z-30 flex size-7 items-center justify-center rounded-full bg-background shadow-sm outline-none transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                    optionIsActive
-                                      ? "ring-2 ring-inset ring-ring"
-                                      : "ring-1 ring-border/70",
-                                  )}
-                                  style={{
-                                    opacity: isOpen ? 1 : 0,
-                                    pointerEvents: isOpen ? "auto" : "none",
-                                    transform: `translate(calc(-50% + ${isOpen ? childOffsetX : rootOffsetX}px), ${isOpen ? childOffsetY : 28}px) scale(${isOpen ? 1 : 0.55})`,
-                                    transitionDelay: isOpen ? `${optionIndex * 35}ms` : "0ms",
-                                  }}
-                                  type="button"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    variantNavigation.onSelectAndUse(option.themeIndex, mode);
-                                  }}
-                                  onFocus={() => setRadialModeOpen(mode)}
-                                  onMouseEnter={() => setRadialModeOpen(mode)}
-                                >
-                                  <span className="pointer-events-none scale-[0.43]">
-                                    <ThemePreviewCircle
-                                      colors={preview.colors}
-                                      planet={preview.planet}
-                                      mode={preview.mode}
-                                    />
-                                  </span>
-                                </button>
-                              </ThemeVariantTooltip>
-                            );
-                          })
-                        : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <ThemePreviewCircles
-                label={theme.label}
-                activeModes={activeModes}
-                onSelectMode={onUseMode}
-                previews={theme.previews}
-              />
+    <div
+      aria-label={gt`Color scheme`}
+      className="grid w-full grid-cols-3 gap-2 @lg/settings-page:gap-3"
+      role="group"
+    >
+      {(["system", "light", "dark"] as const).map((mode) => {
+        const isActive = activeMode === mode;
+        return (
+          <button
+            aria-label={
+              mode === "system"
+                ? gt`Follow the system appearance`
+                : mode === "light"
+                  ? gt`Use light mode`
+                  : gt`Use dark mode`
+            }
+            aria-pressed={isActive}
+            className={cn(
+              "flex min-w-0 cursor-pointer flex-col gap-2 rounded-lg border p-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isActive
+                ? "border-foreground/50 bg-foreground/[0.04] forced-colors:bg-[Highlight]"
+                : "border-foreground/10 hover:bg-foreground/[0.03]",
             )}
-          </div>
-          <div className="flex items-center gap-2 px-3 pb-3 pt-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <button
-                  aria-label={
-                    variantNavigation
-                      ? isActive
-                        ? gt`Use ${{ collection: variantNavigation.collectionLabel }}, ${{ label: theme.label }} variant, currently active`
-                        : gt`Use ${{ collection: variantNavigation.collectionLabel }}, ${{ label: theme.label }} variant`
-                      : isActive
-                        ? gt`Use ${{ label: theme.label }} theme, currently active`
-                        : gt`Use ${{ label: theme.label }} theme`
-                  }
-                  aria-pressed={isActive}
-                  className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
-                  dir={textDirection(variantNavigation?.collectionLabel ?? theme.label)}
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onUse();
-                  }}
-                >
-                  {variantNavigation?.collectionLabel ?? theme.label}
-                </button>
-              </div>
-            </div>
-            {onEdit || onDuplicate || onDownload || onRemove ? (
-              <div className="flex shrink-0 items-center gap-1">
-                {onDuplicate ? (
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        aria-label={gt`Duplicate ${{ label: theme.label }}`}
-                        size="icon-xs"
-                        variant="ghost"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onDuplicate();
-                        }}
-                      >
-                        <CopyIcon />
-                      </Button>
-                    }
-                    label={
-                      <>
-                        <T>Duplicate theme</T>
-                      </>
-                    }
-                  />
-                ) : null}
-                {onEdit ? (
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        aria-label={gt`Edit ${{ label: theme.label }}`}
-                        size="icon-xs"
-                        variant="ghost"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onEdit();
-                        }}
-                      >
-                        <PenLineIcon />
-                      </Button>
-                    }
-                    label={
-                      <>
-                        <T>Edit theme</T>
-                      </>
-                    }
-                  />
-                ) : null}
-                {onDownload ? (
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        aria-label={gt`Export ${{ label: theme.label }}`}
-                        size="icon-xs"
-                        variant="ghost"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onDownload();
-                        }}
-                      >
-                        <UploadIcon />
-                      </Button>
-                    }
-                    label={
-                      <>
-                        <T>Export theme file</T>
-                      </>
-                    }
-                  />
-                ) : null}
-                {onRemove ? (
-                  <SharedTooltipTrigger
-                    render={
-                      <Button
-                        aria-label={
-                          variantNavigation
-                            ? gt`Remove themes from ${{ collectionLabel: variantNavigation.collectionLabel }}`
-                            : gt`Remove ${{ label: theme.label }}`
-                        }
-                        size="icon-xs"
-                        variant="ghost-destructive"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onRemove();
-                        }}
-                      >
-                        <Trash2Icon />
-                      </Button>
-                    }
-                    label={variantNavigation ? gt`Remove themes` : gt`Remove theme`}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      }
-      label={
-        variantNavigation
-          ? gt`Use the first variants for light and dark`
-          : cardModes.length > 1
-            ? gt`Use for both light and dark`
-            : cardModes[0] === "light"
-              ? gt`Use for light mode only`
-              : gt`Use for dark mode only`
-      }
-    />
+            key={mode}
+            onClick={() => {
+              if (!onModeChange(mode)) notifyThemeSaveFailure();
+            }}
+            type="button"
+          >
+            <ThemeWireframe
+              className="h-20 @lg/settings-page:h-32"
+              panes={
+                mode === "system"
+                  ? [
+                      { clip: "left", colors: colorsFor("light") },
+                      { clip: "right", colors: colorsFor("dark") },
+                    ]
+                  : [{ colors: colorsFor(mode) }]
+              }
+            />
+            <span
+              className={cn(
+                "truncate text-center text-sm font-medium",
+                isActive ? "text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {mode === "system" ? gt`System` : mode === "light" ? gt`Light` : gt`Dark`}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
-function ThemeCollectionCard({
-  themes,
-  activeModesFor,
-  onUse,
-  onUseMode,
-  onDuplicate,
-  onEdit,
-  onDownload,
-  onRemove,
+/** One theme inside a card. Null is the standard T3 Code theme. */
+type ThemeVariant = {
+  readonly id: string | null;
+  readonly label: string;
+  readonly previews: ThemeCardDefinition["previews"];
+};
+
+const previewClassName = (isMarked: boolean) =>
+  cn(
+    "relative block aspect-square w-full min-w-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    isMarked && "ring-2 ring-foreground/60",
+  );
+
+const PREVIEW_BADGE_CLASS_NAME =
+  "pointer-events-none absolute end-0 bottom-0 flex size-4.5 items-center justify-center rounded-full border border-border bg-background text-foreground [&>svg]:size-3";
+
+/** The light or dark side of a card: picks it, or offers the variants when there are several. */
+function ThemeSidePicker({
+  appearance,
+  variants,
+  owner,
+  wholeThemeInUse,
+  onPick,
 }: {
-  themes: ReadonlyArray<ThemeDefinition>;
-  activeModesFor: (themeId: string) => ReadonlyArray<ThemeMode>;
-  onUse: (theme: ThemeDefinition) => void;
-  onUseMode: (theme: ThemeDefinition, mode: ThemeMode) => void;
-  onDuplicate: (theme: ThemeDefinition) => void;
-  onEdit?: (theme: ThemeDefinition) => void;
-  onDownload?: (theme: ThemeDefinition) => void;
-  onRemove?: (theme: ThemeDefinition) => void;
+  appearance: ThemeAppearance;
+  variants: ReadonlyArray<ThemeVariant>;
+  owner: string | null;
+  /** The card already marks itself, so its sides carry no mark of their own. */
+  wholeThemeInUse: boolean;
+  onPick: (themeId: string | null) => void;
 }) {
-  const [variantIndex, setVariantIndex] = useState(() => {
-    const activeIndex = themes.findIndex((theme) => activeModesFor(theme.id).length > 0);
-    return activeIndex < 0 ? 0 : activeIndex;
+  const gt = useGT();
+  const options = variants.flatMap((variant) => {
+    const preview = variant.previews.find((candidate) => candidate.mode === appearance);
+    return preview ? [{ ...variant, preview }] : [];
   });
-  const safeIndex = Math.min(variantIndex, themes.length - 1);
-  const theme = themes[safeIndex];
+  const picked = options.find((option) => option.id === owner);
+  const shown = picked ?? options[0];
+  if (!shown) return null;
+  const isMarked = picked !== undefined && !wholeThemeInUse;
+  const preview = (
+    <ThemePreviewCircle
+      colors={shown.preview.colors}
+      mode={appearance}
+      planet={shown.preview.planet}
+      className="size-full"
+    />
+  );
 
-  if (variantIndex !== safeIndex) setVariantIndex(safeIndex);
-
-  if (!theme) return null;
-  const collectionLabel = theme.collection?.label ?? theme.label;
-  const variantLabels = collectionVariantLabels(themes);
-  const defaultLightTheme = themes.find((candidate) => getThemeModes(candidate).includes("light"));
-  const defaultDarkTheme = themes.find((candidate) => getThemeModes(candidate).includes("dark"));
-  const selectCollectionDefaults = () => {
-    if (themes.length === 1) {
-      onUse(theme);
-      return;
-    }
-    if (defaultLightTheme) onUseMode(defaultLightTheme, "light");
-    if (defaultDarkTheme) onUseMode(defaultDarkTheme, "dark");
-    setVariantIndex(0);
-  };
+  if (options.length === 1) {
+    return (
+      <SharedTooltipTrigger
+        render={
+          <button
+            aria-label={
+              appearance === "light"
+                ? gt`Use ${{ label: shown.label }} light mode`
+                : gt`Use ${{ label: shown.label }} dark mode`
+            }
+            aria-pressed={picked !== undefined}
+            className={previewClassName(isMarked)}
+            onClick={() => onPick(shown.id)}
+            type="button"
+          >
+            {preview}
+            {isMarked ? (
+              <span aria-hidden className={PREVIEW_BADGE_CLASS_NAME}>
+                {appearance === "light" ? <SunIcon /> : <MoonIcon />}
+              </span>
+            ) : null}
+          </button>
+        }
+        label={appearance === "light" ? gt`Use for light mode only` : gt`Use for dark mode only`}
+      />
+    );
+  }
 
   return (
-    <ThemeLibraryCard
-      activeModes={activeModesFor(theme.id)}
-      isActive={false}
-      onDuplicate={() => onDuplicate(theme)}
-      onUse={selectCollectionDefaults}
-      onUseMode={(mode) => onUseMode(theme, mode)}
-      theme={getThemeCardDefinition(theme)}
-      {...(onEdit ? { onEdit: () => onEdit(theme) } : {})}
-      {...(onDownload ? { onDownload: () => onDownload(theme) } : {})}
-      {...(onRemove ? { onRemove: () => onRemove(theme) } : {})}
-      {...(themes.length > 1
-        ? {
-            variantNavigation: {
-              collectionLabel,
-              options: themes.flatMap((variant, themeIndex) =>
-                getThemeCardDefinition(variant).previews.map((preview) => ({
-                  themeIndex,
-                  label: variantLabels[themeIndex] ?? variant.label,
-                  activeModes: activeModesFor(variant.id),
-                  preview,
-                })),
-              ),
-              onSelectAndUse: (themeIndex, mode) => {
-                const selectedTheme = themes[themeIndex];
-                if (!selectedTheme) return;
-                setVariantIndex(themeIndex);
-                onUseMode(selectedTheme, mode);
-              },
-            },
+    <Menu>
+      <MenuTrigger
+        aria-label={
+          appearance === "light"
+            ? gt`Choose light variant, ${{ length: options.length }} options, currently ${{ label: shown.label }}`
+            : gt`Choose dark variant, ${{ length: options.length }} options, currently ${{ label: shown.label }}`
+        }
+        render={<button type="button" className={previewClassName(isMarked)} />}
+      >
+        {preview}
+        <span aria-hidden className={PREVIEW_BADGE_CLASS_NAME}>
+          <ChevronDownIcon />
+        </span>
+      </MenuTrigger>
+      <MenuPopup align="center">
+        <MenuRadioGroup
+          value={picked?.id ?? null}
+          onValueChange={(themeId: string | null) => onPick(themeId)}
+        >
+          {options.map((option) => (
+            <MenuRadioItem closeOnClick key={option.id} value={option.id}>
+              <span className="flex min-w-0 items-center gap-2">
+                <ThemePreviewCircle
+                  className="size-5 border-0"
+                  colors={option.preview.colors}
+                  mode={appearance}
+                  planet={option.preview.planet}
+                />
+                <span dir="auto" className="truncate">
+                  {option.label}
+                </span>
+              </span>
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function ThemeCard({
+  id,
+  name,
+  variants,
+  owners,
+  onUse,
+  onPick,
+  onDuplicate,
+  onEdit,
+  onExport,
+  onRemove,
+}: {
+  id: string;
+  name: string;
+  variants: ReadonlyArray<ThemeVariant>;
+  owners: ThemeOwners;
+  onUse: () => void;
+  onPick: (appearance: ThemeAppearance, themeId: string | null) => void;
+  onDuplicate: () => void;
+  onEdit?: () => void;
+  onExport?: () => void;
+  onRemove?: () => void;
+}) {
+  const gt = useGT();
+  const appearances = APPEARANCES.filter((appearance) =>
+    variants.some((variant) => variant.previews.some((preview) => preview.mode === appearance)),
+  );
+  const isActive = appearances.every((appearance) =>
+    variants.some((variant) => variant.id === owners[appearance]),
+  );
+  return (
+    <div
+      className={cn(
+        "relative flex min-w-0 flex-col rounded-lg border transition-colors",
+        isActive
+          ? "border-foreground/50 bg-foreground/[0.04]"
+          : "border-foreground/10 hover:bg-foreground/[0.03]",
+      )}
+      data-theme-library-card={id}
+    >
+      <div className="flex justify-center gap-2 px-2 pt-4 pb-1">
+        {appearances.map((appearance) => (
+          <div className="relative z-10 min-w-0 max-w-14 flex-1" key={appearance}>
+            <ThemeSidePicker
+              appearance={appearance}
+              onPick={(themeId) => onPick(appearance, themeId)}
+              owner={owners[appearance]}
+              variants={variants}
+              wholeThemeInUse={isActive}
+            />
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center gap-1 py-1.5 ps-3 pe-1.5">
+        <SharedTooltipTrigger
+          render={
+            <button
+              aria-label={
+                isActive
+                  ? gt`Use ${{ label: name }} theme, currently active`
+                  : gt`Use ${{ label: name }} theme`
+              }
+              aria-pressed={isActive}
+              className="min-w-0 flex-1 cursor-pointer truncate text-start text-sm font-medium text-foreground outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+              dir={textDirection(name)}
+              onClick={onUse}
+              type="button"
+            >
+              {name}
+            </button>
           }
-        : {})}
-    />
+          label={
+            appearances.length > 1
+              ? gt`Use for both light and dark`
+              : appearances[0] === "light"
+                ? gt`Use for light mode only`
+                : gt`Use for dark mode only`
+          }
+        />
+        <div className="relative z-10 flex shrink-0">
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  aria-label={gt`More actions for ${{ name }}`}
+                  size="icon-sm"
+                  variant="ghost-muted"
+                />
+              }
+            >
+              <MoreVertical />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {onEdit ? (
+                <MenuItem onClick={onEdit}>
+                  <PenLineIcon />
+                  <T>Edit</T>
+                </MenuItem>
+              ) : null}
+              <MenuItem onClick={onDuplicate}>
+                <CopyIcon />
+                <T>Duplicate</T>
+              </MenuItem>
+              {onExport ? (
+                <MenuItem onClick={onExport}>
+                  <UploadIcon />
+                  <T>Export</T>
+                </MenuItem>
+              ) : null}
+              {onRemove ? (
+                <>
+                  <MenuSeparator />
+                  <MenuItem variant="destructive" onClick={onRemove}>
+                    <Trash2Icon />
+                    {variants.length > 1 ? gt`Remove variants…` : gt`Remove…`}
+                  </MenuItem>
+                </>
+              ) : null}
+            </MenuPopup>
+          </Menu>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -551,7 +451,6 @@ export function ThemeLibrary({
   theme,
   setTheme,
   appearanceMode,
-  setAppearanceMode,
   customThemes,
   initialAppearance,
   refreshTheme,
@@ -563,7 +462,6 @@ export function ThemeLibrary({
   theme: string;
   setTheme: (theme: string) => boolean;
   appearanceMode: ThemeMode;
-  setAppearanceMode: (mode: ThemeMode) => boolean;
   customThemes: ReadonlyArray<ThemeDefinition>;
   initialAppearance: ThemeAppearance;
   refreshTheme: () => void;
@@ -572,32 +470,19 @@ export function ThemeLibrary({
   themeHalves: ThemeHalves | null;
   setThemeHalf: (appearance: ThemeAppearance, themeId: string | null) => boolean;
 }) {
-  const setting = useSearchableSetting();
   const gt = useGT();
   const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
   const environmentThemes = useEnvironmentThemeDefinitions();
-  const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
-    theme: ThemeDefinition;
-    collectionThemes: ReadonlyArray<ThemeDefinition>;
+  const [removal, setRemoval] = useState<{
+    name: string;
+    themes: ReadonlyArray<ThemeDefinition>;
   } | null>(null);
-  const [isThemeRemovalOpen, setIsThemeRemovalOpen] = useState(false);
+  const [isRemovalOpen, setIsRemovalOpen] = useState(false);
   const [themeIdsToRemove, setThemeIdsToRemove] = useState<ReadonlyArray<string>>([]);
-  const themeIdsToRemoveSet = new Set(themeIdsToRemove);
-  const removeDialogTheme = themeRemovalTarget?.theme;
-  const removeDialogCollectionThemes = themeRemovalTarget?.collectionThemes ?? [];
-  const canRemoveCollection = removeDialogCollectionThemes.length > 1;
-  const removeDialogCollectionLabel =
-    removeDialogTheme?.collection?.label ?? removeDialogTheme?.label;
+  const removalThemes = removal?.themes ?? [];
+  const removesVariants = removalThemes.length > 1;
 
-  const notifyThemeSaveFailure = () => {
-    toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: gt`Couldn’t save theme selection`,
-        description: gt`Try again.`,
-      }),
-    );
-  };
+  const notifyThemeSaveFailure = useNotifyThemeSaveFailure();
 
   const notifyThemeRemovalFailure = () => {
     toastManager.add(
@@ -615,17 +500,7 @@ export function ThemeLibrary({
     return didSave;
   };
 
-  const handleRemoveTheme = (
-    customTheme: ThemeDefinition,
-    collectionThemes: ReadonlyArray<ThemeDefinition>,
-  ) => {
-    setThemeRemovalTarget({ theme: customTheme, collectionThemes });
-    setThemeIdsToRemove(collectionThemes.length > 1 ? [] : [customTheme.id]);
-    setIsThemeRemovalOpen(true);
-  };
-
   const handleConfirmRemoveTheme = () => {
-    if (!themeRemovalTarget) return;
     const removedIds = new Set(themeIdsToRemove);
     if (removedIds.size === 0) return;
     const removesBase = removedIds.has(getThemeDefinition(theme)?.id ?? "");
@@ -650,12 +525,11 @@ export function ThemeLibrary({
       notifyThemeRemovalFailure();
       return;
     }
-    setIsThemeRemovalOpen(false);
+    setIsRemovalOpen(false);
   };
 
+  const owners = themeOwners(theme, themeHalves);
   const baseCardId = getThemeDefinition(theme)?.id ?? null;
-  const lightOwner = themeHalves?.light ?? baseCardId;
-  const darkOwner = themeHalves?.dark ?? baseCardId;
 
   const assignHalf = (appearance: ThemeAppearance, cardId: string | null) => {
     const otherAppearance = appearance === "light" ? "dark" : "light";
@@ -676,93 +550,6 @@ export function ThemeLibrary({
     }
   };
 
-  const activeThemeForAppearance =
-    getThemeDefinition((initialAppearance === "light" ? lightOwner : darkOwner) ?? "") ?? null;
-
-  const cardDefById = (id: string | null): ThemeCardDefinition => {
-    if (id === null) return STANDARD_THEME_CARDS[0]!;
-    const definition = getThemeDefinition(id);
-    return definition ? getThemeCardDefinition(definition) : STANDARD_THEME_CARDS[0]!;
-  };
-
-  const pickColors = (id: string | null, appearance: ThemeAppearance) => {
-    const card = cardDefById(id);
-    return previewColorsOf(card, appearance) ?? card.previews[0]!.colors;
-  };
-
-  const setMode = (mode: ThemeMode) => {
-    if (!setAppearanceMode(mode)) notifyThemeSaveFailure();
-  };
-
-  const handlePairPick = (cardId: string | null) => (mode: ThemeMode) => {
-    if (mode === "system") return;
-    assignHalf(mode, cardId);
-  };
-
-  const pickedModesFor = (cardId: string | null): ThemeMode[] => {
-    const rings: ThemeMode[] = [];
-    if (lightOwner === cardId) rings.push("light");
-    if (darkOwner === cardId) rings.push("dark");
-    return rings;
-  };
-
-  const wireframeColors = (appearance: ThemeAppearance) =>
-    pickColors(appearance === "light" ? lightOwner : darkOwner, appearance);
-
-  const renderWireframe = (mode: ThemeMode) => (
-    <ThemeWireframe
-      className="h-[8.75rem]"
-      panes={
-        mode === "system"
-          ? [
-              { clip: "left", colors: wireframeColors("light") },
-              { clip: "right", colors: wireframeColors("dark") },
-            ]
-          : [{ colors: wireframeColors(mode === "dark" ? "dark" : "light") }]
-      }
-    />
-  );
-
-  const renderModeTiles = () => (
-    <div aria-label={gt`Appearance mode`} className="grid w-full grid-cols-3 gap-3" role="group">
-      {(["system", "light", "dark"] as const).map((mode) => {
-        const isActive = appearanceMode === mode;
-        return (
-          <button
-            aria-label={
-              mode === "system"
-                ? gt`Follow the system appearance`
-                : mode === "light"
-                  ? gt`Use light mode`
-                  : gt`Use dark mode`
-            }
-            aria-pressed={isActive}
-            className={cn(
-              // The accent ring marks the picked tile; focus is a neutral ring set inside it with a gap.
-              "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-7 focus-visible:outline-foreground/60",
-              isActive
-                ? "border-transparent bg-accent/30 ring-2 ring-inset ring-ring forced-colors:bg-[Highlight]"
-                : "border-border/70 bg-card/60 hover:bg-accent/10",
-            )}
-            key={mode}
-            onClick={() => setMode(mode)}
-            type="button"
-          >
-            {renderWireframe(mode)}
-            <span
-              className={cn(
-                "flex items-center justify-center text-xs font-medium",
-                isActive ? "text-foreground" : "text-muted-foreground",
-              )}
-            >
-              {mode === "system" ? gt`System` : mode === "light" ? gt`Light` : gt`Dark`}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-
   const customThemeCollections = [
     ...customThemes
       .reduce((groups, customTheme) => {
@@ -777,159 +564,109 @@ export function ThemeLibrary({
       .entries(),
   ];
 
-  const renderPairGrid = () => (
-    <div
-      className="grid w-full gap-2"
-      style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 16rem), 1fr))" }}
-    >
-      {STANDARD_THEME_CARDS.map((standardTheme) => (
-        <ThemeLibraryCard
-          activeModes={pickedModesFor(null)}
-          isActive={false}
-          key={standardTheme.id}
-          onDuplicate={() =>
-            openThemeEditor({
-              editingThemeId: null,
-              seedThemeId: null,
-              seedName: gt`${{ label: standardTheme.label }} copy`,
-              initialAppearance,
-            })
+  const applyTheme = (definition: ThemeDefinition) => {
+    const only = singleAppearanceOf(definition);
+    if (only === null) persistTheme(definition.id);
+    else assignHalf(only, definition.id);
+  };
+
+  const duplicate = (label: string, themeId: string | null) =>
+    openThemeEditor({
+      editingThemeId: null,
+      seedThemeId: themeId,
+      seedName: gt`${{ label }} copy`,
+      initialAppearance,
+    });
+
+  const renderThemes = (
+    key: string,
+    themes: ReadonlyArray<ThemeDefinition>,
+    { custom = false }: { custom?: boolean } = {},
+  ) => {
+    // The menu acts on the variant in use, so what it edits is what is on screen.
+    const current =
+      themes.find((candidate) => candidate.id === owners[initialAppearance]) ??
+      themes.find((candidate) => candidate.id === owners.light || candidate.id === owners.dark) ??
+      themes[0];
+    if (!current) return null;
+    const labels = collectionVariantLabels(themes);
+    const name = themes.length > 1 ? (current.collection?.label ?? current.label) : current.label;
+    return (
+      <ThemeCard
+        id={key}
+        key={key}
+        name={name}
+        onDuplicate={() => duplicate(current.label, current.id)}
+        onPick={assignHalf}
+        onUse={() => {
+          if (themes.length === 1) {
+            applyTheme(current);
+            return;
           }
-          onUse={() => persistTheme(appearanceMode === "system" ? "system" : appearanceMode)}
-          onUseMode={handlePairPick(null)}
-          theme={standardTheme}
-        />
-      ))}
-      <ThemeCollectionCard
-        activeModesFor={pickedModesFor}
-        onDuplicate={(horizonTheme) =>
+          for (const appearance of APPEARANCES) {
+            const first = themes.find((candidate) => getThemeModes(candidate).includes(appearance));
+            if (first) assignHalf(appearance, first.id);
+          }
+        }}
+        owners={owners}
+        variants={themes.map((variant, index) => ({
+          id: variant.id,
+          label: themes.length > 1 ? (labels[index] ?? variant.label) : variant.label,
+          previews: getThemeCardDefinition(variant).previews,
+        }))}
+        {...(custom
+          ? {
+              onEdit: () =>
+                openThemeEditor({
+                  editingThemeId: current.id,
+                  seedThemeId: null,
+                  seedName: null,
+                  initialAppearance,
+                }),
+              onExport: () => downloadThemeFile(`${current.id}.json`, serializeThemeFile(current)),
+              onRemove: () => {
+                setRemoval({ name, themes });
+                setThemeIdsToRemove(themes.length > 1 ? [] : [current.id]);
+                setIsRemovalOpen(true);
+              },
+            }
+          : {})}
+      />
+    );
+  };
+
+  return (
+    <>
+      <div className="grid w-full grid-cols-2 gap-2 @2xl/settings-page:grid-cols-4">
+        {STANDARD_THEME_CARDS.map((standard) => (
+          <ThemeCard
+            id={standard.id}
+            key={standard.id}
+            name={standard.label}
+            onDuplicate={() => duplicate(standard.label, null)}
+            onPick={assignHalf}
+            onUse={() => persistTheme(appearanceMode)}
+            owners={owners}
+            variants={[{ id: null, label: standard.label, previews: standard.previews }]}
+          />
+        ))}
+        {renderThemes("horizon", HORIZON_THEMES)}
+        {MAINTAINER_THEMES.map((maintainer) => renderThemes(maintainer.id, [maintainer]))}
+        {environmentThemes
+          // Saved themes win id resolution; show only their card to avoid duplicate keys.
+          .filter(({ id }) => !customThemes.some((customTheme) => customTheme.id === id))
+          .map((environmentTheme) => renderThemes(environmentTheme.id, [environmentTheme]))}
+        {customThemeCollections.map(([key, themes]) => renderThemes(key, themes, { custom: true }))}
+      </div>
+      <ThemeImportDialog
+        onCreate={() =>
           openThemeEditor({
             editingThemeId: null,
-            seedThemeId: horizonTheme.id,
-            seedName: gt`${{ label: horizonTheme.label }} copy`,
+            seedThemeId: getThemeDefinition(owners[initialAppearance] ?? "")?.id ?? null,
+            seedName: null,
             initialAppearance,
           })
         }
-        onUse={(horizonTheme) => persistTheme(horizonTheme.id)}
-        onUseMode={(horizonTheme, mode) => handlePairPick(horizonTheme.id)(mode)}
-        themes={HORIZON_THEMES}
-      />
-      {MAINTAINER_THEMES.map((maintainerTheme) => {
-        const card = getThemeCardDefinition(maintainerTheme);
-        return (
-          <ThemeLibraryCard
-            activeModes={pickedModesFor(maintainerTheme.id)}
-            isActive={false}
-            key={maintainerTheme.id}
-            onDuplicate={() =>
-              openThemeEditor({
-                editingThemeId: null,
-                seedThemeId: maintainerTheme.id,
-                seedName: gt`${{ label: maintainerTheme.label }} copy`,
-                initialAppearance,
-              })
-            }
-            onUse={() => persistTheme(maintainerTheme.id)}
-            onUseMode={handlePairPick(maintainerTheme.id)}
-            theme={card}
-          />
-        );
-      })}
-      {environmentThemes
-        .filter(
-          // Saved themes win id resolution; show only their card to avoid duplicate keys.
-          (environmentTheme) => !customThemes.some((theme) => theme.id === environmentTheme.id),
-        )
-        .map((environmentTheme) => (
-          <ThemeLibraryCard
-            activeModes={pickedModesFor(environmentTheme.id)}
-            isActive={false}
-            key={environmentTheme.id}
-            onDuplicate={() =>
-              openThemeEditor({
-                editingThemeId: null,
-                seedThemeId: environmentTheme.id,
-                seedName: gt`${{ label: environmentTheme.label }} copy`,
-                initialAppearance,
-              })
-            }
-            onUse={() => {
-              const half = singleAppearanceOf(environmentTheme);
-              if (half === null) persistTheme(environmentTheme.id);
-              else assignHalf(half, environmentTheme.id);
-            }}
-            onUseMode={handlePairPick(environmentTheme.id)}
-            theme={getThemeCardDefinition(environmentTheme)}
-          />
-        ))}
-      {customThemeCollections.map(([collectionId, themes]) => (
-        <ThemeCollectionCard
-          activeModesFor={pickedModesFor}
-          key={collectionId}
-          onDownload={(customTheme) =>
-            downloadThemeFile(`${customTheme.id}.json`, serializeThemeFile(customTheme))
-          }
-          onDuplicate={(customTheme) =>
-            openThemeEditor({
-              editingThemeId: null,
-              seedThemeId: customTheme.id,
-              seedName: gt`${{ label: customTheme.label }} copy`,
-              initialAppearance,
-            })
-          }
-          onEdit={(customTheme) =>
-            openThemeEditor({
-              editingThemeId: customTheme.id,
-              seedThemeId: null,
-              seedName: null,
-              initialAppearance,
-            })
-          }
-          onRemove={(customTheme) => handleRemoveTheme(customTheme, themes)}
-          onUse={(customTheme) => {
-            const modes = getThemeModes(customTheme);
-            if (modes.length === 1) assignHalf(modes[0]!, customTheme.id);
-            else persistTheme(customTheme.id);
-          }}
-          onUseMode={(customTheme, mode) => handlePairPick(customTheme.id)(mode)}
-          themes={themes}
-        />
-      ))}
-    </div>
-  );
-
-  return (
-    <div className="space-y-3">
-      <h3 className="flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4">
-        {setting("color-scheme").title}
-      </h3>
-      {renderModeTiles()}
-      <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-5 sm:px-4">
-        <h3 className="text-base font-semibold text-foreground">{setting("theme").title}</h3>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              openThemeEditor({
-                editingThemeId: null,
-                seedThemeId: activeThemeForAppearance?.id ?? null,
-                seedName: null,
-                initialAppearance,
-              })
-            }
-          >
-            <PaintbrushIcon />
-            <T>Create theme</T>
-          </Button>
-          <Button size="xs" variant="outline" onClick={() => onImportOpenChange(true)}>
-            <PlusIcon />
-            <T>Add theme</T>
-          </Button>
-        </div>
-      </div>
-      {renderPairGrid()}
-      <ThemeImportDialog
         onImportedMany={(importedThemes, { updated }) => {
           if (updated) refreshTheme();
           const title = updated
@@ -984,75 +721,57 @@ export function ThemeLibrary({
         onOpenChange={onImportOpenChange}
         open={isImportOpen}
       />
-      <AlertDialog open={isThemeRemovalOpen} onOpenChange={setIsThemeRemovalOpen}>
+      <AlertDialog open={isRemovalOpen} onOpenChange={setIsRemovalOpen}>
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {canRemoveCollection
-                ? gt`Remove themes from “${{ removeDialogCollectionLabel }}”?`
-                : gt`Remove “${{ label: removeDialogTheme?.label }}”?`}
+              {removesVariants
+                ? gt`Remove variants of “${{ name: removal?.name }}”?`
+                : gt`Remove “${{ label: removal?.name }}”?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {canRemoveCollection
-                ? gt`Select the variants you want to remove. You can restore them by importing the extension again.`
-                : gt`You can bring it back anytime by importing its JSON file.`}
+              {removesVariants
+                ? gt`Pick the ones to remove. Adding the theme again brings them back.`
+                : gt`To get it back later, export it first.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {canRemoveCollection ? (
-            <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto px-6 pb-6 sm:grid-cols-2">
-              {removeDialogCollectionThemes.map((customTheme) => {
-                const checked = themeIdsToRemoveSet.has(customTheme.id);
-                const card = getThemeCardDefinition(customTheme);
-                const checkboxId = `remove-theme-${customTheme.id}`;
-                return (
-                  <label
-                    className="group relative flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-border/70 bg-muted/25 p-3 has-checked:border-ring has-checked:bg-accent/20 hover:bg-muted/40"
-                    htmlFor={checkboxId}
-                    key={customTheme.id}
-                  >
-                    <span className="absolute right-2 top-2 inline-grid size-5 grid-cols-1 sm:size-4">
-                      <input
-                        checked={checked}
-                        className="col-start-1 row-start-1 size-full appearance-none rounded-sm border border-input bg-background outline-none checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring checked:focus-visible:inset-ring-3 checked:focus-visible:inset-ring-background dark:not-checked:bg-input/32 forced-colors:appearance-auto"
-                        id={checkboxId}
-                        name="themes-to-remove"
-                        type="checkbox"
-                        onChange={(event) => {
-                          const shouldRemove = event.currentTarget.checked;
-                          setThemeIdsToRemove((current) =>
-                            shouldRemove
-                              ? [...current, customTheme.id]
-                              : current.filter((themeId) => themeId !== customTheme.id),
-                          );
-                        }}
+          {removesVariants ? (
+            <div className="max-h-72 divide-y divide-border/60 overflow-y-auto px-6 pb-4">
+              {removalThemes.map((customTheme) => (
+                <label
+                  className="flex min-h-12 cursor-pointer items-center gap-3 py-2"
+                  key={customTheme.id}
+                >
+                  <Checkbox
+                    checked={themeIdsToRemove.includes(customTheme.id)}
+                    onCheckedChange={(checked) =>
+                      setThemeIdsToRemove((current) =>
+                        checked
+                          ? [...current, customTheme.id]
+                          : current.filter((themeId) => themeId !== customTheme.id),
+                      )
+                    }
+                  />
+                  <span dir="auto" className="min-w-0 flex-1 truncate text-sm">
+                    {customTheme.label}
+                  </span>
+                  <span className="flex shrink-0 gap-1">
+                    {getThemeCardDefinition(customTheme).previews.map((preview) => (
+                      <ThemePreviewCircle
+                        className="size-6 border-0"
+                        colors={preview.colors}
+                        key={preview.mode}
+                        mode={preview.mode}
+                        planet={preview.planet}
                       />
-                      <CheckIcon className="pointer-events-none col-start-1 row-start-1 size-3.5 shrink-0 self-center justify-self-center stroke-primary-foreground opacity-0 group-has-checked:opacity-100 sm:size-3" />
-                    </span>
-                    <span className="flex min-h-12 items-center justify-center gap-1">
-                      {card.previews.map((preview) => (
-                        <span
-                          className="flex size-11 shrink-0 items-center justify-center"
-                          key={preview.mode}
-                        >
-                          <span className="flex scale-75">
-                            <ThemePreviewCircle colors={preview.colors} mode={preview.mode} />
-                          </span>
-                        </span>
-                      ))}
-                    </span>
-                    <p
-                      dir="auto"
-                      className="max-w-full truncate text-center text-base font-medium text-foreground sm:text-sm"
-                    >
-                      {customTheme.label}
-                    </p>
-                  </label>
-                );
-              })}
+                    ))}
+                  </span>
+                </label>
+              ))}
             </div>
           ) : null}
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
+            <AlertDialogClose render={<Button variant="ghost" />}>
               <T>Cancel</T>
             </AlertDialogClose>
             <Button
@@ -1060,7 +779,7 @@ export function ThemeLibrary({
               variant="destructive"
               onClick={handleConfirmRemoveTheme}
             >
-              {canRemoveCollection
+              {removesVariants
                 ? themeIdsToRemove.length > 0
                   ? gt`Remove selected (${{ count: themeIdsToRemove.length }})`
                   : gt`Remove selected`
@@ -1069,6 +788,6 @@ export function ThemeLibrary({
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
-    </div>
+    </>
   );
 }

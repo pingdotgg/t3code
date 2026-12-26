@@ -10,7 +10,6 @@ import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { TypographySection } from "./TypographySettings";
 
 const state = vi.hoisted(() => ({
-  searchTargetId: null as string | null,
   settings: null as UnifiedSettings | null,
   listeners: new Set<() => void>(),
 }));
@@ -36,13 +35,8 @@ vi.mock(import("./SettingsFontPreviews"), () => ({
   PromptFontPreview: () => <div />,
   TerminalFontPreview: () => <div />,
 }));
-vi.mock(import("./settingsLayout"), async (original) => ({
-  ...(await original()),
-  useSettingsSearchTargetId: () => state.searchTargetId,
-}));
 
-function setup(searchTargetId: string | null) {
-  state.searchTargetId = searchTargetId;
+function setup() {
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.listeners.clear();
   removeLocalStorageItem(TYPOGRAPHY_ADVANCED_STORAGE_KEY);
@@ -76,8 +70,8 @@ async function dispatchEscape(input: { element(): Element }) {
 
 describe("TypographySection", () => {
   it("trims whitespace from font family input before saving", async () => {
-    using _storage = setup(null);
-    await using screen = await render(<TypographySection />);
+    using _storage = setup();
+    await using screen = await render(<TypographySection separate={false} />);
     using _timers = fakeTimers();
     const input = screen.getByRole("textbox", { name: "Interface font family" });
     const resetButton = screen.getByRole("button", { name: "Reset interface font to default" });

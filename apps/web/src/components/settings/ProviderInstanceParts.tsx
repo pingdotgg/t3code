@@ -1,5 +1,6 @@
 import { type MessageResolver } from "../../i18n/messages";
 import {
+  canManageProviderAccount,
   isProviderSwitchFixed,
   managedProviderEnableDenial,
   providerInstanceName,
@@ -15,15 +16,19 @@ import {
   hasProviderCompatibilityWarning,
   providerVersionState,
 } from "@t3tools/client-runtime/provider-update";
+import {
+  resolveProviderInstanceInitials,
+  shouldShowInstanceBadge,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react";
-import { CheckIcon, DownloadIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, LayersIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
-import { normalizeProviderAccentColor } from "../../providerInstances";
+import { normalizeProviderAccentColor, providerInstanceEntriesFor } from "../../providerInstances";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ManagedControl } from "../ManagedPolicy";
@@ -32,6 +37,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { useScopedProjectName } from "./SettingsScopeContext";
 import { SettingResetButton } from "./settingsLayout";
 
 export interface ProjectOverrideControl {
@@ -77,7 +83,40 @@ export function providerInstanceView(
   };
 }
 
-export function ProviderTitleIcon({ instance }: { readonly instance: ProviderInstanceConfig }) {
+/** What the account rows offer next, or null when nothing is missing. */
+export function providerSetupStep(
+  provider: ServerProvider | undefined,
+): "install" | "signIn" | null {
+  if (provider === undefined) return null;
+  if (!provider.installed) return provider.setup?.canInstall === true ? "install" : null;
+  return provider.auth.status === "unauthenticated" && canManageProviderAccount(provider)
+    ? "signIn"
+    : null;
+}
+
+/** Each account's initials as the model picker shows them, for the accounts that have any. */
+export function providerBadgeTexts(
+  providers: ReadonlyArray<ServerProvider>,
+  settings: Parameters<typeof providerInstanceEntriesFor>[1],
+): ReadonlyMap<string, string> {
+  const entries = providerInstanceEntriesFor(providers, settings, null);
+  return new Map(
+    entries
+      .filter((entry) => shouldShowInstanceBadge(entry, entries))
+      .map((entry) => [entry.instanceId, resolveProviderInstanceInitials(entry, entries)]),
+  );
+}
+
+export function ProviderTitleIcon({
+  instance,
+  badgeText,
+  large = false,
+}: {
+  readonly instance: ProviderInstanceConfig;
+  /** The initials the model picker gives this account, or undefined where it shows none. */
+  readonly badgeText?: string | undefined;
+  readonly large?: boolean;
+}) {
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const local = readProviderConfigText(instance.config, "source") === "local";
   return (
@@ -93,10 +132,11 @@ export function ProviderTitleIcon({ instance }: { readonly instance: ProviderIns
           ? undefined
           : (readProviderConfigText(instance.config, "registryIconUrl") ?? undefined)
       }
-      showBadge={Boolean(accentColor)}
-      className="h-5 min-w-5"
-      size="compact"
-      iconClassName="size-4 text-foreground"
+      showBadge={badgeText !== undefined || accentColor !== undefined}
+      badgeText={badgeText}
+      indicatorBackground="var(--background)"
+      className={large ? "size-7" : "size-5"}
+      iconClassName={cn("text-foreground", large ? "size-7" : "size-5")}
     />
   );
 }
@@ -116,13 +156,13 @@ export function ProviderUpdateButton({
   const button = (
     <Button
       type="button"
-      size="xs"
+      size="sm"
       variant="outline"
       aria-busy={isUpdating}
       disabled={isUpdating}
       onClick={onRun}
     >
-      {isUpdating ? <Spinner /> : <DownloadIcon />}
+      {isUpdating ? <Spinner /> : null}
       {isUpdating ? gt`Updating` : label}
     </Button>
   );
@@ -170,11 +210,7 @@ function ProjectOverrideInheritance({
             }
           />
         }
-        label={
-          <>
-            <T>Overridden for this project</T>
-          </>
-        }
+        label={<T>Overridden for this project</T>}
       >
         <LayersIcon className="size-3 text-foreground" />
       </SharedTooltipTrigger>
@@ -241,6 +277,7 @@ export function ProviderEnableControl({
   const deviceEnabled = resolveProviderInstanceEnabled(instance);
   const switchedOn = projectOverride?.effectiveEnabled ?? deviceEnabled;
   const mixed = projectOverride?.mixed === true;
+  const projectName = useScopedProjectName();
   return (
     <span className="flex shrink-0 items-center gap-1">
       {projectOverride?.overridden ? (
@@ -273,7 +310,11 @@ export function ProviderEnableControl({
             if (projectOverride) projectOverride.onChange(next);
             else void onUpdate(withProviderEnabled(instance, next));
           }}
-          aria-label={gt`Enable ${{ provider: name }}`}
+          aria-label={
+            projectOverride && projectName
+              ? gt`Use ${{ provider: name }} in ${{ project: projectName }}`
+              : gt`Enable ${{ provider: name }}`
+          }
         />
       </ManagedControl>
     </span>

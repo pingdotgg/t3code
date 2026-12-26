@@ -16,6 +16,7 @@ import {
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { FieldProblem } from "./SettingsItemRow";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -82,10 +83,10 @@ export function LocalEnvironmentSetting() {
                 ? gt`T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.`
                 : gt`T3 Code will restart and start running a server on this computer again.`}
             </AlertDialogDescription>
+            <FieldProblem>{error}</FieldProblem>
           </AlertDialogHeader>
-          {error ? <p className="px-6 pb-4 text-sm text-destructive">{error}</p> : null}
           <AlertDialogFooter>
-            <AlertDialogClose disabled={isUpdating} render={<Button variant="outline" />}>
+            <AlertDialogClose disabled={isUpdating} render={<Button variant="ghost" />}>
               <T>Cancel</T>
             </AlertDialogClose>
             <Button

@@ -16,7 +16,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Send and go to next thread  | `mod+Enter`     | In an idle thread; stays for a draft begun during a turn, queued messages, or background work. Add `Shift` if sending needs `mod+Enter`. |
 | Send first queued message   | `Ctrl+Enter`    | Empty or unfocused composer on Windows/Linux, or once stopped; `mod+Shift+Enter` also works while typing. Steers, or starts a turn.      |
 | Pick model                  | `mod+shift+m`   | `mod+shift+up/down` switches providers inside the picker.                                                                                |
-| Pick host / environment     | `mod+shift+h`   | Bind **Composer: Cycle Host** to step without a menu.                                                                                    |
+| Pick host / environment     | `mod+shift+h`   | Bind **Switch to next machine** to step without a menu.                                                                                  |
 | Pick effort                 | `mod+shift+e`   | Use `ctrl+shift+,` to decrease effort or `ctrl+shift+.` to increase it without opening the picker. Use Control on Mac too.               |
 | Pick permissions            | `mod+shift+a`   |                                                                                                                                          |
 | Pick workspace mode         | `mod+shift+x`   | `mod+shift+l` reuses the previous worktree directly.                                                                                     |
@@ -31,7 +31,7 @@ In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right
 - `mod+shift+c`: Copies the open PR's URL (or copies a thread chip link when no PR is open).
 - `mod+shift+k`: Copies the open PR's `#number`.
 
-Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybindings**.
+Remap under **Copy link to thread or pull request** and **Copy pull request number** in **Settings → Keybindings**.
 
 ## Find
 

@@ -1,7 +1,6 @@
 import {
   isSuggestedMcpServerName,
   type AgentMcpServer,
-  type AgentMcpServerSource,
   type McpServerConfig,
   type McpServerProjectOverride,
   type McpServerTransport,
@@ -12,16 +11,14 @@ import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contract
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
-import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import { fileDisplayName } from "@t3tools/shared/path";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 
-const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
-export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
+export type McpServerGroup = "signed-in" | "needs-sign-in" | "other";
 
 export type McpServerNoteKind =
   | "signed-in-turned-off"
@@ -40,11 +37,6 @@ export interface McpServerNote {
   readonly kind: McpServerNoteKind;
   readonly tone: McpServerNoteTone;
   readonly unreachableReason?: McpGatewayServer["unreachableReason"];
-}
-
-export interface GroupedMcpServers {
-  readonly group: McpServerGroup;
-  readonly servers: ReadonlyArray<McpGatewayServer>;
 }
 
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
@@ -152,27 +144,6 @@ export const mcpFailureKey = ({ instanceId, name, definedBy, projectId }: McpSer
 export type McpServerSource =
   | "agent"
   | { readonly transport: McpServerTransport; readonly projectId?: ProjectId };
-
-/** What Remove does about a failed server, or null when settings can't stop it from loading. */
-export function mcpFailureSource(
-  settings: ServerSettings,
-  { name, definedBy, projectId, canDisable }: McpServerFailure,
-): McpServerSource | null {
-  switch (definedBy) {
-    case "settings": {
-      const config = configOf(settings.mcpServers, name);
-      return config ? { transport: config.transport } : null;
-    }
-    case "project": {
-      const transport = projectId
-        ? settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport
-        : undefined;
-      return projectId && transport ? { transport, projectId } : null;
-    }
-    case "agent":
-      return canDisable && !isT3McpServer(settings, name) ? "agent" : null;
-  }
-}
 
 /** The setting Remove would change, which an administrator's policy can lock. */
 export function mcpFailureSettingPath({ name, definedBy, projectId }: McpServerFailure): string {
@@ -305,53 +276,6 @@ export function mcpServerNote(
       }
       return null;
   }
-}
-
-function serverSortRank(server: McpGatewayServer): number {
-  if (server.signIn === "signed-in") {
-    return server.unavailable === undefined || server.unavailable === "labs-off" ? 0 : 1;
-  }
-  switch (server.unavailable) {
-    case "turned-off":
-      return 3;
-    case "insecure-address":
-      return 2;
-    case "runs-locally":
-      return 1;
-    case "labs-off":
-    default:
-      return server.signIn === "unreachable" ? 0 : 1;
-  }
-}
-
-export function groupMcpServers(servers: ReadonlyArray<McpGatewayServer>): {
-  readonly groups: ReadonlyArray<GroupedMcpServers>;
-  readonly showGroupHeaders: boolean;
-} {
-  const buckets = new Map<McpServerGroup, Array<McpGatewayServer>>();
-  for (const server of servers) {
-    const group = classifyMcpServerGroup(server);
-    const list = buckets.get(group);
-    if (list) list.push(server);
-    else buckets.set(group, [server]);
-  }
-
-  const groups: Array<GroupedMcpServers> = [];
-  for (const group of MCP_SERVER_GROUPS) {
-    const list = buckets.get(group);
-    if (!list || list.length === 0) continue;
-    groups.push({
-      group,
-      servers: [...list].sort(
-        (left, right) =>
-          serverSortRank(left) - serverSortRank(right) || left.name.localeCompare(right.name),
-      ),
-    });
-  }
-
-  const showGroupHeaders =
-    groups.length > 1 || (groups.length === 1 && groups[0]!.group !== "other");
-  return { groups, showGroupHeaders };
 }
 
 /** Which OAuth-backed servers are affected while the MCP gateway switch is off. */
@@ -490,46 +414,6 @@ export function agentMcpServerList(
         : [],
   };
 }
-
-/** Short label for the From column, using project folder names instead of full paths. */
-export function formatAgentSourcesCompact(sources: ReadonlyArray<AgentMcpServerSource>): string {
-  const labels: Array<string> = [];
-  const seen = new Set<string>();
-  for (const source of sources) {
-    const label =
-      source.project === undefined
-        ? source.agent
-        : `${source.agent}, ${fileDisplayName(source.project)}`;
-    if (!seen.has(label)) {
-      seen.add(label);
-      labels.push(label);
-    }
-  }
-  return labels.join(", ");
-}
-
-/** Full origin details for hover/focus tooltips, including full project folders and config files. */
-export function formatAgentSourcesDetail(sources: ReadonlyArray<AgentMcpServerSource>): string {
-  const lines: Array<string> = [];
-  const seen = new Set<string>();
-  for (const source of sources) {
-    const line =
-      source.project === undefined
-        ? `${source.agent} (${source.file})`
-        : `${source.agent}, ${source.project} (${source.file})`;
-    if (!seen.has(line)) {
-      seen.add(line);
-      lines.push(line);
-    }
-  }
-  return lines.join("\n");
-}
-
-export const MCP_SERVER_GROUP_LABELS: Readonly<Record<McpServerGroup, string | Msg>> = {
-  "signed-in": msg({ context: "MCP server group heading" })`Signed in`,
-  "needs-sign-in": msg({ context: "MCP server group heading" })`Needs sign-in`,
-  other: msg({ context: "MCP server group heading" })`Other servers`,
-};
 
 export const GATEWAY_OFF_MESSAGES: Readonly<
   Record<NonNullable<ReturnType<typeof gatewayOffImpact>>, string | Msg>

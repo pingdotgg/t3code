@@ -449,6 +449,26 @@ export function planScopedSettingsPatch(
   return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
 }
 
+/** Keeps only the server writes to these environments, and in them only the values that differ. */
+export function withDifferingWrites(
+  plan: ScopedSettingsPlan,
+  environmentIds: ReadonlySet<EnvironmentId>,
+): ScopedSettingsPlan {
+  return {
+    ...plan,
+    serverWrites: plan.serverWrites.flatMap((write) => {
+      if (!environmentIds.has(write.environmentId)) return [];
+      const patch = Object.fromEntries(
+        Object.entries(write.patch).filter(
+          ([key, value]) =>
+            !Equal.equals(value ?? null, write.previous[key as keyof ServerSettings] ?? null),
+        ),
+      ) as ServerSettingsPatch;
+      return Object.keys(patch).length > 0 ? [{ ...write, patch }] : [];
+    }),
+  };
+}
+
 /** The fields of an object setting a row edits: one, or several (the rest belong to other rows). */
 export type SettingField = string | readonly string[];
 

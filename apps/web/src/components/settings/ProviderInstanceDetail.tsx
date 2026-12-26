@@ -10,7 +10,6 @@ import {
   providerEnvironmentWithoutNames,
 } from "@t3tools/client-runtime/provider-environment-variables";
 import {
-  canManageProviderAccount,
   managedInstanceLocks,
   managedProviderEnableDenial,
   withGenericProviderEnvironment,
@@ -23,6 +22,10 @@ import {
   signInKeyText,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { providerModelsForDisplay } from "@t3tools/client-runtime/provider-models";
+import {
+  deriveProviderSettingsFields,
+  type ProviderSettingsFieldModel,
+} from "@t3tools/client-runtime/provider-settings-form";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -36,17 +39,10 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
-import { T, useGT, useMessages, Var } from "gt-react";
-import {
-  AlertTriangleIcon,
-  ArrowUpCircleIcon,
-  CopyIcon,
-  ExternalLinkIcon,
-  InfoIcon,
-  LogInIcon,
-  MoreVertical,
-} from "lucide-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { CopyIcon, MoreVertical } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -54,7 +50,6 @@ import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -81,6 +76,7 @@ import {
   type ProjectOverrideControl,
   ProviderEnableControl,
   providerInstanceView,
+  providerSetupStep,
   ProviderTitleIcon,
   ProviderUpdateButton,
 } from "./ProviderInstanceParts";
@@ -91,13 +87,34 @@ import type { ProviderMenuAction } from "./ProviderSetupSection";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SaveMark, useSaveFeedback } from "./SaveFeedback";
 import type { SecretSource } from "./SecretSourceInput";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SETTINGS_DETAIL_ICON_CLASS_NAME,
+  SettingsDetailHead,
+  SettingsDetailTitle,
+} from "./SettingsDetailHead";
+import { SettingsNote } from "./SettingsNote";
+import { SettingsStatusDot } from "./SettingsStatusDot";
+import { useEnvironments } from "../../state/environments";
+import { useScopedProjectName } from "./SettingsScopeContext";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { scrollToSettingsTarget, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const NO_PROJECTS: ReadonlyArray<{
   readonly id: ProjectId;
   readonly title: string;
   readonly workspaceRoot: string;
 }> = [];
+
+/** Divides rows that sit in one wrapper of a section. */
+const FORM_ROWS = "*:not-first:border-t *:not-first:border-border/50";
+
+/** Whether a field holds something other than what an empty one stands for. */
+function isFieldChanged(config: unknown, field: ProviderSettingsFieldModel) {
+  if (config === null || typeof config !== "object") return false;
+  const value = (config as Record<string, unknown>)[field.key];
+  if (value === undefined || value === null || value === "") return false;
+  return typeof value === "boolean" ? value !== (field.defaultBooleanValue ?? false) : true;
+}
 
 /** A command to run by hand, with its copy button. */
 function ManualCommand({
@@ -136,7 +153,7 @@ function ManualCommand({
     },
   });
   return (
-    <div className="flex w-fit max-w-full min-w-0 items-center gap-1 rounded-md border border-border/70 bg-background/60 py-0.5 pr-0.5 pl-2">
+    <div className="flex w-fit max-w-full min-w-0 items-center gap-1 rounded-md border border-border/60 py-0.5 ps-2 pe-0.5">
       <code dir="ltr" className="min-w-0 truncate font-mono text-xs text-foreground">
         {command}
       </code>
@@ -190,6 +207,7 @@ export function ProviderInstanceDetail({
   environmentId,
   instanceId,
   instance,
+  badgeText,
   driverOption,
   provider,
   readOnly,
@@ -216,6 +234,7 @@ export function ProviderInstanceDetail({
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
+  readonly badgeText: string | undefined;
   /** Undefined for a driver this build does not know: its configuration is only preserved. */
   readonly driverOption: ProviderClientDefinition | undefined;
   readonly provider: ServerProvider | undefined;
@@ -255,6 +274,15 @@ export function ProviderInstanceDetail({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const scopedProjectName = useScopedProjectName();
+  const projectName = projectOverride ? scopedProjectName : undefined;
+  const { environments } = useEnvironments();
+  const environment = environments.find((candidate) => candidate.environmentId === environmentId);
+  // Accounts on two machines can share a name, so with more than one the page says whose it is.
+  const machine =
+    environment && environments.length > 1
+      ? settingsScopeEnvironmentLabel(environment, environments)
+      : undefined;
   const { name, enabled, tone, summary, versionLabel, version, ...view } = providerInstanceView(
     { instance, provider, projectOverride, isUpdateDispatching },
     m,
@@ -263,12 +291,11 @@ export function ProviderInstanceDetail({
   const canRunUpdate = run !== null && onRunUpdate !== undefined;
   const strongAdvisory = view.hasCompatibilityWarning || isReinstall;
   // The account rows below offer the install or the sign-in.
-  const fixedByAccountRow =
-    !readOnly &&
-    provider !== undefined &&
-    (provider.installed
-      ? provider.auth.status === "unauthenticated" && canManageProviderAccount(provider)
-      : provider.setup?.canInstall === true);
+  const setupStep = readOnly ? null : providerSetupStep(provider);
+  const fixedByAccountRow = setupStep !== null;
+  const accountId = `provider-instance-${instanceId}-account`;
+  // A plain update needs no more than its button beside the version.
+  const updatesFromHeader = canRunUpdate && !strongAdvisory && problem === null;
   const showsProblem =
     (tone === "warning" || tone === "danger") && !fixedByAccountRow && !isReinstall && !progress;
   const missing = showsProblem ? missingProviderProgram(provider, instance.config, m) : null;
@@ -299,7 +326,40 @@ export function ProviderInstanceDetail({
   const environmentFieldNames = new Set(signInKey ? [signInKey.name] : []);
   const updateEnvironment = (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
     onUpdate(withProviderEnvironment(instance, environment));
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const editCommand = () => {
+    flushSync(() => setAdvancedOpen(true));
+    scrollToSettingsTarget(`provider-instance-${instanceId}-binaryPath`, { highlight: false });
+  };
+  const variableCount = providerEnvironmentWithoutNames(
+    instance.environment,
+    environmentFieldNames,
+  ).length;
+  const configFields = driverOption
+    ? deriveProviderSettingsFields(driverOption, instance.config ?? {}, m)
+    : [];
+  const signInFieldCount = configFields.filter((field) => field.signIn === true).length;
+  const hasLaunchFields = configFields.length > signInFieldCount;
+  const changedAdvanced = [
+    ...(managedRuntime
+      ? []
+      : configFields
+          .filter((field) => field.signIn !== true && isFieldChanged(instance.config, field))
+          .map((field) => field.label)),
+    ...(variableCount > 0
+      ? [
+          gt`${plural(
+            { count: variableCount },
+            {
+              one: part`${{ count: variableCount }} environment variable`,
+              other: part`${{ count: variableCount }} environment variables`,
+            },
+          )}`,
+        ]
+      : []),
+  ];
   const nameSave = useSaveFeedback();
+  const colorSave = useSaveFeedback();
   const usageSave = useSaveFeedback();
   const accountRows = account({
     signInKey: signInKey && { ...signInKey, onUse: () => setEnteringKey(true) },
@@ -336,221 +396,327 @@ export function ProviderInstanceDetail({
         />
       ) : undefined,
   });
-  const inertWhenReadOnly = {
-    inert: readOnly,
-    "aria-disabled": readOnly || undefined,
-    className: readOnly ? "opacity-50 select-none" : undefined,
-  };
+  const driverLabel = driverOption?.label;
+  const headBadges = [
+    ...(driverLabel && !name.includes(driverLabel) ? [driverLabel] : []),
+    ...(driverOption?.badgeLabel ? [driverOption.badgeLabel] : []),
+  ];
+  const appearanceTitle = readsUsage ? gt`Name and usage` : gt`Name and color`;
 
   return (
     <>
-      <header className="flex items-center gap-3 px-3 sm:px-4">
-        <ProviderTitleIcon instance={instance} />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 dir="auto" className="truncate text-base font-semibold text-foreground">
-              {name}
-            </h2>
-            {driverOption?.badgeLabel ? (
-              <Badge variant="warning" size="sm" className="shrink-0">
-                {driverOption.badgeLabel}
-              </Badge>
-            ) : null}
-          </div>
-          <div aria-live="polite" className="text-xs text-muted-foreground">
-            <span>{progress ?? summary.headline}</span>
-            {!accountRows && email && enabled && provider?.auth.status === "authenticated" ? (
-              <>
-                <span aria-hidden>, </span>
-                <RedactedSensitiveText
-                  value={email}
-                  ariaLabel={gt`Toggle account email visibility`}
-                  revealTooltip={gt`Click to reveal email`}
-                  hideTooltip={gt`Click to hide email`}
-                  className="inline-block max-w-full truncate align-bottom"
+      <div className="flex flex-col gap-5">
+        <SettingsDetailHead
+          wideActions={projectName !== undefined}
+          icon={
+            <span className={cn(SETTINGS_DETAIL_ICON_CLASS_NAME, !enabled && "opacity-50")}>
+              <ProviderTitleIcon instance={instance} badgeText={badgeText} large />
+            </span>
+          }
+          name={
+            headBadges.length > 0 ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <SettingsDetailTitle>{name}</SettingsDetailTitle>
+                {headBadges.map((label) => (
+                  <Badge key={label} variant="secondary" size="sm">
+                    {label}
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              name
+            )
+          }
+          detail={
+            <>
+              <SettingsStatusDot tone={tone} />
+              <div aria-live="polite" className="min-w-0 [overflow-wrap:anywhere]">
+                <span className={enabled ? "font-medium text-foreground" : undefined}>
+                  {progress ?? summary.headline}
+                </span>
+                {!accountRows && email && enabled && provider?.auth.status === "authenticated" ? (
+                  <>
+                    <span aria-hidden>, </span>
+                    <RedactedSensitiveText
+                      value={email}
+                      ariaLabel={gt`Toggle account email visibility`}
+                      revealTooltip={gt`Click to reveal email`}
+                      hideTooltip={gt`Click to hide email`}
+                      className="inline-block max-w-full truncate align-bottom"
+                    />
+                  </>
+                ) : null}
+                {versionLabel ? (
+                  <>
+                    <span aria-hidden>, </span>
+                    <span className="tabular-nums">{versionLabel}</span>
+                  </>
+                ) : null}
+                {machine ? <span>{gt`, on ${{ environment: machine }}`}</span> : null}
+              </div>
+            </>
+          }
+          actions={
+            <>
+              {enabled && setupStep && accountRows && !progress ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => scrollToSettingsTarget(accountId)}
+                >
+                  {setupStep === "install" ? <T>Install</T> : <T>Sign in</T>}
+                </Button>
+              ) : null}
+              {updatesFromHeader ? (
+                <ProviderUpdateButton
+                  label={run.label}
+                  tooltip={advisory?.detail ?? advisory?.title}
+                  isUpdating={isUpdating}
+                  onRun={() => onRunUpdate(run.targetVersion)}
                 />
-              </>
-            ) : null}
-            {versionLabel ? (
-              <>
-                <span aria-hidden>, </span>
-                <span className="tabular-nums">{versionLabel}</span>
-              </>
-            ) : null}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {!readOnly && (onRemove || programActions.length > 0) ? (
-            <ManagedControl reason={programActions.length > 0 ? undefined : removalDenial}>
-              <Menu>
-                <SharedTooltipTrigger
-                  render={
-                    <MenuTrigger
+              ) : null}
+              {!readOnly && (onRemove || programActions.length > 0) ? (
+                <ManagedControl reason={programActions.length > 0 ? undefined : removalDenial}>
+                  <Menu>
+                    <SharedTooltipTrigger
                       render={
-                        <Button
-                          size="icon-sm"
-                          variant="ghost-muted"
-                          aria-label={gt`More actions for ${{ name }}`}
+                        <MenuTrigger
+                          render={
+                            <Button
+                              size="icon-sm"
+                              variant="ghost-muted"
+                              aria-label={gt`More actions for ${{ name }}`}
+                            />
+                          }
                         />
                       }
+                      label={gt`More actions`}
+                    >
+                      <MoreVertical />
+                    </SharedTooltipTrigger>
+                    <MenuPopup align="end">
+                      {programActions.map(({ label, destructive, disabled, run }) => (
+                        <MenuItem
+                          key={label}
+                          variant={destructive ? "destructive" : "default"}
+                          disabled={disabled}
+                          onClick={run}
+                        >
+                          {label}
+                        </MenuItem>
+                      ))}
+                      {programActions.length > 0 && onRemove ? <MenuSeparator /> : null}
+                      {onRemove ? (
+                        <MenuItem
+                          variant="destructive"
+                          disabled={removalDenial !== undefined}
+                          onClick={onRemove.run}
+                        >
+                          {onRemove.kind === "remove" ? (
+                            <T>Remove provider</T>
+                          ) : (
+                            <T>Reset to defaults</T>
+                          )}
+                        </MenuItem>
+                      ) : null}
+                    </MenuPopup>
+                  </Menu>
+                </ManagedControl>
+              ) : null}
+              {projectName ? (
+                <span className="max-w-64 text-end text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  {gt`Use in ${{ project: projectName }}`}
+                </span>
+              ) : null}
+              <ProviderEnableControl
+                environmentId={environmentId}
+                instance={instance}
+                projectOverride={projectOverride}
+                readOnly={readOnly}
+                onUpdate={onUpdate}
+              />
+            </>
+          }
+        />
+        <SettingsSection
+          title={appearanceTitle}
+          description={
+            !projectOverride
+              ? undefined
+              : machine
+                ? gt`This and everything below applies to every project on ${{ environment: machine }}.`
+                : gt`This and everything below applies to every project.`
+          }
+        >
+          <SettingsRow
+            title={
+              <>
+                {gt({ context: "noun, display name" })`Name`}
+                <SaveMark status={nameSave.status} />
+              </>
+            }
+            control={
+              <fieldset disabled={readOnly} className="w-full min-w-0">
+                <DraftInput
+                  id={`provider-instance-${instanceId}-display-name`}
+                  aria-label={gt({ context: "noun, display name" })`Name`}
+                  size="sm"
+                  className="w-full min-w-0 @min-[32rem]/settings-row:w-52"
+                  value={instance.displayName ?? ""}
+                  onCommit={(value) =>
+                    nameSave.track(onUpdate(withProviderDisplayName(instance, value)))
+                  }
+                  placeholder={driverOption?.label ?? gt`Provider name`}
+                  spellCheck={false}
+                />
+              </fieldset>
+            }
+          />
+          <SettingsRow
+            title={
+              <>
+                <T>Color</T>
+                <SaveMark status={colorSave.status} />
+              </>
+            }
+            description={gt`Colors the initials on the logo, to tell accounts apart.`}
+            control={
+              <fieldset disabled={readOnly} className={readOnly ? "min-w-0 opacity-50" : "min-w-0"}>
+                <ProviderAccentColorPicker
+                  layout="swatches"
+                  displayName={name}
+                  value={normalizeProviderAccentColor(instance.accentColor)}
+                  onCommit={(value) =>
+                    colorSave.track(onUpdate(withProviderAccentColor(instance, value)))
+                  }
+                />
+              </fieldset>
+            }
+          />
+          {readsUsage ? (
+            <SettingsRow
+              title={
+                <>
+                  <T>Show in Usage</T>
+                  <SaveMark status={usageSave.status} />
+                </>
+              }
+              description={usageAccessReadsSentence(instance.driver, m)}
+              control={
+                <Switch
+                  checked={instance.usageAccess === "allowed"}
+                  disabled={readOnly}
+                  onCheckedChange={(checked) =>
+                    usageSave.track(
+                      onUpdate({ ...instance, usageAccess: checked ? "allowed" : "denied" }),
+                    )
+                  }
+                  aria-label={gt`Show ${{ provider: name }} in Usage`}
+                />
+              }
+            />
+          ) : null}
+        </SettingsSection>
+
+        <div className="flex flex-col gap-2 empty:hidden">
+          {projectOverride && accountRows && !resolveProviderInstanceEnabled(instance) ? (
+            <SettingsNote
+              action={
+                <ManagedControl reason={enableDenial}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={readOnly}
+                    onClick={() => void onUpdate(withProviderEnabled(instance, true))}
+                  >
+                    {gt({ context: "verb, enables a provider" })`Turn on`}
+                  </Button>
+                </ManagedControl>
+              }
+            >
+              {gt`${{ provider: name }} is off for this environment. Turn it on there to install it or sign in.`}
+            </SettingsNote>
+          ) : null}
+
+          {urlAuthAction && onAcceptUrlAuth ? (
+            <SettingsNote
+              tone="warning"
+              title={<T>Sign in to continue</T>}
+              action={
+                <Button
+                  render={
+                    <a
+                      href={urlAuthAction.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => onAcceptUrlAuth(urlAuthAction)}
                     />
                   }
-                  label={gt`More actions`}
-                >
-                  <MoreVertical />
-                </SharedTooltipTrigger>
-                <MenuPopup align="end">
-                  {programActions.map(({ label, destructive, disabled, run }) => (
-                    <MenuItem
-                      key={label}
-                      variant={destructive ? "destructive" : "default"}
-                      disabled={disabled}
-                      onClick={run}
-                    >
-                      {label}
-                    </MenuItem>
-                  ))}
-                  {programActions.length > 0 && onRemove ? <MenuSeparator /> : null}
-                  {onRemove ? (
-                    <MenuItem
-                      variant="destructive"
-                      disabled={removalDenial !== undefined}
-                      onClick={onRemove.run}
-                    >
-                      {onRemove.kind === "remove" ? (
-                        <T>Remove provider</T>
-                      ) : (
-                        <T>Reset to defaults</T>
-                      )}
-                    </MenuItem>
-                  ) : null}
-                </MenuPopup>
-              </Menu>
-            </ManagedControl>
-          ) : null}
-          <ProviderEnableControl
-            environmentId={environmentId}
-            instance={instance}
-            projectOverride={projectOverride}
-            readOnly={readOnly}
-            onUpdate={onUpdate}
-          />
-        </div>
-      </header>
-
-      <div className="space-y-3 px-3 empty:hidden sm:px-4">
-        {projectOverride ? (
-          <p className="text-xs text-muted-foreground">
-            <T>
-              The switch applies to this project. Everything below applies to the whole environment.
-            </T>
-          </p>
-        ) : null}
-
-        {projectOverride && accountRows && !resolveProviderInstanceEnabled(instance) ? (
-          <Alert role="note">
-            <InfoIcon />
-            <AlertDescription>
-              {gt`${{ provider: name }} is off for this environment. Turn it on there to install it or sign in.`}
-            </AlertDescription>
-            <AlertAction>
-              <ManagedControl reason={enableDenial}>
-                <Button
-                  size="xs"
+                  size="sm"
                   variant="outline"
-                  disabled={readOnly}
-                  onClick={() => void onUpdate(withProviderEnabled(instance, true))}
                 >
-                  {gt({ context: "verb, enables a provider" })`Turn on`}
+                  <T>Continue authentication</T>
                 </Button>
-              </ManagedControl>
-            </AlertAction>
-          </Alert>
-        ) : null}
-
-        {urlAuthAction && onAcceptUrlAuth ? (
-          <Alert variant="warning">
-            <LogInIcon />
-            <AlertTitle>
-              <T>Sign in to continue</T>
-            </AlertTitle>
-            <AlertDescription>
+              }
+            >
               <p>
                 <InlineCodeText>{urlAuthAction.message}</InlineCodeText>
               </p>
-              <code dir="ltr" className="font-mono text-xs break-all">
+              <code dir="ltr" className="font-mono break-all">
                 {urlAuthAction.url}
               </code>
-            </AlertDescription>
-            <AlertAction>
-              <Button
-                render={
-                  <a
-                    href={urlAuthAction.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => onAcceptUrlAuth(urlAuthAction)}
-                  />
-                }
-                size="xs"
-                variant="outline"
-              >
-                <ExternalLinkIcon />
-                <T>Continue authentication</T>
-              </Button>
-            </AlertAction>
-          </Alert>
-        ) : showsProblem ? (
-          <Alert variant={tone === "danger" ? "error" : "warning"} controlAlignment="first-line">
-            <AlertTriangleIcon />
-            <AlertTitle>
-              <span className="text-foreground [overflow-wrap:anywhere]">
-                <InlineCodeText>{missing?.title ?? summary.headline}</InlineCodeText>
-              </span>
-            </AlertTitle>
-            {problemDetail ? (
-              <AlertDescription>
-                <p className="text-muted-foreground [overflow-wrap:anywhere]">
+            </SettingsNote>
+          ) : showsProblem ? (
+            <SettingsNote
+              tone={tone === "danger" ? "danger" : "warning"}
+              title={<InlineCodeText>{missing?.title ?? summary.headline}</InlineCodeText>}
+              action={
+                missing && !readOnly ? (
+                  <Button size="sm" variant="outline" onClick={editCommand}>
+                    <T>Edit command</T>
+                  </Button>
+                ) : null
+              }
+            >
+              {problemDetail ? (
+                <p>
                   <InlineCodeText>{problemDetail}</InlineCodeText>
                 </p>
-                {missing?.installCommand ? (
-                  <ManualCommand command={missing.installCommand} name={name} installs />
-                ) : null}
-              </AlertDescription>
-            ) : null}
-            {missing && !readOnly ? (
-              <AlertAction>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    document.getElementById(`provider-instance-${instanceId}-binaryPath`)?.focus()
-                  }
-                >
-                  <T>Edit command</T>
-                </Button>
-              </AlertAction>
-            ) : null}
-          </Alert>
-        ) : null}
+              ) : null}
+              {missing?.installCommand ? (
+                <ManualCommand command={missing.installCommand} name={name} installs />
+              ) : null}
+            </SettingsNote>
+          ) : null}
 
-        {advisory ? (
-          <Alert variant={strongAdvisory ? "warning" : "default"} role="status">
-            {strongAdvisory ? <AlertTriangleIcon /> : <ArrowUpCircleIcon />}
-            <AlertTitle>{advisory.title}</AlertTitle>
-            <AlertDescription>
+          {advisory && !updatesFromHeader ? (
+            <SettingsNote
+              // A version that works in part is worth knowing, not worth an alarm.
+              tone={problem || isReinstall ? "warning" : "neutral"}
+              role="status"
+              title={advisory.title}
+              action={
+                canRunUpdate ? (
+                  <ProviderUpdateButton
+                    label={run.label}
+                    isUpdating={isUpdating}
+                    onRun={() => onRunUpdate(run.targetVersion)}
+                  />
+                ) : null
+              }
+            >
               {advisory.detail ? (
-                <p className="[overflow-wrap:anywhere]">
+                <p>
                   <InlineCodeText>{advisory.detail}</InlineCodeText>
                 </p>
               ) : null}
               {isReinstall && summary.detail ? (
-                <p className="text-xs [overflow-wrap:anywhere]">
+                <p>
                   <InlineCodeText>{summary.detail}</InlineCodeText>
                 </p>
               ) : null}
               {problem ? (
-                <p className="text-warning [overflow-wrap:anywhere]">
+                <p>
                   <InlineCodeText>{problem}</InlineCodeText>
                 </p>
               ) : null}
@@ -558,188 +724,55 @@ export function ProviderInstanceDetail({
               {advisory.updateCommand && (!canRunUpdate || problem) ? (
                 <ManualCommand command={advisory.updateCommand} name={name} />
               ) : null}
-            </AlertDescription>
-            {canRunUpdate ? (
-              <AlertAction>
-                <ProviderUpdateButton
-                  label={run.label}
-                  isUpdating={isUpdating}
-                  onRun={() => onRunUpdate(run.targetVersion)}
-                />
-              </AlertAction>
-            ) : null}
-          </Alert>
-        ) : null}
-
-        {restartNotice ? (
-          <Alert role="status">
-            <InfoIcon />
-            <AlertDescription>
-              <p className="[overflow-wrap:anywhere]">
-                <InlineCodeText>{restartNotice}</InlineCodeText>
-              </p>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-      </div>
-
-      <SettingsSection
-        title={gt`Account`}
-        hideTitle
-        className="has-[>[data-slot=settings-group]:empty]:hidden"
-      >
-        {accountRows}
-        {driverOption ? (
-          <div {...inertWhenReadOnly} className={cn("empty:hidden", inertWhenReadOnly.className)}>
-            <ProviderSettingsForm
-              definition={driverOption}
-              part="signIn"
-              value={instance.config}
-              idPrefix={`provider-instance-${instanceId}`}
-              onChange={(config) => onUpdate(withProviderConfig(instance, config))}
-              managed={
-                instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }
-              }
-              environmentId={environmentId}
-            />
-          </div>
-        ) : null}
-        {readsUsage ? (
-          <SettingsRow
-            title={
-              <>
-                <T>Show in Usage</T>
-                <SaveMark status={usageSave.status} />
-              </>
-            }
-            description={usageAccessReadsSentence(instance.driver, m)}
-            control={
-              <Switch
-                checked={instance.usageAccess === "allowed"}
-                disabled={readOnly}
-                onCheckedChange={(checked) =>
-                  usageSave.track(
-                    onUpdate({ ...instance, usageAccess: checked ? "allowed" : "denied" }),
-                  )
-                }
-                aria-label={gt`Show ${{ provider: name }} in Usage`}
-              />
-            }
-          />
-        ) : null}
-      </SettingsSection>
-
-      <SettingsSection title={gt`Launch settings`} {...inertWhenReadOnly}>
-        {managedRuntime ??
-          (driverOption ? (
-            <ProviderSettingsForm
-              definition={driverOption}
-              part="launch"
-              value={instance.config}
-              idPrefix={`provider-instance-${instanceId}`}
-              onChange={(config) => onUpdate(withProviderConfig(instance, config))}
-              managed={
-                instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }
-              }
-              environmentId={environmentId}
-            />
-          ) : (
-            <SettingsRow
-              title={gt`Not supported`}
-              description={
-                (instance.driver === "grok" ? provider?.unavailableReason : undefined) ?? (
-                  <T>
-                    This provider uses{" "}
-                    <code className="text-foreground">
-                      <Var>{String(instance.driver)}</Var>
-                    </code>
-                    , which this version of T3 Code doesn't include. Its settings are kept.
-                  </T>
-                )
-              }
-            />
-          ))}
-        <div inert={instanceLocks?.wholeEnvironment}>
-          {instanceLocks?.wholeEnvironment ? (
-            <div className="px-3 pt-3 sm:px-4">
-              <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
-            </div>
+            </SettingsNote>
           ) : null}
-          <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
-            <ProviderEnvironmentSection
-              environment={providerEnvironmentWithoutNames(
-                instance.environment,
-                environmentFieldNames,
+
+          {restartNotice ? (
+            <SettingsNote role="status">
+              <InlineCodeText>{restartNotice}</InlineCodeText>
+            </SettingsNote>
+          ) : null}
+
+          {driverOption ? null : (
+            <SettingsNote title={<T>Not supported</T>}>
+              {(instance.driver === "grok" ? provider?.unavailableReason : undefined) ?? (
+                <T>
+                  This provider uses{" "}
+                  <code className="text-foreground">
+                    <Var>{String(instance.driver)}</Var>
+                  </code>
+                  , which this version of T3 Code doesn't include. Its settings are kept.
+                </T>
               )}
-              onChange={(environment) =>
-                onUpdate(
-                  withGenericProviderEnvironment(instance, environmentFieldNames, environment),
-                )
-              }
-              secretSources={secretSources}
-              environmentId={environmentId}
-              managed={
-                instanceLocks && {
-                  names: instanceLocks.environmentNames,
-                  reason: instanceLocks.reason,
-                }
-              }
-            />
-          </div>
+            </SettingsNote>
+          )}
         </div>
-      </SettingsSection>
 
-      <SettingsSection title={gt`Appearance`}>
-        <SettingsRow
-          title={
-            <>
-              <T>Display name</T>
-              <SaveMark status={nameSave.status} />
-            </>
-          }
-          description={gt`Shown in the model picker and in threads.`}
-          control={
-            <div
-              {...inertWhenReadOnly}
-              className={cn(
-                "flex w-full min-w-0 items-center justify-end gap-2 @min-[32rem]/settings-row:w-auto",
-                inertWhenReadOnly.className,
-              )}
-            >
-              <ProviderAccentColorPicker
-                layout="inline"
-                displayName={name}
-                value={normalizeProviderAccentColor(instance.accentColor)}
-                onCommit={(value) =>
-                  nameSave.track(onUpdate(withProviderAccentColor(instance, value)))
+        <SettingsSection
+          id={accountId}
+          title={gt`Account`}
+          hideTitle
+          className="has-[>[data-slot=settings-group]:empty]:hidden"
+        >
+          {accountRows}
+          {signInFieldCount > 0 && driverOption ? (
+            <fieldset disabled={readOnly} className={cn("min-w-0", FORM_ROWS)}>
+              <ProviderSettingsForm
+                definition={driverOption}
+                part="signIn"
+                value={instance.config}
+                idPrefix={`provider-instance-${instanceId}`}
+                onChange={(config) => onUpdate(withProviderConfig(instance, config))}
+                managed={
+                  instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }
                 }
+                environmentId={environmentId}
+                readOnly={readOnly}
               />
-              <DraftInput
-                id={`provider-instance-${instanceId}-display-name`}
-                aria-label={gt`Display name`}
-                size="sm"
-                className="min-w-0 flex-1 @min-[32rem]/settings-row:w-56"
-                value={instance.displayName ?? ""}
-                onCommit={(value) =>
-                  nameSave.track(onUpdate(withProviderDisplayName(instance, value)))
-                }
-                placeholder={driverOption?.label ?? gt`Provider name`}
-                spellCheck={false}
-              />
-            </div>
-          }
-        />
-      </SettingsSection>
-
-      {provider?.driver === "acpRegistry" ? (
-        <AcpSessionManagementSection
-          environmentId={environmentId}
-          instanceId={instanceId}
-          provider={provider}
-          projects={acpProjects}
-          readOnly={readOnly}
-        />
-      ) : null}
+            </fieldset>
+          ) : null}
+        </SettingsSection>
+      </div>
 
       {driverOption !== undefined ? (
         <ProviderModelsSection
@@ -759,6 +792,83 @@ export function ProviderInstanceDetail({
           onModelOrderChange={onModelOrderChange}
         />
       ) : null}
+
+      <SettingsSection
+        title={gt({ context: "section of rarely changed provider settings" })`Advanced`}
+        collapsible
+        open={advancedOpen}
+        onOpenChange={setAdvancedOpen}
+        description={gt`Command, folders and environment variables`}
+        summary={
+          changedAdvanced.length > 0
+            ? gt`Changed: ${{ settings: changedAdvanced.join(", ") }}`
+            : undefined
+        }
+      >
+        {managedRuntime || hasLaunchFields ? (
+          <fieldset disabled={readOnly} className={cn("min-w-0", FORM_ROWS)}>
+            {managedRuntime ??
+              (driverOption ? (
+                <ProviderSettingsForm
+                  definition={driverOption}
+                  part="launch"
+                  value={instance.config}
+                  idPrefix={`provider-instance-${instanceId}`}
+                  onChange={(config) => onUpdate(withProviderConfig(instance, config))}
+                  managed={
+                    instanceLocks && {
+                      keys: instanceLocks.configKeys,
+                      reason: instanceLocks.reason,
+                    }
+                  }
+                  environmentId={environmentId}
+                  readOnly={readOnly}
+                />
+              ) : null)}
+          </fieldset>
+        ) : null}
+        <div>
+          {instanceLocks?.wholeEnvironment ? (
+            <div className="pt-3">
+              <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
+            </div>
+          ) : null}
+          {/* Disabled rather than inert, so a screen reader still reads the names and values. */}
+          <fieldset
+            disabled={readOnly || instanceLocks?.wholeEnvironment === true}
+            className="min-w-0"
+          >
+            <ProviderEnvironmentSection
+              environment={providerEnvironmentWithoutNames(
+                instance.environment,
+                environmentFieldNames,
+              )}
+              onChange={(environment) =>
+                onUpdate(
+                  withGenericProviderEnvironment(instance, environmentFieldNames, environment),
+                )
+              }
+              secretSources={secretSources}
+              environmentId={environmentId}
+              managed={
+                instanceLocks && {
+                  names: instanceLocks.environmentNames,
+                  reason: instanceLocks.reason,
+                }
+              }
+            />
+          </fieldset>
+        </div>
+        {provider?.driver === "acpRegistry" ? (
+          <AcpSessionManagementSection
+            environmentId={environmentId}
+            instanceId={instanceId}
+            provider={provider}
+            projects={acpProjects}
+            readOnly={readOnly}
+          />
+        ) : null}
+      </SettingsSection>
     </>
   );
 }

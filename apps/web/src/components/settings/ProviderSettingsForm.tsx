@@ -16,7 +16,7 @@ import {
   toCommandArgumentRows,
 } from "@t3tools/client-runtime/provider-settings-form";
 import { T, useGT, useMessages } from "gt-react";
-import { ExternalLinkIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 
 import { Button, InlineButton } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -131,6 +131,8 @@ interface ProviderSettingsFormProps {
   readonly environmentId?: EnvironmentId | undefined;
   /** Only the fields that decide how it signs in, or only the others. All without it. */
   readonly part?: "signIn" | "launch" | undefined;
+  /** For switches. A `fieldset` around the form disables its native controls. */
+  readonly readOnly?: boolean;
 }
 
 function SecretSettingsControl({
@@ -242,7 +244,7 @@ function ProviderSettingsTextInput({
     <div
       className={`flex flex-col gap-1 ${
         field.short
-          ? "w-full min-w-0 @min-[32rem]/settings-row:w-56"
+          ? "w-full min-w-0 @min-[32rem]/settings-row:w-52"
           : WIDE_SETTINGS_CONTROL_CLASSNAME
       }`}
     >
@@ -261,7 +263,7 @@ function ProviderSettingsTextInput({
         spellCheck={false}
       />
       {invalid ? (
-        <p role="alert" className="text-2xs text-destructive">
+        <p role="alert" className="text-xs text-destructive">
           <T>Enter a valid value. It was not saved.</T>
         </p>
       ) : null}
@@ -276,6 +278,7 @@ interface ProviderSettingsFieldRowProps {
   readonly onChange: ProviderSettingsFormProps["onChange"];
   readonly managedReason?: string | undefined;
   readonly environmentId: EnvironmentId | undefined;
+  readonly readOnly: boolean;
 }
 
 function ProviderSettingsFieldRow({
@@ -285,6 +288,7 @@ function ProviderSettingsFieldRow({
   onChange,
   managedReason,
   environmentId,
+  readOnly,
 }: ProviderSettingsFieldRowProps) {
   const inputId = `${idPrefix}-${field.key}`;
   const save = useSaveFeedback();
@@ -323,7 +327,6 @@ function ProviderSettingsFieldRow({
               }
             >
               {field.descriptionLink.label}
-              <ExternalLinkIcon aria-hidden className="size-3" />
             </InlineButton>
           </>
         ) : null}
@@ -335,6 +338,7 @@ function ProviderSettingsFieldRow({
   const control =
     field.control === "switch" ? (
       <Switch
+        disabled={readOnly}
         checked={readProviderConfigBoolean(value, field.key, field.defaultBooleanValue)}
         onCheckedChange={(checked) =>
           change(nextProviderConfigWithFieldValue(value, field, Boolean(checked)))
@@ -348,7 +352,7 @@ function ProviderSettingsFieldRow({
         value={value}
         inputId={inputId}
         size="sm"
-        className="w-full max-w-full @min-[32rem]/settings-row:w-56"
+        className="w-full max-w-full"
         onChange={change}
       />
     ) : field.control === "textarea" ? (
@@ -435,6 +439,7 @@ export function ProviderSettingsForm({
   managed,
   environmentId,
   part,
+  readOnly = false,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
   const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve).filter(
@@ -460,6 +465,7 @@ export function ProviderSettingsForm({
           onChange={onChange}
           managedReason={managed?.keys.has(field.key) ? managed.reason : undefined}
           environmentId={environmentId}
+          readOnly={readOnly}
         />
       ))}
       {isLocalAcp ? (

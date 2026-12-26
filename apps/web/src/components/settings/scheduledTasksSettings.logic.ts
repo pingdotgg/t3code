@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { EnvironmentId, ScheduledTaskId, type ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -79,6 +80,51 @@ export function scheduleLabel(
     ? resolve(msg`${{ days }} at ${{ time }}`)
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
 }
+
+/** When a repeating time comes next, in the zone the environment runs its tasks in. */
+export function nextFixedRunAt(
+  timeOfDay: string,
+  weekdays: ReadonlySet<number>,
+  timeZone: string | undefined,
+  nowMs: number,
+): string | null {
+  const [hour, minute] = timeOfDay.split(":").map(Number);
+  if (hour === undefined || minute === undefined || Number.isNaN(hour + minute)) return null;
+  const zone = timeZone === undefined ? undefined : DateTime.zoneMakeNamed(timeZone);
+  const now = DateTime.makeUnsafe(nowMs);
+  const from = DateTime.setZone(
+    now,
+    zone !== undefined && Option.isSome(zone) ? zone.value : DateTime.zoneMakeLocal(),
+  );
+  const today = DateTime.toParts(from).weekDay;
+  for (let offset = 0; offset <= 7; offset += 1) {
+    if (weekdays.size > 0 && !weekdays.has((today + offset) % 7)) continue;
+    const candidate = DateTime.mutate(from, (date) => {
+      date.setUTCDate(date.getUTCDate() + offset);
+      date.setUTCHours(hour, minute, 0, 0);
+    });
+    if (DateTime.toEpochMillis(candidate) > nowMs)
+      return DateTime.formatIso(DateTime.toUtc(candidate));
+  }
+  return null;
+}
+
+const INTERVAL_UNIT_MINUTES = { minutes: 1, hours: 60, days: 1440 } as const;
+export type IntervalUnit = keyof typeof INTERVAL_UNIT_MINUTES;
+
+/** The largest unit that says an interval in whole numbers. */
+export function splitInterval(minutes: string): { amount: string; unit: IntervalUnit } {
+  const value = Number(minutes);
+  const unit =
+    value > 0 && value % 1440 === 0 ? "days" : value > 0 && value % 60 === 0 ? "hours" : "minutes";
+  return {
+    amount: minutes === "" ? "" : String(value / INTERVAL_UNIT_MINUTES[unit]),
+    unit,
+  };
+}
+
+export const joinInterval = (amount: string, unit: IntervalUnit): string =>
+  amount === "" ? "" : String(Number(amount) * INTERVAL_UNIT_MINUTES[unit]);
 
 export function matchesScheduledTaskScope(
   scope: ResolvedSettingsScope,

@@ -1,4 +1,5 @@
 import { coverWhileLoading, coverWhileWaiting, generatedImageWaitKey } from "./mediaWait";
+import { MediaWaitLabel } from "../media/MediaUnavailable";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 import { failedToolIconClassName, TraceSignal } from "./TraceSignal";
@@ -399,9 +400,10 @@ export function ViewedImagesTimelineRow({
           ref={coverWhileWaiting}
           data-media-wait={generatedImageWaitKey(threadRef.threadId)}
           role="status"
-          aria-label={gt`Loading image`}
           className="relative block aspect-square w-64 max-w-full overflow-hidden rounded-lg bg-muted/60"
-        />
+        >
+          <MediaWaitLabel>{gt`Generating image`}</MediaWaitLabel>
+        </span>
       ))}
     </div>
   );

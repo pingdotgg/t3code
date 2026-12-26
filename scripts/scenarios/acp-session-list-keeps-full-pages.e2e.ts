@@ -72,6 +72,7 @@ test(
     );
 
     await t3.open(`/settings/providers?instanceId=${instanceId}`);
+    await screen.getByRole("button", "Advanced", { exact: true }).tap();
     await screen.getByRole("button", "List sessions", { exact: true }).tap({ timeout: 60_000 });
     const more = screen.getByRole("button", "Load more", { exact: true });
     const loading = screen.getByRole("button", "Loading", { exact: true });

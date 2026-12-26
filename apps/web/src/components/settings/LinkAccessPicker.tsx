@@ -23,7 +23,7 @@ export function LinkAccessPicker({
   const selected = accessConfig[value];
   return (
     <div className="space-y-1.5">
-      <span id={labelId} className="block text-xs font-medium">
+      <span id={labelId} className="block text-sm font-medium">
         <T>What agents here may do there</T>
       </span>
       <Select

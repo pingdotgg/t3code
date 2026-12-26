@@ -4,7 +4,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
 import {
   handleHighlightedPinKeyDown,
@@ -41,7 +41,11 @@ import {
 } from "../ui/menu";
 import { PickerRowContent } from "../ui/picker-row-content";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
+import {
+  resolveSettingsScope,
+  type ResolvedSettingsScope,
+  type SettingsScopeSearch,
+} from "./settingsScope";
 import {
   ALL_CHECKOUTS_VALUE,
   ALL_ENVIRONMENTS_VALUE,
@@ -61,11 +65,13 @@ import {
   settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
+import { SETTINGS_TARGET_SUPPORT } from "./settingsTargetSupport";
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 
 export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
   "/settings/appearance",
+  "/settings/sidebar",
   "/settings/chat",
   "/settings/diffs",
   "/settings/snap-shot",
@@ -75,111 +81,171 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/open-source-licenses",
 ]);
 
+/** Pages with settings of this device among those of the picked machine. */
+const MIXED_PATHS: ReadonlySet<string> = new Set([
+  "/settings/voice",
+  "/settings/browser",
+  "/settings/devices",
+  "/settings/labs",
+]);
+
+/** Pages where every setting of a machine is the same for all its projects. */
+const SHARED_BY_PROJECTS_PATHS: ReadonlySet<string> = new Set([
+  "/settings/maintenance",
+  "/settings/labs",
+]);
+
 interface SettingsScopeMenuProps {
   readonly value: SettingsScopeSearch;
   readonly groups: readonly SidebarProjectSnapshot[];
   readonly environments: readonly EnvironmentPresentation[];
-  readonly singleEnvironment: boolean;
   readonly onChange: (next: SettingsScopeSearch) => void;
 }
 
-export function SettingsScopeSentence() {
-  const scope = useOptionalSettingsScope();
+/** Which project and machine the page's settings apply to, under its title. */
+export function SettingsScopeControls() {
   const pathname = useRenderedSettingsPathname();
+  if (pathname === "/settings/access") return <AccessScopeControls />;
+  // The list on Projects is how a project is picked.
+  if (pathname === "/settings/projects") return null;
+  if (/^\/settings\/?$/.test(pathname) || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  return <SettingsScopePicker />;
+}
+
+/** Pages that list things instead of holding settings, so the picker filters them. */
+const LIST_PATHS: ReadonlySet<string> = new Set([
+  "/settings/archived",
+  "/settings/scheduled-tasks",
+  "/settings/diagnostics",
+]);
+
+/** The same picker for one section, on a page that is otherwise about this device. */
+export function SettingsScopePicker({
+  sharedByProjects = false,
+}: {
+  /** Whether nothing in the section can differ for a project. */
+  readonly sharedByProjects?: boolean;
+}) {
+  const scope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
-  if (pathname === "/settings/access") return <AccessScopeSentence />;
-  if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
+  const pathname = useRenderedSettingsPathname();
+  if (scope === null) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
-    singleEnvironment: scope.singleEnvironment,
     groups: scope.groups,
     environments,
     onChange: scope.selectScope,
   };
-  const group = scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
-  const hasCheckouts = group ? settingsScopeCheckoutChoices(group, scope.search).length > 0 : false;
-  const project = <ProjectScopeMenu {...props} />;
-  const environment = <EnvironmentScopeMenu {...props} />;
-  const checkout = <CheckoutScopeMenu {...props} />;
-  const onEnvironment = scope.search.machine || scope.scope.kind === "checkout";
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
-      {onEnvironment && hasCheckouts ? (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">on</span>
-            <Var>{environment}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">in</span>
-            <Var>{checkout}</Var>
-          </span>
+    <ScopeGroup label={LIST_PATHS.has(pathname) ? <T>Showing</T> : <T>Applies to</T>}>
+      <ProjectScopeMenu {...props} />
+      <EnvironmentScopeMenu {...props} />
+      <CheckoutScopeMenu {...props} />
+      <ScopeEffect scope={scope.scope} sharedByProjects={sharedByProjects} />
+    </ScopeGroup>
+  );
+}
+
+/** What a narrowed scope means for the values on the page. */
+function ScopeEffect({
+  scope,
+  sharedByProjects,
+}: {
+  readonly scope: ResolvedSettingsScope;
+  readonly sharedByProjects: boolean;
+}) {
+  const gt = useGT();
+  const { connectedEnvironments } = useSettingsScope();
+  const sharesTextGenerators = connectedEnvironments.some(
+    SETTINGS_TARGET_SUPPORT["text-generators"].on,
+  );
+  const { kind } = scope;
+  const pathname = useRenderedSettingsPathname();
+  const projectScoped = kind === "project" || kind === "checkout";
+  if (LIST_PATHS.has(pathname)) return null;
+  // These say it in a note of their own.
+  if (projectScoped && (pathname === "/settings/keybindings" || pathname === "/settings/secrets"))
+    return null;
+  if (!projectScoped && kind !== "environment") return null;
+  return (
+    <span className="min-w-0 basis-full text-xs text-muted-foreground">
+      {projectScoped && pathname === "/settings/providers" ? (
+        <T>Only turning a provider on or off is kept for this project.</T>
+      ) : projectScoped && pathname === "/settings/tools" ? (
+        <T>Only servers added for this project can be changed here.</T>
+      ) : projectScoped && pathname === "/settings/browser" ? (
+        <T>
+          Only agent browser access is kept for this project. Every project shares the profiles.
         </T>
-      ) : onEnvironment ? (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">on</span>
-            <Var>{environment}</Var>
-          </span>
-        </T>
-      ) : hasCheckouts ? (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">across</span>
-            <Var>{environment}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">in</span>
-            <Var>{checkout}</Var>
-          </span>
-        </T>
+      ) : projectScoped && pathname === "/settings/devices" ? (
+        <T>Only agent device access is kept for this project.</T>
+      ) : projectScoped && pathname === "/settings/voice" ? (
+        <T>Only the project dictionary is kept for this project.</T>
+      ) : projectScoped && pathname === "/settings/threads" && sharesTextGenerators ? (
+        <T>Changes here apply only to this project, except text generators.</T>
+      ) : projectScoped && (sharedByProjects || SHARED_BY_PROJECTS_PATHS.has(pathname)) ? (
+        <T>Nothing here is kept per project. Choose All projects to change locked settings.</T>
+      ) : projectScoped ? (
+        <T>Changes here apply only to this project.</T>
       ) : (
-        <T context="settings scope sentence; each variable is a menu">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">Applying settings for</span>
-            <Var>{project}</Var>
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="shrink-0">across</span>
-            <Var>{environment}</Var>
-          </span>
-        </T>
+        <>
+          {gt`Changes here apply only to ${{ environment: scope.label }}.`}
+          {MIXED_PATHS.has(pathname) ? (
+            <>
+              {" "}
+              <T>Rows marked “This device” are saved on the device you are using.</T>
+            </>
+          ) : null}
+        </>
       )}
-    </p>
+    </span>
+  );
+}
+
+/** Only the environment, for a section on a page that is otherwise about this device. */
+export function SettingsEnvironmentPicker() {
+  const { search, availableEnvironments: environments, selectScope } = useSettingsScope();
+  if (
+    environments.length < 2 &&
+    (!search.machine || search.machine === environments[0]?.environmentId)
+  )
+    return null;
+  return (
+    <EnvironmentScopeMenu
+      value={{ machine: search.machine }}
+      groups={[]}
+      environments={environments}
+      onChange={selectScope}
+    />
+  );
+}
+
+function ScopeGroup({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-1">
+      <span className="shrink-0 pe-1 text-xs text-muted-foreground @max-lg/settings-page:sr-only">
+        {label}
+      </span>
+      {children}
+    </div>
   );
 }
 
 /** Access has no projects, so a picked one is left alone and not shown. */
-function AccessScopeSentence() {
+function AccessScopeControls() {
   const { search, selectScope } = useSettingsScope();
   const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
   const { candidates } = useAccessEnvironment(machine);
   if (candidates.length < 2) return null;
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-1.5 px-3 text-sm text-muted-foreground sm:px-4">
-      <span className="shrink-0">
-        <T>Showing access for</T>
-      </span>
+    <ScopeGroup label={<T>Showing access for</T>}>
       <EnvironmentScopeMenu
         value={{ machine: search.machine }}
         groups={[]}
         environments={candidates}
-        singleEnvironment={false}
         onChange={(next) => selectScope({ ...search, machine: next.machine })}
       />
-    </p>
+    </ScopeGroup>
   );
 }
 
@@ -251,6 +317,7 @@ function ScopeOptionLabel({
 
 function ScopeMenu({
   ariaLabel,
+  axisLabel,
   icon,
   label,
   value,
@@ -261,6 +328,8 @@ function ScopeMenu({
   onChange,
 }: {
   ariaLabel: string;
+  /** Names the axis once it is narrowed, when the label is only a name. */
+  axisLabel: string;
   icon: ReactNode;
   label: string;
   value: string;
@@ -282,15 +351,20 @@ function ScopeMenu({
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
   const useCombobox = optionValues.length > 6;
+  const narrowed = allOption !== null && value !== allOption.value;
+  const inherited = allOption !== null && !narrowed;
   const Trigger = useCombobox ? ComboboxTrigger : MenuTrigger;
   const trigger = (
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
-      render={<Button variant="outline" size="sm" />}
+      render={<Button variant={inherited ? "ghost-muted" : "outline"} size="xs" />}
       // A percentage max-width is ignored when sizing the wrapping group, so the group would
       // reserve the full label width. A fixed cap plus shrink keeps narrow rows inside the page.
-      className="min-w-0 max-w-72 shrink"
+      className="min-w-0 max-w-80 shrink"
     >
+      {narrowed ? (
+        <span className="shrink-0 font-normal text-muted-foreground">{axisLabel}</span>
+      ) : null}
       {icon}
       <span className="min-w-0 truncate" dir={textDirection(label)}>
         {label}
@@ -510,13 +584,7 @@ function ScopeMenu({
   );
 }
 
-function EnvironmentScopeMenu({
-  value,
-  groups,
-  environments,
-  onChange,
-  singleEnvironment,
-}: SettingsScopeMenuProps) {
+function EnvironmentScopeMenu({ value, groups, environments, onChange }: SettingsScopeMenuProps) {
   const messages = useMessages();
   const gt = useGT();
   const setEnvironmentPinned = useSetEnvironmentPinned();
@@ -538,6 +606,7 @@ function EnvironmentScopeMenu({
   return (
     <ScopeMenu
       ariaLabel={gt`Environment scope`}
+      axisLabel={gt`Environment`}
       icon={
         selected ? (
           <EnvironmentMachineIcon
@@ -552,22 +621,16 @@ function EnvironmentScopeMenu({
           ? settingsScopeEnvironmentLabel(selected, environments)
           : environmentValue !== ALL_ENVIRONMENTS_VALUE
             ? gt`Unavailable environment`
-            : singleEnvironment
-              ? gt`No environments`
-              : gt`All environments`
+            : gt`All environments`
       }
       value={environmentValue}
       onChange={(next) => onChange(selectEnvironmentAxis(value, next))}
       searchLabel={gt`Search environments`}
-      allOption={
-        singleEnvironment
-          ? null
-          : {
-              value: ALL_ENVIRONMENTS_VALUE,
-              label: gt`All environments`,
-              icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
-            }
-      }
+      allOption={{
+        value: ALL_ENVIRONMENTS_VALUE,
+        label: gt`All environments`,
+        icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
+      }}
       optionValues={options.map((environment) => environment.environmentId)}
       getOptions={() =>
         options.map((environment) => {
@@ -608,6 +671,7 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
   return (
     <ScopeMenu
       ariaLabel={gt`Checkout scope`}
+      axisLabel={gt`Checkout`}
       icon={<FolderIcon aria-hidden className="size-3.5 shrink-0" />}
       label={
         selected
@@ -646,6 +710,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   return (
     <ScopeMenu
       ariaLabel={gt`Project scope`}
+      axisLabel={gt`Project`}
       icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
       label={selected?.displayName ?? (value.project ? gt`Unavailable project` : gt`All projects`)}
       value={projectAxisValue(value)}

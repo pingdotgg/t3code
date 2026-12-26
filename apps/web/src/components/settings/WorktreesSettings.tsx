@@ -1,10 +1,11 @@
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 
-import { AdvancedSettings } from "./AdvancedSettings";
 import { BranchNamingSettings } from "./BranchNamingSettings";
 import { WorktreeSubmodulesRow } from "./ProjectDefaultsSettings";
+import { BetaBadge } from "./SettingsFields";
 import { ScopedSwitch } from "./ScopedSwitch";
+import { SETTINGS_TARGET_SUPPORT } from "./settingsTargetSupport";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   SettingResetButton,
@@ -13,11 +14,16 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { CleanupSection, WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 
 function StartFromRemoteRow() {
   const gt = useGT();
+  const mixed = useScopedSettingsMixed(["newWorktreesStartFromOrigin"]);
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -26,7 +32,11 @@ function StartFromRemoteRow() {
       serverScoped
       settingKeys={["newWorktreesStartFromOrigin"]}
       {...searchableSetting("start-from-origin")}
-      description={gt`Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.`}
+      description={
+        mixed || settings.newWorktreesStartFromOrigin
+          ? gt`Starts from the latest commit on the remote, or from your local branch when the remote has none.`
+          : gt`Starts from your local branch as it is, without newer commits from the remote.`
+      }
       resetAction={
         settings.newWorktreesStartFromOrigin !==
         DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin ? (
@@ -54,9 +64,41 @@ function StartFromRemoteRow() {
   );
 }
 
+/** Shows only when every machine in scope honors it; older Windows and Linux servers do not. */
+function FastWorktreeCheckoutRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    !connectedEnvironments.every(SETTINGS_TARGET_SUPPORT["worktree-fast-checkout"].on)
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("worktree-fast-checkout")}
+      badge={<BetaBadge />}
+      settingKeys={["fastWorktreeCheckout"]}
+      description={gt`On a Mac, copies new worktrees from a cache. Turning this off clears the cache. On Windows and Linux, prepares one while you type and deletes it if you don’t send.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["fastWorktreeCheckout"]}
+          checked={settings.fastWorktreeCheckout}
+          onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
+          aria-label={gt`Fast worktree checkout`}
+        />
+      }
+    />
+  );
+}
+
 export function WorktreesSettingsPanel() {
   const gt = useGT();
-  const searchableSetting = useSearchableSetting();
   const { scope } = useSettingsScope();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
 
@@ -68,14 +110,14 @@ export function WorktreesSettingsPanel() {
       >
         {!isProjectScope && <WorktreesDirectoryRow />}
         <StartFromRemoteRow />
-        <AdvancedSettings targetIds={[searchableSetting("worktree-submodules").id]}>
-          <WorktreeSubmodulesRow />
-        </AdvancedSettings>
+        <FastWorktreeCheckoutRow />
+        <WorktreeSubmodulesRow />
       </SettingsSection>
       <SettingsSection id="worktree-branches" title={gt`Branches`}>
         <BranchNamingSettings />
       </SettingsSection>
       <WorktreeCleanupSection />
+      <CleanupSection />
     </SettingsPageContainer>
   );
 }

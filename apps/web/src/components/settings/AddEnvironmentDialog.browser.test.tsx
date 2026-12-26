@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -54,6 +56,9 @@ function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | 
   const [error, setError] = useState<string | null>(null);
   return (
     <AppAtomRegistryProvider>
+      <button type="button" onClick={() => setOpen(true)}>
+        Add environment
+      </button>
       <AddEnvironmentDialog
         open={open}
         prefill={prefill}
@@ -73,20 +78,20 @@ function setup() {
   return stubGlobal("desktopBridge", {});
 }
 
-const remoteCard = () => page.getByRole("button", { name: /Remote link/ });
-const sshCard = () => page.getByRole("button", { name: /^SSH/ });
+const remoteCard = () => page.getByRole("radio", { name: /Remote link/ });
+const sshCard = () => page.getByRole("radio", { name: /^SSH/ });
 
 async function openDialogOnSsh() {
   await userEvent.click(page.getByRole("button", { name: "Add environment" }));
   await userEvent.click(sshCard());
-  await expect.element(sshCard()).toHaveAttribute("aria-pressed", "true");
+  await expect.element(sshCard()).toHaveAttribute("aria-checked", "true");
 }
 
 async function expectDefaultModeAfterReopen() {
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-  await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "true");
-  await expect.element(sshCard()).toHaveAttribute("aria-pressed", "false");
+  await expect.element(remoteCard()).toHaveAttribute("aria-checked", "true");
+  await expect.element(sshCard()).toHaveAttribute("aria-checked", "false");
   await expect.element(page.getByPlaceholder("backend.example.com")).toBeInTheDocument();
 }
 

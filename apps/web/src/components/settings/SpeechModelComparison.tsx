@@ -7,8 +7,12 @@ import { compareLanguageLabels } from "./SpeechLanguageSelect";
 
 export function useSpeechModelSizeFormatter() {
   const locale = useFormattingLocale();
-  return (bytes: number) =>
-    `${Math.round(bytes / 1024 / 1024).toLocaleString(locale, { useGrouping: false })} MB`;
+  return (bytes: number) => {
+    const megabytes = bytes / 1024 / 1024;
+    return megabytes >= 1024
+      ? `${(megabytes / 1024).toLocaleString(locale, { maximumFractionDigits: 1 })} GB`
+      : `${Math.round(megabytes).toLocaleString(locale)} MB`;
+  };
 }
 
 const commonLanguages = [

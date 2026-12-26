@@ -127,7 +127,7 @@ async function type(selector: string, value: string) {
 }
 const choose = (provider: string) =>
   act(async () =>
-    [...document.querySelectorAll<HTMLElement>('[role="radio"]')]
+    [...document.querySelectorAll<HTMLElement>("[data-provider-choice]")]
       .find((tile) => tile.textContent?.startsWith(provider))!
       .click(),
   );
@@ -150,7 +150,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
     await using _screen = await render(dialog());
     await choose("Codex");
-    await click("Next");
     await click("Add provider");
     expect(settingsHooks.mutate).toHaveBeenCalledWith({
       operation: "create",
@@ -170,7 +169,6 @@ describe("AddProviderInstanceDialog environment routing", () => {
     settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
     await using _screen = await render(dialog());
     await choose("Claude");
-    await click("Next");
     await click("Advanced");
     await type("#add-provider-instance-id", "1 bad id");
     await click("Advanced");
@@ -199,7 +197,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(actions.toast).not.toHaveBeenCalled();
 
     await click("Back");
-    await click("Next");
+    await choose("Claude");
     expect(input("#add-provider-instance-id").value).toBe("claude_work");
   });
 

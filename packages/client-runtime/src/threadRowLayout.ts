@@ -49,6 +49,16 @@ export function sidebarRowItemForms(id: SidebarRowItemId): ReadonlyArray<Sidebar
   return SIDEBAR_ROW_ITEM_FORMS[id] ?? [];
 }
 
+/** Like `sidebarRowItemForms`, for a token that may stand for a project's icon and name together. */
+export function sidebarRowTokenForms(token: SidebarRowToken): ReadonlyArray<SidebarRowItemForm> {
+  return isJoinedProject(token) ? ["wide", "compact"] : sidebarRowItemForms(token.id);
+}
+
+/** Only a joined project icon has a form; see `joinSidebarRowProject`. */
+export function isJoinedProject(token: SidebarRowToken) {
+  return token.id === "projectIcon" && token.form !== null;
+}
+
 export interface SidebarRowToken {
   readonly id: SidebarRowItemId;
   readonly form: SidebarRowItemForm | null;
@@ -197,6 +207,28 @@ function withoutToken(layout: SidebarRowLayout, key: string) {
 }
 
 /**
+ * Moves tokens together to `line`, in the order the row shows them. `index` counts only the tokens
+ * that stay put. The limits of `moveSidebarRowToken` apply to each.
+ */
+export function moveSidebarRowTokens(
+  layout: SidebarRowLayout,
+  keys: ReadonlySet<string>,
+  line: SidebarRowLine,
+  index: number,
+): SidebarRowLayout {
+  const moving = SIDEBAR_ROW_LINES.flatMap((from) => layout[from]).filter(
+    (token) => keys.has(token.key) && !(token.id === "title" && line === "hidden"),
+  );
+  const next = mapLines(layout, (tokens) => tokens.filter((token) => !moving.includes(token)));
+  next[line].splice(
+    Math.max(0, Math.min(index, next[line].length)),
+    0,
+    ...moving.filter((token) => token.id !== "spacer" || line !== "hidden"),
+  );
+  return next;
+}
+
+/**
  * Moves a token to `index` of `line`; an index past the end appends. A spacer moved to hidden is
  * removed, and the title cannot be hidden.
  */
@@ -208,9 +240,41 @@ export function moveSidebarRowToken(
 ): SidebarRowLayout {
   const found = findSidebarRowToken(layout, key);
   if (!found || (found.token.id === "title" && line === "hidden")) return layout;
-  const next = withoutToken(layout, key);
-  if (found.token.id === "spacer" && line === "hidden") return next;
-  next[line].splice(Math.max(0, Math.min(index, next[line].length)), 0, found.token);
+  return moveSidebarRowTokens(layout, new Set([key]), line, index);
+}
+
+/**
+ * Makes a project's icon and name one item for an editor, shown as both or as the icon alone. They
+ * stay two items where someone placed them apart. `splitSidebarRowProject` turns it back before the
+ * layout is drawn or stored, since stored layouts keep the two apart for every client.
+ */
+export function joinSidebarRowProject(layout: SidebarRowLayout): SidebarRowLayout {
+  const icon = findSidebarRowToken(layout, "projectIcon");
+  const name = findSidebarRowToken(layout, "projectName");
+  if (!icon || !name || isJoinedProject(icon.token)) return layout;
+  const together =
+    icon.line === name.line && (icon.line === "hidden" || name.index === icon.index + 1);
+  if (!together && name.line !== "hidden") return layout;
+  const form = together ? "wide" : "compact";
+  return mapLines(layout, (tokens) =>
+    tokens.flatMap((token) =>
+      token.id === "projectName" ? [] : token.id === "projectIcon" ? [{ ...token, form }] : [token],
+    ),
+  );
+}
+
+export function splitSidebarRowProject(layout: SidebarRowLayout): SidebarRowLayout {
+  const project = findSidebarRowToken(layout, "projectIcon");
+  if (!project || !isJoinedProject(project.token)) return layout;
+  const icon: SidebarRowToken = { ...project.token, form: null };
+  const name: SidebarRowToken = { id: "projectName", form: null, key: "projectName" };
+  const hidesName = project.token.form === "compact" && project.line !== "hidden";
+  const next = mapLines(layout, (tokens) =>
+    tokens.flatMap((token) =>
+      token.key !== project.token.key ? [token] : hidesName ? [icon] : [icon, name],
+    ),
+  );
+  if (hidesName) next.hidden.push(name);
   return next;
 }
 
@@ -221,9 +285,7 @@ export function setSidebarRowTokenForm(
 ): SidebarRowLayout {
   return mapLines(layout, (tokens) =>
     tokens.map((token) =>
-      token.key === key && sidebarRowItemForms(token.id).includes(form)
-        ? { ...token, form }
-        : token,
+      token.key === key && sidebarRowTokenForms(token).includes(form) ? { ...token, form } : token,
     ),
   );
 }

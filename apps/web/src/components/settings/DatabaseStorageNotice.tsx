@@ -50,15 +50,15 @@ export function DatabaseStorageNotice({
   });
   if (recommendations.length === 0) return null;
   return (
-    <SettingsSection id="storage-database" title={gt`Database`}>
-      <SettingsRow
-        title={gt`Reclaim freed database space`}
-        description={
-          recommendations.every((recommendation) => recommendation.reclaimable)
-            ? gt`These databases still hold space freed by history cleanup.`
-            : gt`These databases still hold space freed by history cleanup. If a machine shows a command, run it there. It restarts the background service. Quit the desktop app first if it hosts the environment.`
-        }
-      />
+    <SettingsSection
+      id="storage-database"
+      title={gt`Reclaim database space`}
+      description={
+        recommendations.every((recommendation) => recommendation.reclaimable)
+          ? gt`These databases still hold space freed by history cleanup.`
+          : gt`These databases still hold space freed by history cleanup. If a machine shows a command, run it there. It restarts the background service. Quit the desktop app first if it hosts the environment.`
+      }
+    >
       {recommendations.map(({ environmentId, status, reclaimable }) => {
         const label =
           environments.find((environment) => environment.environmentId === environmentId)?.label ??
@@ -78,7 +78,7 @@ export function DatabaseStorageNotice({
             control={
               <Button
                 variant="outline"
-                size="xs"
+                size="sm"
                 onClick={() => copyToClipboard(status.compactCommand, undefined)}
               >
                 <T>Copy command</T>
@@ -147,7 +147,7 @@ function ReclaimRow({
         <>
           <Button
             variant="outline"
-            size="xs"
+            size="sm"
             disabled={restarting}
             onClick={() => setConfirming(true)}
           >
@@ -170,7 +170,7 @@ function ReclaimRow({
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogClose render={<Button variant="outline" />}>
+                <AlertDialogClose render={<Button variant="ghost" />}>
                   <T>Cancel</T>
                 </AlertDialogClose>
                 <Button onClick={() => void start()}>

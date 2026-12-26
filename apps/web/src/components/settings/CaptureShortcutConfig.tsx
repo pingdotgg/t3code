@@ -19,6 +19,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { shortcutToKeybindingInput } from "./KeybindingsSettings.logic";
+import { SettingsNote } from "./SettingsNote";
 import { useSnapShotShortcutRecorder } from "./useSnapShotShortcutRecorder";
 
 const DEFAULT_SHORTCUT = parseKeybindingShortcut("Ctrl+Shift+2")!;
@@ -144,11 +145,13 @@ export function CaptureShortcutConfig({
   return (
     <div className="space-y-4 text-sm">
       {!result ? (
-        <div className="flex items-center justify-between gap-3">
-          <span>
+        <div className="space-y-1.5">
+          <p className="font-medium">
             <T>Shortcut</T>
-          </span>
-          {recorder.input}
+          </p>
+          <div className="flex min-h-14 items-center justify-center rounded-lg border border-foreground/10 bg-foreground/[0.03] px-3 py-2">
+            {recorder.input}
+          </div>
         </div>
       ) : null}
       <p role="status" className={recorder.recording ? "text-xs text-muted-foreground" : "sr-only"}>
@@ -235,11 +238,7 @@ export function CaptureShortcutConfig({
           </Button>
         </>
       )}
-      {error ? (
-        <p role="alert" className="text-destructive">
-          {error.message}
-        </p>
-      ) : null}
+      {error ? <SettingsNote tone="danger">{error.message}</SettingsNote> : null}
       {state.shortcutActionRegistered === false && state.shortcutMessage ? (
         <p role="status" className="text-muted-foreground">
           {state.shortcutPending
@@ -248,7 +247,7 @@ export function CaptureShortcutConfig({
         </p>
       ) : null}
       <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer">
+        <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           <T>Advanced</T>
         </summary>
         <div className="mt-3 space-y-3">
@@ -264,7 +263,7 @@ export function CaptureShortcutConfig({
             <p className="font-medium text-foreground">
               <T>Settings file</T>
             </p>
-            <p className="break-all font-mono">
+            <p dir="ltr" className="break-all font-mono">
               {preview?.path ??
                 state.shortcutConfigPath ??
                 (niri ? "~/.config/niri/config.kdl" : "~/.config/hypr/hyprland.conf")}
@@ -318,7 +317,7 @@ export function CaptureShortcutConfig({
           {result?.backupPath ? (
             <p className="break-all">{gt`Backup: ${{ path: result.backupPath }}`}</p>
           ) : null}
-          <p className="font-medium text-foreground">
+          <p className="border-t border-border/60 pt-3 font-medium text-foreground">
             <T>Manual setup</T>
           </p>
           <p>
@@ -326,7 +325,10 @@ export function CaptureShortcutConfig({
               ? gt`Paste this inside ${{ block: "binds { … }" }} in your Niri config, then save. Change the keys if needed.`
               : gt`Add this binding to your Hyprland config, then save. Change the keys if needed.`}
           </p>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-muted/50 p-3">
+          <pre
+            dir="ltr"
+            className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted/50 p-3"
+          >
             {state.shortcutBinding}
           </pre>
           <Button

@@ -75,8 +75,7 @@ test(
       await dialog.getByPlaceholder("PAIRCODE").fill(token);
       await dialog.getByRole("button", "Add environment").tap();
 
-      await screen.getByRole("switch", "Automatically balance load").tap();
-      await screen.getByRole("button", /^Load balancing/).tap();
+      await screen.getByRole("switch", "Balance new threads across machines").tap();
       const preferences = screen.getByRole("combobox", "Scenario load preference");
       const setPreference = async (side: "first" | "last", value: string) => {
         await preferences[side]().tap();
@@ -95,7 +94,6 @@ test(
         .waitFor();
 
       await app.open("/settings/connections");
-      await screen.getByRole("button", /^Load balancing/).tap();
       await setPreference("last", "Normal");
       await setPreference("first", "Manual only");
       await git("branch", "main", "HEAD^");

@@ -65,7 +65,7 @@ function routesList(routes: ReadonlyArray<ConnectionRoute>) {
     serverConfig: null,
     refusedRouteIds: [],
   };
-  return <EnvironmentRoutesList environment={environment} onAddRoute={() => undefined} />;
+  return <EnvironmentRoutesList environment={environment} />;
 }
 
 it("does not offer to remove the only route a found-automatically route depends on", async () => {

@@ -19,7 +19,14 @@ import type {
 } from "@t3tools/contracts/device";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
+import {
+  BoxesIcon,
+  CloudIcon,
+  LaptopIcon,
+  PlusIcon,
+  ServerIcon,
+  SmartphoneIcon,
+} from "lucide-react";
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
@@ -29,9 +36,8 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AndroidIcon, AppleIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { incompleteListings } from "../device/DeviceSetup";
 import { DeviceHostEditor } from "./DeviceHostEditor";
@@ -49,7 +55,11 @@ import {
   updateEasDeviceHosts,
 } from "./easDeviceHostsSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { SettingsSection } from "./settingsLayout";
+import { SettingsItem } from "./SettingsItem";
+import { RemoveSettingsItemDialog } from "./SettingsItemRow";
+import { SettingsListIntro } from "./SettingsListIntro";
+import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
+import { SettingsNote } from "./SettingsNote";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
 import {
@@ -72,7 +82,7 @@ const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
 
 /** Something on one environment that is in progress or needs a fix; a working source has none. */
 interface SourceStatus {
-  readonly tone: "pending" | "warning" | "error";
+  readonly tone: "pending" | "warning" | "danger";
   readonly label: string;
   readonly detail?: string | undefined;
   readonly action?: { readonly label: string; readonly run: () => void } | undefined;
@@ -92,14 +102,22 @@ interface SourceRow {
   readonly key: string;
   readonly title: string;
   readonly kind?: string;
-  readonly description: ReactNode;
+  readonly icon: ReactNode;
+  readonly description: string;
   readonly environments: ReadonlyArray<SourceEnvironment>;
   /**
    * One machine or account every environment reaches the same way (an SSH host, Expo, a Simlock
    * pool), so its platforms are the same for all of them. Local simulators differ per machine.
    */
   readonly shared: boolean;
-  readonly actions?: ReactNode;
+  /** Absent for the machine's own simulators, and where this connection can't change it. */
+  readonly edit?: (() => void) | undefined;
+  readonly menu?: ReactNode;
+}
+
+interface Removing {
+  readonly name: string;
+  readonly run: () => Promise<boolean>;
 }
 
 type PopoverActionsRef = RefObject<PopoverPrimitive.Root.Actions | null>;
@@ -149,7 +167,7 @@ function hostStatus(
       return { tone: "pending", label: resolve(msg("Starting")), detail: status.detail };
     case "failed":
       return {
-        tone: "error",
+        tone: "danger",
         label: resolve(msg({ context: "device host status" })`Failed`),
         detail: status.detail,
       };
@@ -168,6 +186,8 @@ const hostPlatforms = (state: DeviceServiceState | undefined, hostId: string) =>
 export function DeviceSourcesSettings(props: {
   readonly supportsEas: boolean;
   readonly supportsSimlock: boolean;
+  /** What goes above the list, on the same page. */
+  readonly children: ReactNode;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -176,6 +196,7 @@ export function DeviceSourcesSettings(props: {
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [removing, setRemoving] = useState<Removing | null>(null);
   const [busy, setBusy] = useState(false);
   const openCardRef: OpenPlatformCard = useRef(null);
   const label = (environment: (typeof environments)[number]) =>
@@ -267,6 +288,7 @@ export function DeviceSourcesSettings(props: {
         remove ? gt`Device host not removed everywhere` : gt`Device host not saved everywhere`,
       );
       if (saved) setEditing(null);
+      return saved;
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -274,6 +296,7 @@ export function DeviceSourcesSettings(props: {
         description:
           error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error),
       });
+      return false;
     }
   };
 
@@ -298,6 +321,7 @@ export function DeviceSourcesSettings(props: {
       remove ? gt`Expo host not removed everywhere` : gt`Expo host not saved everywhere`,
     );
     if (saved) setEditing(null);
+    return saved;
   };
 
   // A policy that locks the pools refuses any save, so those environments are left out of one.
@@ -324,7 +348,7 @@ export function DeviceSourcesSettings(props: {
     if (saved) setEditing(null);
   };
   const removeSimlock = (host: SimlockDeviceHostConfig) =>
-    void write(
+    write(
       simlockEnvironments
         .filter((environment) => environment.hosts.some((candidate) => candidate.id === host.id))
         .map((environment) => ({
@@ -374,33 +398,29 @@ export function DeviceSourcesSettings(props: {
   const retry = (environmentId: EnvironmentId, hostId: string) =>
     void list({ environmentId, input: { retryHostId: hostId } });
 
-  const rowActions = (onEdit: () => void, onRemove: () => void, extra?: ReactNode) => (
-    <>
-      <Button size="sm" variant="outline" disabled={disabled} onClick={onEdit}>
-        <T>Edit</T>
-      </Button>
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              disabled={disabled}
-              aria-label={gt`More`}
-            />
-          }
-        >
-          <MoreVertical />
-        </MenuTrigger>
-        <MenuPopup align="end">
-          {extra}
-          <MenuItem variant="destructive" onClick={onRemove}>
-            {gt({ context: "verb, removes a device source" })`Remove`}
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
-    </>
-  );
+  const rowActions = (
+    name: string,
+    edit: () => void,
+    remove: () => Promise<boolean>,
+    extra?: ReactNode,
+  ) =>
+    disabled
+      ? {}
+      : {
+          edit,
+          menu: (
+            <>
+              <MenuItem onClick={edit}>
+                <T>Edit</T>
+              </MenuItem>
+              {extra}
+              <MenuSeparator />
+              <MenuItem variant="destructive" onClick={() => setRemoving({ name, run: remove })}>
+                {gt({ context: "verb, removes a device source" })`Remove`}
+              </MenuItem>
+            </>
+          ),
+        };
 
   const rows: SourceRow[] = [];
 
@@ -408,10 +428,11 @@ export function DeviceSourcesSettings(props: {
     key: "local",
     shared: false,
     title: gt`Local simulators`,
+    icon: <LaptopIcon />,
     description:
       members.length > 1
-        ? gt`Simulators and emulators installed on each environment's own machine.`
-        : gt`Simulators and emulators installed on this environment's machine.`,
+        ? gt`On each environment's own machine`
+        : gt`On this environment's machine`,
     environments: active.map((member) => {
       const local = member.state?.hosts.find((host) => host.kind === "local");
       const status = local
@@ -423,12 +444,15 @@ export function DeviceSourcesSettings(props: {
         added: true,
         platforms: local?.platforms,
         status:
-          status?.tone === "error"
+          status?.tone === "danger"
             ? {
                 ...status,
                 action: {
-                  label: gt`Refresh`,
-                  run: () => void list({ environmentId: member.environmentId, input: {} }),
+                  label: gt`Try again`,
+                  run: () =>
+                    local && member.state?.supportsHostRetry
+                      ? retry(member.environmentId, local.id)
+                      : void list({ environmentId: member.environmentId, input: {} }),
                 },
               }
             : status,
@@ -461,6 +485,7 @@ export function DeviceSourcesSettings(props: {
       shared: true,
       title: host.label,
       kind: "SSH",
+      icon: <ServerIcon />,
       description: host.target,
       environments: active.map((member) => {
         const held = group.members.find(
@@ -477,22 +502,23 @@ export function DeviceSourcesSettings(props: {
           added: true,
           platforms: hostPlatforms(member.state, held.host.id),
           status:
-            status?.tone === "error" && member.state?.supportsHostRetry
+            status?.tone === "danger" && member.state?.supportsHostRetry
               ? {
                   ...status,
                   label: gt`Can't connect`,
                   action: {
-                    label: gt`Retry`,
+                    label: gt`Try again`,
                     run: () => retry(member.environmentId, held.host.id),
                   },
                 }
               : status,
         };
       }),
-      actions: rowActions(
+      ...rowActions(
+        host.label,
         () =>
           setEditing({ kind: "ssh", host, original: host, ...(grouped ? {} : { only: holders }) }),
-        () => void saveSsh(host, true, undefined, holders),
+        () => saveSsh(host, true, undefined, holders),
         <MenuItem onClick={() => void testSsh(group)}>
           <T>Test connection</T>
         </MenuItem>,
@@ -519,6 +545,7 @@ export function DeviceSourcesSettings(props: {
         shared: true,
         title: host.label,
         kind: "Expo",
+        icon: <CloudIcon />,
         description: easSessionLimits(host, m),
         environments: active.map((member) => {
           const added = (member.settings?.easDeviceHosts ?? []).some(
@@ -536,9 +563,10 @@ export function DeviceSourcesSettings(props: {
               : {}),
           };
         }),
-        actions: rowActions(
+        ...rowActions(
+          host.label,
           () => setEditing({ kind: "eas", host, isNew: false, environmentId: checkOn }),
-          () => void saveEas(host, true),
+          () => saveEas(host, true),
         ),
       });
     }
@@ -559,6 +587,7 @@ export function DeviceSourcesSettings(props: {
         shared: true,
         title: host.label,
         kind: "Simlock",
+        icon: <BoxesIcon />,
         description: `${host.gatewayUrl.replace(/^https?:\/\//, "")}, ${simlockLeaseLimits(host, m)}`,
         environments: active.map((member) => {
           const held = (member.settings?.simlockDeviceHosts ?? []).find(
@@ -575,7 +604,7 @@ export function DeviceSourcesSettings(props: {
             status: hostStatus(member.state, host.id, m),
           };
         }),
-        actions: editable ? rowActions(edit, () => removeSimlock(host)) : null,
+        ...(editable ? rowActions(host.label, edit, () => removeSimlock(host)) : {}),
       });
     }
   }
@@ -585,8 +614,8 @@ export function DeviceSourcesSettings(props: {
       <MenuTrigger
         render={<Button size="sm" variant="outline" disabled={disabled || editing !== null} />}
       >
-        <PlusIcon className="size-3.5" /> <T>Add source</T>
-        <ChevronDownIcon className="size-3.5" />
+        <PlusIcon aria-hidden />
+        <T>Add source</T>
       </MenuTrigger>
       <MenuPopup align="end">
         <MenuItem
@@ -629,15 +658,35 @@ export function DeviceSourcesSettings(props: {
   );
 
   return (
-    <SettingsSection id="device-sources" title={gt`Device sources`} headerAction={addMenu}>
-      {projectScope ? (
-        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
-          <T>Environment-wide setting. Select All projects to change it.</T>
-        </p>
+    <SettingsPageContainer
+      action={projectScope ? undefined : addMenu}
+      intro={
+        <SettingsListIntro
+          icon={<SmartphoneIcon />}
+          title={gt`Run apps on phones and simulators`}
+          description={gt`Add where your devices live. You and your agents can open them beside a thread.`}
+        />
+      }
+    >
+      {props.children}
+      <SettingsSection id="device-sources" title={gt`Device sources`}>
+        {projectScope ? (
+          <SettingsNote className="my-3">
+            <T>These apply to every project. Choose All projects above to change them.</T>
+          </SettingsNote>
+        ) : null}
+        {rows.map((row) => (
+          <DeviceSourceRow key={row.key} row={row} openCardRef={openCardRef} />
+        ))}
+      </SettingsSection>
+      {removing ? (
+        <RemoveSettingsItemDialog
+          name={removing.name}
+          description={<T>Its devices can no longer be opened from T3 Code.</T>}
+          onRemove={removing.run}
+          onClose={() => setRemoving(null)}
+        />
       ) : null}
-      {rows.map((row) => (
-        <DeviceSourceRow key={row.key} row={row} openCardRef={openCardRef} />
-      ))}
       {editing?.kind === "ssh" ? (
         <DeviceHostEditor
           key={editing.host.id}
@@ -689,7 +738,7 @@ export function DeviceSourcesSettings(props: {
           onClose={() => setEditing(null)}
         />
       ) : null}
-    </SettingsSection>
+    </SettingsPageContainer>
   );
 }
 
@@ -777,7 +826,7 @@ function PlatformIcon(props: {
             }
             className={cn(
               "relative grid size-6 shrink-0 place-items-center rounded-md focus-visible:outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              available ? "text-foreground" : "text-muted-foreground/45",
+              available ? "text-foreground" : "text-muted-foreground opacity-50",
             )}
           />
         }
@@ -867,76 +916,85 @@ function PlatformIcon(props: {
   );
 }
 
-function DeviceSourceRow(props: { row: SourceRow; openCardRef: OpenPlatformCard }) {
-  const { row } = props;
+function useSourceStatus(row: SourceRow) {
+  const gt = useGT();
+  const added = row.environments.filter((environment) => environment.added);
+  const statuses = added.flatMap(({ status }) => (status ? [status] : []));
+  const first =
+    statuses.find((status) => status.tone === "danger") ??
+    statuses.find((status) => status.tone === "warning") ??
+    statuses[0];
+  if (first) {
+    return {
+      tone: first.tone === "pending" ? ("warning" as const) : first.tone,
+      label: first.label,
+    };
+  }
+  const known = added.filter((environment) => environment.platforms !== undefined);
+  if (known.length === 0) return undefined;
+  return known.some((environment) => environment.platforms?.some(({ available }) => available))
+    ? { tone: "success" as const, label: gt`Ready` }
+    : { tone: "muted" as const, label: gt`Not set up` };
+}
+
+function DeviceSourceRow({
+  row,
+  openCardRef,
+}: {
+  readonly row: SourceRow;
+  readonly openCardRef: OpenPlatformCard;
+}) {
+  const gt = useGT();
+  const status = useSourceStatus(row);
   const several = row.environments.length > 1;
-  const issues = row.environments.filter(
-    (environment): environment is SourceEnvironment & { status: SourceStatus } =>
-      environment.status !== undefined,
+  const added = row.environments.filter((environment) => environment.added).length;
+  const problems = row.environments.flatMap(({ status, ...environment }) =>
+    status && status.tone !== "pending" ? [{ ...environment, status }] : [],
   );
-  const problems = issues.filter((environment) => environment.status.tone !== "pending");
-  const pending = issues.find((environment) => environment.status.tone === "pending");
+  const only = !several && problems[0]?.status.tone === "danger" ? problems[0].status : undefined;
   return (
-    <div className="flex items-center gap-3 border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4">
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <p className="truncate text-sm font-medium">{row.title}</p>
-          {row.kind ? (
-            <span className="shrink-0 rounded border border-border px-1 text-3xs uppercase tracking-wide text-muted-foreground">
-              {row.kind}
-            </span>
+    <SettingsItem
+      icon={row.icon}
+      name={row.title}
+      status={status && { tone: status.tone }}
+      detail={[
+        ...(status ? [status.label] : []),
+        ...(row.kind ? [row.kind] : []),
+        row.description,
+        ...(several && added < row.environments.length
+          ? [gt`on ${{ added }} of ${{ total: row.environments.length }} environments`]
+          : []),
+      ].join(", ")}
+      problem={only?.detail}
+      onOpen={row.edit}
+      openLabel={gt`Edit ${{ name: row.title }}`}
+      menu={row.menu}
+      actions={
+        <>
+          <SourcePlatforms row={row} openCardRef={openCardRef} />
+          {only?.action ? (
+            <Button size="sm" variant="outline" onClick={only.action.run}>
+              {only.action.label}
+            </Button>
           ) : null}
-        </div>
-        <p className="break-words text-xs text-muted-foreground">{row.description}</p>
-        {problems.map((environment) => (
-          <p
-            key={environment.environmentId}
-            role="status"
-            className={cn(
-              "mt-1 flex flex-wrap items-center gap-1.5 text-xs",
-              environment.status.tone === "error" ? "text-destructive" : "text-warning",
-            )}
-          >
-            <span className="min-w-0 break-words">
-              {several ? `${environment.label}: ` : ""}
-              {environment.status.tone === "error" && !several && environment.status.detail
-                ? environment.status.detail
-                : environment.status.label}
-            </span>
-            {environment.status.detail && (several || environment.status.tone === "warning") ? (
-              <Popover>
-                <PopoverTrigger render={<InlineButton />}>
-                  <T>Details</T>
-                </PopoverTrigger>
-                <PopoverPopup side="bottom" align="start" width="lg" padding="compact">
-                  <p className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
-                    {environment.status.detail}
-                  </p>
-                </PopoverPopup>
-              </Popover>
-            ) : null}
-            {environment.status.action ? (
-              <InlineButton onClick={environment.status.action.run}>
-                {environment.status.action.label}
-              </InlineButton>
-            ) : null}
-          </p>
-        ))}
-      </div>
-      {pending ? (
-        <span
-          role="status"
-          className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <Spinner size="xs" />
-          {pending.status.label}
-        </span>
-      ) : (
-        <div className="flex shrink-0 items-center gap-0.5">
-          <SourcePlatforms row={row} openCardRef={props.openCardRef} />
-        </div>
+        </>
+      }
+    >
+      {only || problems.length === 0 ? null : (
+        <ul className="grid gap-2 text-xs text-muted-foreground">
+          {problems.map(({ environmentId, label, status }) => (
+            <li key={environmentId} className="flex items-start gap-3">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                {several ? `${label}: ` : ""}
+                {status.detail ?? status.label}
+              </span>
+              {status.action ? (
+                <InlineButton onClick={status.action.run}>{status.action.label}</InlineButton>
+              ) : null}
+            </li>
+          ))}
+        </ul>
       )}
-      {row.actions ? <div className="flex shrink-0 items-center gap-1">{row.actions}</div> : null}
-    </div>
+    </SettingsItem>
   );
 }

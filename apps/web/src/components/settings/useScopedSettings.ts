@@ -31,6 +31,7 @@ import {
   scopedSettingsAreMixed,
   scopedSettingsSource,
   settlePendingScopedWrites,
+  withDifferingWrites,
   type ProjectOverrideEntry,
   type ScopedSettingsPatch,
   type ScopedSettingsTarget,
@@ -66,6 +67,7 @@ function useRunScopedPlan() {
     environments: Parameters<typeof writeScopedSettings>[0],
     planner: Parameters<typeof writeScopedSettings>[1],
     onFailed?: () => void,
+    onSaved?: () => void,
   ) => {
     const plan = planner(environments);
     if (plan.unavailableReason) {
@@ -123,14 +125,19 @@ function useRunScopedPlan() {
       },
       persistClientSettingsPatch,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
-      if (failedEnvironments.length === 0) return;
+      if (failedEnvironments.length === 0) {
+        onSaved?.();
+        return;
+      }
       onFailed?.();
       toastManager.add({
         type: "error",
         title:
           savedEnvironmentCount > 0
             ? m(msg("Setting saved on some environments"))
-            : m(msg("Setting not saved")),
+            : plan.hasClientWrite
+              ? m(msg("Saved on this device only"))
+              : m(msg("Setting not saved")),
         description: [
           ...failedEnvironments.map(({ label, message }) =>
             m(msg`Could not save on ${{ label }}: ${{ message }}`),
@@ -158,7 +165,13 @@ export function useUpdateScopedSettings() {
    */
   return (
     patch: ScopedSettingsPatch,
-    options?: { readonly onFailed?: () => void; readonly source?: ScopedSettingsTarget },
+    options?: {
+      readonly onFailed?: () => void;
+      readonly onSaved?: () => void;
+      readonly source?: ScopedSettingsTarget;
+      /** Writes only to these environments, and only the values that differ there. */
+      readonly differingOn?: ReadonlySet<EnvironmentId>;
+    },
   ) => {
     const source = options?.source ?? target;
     const lacking = source && targets.length > 1 ? targetsLackingModel(targets, source, patch) : [];
@@ -183,8 +196,12 @@ export function useUpdateScopedSettings() {
           );
     run(
       environments,
-      (current) => planScopedSettingsPatch(receivingScope, current, patch, { deviceOnly }, m),
+      (current) => {
+        const plan = planScopedSettingsPatch(receivingScope, current, patch, { deviceOnly }, m);
+        return options?.differingOn ? withDifferingWrites(plan, options.differingOn) : plan;
+      },
       options?.onFailed,
+      options?.onSaved,
     );
   };
 }

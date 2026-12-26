@@ -1,17 +1,16 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 
 import {
   useClientSettings,
   useClientSettingsHydrated,
   updateClientSettings,
 } from "~/hooks/useSettings";
-import type { MessageResolver } from "~/i18n/messages";
 import type { EnvironmentPresentation } from "~/state/environments";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
-import { FoldedSettingsSection } from "./FoldedSettingsSection";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const preferences = [
@@ -21,32 +20,12 @@ const preferences = [
   { value: 0, label: msg("Manual only") },
 ] as const;
 
-const summaryLabels = {
-  100: ({ environment }: { environment: string }) => msg`${{ environment }} prefer`,
-  25: ({ environment }: { environment: string }) => msg`${{ environment }} less often`,
-  0: ({ environment }: { environment: string }) => msg`${{ environment }} manual only`,
-} as const;
-
 type LoadPreference = (typeof preferences)[number]["value"];
 
 function loadPreferenceForWeight(weight: number | undefined): LoadPreference {
   if (weight === undefined || weight === 50) return 50;
   if (weight === 0) return 0;
   return weight < 50 ? 25 : 100;
-}
-
-function summarizeLoadPreferences(
-  environments: ReadonlyArray<Pick<EnvironmentPresentation, "environmentId" | "label">>,
-  weights: Readonly<Record<string, number>>,
-  resolve: MessageResolver,
-): string | null {
-  const parts = environments.flatMap((environment) => {
-    const preference = loadPreferenceForWeight(weights[environment.environmentId]);
-    return preference === 50
-      ? []
-      : [resolve(summaryLabels[preference]({ environment: environment.label }))];
-  });
-  return parts.length === 0 ? null : parts.join(", ");
 }
 
 export function LoadBalancingSettings({
@@ -68,69 +47,70 @@ export function LoadBalancingSettings({
 
   const { id, title } = searchableSetting("load-balancing");
   return (
-    <FoldedSettingsSection
-      id={id}
-      title={title}
-      summary={
-        settings.loadBalancingEnabled
-          ? summarizeLoadPreferences(environments, settings.loadBalancingWeights, m)
-          : gt({ context: "load balancing is turned off" })`Off`
-      }
-      control={
-        <Switch
-          aria-label={gt`Automatically balance load`}
-          checked={settings.loadBalancingEnabled}
-          disabled={!settingsHydrated}
-          onCheckedChange={(loadBalancingEnabled) => updateClientSettings({ loadBalancingEnabled })}
-        />
-      }
-    >
-      <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
-        <T>
-          New threads in shared projects start on the machine with the most free CPU and memory,
-          weighted by each machine's preference.
-        </T>
-      </p>
-      {environments.map((environment) => (
-        <EnvironmentRow
-          key={environment.environmentId}
-          kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-          label={environment.label}
-          subtitle={<EnvironmentTransportLabel environment={environment} />}
-        >
-          <Select
-            items={items}
-            value={loadPreferenceForWeight(
-              settings.loadBalancingWeights[environment.environmentId],
-            )}
-            disabled={!settingsHydrated || !settings.loadBalancingEnabled}
-            onValueChange={(value) => {
-              if (value === null) return;
-              updateClientSettings({
-                loadBalancingWeights: {
-                  ...settings.loadBalancingWeights,
-                  [environment.environmentId]: value,
-                },
-              });
-            }}
-          >
-            <SelectTrigger
-              size="xs"
-              className="w-32"
-              aria-label={gt`${{ environment: environment.label }} load preference`}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {items.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        </EnvironmentRow>
-      ))}
-    </FoldedSettingsSection>
+    <SettingsSection id={id} title={title}>
+      <SettingsRow
+        title={gt`Balance new threads across machines`}
+        description={gt`In shared projects, a new thread starts on the machine with the most free CPU and memory.`}
+        control={
+          <Switch
+            aria-label={gt`Balance new threads across machines`}
+            checked={settings.loadBalancingEnabled}
+            disabled={!settingsHydrated}
+            onCheckedChange={(loadBalancingEnabled) =>
+              updateClientSettings({ loadBalancingEnabled })
+            }
+          />
+        }
+      />
+      {settings.loadBalancingEnabled
+        ? environments.map((environment) => (
+            <SettingsRow
+              key={environment.environmentId}
+              title={
+                <span className="flex min-w-0 items-center gap-2">
+                  <EnvironmentMachineIcon
+                    aria-hidden
+                    kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                  <span dir="auto">{environment.label}</span>
+                </span>
+              }
+              control={
+                <Select
+                  items={items}
+                  value={loadPreferenceForWeight(
+                    settings.loadBalancingWeights[environment.environmentId],
+                  )}
+                  disabled={!settingsHydrated}
+                  onValueChange={(value) => {
+                    if (value === null) return;
+                    updateClientSettings({
+                      loadBalancingWeights: {
+                        ...settings.loadBalancingWeights,
+                        [environment.environmentId]: value,
+                      },
+                    });
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={gt`${{ environment: environment.label }} load preference`}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {items.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+          ))
+        : null}
+    </SettingsSection>
   );
 }

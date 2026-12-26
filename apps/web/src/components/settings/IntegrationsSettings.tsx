@@ -1,11 +1,10 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
-import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceToolVersions } from "@t3tools/contracts/device";
 import {
   BrowserImportFailureReason,
   type BrowserImportSource,
@@ -45,7 +44,7 @@ import {
 import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
-import { MoreVertical, Plus as PlusIcon } from "lucide-react";
+import { Plus as PlusIcon, UserRoundIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
 import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
@@ -54,7 +53,7 @@ import { type MessageResolver } from "../../i18n/messages";
 import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
 import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
 import { previewBridge } from "~/components/preview/previewBridge";
-import { cn, randomUUID } from "~/lib/utils";
+import { randomUUID } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { deviceEnvironment, useDeviceState } from "~/state/device";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -70,7 +69,6 @@ import {
 } from "~/components/device/DeviceSetup";
 import { isElectron } from "../../env";
 
-import { Badge } from "../ui/badge";
 import {
   Menu,
   MenuGroup,
@@ -92,8 +90,17 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { DraftInput } from "../ui/draft-input";
+import { Input } from "../ui/input";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import {
   Select,
@@ -114,19 +121,24 @@ import {
 } from "~/hooks/useSettings";
 
 import {
-  SettingsUnavailableGroup,
   SettingResetButton,
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useSearchableSetting } from "./settingsSearch";
-import { AdvancedSettings } from "./AdvancedSettings";
+import { SettingsItem } from "./SettingsItem";
+import { FieldProblem } from "./SettingsItemRow";
+import { SettingsNote } from "./SettingsNote";
+import { SettingsStatusDot, type SettingsStatusTone } from "./SettingsStatusDot";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
 import type { ImportOutcome } from "./browserImportWizard.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+type DeviceToolVersion = DeviceToolVersions[keyof DeviceToolVersions];
 
 const FILL_VALUE = "fill";
 const RESPONSIVE_VALUE = "responsive";
@@ -388,7 +400,7 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
     <SettingsRow
       {...searchableSetting("browser-default-viewport")}
       devicePreference
-      description={gt`Tab size for you and agents. Fill fits the panel; other sizes show the device toolbar.`}
+      description={gt`Tab size for you and agents. Fill panel follows the panel; other sizes show the device toolbar.`}
       resetAction={
         !disabled && viewport._tag !== DEFAULT_BROWSER_VIEWPORT._tag ? (
           <SettingResetButton
@@ -404,11 +416,7 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
             onValueChange={selectViewport}
             disabled={disabled}
           >
-            <SelectTrigger
-              size="sm"
-              className="w-full min-w-0 sm:w-44"
-              aria-label={gt`Default browser viewport`}
-            >
+            <SelectTrigger size="sm" aria-label={gt`Default browser viewport`}>
               <SelectValue>{viewportSelectLabel(viewport, m)}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -535,7 +543,7 @@ function BrowserZoomSetting({ disabled }: { readonly disabled: boolean }) {
             if (next !== undefined) updateSettings({ browserDefaultZoomFactor: next });
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Default browser zoom`}>
+          <SelectTrigger size="sm" aria-label={gt`Default browser zoom`}>
             <SelectValue>{zoomLabel(zoomFactor)}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -581,11 +589,7 @@ function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean }) 
             }
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-40"
-            aria-label={gt`Default browser appearance`}
-          >
+          <SelectTrigger size="sm" aria-label={gt`Default browser appearance`}>
             <SelectValue>{m(APPEARANCE_LABELS[appearance])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -675,11 +679,7 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
             }
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-40"
-            aria-label={gt`Browser recording frame rate`}
-          >
+          <SelectTrigger size="sm" aria-label={gt`Browser recording frame rate`}>
             <SelectValue>{frameRate} fps</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -700,7 +700,7 @@ const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
   app: "T3 Code",
 };
 
-function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) {
+export function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
@@ -711,7 +711,7 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
     <SettingsRow
       {...searchableSetting("browser-link-target")}
       devicePreference
-      description={gt`Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.`}
+      description={gt`Links in the chat and terminal. ⌘-click or Ctrl-click always uses your default browser.`}
       resetAction={
         !disabled && linkTarget !== DEFAULT_BROWSER_LINK_TARGET ? (
           <SettingResetButton
@@ -730,11 +730,7 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
             }
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-auto sm:min-w-40"
-            aria-label={gt`Open links in`}
-          >
+          <SelectTrigger size="sm" aria-label={gt`Open links in`}>
             <SelectValue>{m(LINK_TARGET_LABELS[linkTarget])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -797,7 +793,7 @@ function BrowserSearchEngineSetting() {
               }
             }}
           >
-            <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Search engine`}>
+            <SelectTrigger size="sm" aria-label={gt`Search engine`}>
               <SelectValue>{m(SEARCH_ENGINE_LABELS[engine])}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -816,9 +812,11 @@ function BrowserSearchEngineSetting() {
           devicePreference
           description={gt`Use %s where the search terms go.`}
           status={
-            isValidSearchUrlTemplate(customUrl)
-              ? undefined
-              : gt`Enter an http or https URL containing %s. Searches use DuckDuckGo until then.`
+            isValidSearchUrlTemplate(customUrl) ? undefined : (
+              <FieldProblem>
+                {gt`Enter an http or https URL containing %s. Searches use DuckDuckGo until then.`}
+              </FieldProblem>
+            )
           }
           control={
             <DraftInput
@@ -849,7 +847,7 @@ export function PullRequestLinksOpenInAppSetting() {
   return (
     <SettingsRow
       {...searchableSetting("pull-request-links-open-in-app")}
-      description={gt`Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host.`}
+      description={gt`Off opens them like any other link, on your git host.`}
       resetAction={
         openInApp ? null : (
           <SettingResetButton
@@ -871,31 +869,30 @@ export function PullRequestLinksOpenInAppSetting() {
   );
 }
 
-function DeviceIntegrationSettings() {
-  const gt = useGT();
-  const { search, environment: selected } = useSettingsScope();
-  const settings = useScopedSettings();
-  const connected = selected?.connection.phase === "connected" && selected.serverConfig !== null;
-  const environmentId = connected ? selected.environmentId : null;
-
-  const { state } = useDeviceState(environmentId);
-
-  return (
-    <>
-      <SettingsSection id="devices" title={gt`Devices`}>
-        <DeviceIntegrationControls
-          key={`${environmentId}:${JSON.stringify(search)}`}
-          environmentId={environmentId}
-          enabled={settings.enableDeviceSupport}
-          agentAccessEnabled={settings.enableAgentDeviceAccess}
-        />
-      </SettingsSection>
-      <DeviceSourcesSettings
-        supportsEas={state.supportsEasHosts === true}
-        supportsSimlock={state.supportsSimlockHosts === true}
-      />
-    </>
-  );
+/** How a device tool stands on the environment's own machine. */
+function deviceToolStatus({
+  version,
+  working,
+}: {
+  readonly version: DeviceToolVersion | undefined;
+  readonly working: "installing" | "starting" | "updating" | null;
+}): { readonly tone: SettingsStatusTone; readonly label: string | Msg } {
+  if (working === "installing") return { tone: "warning", label: msg("Installing…") };
+  if (working === "starting") return { tone: "warning", label: msg("Starting…") };
+  if (working === "updating") return { tone: "warning", label: msg("Updating…") };
+  if (!version) return { tone: "muted", label: msg("Version not checked yet") };
+  if (version.runningVersion !== null) {
+    return { tone: "success", label: msg`Running, version ${{ version: version.runningVersion }}` };
+  }
+  if (version.installedVersions.includes(version.requiredVersion)) {
+    return {
+      tone: "success",
+      label: msg`Installed, version ${{ version: version.requiredVersion }}`,
+    };
+  }
+  return version.installedVersions.length > 0
+    ? { tone: "warning", label: msg`Needs version ${{ version: version.requiredVersion }}` }
+    : { tone: "muted", label: msg("Not installed. It installs when you turn this on.") };
 }
 
 function DeviceIntegrationControls({
@@ -962,16 +959,31 @@ function DeviceIntegrationControls({
   const [updateError, setUpdateError] = useState<{ tool: "hub" | "agent"; message: string } | null>(
     null,
   );
-  const localTools = state.hosts.find((host) => host.kind === "local")?.tools;
-  const versionActions = (tool: "hub" | "agent") => {
-    const version = localTools?.[tool];
+  const localHost = state.hosts.find((host) => host.kind === "local");
+  const localStatus = localHost ? state.hostStatuses[localHost.id]?.status : undefined;
+  const toolStatus = (tool: "hub" | "agent") => {
+    const version = localHost?.tools?.[tool];
     const needsUpdate = version && !version.installedVersions.includes(version.requiredVersion);
+    const status = deviceToolStatus({
+      version,
+      working:
+        pending === `update-${tool}`
+          ? "updating"
+          : enabled && (localStatus === "installing" || localStatus === "starting")
+            ? localStatus
+            : null,
+    });
     return (
-      <div className="space-y-2">
-        <div className="flex flex-wrap gap-2">
-          {state.supportsToolUpdate && needsUpdate ? (
-            <Button
-              size="sm"
+      <div className="grid justify-items-start gap-1">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span className="flex h-2 items-center">
+              <SettingsStatusDot tone={status.tone} />
+            </span>
+            <span role="status">{messages(status.label)}</span>
+          </span>
+          {state.supportsToolUpdate && needsUpdate && version.installedVersions.length > 0 ? (
+            <InlineButton
               disabled={!environmentId || pending !== null || busy}
               onClick={() => {
                 if (!environmentId) return;
@@ -988,14 +1000,14 @@ function DeviceIntegrationControls({
                   .finally(() => setPending(null));
               }}
             >
-              {pending === `update-${tool}` ? gt`Updating…` : gt({ context: "verb" })`Update`}
-            </Button>
+              {gt({ context: "verb" })`Update`}
+            </InlineButton>
           ) : null}
           {state.supportsToolInspection ? (
-            <Button
-              size="sm"
-              variant="outline"
+            <InlineButton
+              tone="muted"
               disabled={!environmentId || pending !== null || busy}
+              aria-label={tool === "hub" ? gt`Check the hub again` : gt`Check the agent tool again`}
               onClick={() => {
                 if (!environmentId) return;
                 setPending("check");
@@ -1004,15 +1016,11 @@ function DeviceIntegrationControls({
                 );
               }}
             >
-              {pending === "check" ? gt`Checking…` : gt`Check versions`}
-            </Button>
+              {pending === "check" ? gt`Checking…` : gt`Check again`}
+            </InlineButton>
           ) : null}
         </div>
-        {updateError?.tool === tool ? (
-          <p role="alert" className="text-xs text-destructive">
-            {updateError.message}
-          </p>
-        ) : null}
+        <FieldProblem>{updateError?.tool === tool ? updateError.message : null}</FieldProblem>
       </div>
     );
   };
@@ -1023,16 +1031,8 @@ function DeviceIntegrationControls({
         {...searchableSetting("device-hub")}
         serverScoped
         settingKeys={["enableDeviceSupport"]}
-        description={
-          <T>
-            Open simulators and emulators in the Device panel. Hub:{" "}
-            <DeviceToolVersions
-              action={versionActions("hub")}
-              kind="hub"
-              tools={state.hosts.find((host) => host.kind === "local")?.tools}
-            />
-          </T>
-        }
+        description={gt`Open simulators and emulators in the Device panel.`}
+        status={toolStatus("hub")}
         control={
           <>
             {pending === "hub" ? <DeviceHubSetupStatus state={state} pending compact /> : null}
@@ -1062,16 +1062,8 @@ function DeviceIntegrationControls({
         {...searchableSetting("agent-device-access")}
         serverScoped
         settingKeys={["enableAgentDeviceAccess"]}
-        description={
-          <T>
-            New agent sessions can open and drive these devices. agent-device:{" "}
-            <DeviceToolVersions
-              action={versionActions("agent")}
-              kind="agent"
-              tools={state.hosts.find((host) => host.kind === "local")?.tools}
-            />
-          </T>
-        }
+        description={gt`New agent sessions can open and drive these devices.`}
+        status={enabled ? toolStatus("agent") : undefined}
         control={
           <>
             {pending === "agent" ? <AgentDeviceSetupStatus state={state} pending compact /> : null}
@@ -1094,12 +1086,6 @@ function DeviceIntegrationControls({
           </>
         }
       />
-      {environmentId ? (
-        <DeviceHostUpdates
-          state={{ ...state, hosts: state.hosts.filter((host) => host.kind === "local") }}
-          environmentId={environmentId}
-        />
-      ) : null}
     </>
   );
 }
@@ -1119,8 +1105,8 @@ function AgentBrowserAccessSetting() {
       {...searchableSetting("agent-browser-access")}
       description={
         isProjectScope
-          ? gt`Allow agents in this project to use the shared browser. Applies when the agent session next starts.`
-          : gt`Allow agents to use the shared browser. Projects can override it.`
+          ? gt`Agents in this project can use the shared browser. Applies from their next session.`
+          : gt`Agents can open and use the shared browser. Projects can override it.`
       }
       resetAction={
         settings.enableAgentBrowserAccess !== DEFAULT_SERVER_SETTINGS.enableAgentBrowserAccess ? (
@@ -1156,7 +1142,7 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
     <SettingsRow
       {...searchableSetting("browser-auto-show-floating-preview")}
       devicePreference
-      description={gt`Show the floating preview when an agent opens a browser or device unless the agent says otherwise, and when you close the right panel.`}
+      description={gt`Shows a small preview when an agent opens a browser or device, or when you close the right panel.`}
       resetAction={
         !disabled && autoShow !== DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW ? (
           <SettingResetButton
@@ -1211,6 +1197,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     readonly environmentName: string;
   } | null>(null);
   const [profilePendingRemoval, setProfilePendingRemoval] = useState<BrowserProfile | null>(null);
+  const [renaming, setRenaming] = useState<BrowserProfile | null>(null);
   const [profilePendingClear, setProfilePendingClear] = useState<BrowserProfile | null>(null);
   const [profileRemovalError, setProfileRemovalError] = useState<string | null>(null);
   const [profileRemovalInFlight, setProfileRemovalInFlight] = useState(false);
@@ -1381,13 +1368,25 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     }
   };
 
+  const profileReach =
+    environments.length > 1 ? (
+      <>
+        {" "}
+        {gt`This affects ${{ machines: environments.map((environment) => settingsScopeEnvironmentLabel(environment, environments)).join(", ") }}.`}
+      </>
+    ) : null;
   const atProfileLimit = userProfiles.length >= BROWSER_PROFILE_MAX_COUNT;
 
   return (
-    <SettingsRow
-      {...searchableSetting("browser-profiles")}
-      description={gt`Profiles separate cookies and logins. Incognito data is cleared when the app closes.`}
-      control={
+    <SettingsSection
+      id={searchableSetting("browser-profiles").id}
+      title={gt`Profiles`}
+      description={
+        environments.length > 1
+          ? gt`Each profile keeps separate cookies and logins on every machine. Clearing or removing one does so on all of them. Incognito data is cleared when the app closes.`
+          : gt`Each profile has its own cookies and logins. Incognito data is cleared when the app closes.`
+      }
+      headerAction={
         <Menu onOpenChange={(open) => open && loadSources()}>
           <MenuTrigger
             render={
@@ -1465,108 +1464,72 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
         </Menu>
       }
     >
-      <div className="mt-2 mb-2 overflow-hidden rounded-lg border border-border/60">
-        {listedProfiles.map((profile, index) => {
-          const builtIn = isBuiltInBrowserProfileId(profile.id);
-          const isDefault = profile.id === resolvedDefaultId;
-          return (
-            <div
-              key={profile.id}
-              className={cn(
-                "flex items-center gap-3 px-3 py-2",
-                index > 0 && "border-t border-border/60",
-              )}
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-2">
-                {builtIn ? (
-                  <span
-                    dir="auto"
-                    className={cn(
-                      "truncate text-sm text-foreground",
-                      profileWritesDisabled && "opacity-64",
-                    )}
-                  >
-                    {profile.name}
-                  </span>
-                ) : (
-                  <DraftInput
-                    nativeInput
-                    size="sm"
-                    className="w-full max-w-56"
-                    aria-label={gt`Rename ${{ name: profile.name }}`}
-                    disabled={profileWritesDisabled || importInFlight}
-                    maxLength={BROWSER_PROFILE_NAME_MAX_LENGTH}
-                    value={profile.name}
-                    onCommit={(next) => renameProfile(profile.id, next)}
-                  />
-                )}
-                {isDefault ? (
-                  <span className={cn("flex", profileWritesDisabled && "opacity-64")}>
-                    <Badge>{gt({ context: "default browser profile badge" })`Default`}</Badge>
-                  </span>
-                ) : null}
-              </span>
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      disabled={profileWritesDisabled || importInFlight}
-                      aria-label={gt`${{ name: profile.name }} options`}
-                    />
-                  }
-                >
-                  <MoreVertical />
-                </MenuTrigger>
-                <MenuPopup align="end">
+      {listedProfiles.map((profile) => {
+        const builtIn = isBuiltInBrowserProfileId(profile.id);
+        const isDefault = profile.id === resolvedDefaultId;
+        return (
+          <SettingsItem
+            key={profile.id}
+            icon={<UserRoundIcon />}
+            name={profile.name}
+            muted={profileWritesDisabled}
+            detail={isDefault ? <T>Used for new tabs</T> : undefined}
+            menu={
+              profileWritesDisabled || importInFlight ? undefined : (
+                <>
+                  {builtIn ? null : (
+                    <MenuItem onClick={() => setRenaming(profile)}>
+                      <T>Rename</T>
+                    </MenuItem>
+                  )}
                   <MenuItem
-                    disabled={!settingsHydrated || isDefault || defaultProfileReadOnly}
-                    onClick={() => {
-                      if (settingsHydrated) {
-                        updateDefaultProfile({ browserDefaultProfileId: profile.id });
-                      }
-                    }}
+                    disabled={isDefault || defaultProfileReadOnly}
+                    onClick={() => updateDefaultProfile({ browserDefaultProfileId: profile.id })}
                   >
-                    <T>Set as default</T>
+                    <T>Use for new tabs</T>
                   </MenuItem>
                   <MenuItem
-                    disabled={!settingsHydrated || !removalAvailable}
+                    disabled={!removalAvailable}
                     onClick={() => {
-                      if (serverProfileData.environmentIds.length > 0) {
+                      if (serverProfileData.environmentIds.length > 0 || environments.length > 1) {
                         setProfilePendingClear(profile);
                       } else clearProfileData(profile.id, profile.name);
                     }}
                   >
                     <T>Clear cookies and cache</T>
                   </MenuItem>
-                  {builtIn ? null : (
-                    <MenuItem
-                      variant="destructive"
-                      disabled={!settingsHydrated || !removalAvailable}
-                      onClick={() => {
-                        if (settingsHydrated) setProfilePendingRemoval(profile);
-                      }}
-                    >
-                      <T>Remove profile and data</T>
+                  {removalAvailable ? null : (
+                    <MenuItem disabled>
+                      {environmentsReady
+                        ? gt`Connect to an environment to clear profile data`
+                        : gt`Checking environments…`}
                     </MenuItem>
                   )}
-                  {!removalAvailable ? (
+                  {builtIn ? null : (
                     <>
                       <MenuSeparator />
-                      <MenuItem disabled>
-                        {environmentsReady
-                          ? gt`Connect to an environment to clear profile data`
-                          : gt`Checking environments…`}
+                      <MenuItem
+                        variant="destructive"
+                        disabled={!removalAvailable}
+                        onClick={() => setProfilePendingRemoval(profile)}
+                      >
+                        <T>Remove</T>
                       </MenuItem>
                     </>
-                  ) : null}
-                </MenuPopup>
-              </Menu>
-            </div>
-          );
-        })}
-      </div>
+                  )}
+                </>
+              )
+            }
+          />
+        );
+      })}
+      {renaming ? (
+        <RenameProfileDialog
+          profile={renaming}
+          onRename={(name) => renameProfile(renaming.id, name)}
+          onClose={() => setRenaming(null)}
+        />
+      ) : null}
       <AlertDialog
         open={profilePendingRemoval !== null}
         onOpenChange={(open) => {
@@ -1588,11 +1551,10 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                 Its cookies and logins are deleted. Desktop tabs already open in this profile stay
                 open until you close them; server browser tabs close now.
               </T>
+              {profileReach}
             </AlertDialogDescription>
             {profileRemovalError ? (
-              <p aria-live="polite" className="text-sm text-destructive">
-                {profileRemovalError}
-              </p>
+              <SettingsNote tone="danger">{profileRemovalError}</SettingsNote>
             ) : null}
             {!removalAvailable ? (
               <p className="text-sm text-muted-foreground">
@@ -1603,7 +1565,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
           <AlertDialogFooter>
             <AlertDialogClose
               disabled={profileRemovalInFlight}
-              render={<Button variant="outline" disabled={profileRemovalInFlight} />}
+              render={<Button variant="ghost" disabled={profileRemovalInFlight} />}
             >
               <T>Cancel</T>
             </AlertDialogClose>
@@ -1616,7 +1578,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                 }
               }}
             >
-              {profileRemovalInFlight ? gt`Removing…` : gt`Remove profile`}
+              {profileRemovalInFlight ? gt`Removing…` : gt`Remove`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -1638,10 +1600,11 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
               <T>
                 You are signed out of its sites. Server browser tabs open in this profile close now.
               </T>
+              {profileReach}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
+            <AlertDialogClose render={<Button variant="ghost" />}>
               <T>Cancel</T>
             </AlertDialogClose>
             <Button
@@ -1686,57 +1649,117 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
           onClose={() => setImportSession(null)}
         />
       ) : null}
-    </SettingsRow>
+    </SettingsSection>
+  );
+}
+
+function RenameProfileDialog({
+  profile,
+  onRename,
+  onClose,
+}: {
+  readonly profile: BrowserProfile;
+  readonly onRename: (name: string) => void;
+  readonly onClose: () => void;
+}) {
+  const [name, setName] = useState(profile.name);
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup>
+        <form
+          className="contents"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (name.trim() === "") return;
+            onRename(name);
+            onClose();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>
+              <T>Rename profile</T>
+            </DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <label className="grid gap-1.5 text-sm">
+              <span className="font-medium">
+                <T>Name</T>
+              </span>
+              <Input
+                autoFocus
+                value={name}
+                maxLength={BROWSER_PROFILE_NAME_MAX_LENGTH}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+          </DialogPanel>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              <T>Cancel</T>
+            </Button>
+            <Button type="submit" disabled={name.trim() === ""}>
+              <T>Rename</T>
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
   );
 }
 
 export function BrowserSettingsPanel() {
-  const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const desktopOnly = !isElectron;
-  const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
+      <SettingsSection id="browser" title={gt`Browser`} hideTitle>
         <AgentBrowserAccessSetting />
-      </SettingsSection>
-      <SettingsSection id="browser" title={gt`Browsing`}>
-        <SettingsUnavailableGroup message={desktopOnlyMessage}>
-          <BrowserProfilesSetting disabled={desktopOnly} />
-          <BrowserLinkTargetSetting disabled={desktopOnly} />
-          <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
-        </SettingsUnavailableGroup>
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}
         <BrowserSearchEngineSetting />
-        <AdvancedSettings
-          targetIds={[
-            searchableSetting("browser-default-viewport").id,
-            searchableSetting("browser-default-zoom").id,
-            searchableSetting("browser-default-appearance").id,
-          ]}
-        >
-          <SettingsUnavailableGroup message={desktopOnlyMessage}>
-            <BrowserViewportSetting disabled={desktopOnly} />
-            <BrowserZoomSetting disabled={desktopOnly} />
-            <BrowserAppearanceSetting disabled={desktopOnly} />
-          </SettingsUnavailableGroup>
-        </AdvancedSettings>
+      </SettingsSection>
+      {desktopOnly ? (
+        <SettingsNote>
+          <T>Everything below is set in the desktop app.</T>
+        </SettingsNote>
+      ) : null}
+      <BrowserProfilesSetting disabled={desktopOnly} />
+      <SettingsSection id="browser-new-tabs" title={gt`New tabs`}>
+        <BrowserViewportSetting disabled={desktopOnly} />
+        <BrowserZoomSetting disabled={desktopOnly} />
+        <BrowserAppearanceSetting disabled={desktopOnly} />
+        <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
       </SettingsSection>
       <SettingsSection id="browser-recordings" title={gt`Recordings`}>
-        <SettingsUnavailableGroup message={desktopOnlyMessage}>
-          <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
-          <BrowserRecordingInputSettings disabled={desktopOnly} />
-        </SettingsUnavailableGroup>
+        <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
+        <BrowserRecordingInputSettings disabled={desktopOnly} />
       </SettingsSection>
     </SettingsPageContainer>
   );
 }
 
 export function DevicesSettingsPanel() {
+  const gt = useGT();
+  const { search, environment: selected } = useSettingsScope();
+  const settings = useScopedSettings();
+  const connected = selected?.connection.phase === "connected" && selected.serverConfig !== null;
+  const environmentId = connected ? selected.environmentId : null;
+  const { state } = useDeviceState(environmentId);
+
   return (
-    <SettingsPageContainer>
-      <DeviceIntegrationSettings />
-    </SettingsPageContainer>
+    <DeviceSourcesSettings
+      supportsEas={state.supportsEasHosts === true}
+      supportsSimlock={state.supportsSimlockHosts === true}
+    >
+      <SettingsSection id="devices" title={gt`Devices`} hideTitle>
+        <DeviceIntegrationControls
+          key={`${environmentId}:${JSON.stringify(search)}`}
+          environmentId={environmentId}
+          enabled={settings.enableDeviceSupport}
+          agentAccessEnabled={settings.enableAgentDeviceAccess}
+        />
+      </SettingsSection>
+    </DeviceSourcesSettings>
   );
 }

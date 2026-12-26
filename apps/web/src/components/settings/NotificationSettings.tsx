@@ -3,6 +3,7 @@ import { useGT, useMessages } from "gt-react";
 import { NOTIFICATION_MODE_LABELS } from "../../threadNotifications";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
+import { SettingsNote } from "./SettingsNote";
 import { useSearchableSetting } from "./settingsSearch";
 import { useNotificationMode } from "./useNotificationMode";
 
@@ -15,10 +16,7 @@ export function NotificationSettings() {
   return (
     <SettingsRow
       {...searchableSetting("thread-notifications")}
-      description={
-        permissionMessage ??
-        gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.`
-      }
+      description={gt`When a thread finishes, fails or needs you, while T3 Code is open.`}
       control={
         <Select
           value={mode}
@@ -34,18 +32,24 @@ export function NotificationSettings() {
             await setMode(value);
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Thread notifications`}>
+          <SelectTrigger size="sm" aria-label={gt`Thread notifications`}>
             <SelectValue>{m(NOTIFICATION_MODE_LABELS[mode])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {Object.entries(NOTIFICATION_MODE_LABELS).map(([value, label]) => (
-              <SelectItem key={value} hideIndicator value={value}>
+              <SelectItem key={value} value={value}>
                 {m(label)}
               </SelectItem>
             ))}
           </SelectPopup>
         </Select>
       }
-    />
+    >
+      {permissionMessage === null ? null : (
+        <SettingsNote tone="warning" role="status">
+          {permissionMessage}
+        </SettingsNote>
+      )}
+    </SettingsRow>
   );
 }

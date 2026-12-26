@@ -241,6 +241,17 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 // The compact provider's account tab ring reaches past the icon's right edge, and the tab hangs
 // below it. A clipped line ending in it keeps room past its right edge without moving its items.
 const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
+// The layout editor's highlight is painted around a detail, so selecting one never moves the line.
+// Lines clip across, and need this much room for it at both ends.
+const PREVIEW_LINE_ROOM_CLASS_NAME = "-mx-1 px-1";
+const PREVIEW_DETAIL_HOVER_CLASS_NAME =
+  "[&>*]:cursor-pointer [&>*:hover]:rounded-xs [&>*:hover]:bg-foreground/6 [&>*:hover]:ring-3 [&>*:hover]:ring-foreground/6";
+const PREVIEW_DETAIL_SELECTED_CLASS_NAME =
+  // oxlint-disable-next-line t3code/no-outset-state-indicators -- PREVIEW_LINE_ROOM_CLASS_NAME keeps it from being clipped.
+  "[&>*]:cursor-pointer [&>*]:rounded-xs [&>*]:bg-foreground/8 [&>*]:ring-3 [&>*]:ring-foreground/8 [&>*]:outline-1 [&>*]:outline-offset-3 [&>*]:outline-foreground/20";
+const PREVIEW_STATUS_SELECTED_CLASS_NAME =
+  // oxlint-disable-next-line t3code/no-outset-state-indicators -- The status slot does not clip.
+  "rounded-xs bg-foreground/8 ring-3 ring-foreground/8 outline-1 outline-offset-3 outline-foreground/20";
 const DIMMED_PROJECT_ICON_CLASS_NAME =
   "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0";
 
@@ -951,6 +962,7 @@ type SidebarThreadRowProps = {
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
+  previewDetails?: ReadonlySet<string>;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -1766,7 +1778,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     return tokens
       .map((token) => ({ token, node: nodeFor(token) }))
       .filter((item) => item.node !== null)
-      .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
+      .map(({ token, node }) =>
+        props.preview ? (
+          <span
+            key={token.key}
+            data-preview-detail={token.key}
+            className={cn(
+              "contents",
+              props.previewDetails?.has(token.key)
+                ? PREVIEW_DETAIL_SELECTED_CLASS_NAME
+                : PREVIEW_DETAIL_HOVER_CLASS_NAME,
+            )}
+          >
+            {node}
+          </span>
+        ) : (
+          <Fragment key={token.key}>{node}</Fragment>
+        ),
+      );
   };
   const titleLine =
     (["top", "middle", "bottom"] as const).find((line) =>
@@ -1869,6 +1898,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
         // Clipped across only: the line can be shorter than the badge's reach below the icon.
         LINE_BADGE_ROOM_CLASS_NAME,
+        props.preview && PREVIEW_LINE_ROOM_CLASS_NAME,
         titleLine === "bottom" &&
           !inFolderVariant &&
           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
@@ -2246,6 +2276,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               className={cn(
                 "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip",
                 LINE_BADGE_ROOM_CLASS_NAME,
+                props.preview && PREVIEW_LINE_ROOM_CLASS_NAME,
               )}
             >
               {draftIndicator}
@@ -2267,7 +2298,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 )}
               >
                 <span
+                  data-preview-detail={props.preview && timeInStatusSlot ? "time" : undefined}
                   className={cn(
+                    props.previewDetails?.has("time") &&
+                      timeInStatusSlot &&
+                      PREVIEW_STATUS_SELECTED_CLASS_NAME,
                     // With no controls to swap in, the label stays put and hover cannot reflow the title.
                     !hasStatusSlotControls
                       ? undefined
@@ -2359,6 +2394,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               className={cn(
                 "mt-1 flex min-w-0 gap-1.5 overflow-x-clip",
                 LINE_BADGE_ROOM_CLASS_NAME,
+                props.preview && PREVIEW_LINE_ROOM_CLASS_NAME,
                 titleWraps && titleLine === "middle"
                   ? titleGrows
                     ? "min-h-5 items-start"

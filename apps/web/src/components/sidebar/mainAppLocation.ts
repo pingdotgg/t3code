@@ -1,18 +1,20 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
+import { getCommandPaletteOpener } from "../../commandPaletteStore";
 import { GUEST_PAGE_PATH } from "../../guestPage";
+import { focusFirstSettingsPageTitle } from "../settings/settingsPageTitle";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
-import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
+import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
-/** Settings opens as a modal over the last main-app view. */
-export function isAppModalPage(pathname: string) {
+export function isSettingsPage(pathname: string) {
   return pathname === "/settings" || pathname.startsWith("/settings/");
 }
 
-/** Full pages reached from the sidebar. Usage is one too, laid out like Pull requests. */
+/** Full pages reached from the sidebar. Usage and Settings are too, laid out like Pull requests. */
 export function isSidebarUtilityPage(pathname: string) {
   return (
     pathname.startsWith("/projects/") ||
+    isSettingsPage(pathname) ||
     /^\/(pull-requests|issues|workflows|usage|wrapped)\/?$/.test(pathname)
   );
 }
@@ -32,103 +34,41 @@ export function isShellLessPage(pathname: string) {
   return SHELL_LESS_PATHS.has(pathname);
 }
 
-const isImporterPage = (pathname: string) => /^\/welcome\/?$/.test(pathname);
-
 let mainAppHref: string | null = null;
-interface AppModalReturnLocation {
-  readonly href: string;
-  readonly historyIndex: number;
-  /** Whether the history entry is exactly `href`, so it can be stepped back to. */
-  readonly isHistoryEntry: boolean;
-  readonly threadTarget: ThreadRouteTarget | null;
-  /** The project importer opened from Settings, directly over its entries. */
-  readonly isImporterOverAppModal: boolean;
-}
-// Pages a modal can return to, in history order; the last one is under the current entry. A
-// stack, because a page opened from a modal (the project importer) can be left back to that modal.
-let appModalReturnLocations: AppModalReturnLocation[] = [];
-let initialHistoryIndex = 0;
-let appModalEntryKeys: string[] = [];
-// Modal entries left as forward history when a modal closed on the document's first entry. Kept
-// in session storage because going Back past that entry and Forward again reloads the document.
-const DISMISSED_APP_MODAL_ENTRIES_KEY = "t3code:dismissed-app-modal-entries";
+let settingsOrigin: { href: string; index: number } | null = null;
+let settingsOpener: { element: HTMLElement; area: string | undefined } | null = null;
 
-function readDismissedAppModalEntryKeys(): string[] {
-  try {
-    const keys: unknown = JSON.parse(
-      sessionStorage.getItem(DISMISSED_APP_MODAL_ENTRIES_KEY) ?? "[]",
-    );
-    return Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function dismissAppModalEntries(keys: readonly string[]) {
-  const dismissed = [...readDismissedAppModalEntryKeys(), ...keys].slice(-50);
-  try {
-    sessionStorage.setItem(DISMISSED_APP_MODAL_ENTRIES_KEY, JSON.stringify(dismissed));
-  } catch {}
-}
-
-/** Remembers where Settings, Usage, and the utility pages lead back to. */
+/** Remembers the page the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
-  initialHistoryIndex = router.state.location.state.__TSR_index;
-  appModalReturnLocations = [];
+  settingsOrigin = null;
+  settingsOpener = null;
   const record = () => {
-    const { pathname } = router.state.location;
-    if (isShellLessPage(pathname)) return;
-    const historyIndex = router.state.location.state.__TSR_index;
-    // A page at or after this entry was replaced or left by going back, so it is no longer
-    // under the current entry.
-    let replacedImporterOverAppModal = false;
-    while ((appModalReturnLocations.at(-1)?.historyIndex ?? Number.NaN) >= historyIndex) {
-      const left = appModalReturnLocations.pop();
-      if (left?.historyIndex === historyIndex && left.isImporterOverAppModal) {
-        replacedImporterOverAppModal = true;
-      }
-    }
-    if (isAppModalPage(pathname)) {
-      const key = router.state.location.state.__TSR_key;
-      if (key) appModalEntryKeys.push(key);
-      return;
-    }
-    const isOverAppModal = appModalEntryKeys.length > 0;
-    appModalEntryKeys = [];
-    const returnLocation = appModalReturnLocations.at(-1);
-    // Leaving the importer forward closes Settings too: step back to the page Settings opened
-    // over and push again, so the modal's entries are dropped as when Settings closes.
-    if (
-      replacedImporterOverAppModal &&
-      !isImporterPage(pathname) &&
-      returnLocation?.isHistoryEntry &&
-      returnLocation.historyIndex >= initialHistoryIndex
-    ) {
-      const { href } = router.state.location;
-      const unsubscribe = router.history.subscribe(() => {
-        unsubscribe();
-        void router.navigate({ href });
-      });
-      router.history.go(returnLocation.historyIndex - historyIndex);
-      return;
-    }
-    const href = withoutAssistantCitationHash(router.state.location.href);
-    appModalReturnLocations.push({
-      href,
-      historyIndex,
-      isHistoryEntry: href === router.state.location.href,
-      threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
-      isImporterOverAppModal: isOverAppModal && isImporterPage(pathname),
-    });
-    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
+    const { pathname, href } = router.state.location;
+    if (isShellLessPage(pathname) || isSettingsPage(pathname)) return;
+    settingsOpener = null;
+    // The importer opened from Settings leads back to Settings, not the other way around.
+    if (/^\/welcome\/?$/.test(pathname)) return;
+    const cleanHref = withoutAssistantCitationHash(href);
+    settingsOrigin = {
+      href: cleanHref,
+      index: cleanHref === href ? router.state.location.state.__TSR_index : -1,
+    };
+    if (!isSidebarUtilityPage(pathname)) mainAppHref = cleanHref;
   };
   record();
-  // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
   const unsubscribeLoad = router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
-    const key = toLocation.state.__TSR_key;
-    if (fromLocation && key && readDismissedAppModalEntryKeys().includes(key)) {
-      router.history.go(fromLocation.state.__TSR_index - toLocation.state.__TSR_index);
+    if (!isSettingsPage(toLocation.pathname)) return;
+    if (fromLocation && isSettingsPage(fromLocation.pathname)) return;
+    const element = getCommandPaletteOpener() ?? document.activeElement;
+    // The redirect to a first page loads again, after the opener has left the page.
+    if (element instanceof HTMLElement && element !== document.body) {
+      settingsOpener = {
+        element,
+        area: element.closest<HTMLElement>("[data-workspace-area]")?.dataset.workspaceArea,
+      };
     }
+    // After a click this moves the focus without drawing a ring.
+    focusFirstSettingsPageTitle();
   });
   const unsubscribeResolved = router.subscribe("onResolved", record);
   return () => {
@@ -137,41 +77,46 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   };
 }
 
-/** The thread Settings or Usage opened over, for views mounted while the modal is open. */
-export function getAppModalReturnThreadTarget() {
-  return appModalReturnLocations.at(-1)?.threadTarget ?? null;
+/**
+ * Once Settings is left, gives focus back to what opened it, else to its part of the window.
+ * Outside the hook, where React Compiler would read `settingsOpener` only after it is cleared.
+ */
+function restoreSettingsOpenerFocus(router: AnyRouter) {
+  const opener = settingsOpener;
+  const unsubscribe = router.subscribe("onResolved", () => {
+    unsubscribe();
+    window.requestAnimationFrame(() => focusSettingsOpener(opener));
+  });
+}
+
+function focusSettingsOpener(opener: typeof settingsOpener) {
+  if (!opener?.area) return requestWorkspaceContentFocus();
+  const { element, area } = opener;
+  const label = element.getAttribute("aria-label");
+  // The sidebar's own Settings button gives way to Back there, and returns as a new element.
+  const target =
+    element.isConnected || !label
+      ? element
+      : document.querySelector<HTMLElement>(
+          `[data-workspace-area="${CSS.escape(area)}"] ${element.localName}[aria-label="${CSS.escape(label)}"]`,
+        );
+  target?.focus({ preventScroll: true });
+  if (target && document.activeElement === target) return;
+  requestWorkspaceFocus({ area });
 }
 
 export function useNavigateToMainApp() {
   const navigate = useNavigate();
-  return () => navigate({ href: mainAppHref ?? "/" });
-}
-
-/** Leaves Settings or Usage for the page that opened it. */
-export function useCloseAppModal() {
-  const navigate = useNavigate();
   const router = useRouter();
-  return () => {
-    const returnLocation = appModalReturnLocations.at(-1);
-    const href = returnLocation?.href ?? "/";
-    const returnIndex = returnLocation?.isHistoryEntry ? returnLocation.historyIndex : Number.NaN;
-    const steps = router.state.location.state.__TSR_index - returnIndex;
-    // Written as a negated comparison so a missing (NaN) history index also falls back to
-    // client navigation.
-    if (!(returnIndex >= initialHistoryIndex && steps > 0))
-      return navigate({ href, replace: true });
-    // Stepping back past this document's first entry reloads the page, so return to that entry
-    // itself: the modal stays a forward stop rather than becoming a duplicate back stop.
-    if (returnIndex === initialHistoryIndex) {
-      dismissAppModalEntries(appModalEntryKeys);
-      return router.history.go(-steps);
+  return ({ fromKeyboard = false }: { readonly fromKeyboard?: boolean } = {}) => {
+    const { pathname, state } = router.state.location;
+    if (!isSettingsPage(pathname)) return navigate({ href: mainAppHref ?? "/" });
+    // After a click this would draw a focus ring nobody asked for.
+    if (fromKeyboard) restoreSettingsOpenerFocus(router);
+    // Settings can open from another utility page and push several detail entries.
+    if (settingsOrigin && settingsOrigin.index >= 0 && settingsOrigin.index < state.__TSR_index) {
+      return router.history.go(settingsOrigin.index - state.__TSR_index);
     }
-    // Go back to the entry before the return page and push it again: only a push drops the
-    // modal's entries from forward history, and reusing the old entry avoids a duplicate stop.
-    const unsubscribe = router.history.subscribe(() => {
-      unsubscribe();
-      void navigate({ href });
-    });
-    router.history.go(-(steps + 1));
+    return navigate({ href: settingsOrigin?.href ?? "/", replace: true });
   };
 }

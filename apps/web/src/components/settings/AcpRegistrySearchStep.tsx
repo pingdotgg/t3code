@@ -19,21 +19,21 @@ import {
   isConfiguredAcpRegistryAgent,
   isFirstClassAcpAgent,
 } from "@t3tools/client-runtime/acp-agents";
-import { ChevronDownIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
-import { type M, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { ChevronDownIcon, SearchIcon } from "lucide-react";
+import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type FormEvent, type Ref, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsNote } from "./SettingsNote";
 
 function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && error.message.trim()
@@ -249,23 +249,26 @@ export function AcpRegistrySearchStep({
       </div>
 
       {search.error ? (
-        <Alert variant="error" role="status" aria-live="polite">
-          <AlertDescription>{search.error}</AlertDescription>
-          <AlertAction>
+        <SettingsNote
+          tone="danger"
+          role="status"
+          action={
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
               disabled={search.isPending}
               onClick={search.refresh}
             >
               <T>Try again</T>
             </Button>
-          </AlertAction>
-        </Alert>
+          }
+        >
+          {search.error}
+        </SettingsNote>
       ) : null}
 
       {isInitialSearch ? (
-        <div className="flex min-h-28 items-center justify-center gap-2 text-sm text-muted-foreground">
+        <div className="flex min-h-14 items-center gap-2 text-sm text-muted-foreground">
           <Spinner aria-hidden size="sm" />
           <T>Loading agents…</T>
         </div>
@@ -273,16 +276,11 @@ export function AcpRegistrySearchStep({
 
       {results ? (
         results.length === 0 ? (
-          <div className="flex min-h-28 flex-col items-center justify-center rounded-2xl border border-dashed px-4 text-center">
-            <p className="text-sm font-medium">
-              <T>No compatible agents found</T>
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              <T>Try a broader search.</T>
-            </p>
-          </div>
+          <SettingsEmpty>
+            <T>No compatible agents found. Try a broader search.</T>
+          </SettingsEmpty>
         ) : (
-          <div>
+          <div className="divide-y divide-border/50">
             {results.map((agent) => (
               <AcpRegistryAgentRow
                 agent={agent}
@@ -331,7 +329,18 @@ function AcpRegistryAgentRow({
             iconClassName="size-6 rounded-md text-foreground"
           />
           <h4 dir="auto" className="min-w-0 truncate text-sm font-medium text-foreground">
-            {agent.name}
+            {aboutUrl ? (
+              <a
+                href={aboutUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-xs underline-offset-3 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                {agent.name}
+              </a>
+            ) : (
+              agent.name
+            )}
           </h4>
           {agent.description ? (
             <p dir="auto" className="col-start-2 mt-0.5 truncate text-xs text-muted-foreground">
@@ -340,25 +349,6 @@ function AcpRegistryAgentRow({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {aboutUrl ? (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost-muted"
-                  aria-label={gt`About ${{ name: agent.name }}`}
-                  render={<a href={aboutUrl} target="_blank" rel="noreferrer" />}
-                >
-                  <ExternalLinkIcon />
-                </Button>
-              }
-              label={
-                <T>
-                  About <Var>{agent.name}</Var>
-                </T>
-              }
-            />
-          ) : null}
           {alreadyAdded ? (
             <span className="px-2 text-xs text-muted-foreground">
               {gt({ context: "provider is already set up" })`Added`}

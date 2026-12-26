@@ -1,7 +1,7 @@
 import { fileDisplayName } from "@t3tools/shared/path";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import type { EnvironmentPresentation } from "../../state/environments";
-import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope";
+import type { SettingsScopeSearch } from "./settingsScope";
 
 type ScopeCheckout = SidebarProjectSnapshot["memberProjects"][number];
 type ScopeEnvironment = Pick<EnvironmentPresentation, "environmentId" | "label" | "displayUrl">;
@@ -54,7 +54,7 @@ export function countProjectDisplayNames(
 }
 
 export function settingsScopeProjectMachines(
-  group: SidebarProjectSnapshot,
+  group: Pick<SidebarProjectSnapshot, "memberProjects">,
   environments: readonly ScopeEnvironment[],
   includeAddresses = false,
 ) {
@@ -150,25 +150,4 @@ export function settingsScopeCheckoutLabel(
   return checkouts.filter((other) => fileDisplayName(other.workspaceRoot) === name).length > 1
     ? checkout.workspaceRoot
     : name;
-}
-
-export function selectSingleEnvironmentScope(
-  search: SettingsScopeSearch,
-  scope: ResolvedSettingsScope,
-  environments: readonly {
-    readonly environmentId: EnvironmentPresentation["environmentId"];
-    readonly connection: Pick<EnvironmentPresentation["connection"], "phase">;
-  }[],
-  primaryEnvironmentId: string | null,
-): SettingsScopeSearch {
-  if (search.machine || scope.kind === "unavailable") return search;
-  const selectedIds = new Set(scope.environmentIds);
-  const candidates = environments.filter((environment) =>
-    selectedIds.has(environment.environmentId),
-  );
-  const selected =
-    candidates.find((environment) => environment.environmentId === primaryEnvironmentId) ??
-    candidates.find((environment) => environment.connection.phase === "connected") ??
-    candidates[0];
-  return selected ? { ...search, machine: selected.environmentId } : search;
 }

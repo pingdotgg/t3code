@@ -32,6 +32,7 @@ import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
+import { SettingsNote } from "./SettingsNote";
 import { FieldProblem, useSaveEnvironmentSettings } from "./SettingsItemRow";
 
 /** What the dialog is open for: a new source of a kind, or a saved one. */
@@ -214,9 +215,9 @@ export function UsageLimitSourceDialog({
                   onChange={(event) => setLabel(event.target.value)}
                 />
               </div>
-              <FieldProblem>
-                {removed ? gt`This usage source no longer exists.` : null}
-              </FieldProblem>
+              {removed ? (
+                <SettingsNote tone="danger">{gt`This usage source no longer exists.`}</SettingsNote>
+              ) : null}
             </fieldset>
           </form>
         </DialogPanel>

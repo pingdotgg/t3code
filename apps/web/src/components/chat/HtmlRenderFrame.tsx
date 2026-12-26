@@ -25,6 +25,7 @@ import { toastManager } from "../ui/toast";
 import { readRenderHeights, rememberRenderHeight, renderHeightKey } from "./htmlRenderHeights";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { coverWhileWaiting } from "./mediaWait";
+import { MediaWaitLabel } from "../media/MediaUnavailable";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -191,7 +192,9 @@ export function HtmlRenderFrame(props: {
       <span
         ref={painted || failed ? undefined : coverWhileWaiting}
         className="pointer-events-none absolute inset-0 rounded-md"
-      />
+      >
+        {painted || failed ? null : <MediaWaitLabel>{gt`Loading page`}</MediaWaitLabel>}
+      </span>
     </div>
   );
 }

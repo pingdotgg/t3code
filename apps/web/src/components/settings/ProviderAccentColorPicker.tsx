@@ -1,7 +1,8 @@
-import { T, useGT } from "gt-react";
-import { PaletteIcon, XIcon } from "lucide-react";
+import { msg, T, useGT, useMessages } from "gt-react";
+import { BanIcon, CheckIcon, PaletteIcon, XIcon } from "lucide-react";
 import { useRef, useState, type PointerEvent } from "react";
 
+import { cn } from "../../lib/utils";
 import { hexToHsv, hsvToHex, type HsvColor } from "../../lib/color";
 import { ColorHueSlider, ColorSaturationValuePlane } from "../ui/color-picker";
 import { Input } from "../ui/input";
@@ -11,6 +12,18 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 
 const FALLBACK_ACCENT_COLOR = "#2563eb";
+const ACCENT_SWATCHES = [
+  { color: "#2563eb", label: msg("Blue") },
+  { color: "#0d9488", label: msg("Teal") },
+  { color: "#16a34a", label: msg("Green") },
+  { color: "#d97706", label: msg("Amber") },
+  { color: "#dc2626", label: msg("Red") },
+  { color: "#db2777", label: msg("Pink") },
+  { color: "#7c3aed", label: msg("Purple") },
+] as const;
+
+const SWATCH_CLASS_NAME =
+  "grid size-6 shrink-0 cursor-pointer place-items-center rounded-full outline-none transition-transform duration-100 active:scale-94 focus-visible:ring-3 focus-visible:ring-inset motion-reduce:transition-none";
 
 function ProviderCustomColorPanel(props: {
   readonly value: string;
@@ -113,6 +126,8 @@ function ProviderCustomColorPicker(props: {
   readonly onCommit: (value: string) => void;
   readonly onClear: () => void;
   readonly onClose: () => void;
+  /** False where a swatch beside it already shows the chosen color. */
+  readonly showsColor?: boolean;
 }) {
   const gt = useGT();
   const normalized = normalizeProviderAccentColor(props.value);
@@ -137,7 +152,7 @@ function ProviderCustomColorPicker(props: {
                     : gt`Add accent color for ${{ provider: props.displayName }}`
                 }
               >
-                {normalized ? (
+                {normalized && props.showsColor !== false ? (
                   <span
                     aria-hidden
                     className="size-4 rounded-full ring-1 ring-foreground/15 ring-inset forced-color-adjust-none"
@@ -186,8 +201,10 @@ export function ProviderAccentColorPicker(props: {
   readonly value: string | undefined;
   readonly onCommit: (value: string) => void;
   readonly description?: string;
-  readonly layout?: "stacked" | "inline";
+  readonly layout?: "stacked" | "inline" | "swatches";
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const { description, displayName, layout = "stacked", onCommit } = props;
   const value = props.value ?? "";
   // The draft shows a dragged or just-committed color only while `value` is
@@ -220,6 +237,10 @@ export function ProviderAccentColorPicker(props: {
           previewing: true,
         })
       }
+      showsColor={
+        layout !== "swatches" ||
+        !ACCENT_SWATCHES.some((swatch) => swatch.color === shownValue.toLowerCase())
+      }
       onCommit={commit}
       onClear={() => commit("")}
       onClose={() => {
@@ -227,6 +248,51 @@ export function ProviderAccentColorPicker(props: {
       }}
     />
   );
+
+  if (layout === "swatches") {
+    const shown = normalizeProviderAccentColor(shownValue)?.toLowerCase();
+    return (
+      <div
+        role="group"
+        aria-label={gt`Accent color`}
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        <button
+          type="button"
+          aria-pressed={shown === undefined}
+          aria-label={gt`No color`}
+          onClick={() => commit("")}
+          className={cn(
+            SWATCH_CLASS_NAME,
+            "border border-foreground/25 text-muted-foreground focus-visible:ring-ring",
+          )}
+        >
+          {shown === undefined ? (
+            <CheckIcon aria-hidden className="size-3.5 text-foreground" />
+          ) : (
+            <BanIcon aria-hidden className="size-3.5" />
+          )}
+        </button>
+        {ACCENT_SWATCHES.map((swatch) => (
+          <button
+            key={swatch.color}
+            type="button"
+            aria-pressed={shown === swatch.color}
+            aria-label={m(swatch.label)}
+            onClick={() => commit(swatch.color)}
+            className={cn(
+              SWATCH_CLASS_NAME,
+              "text-white forced-color-adjust-none focus-visible:ring-background/80",
+            )}
+            style={{ backgroundColor: swatch.color }}
+          >
+            {shown === swatch.color ? <CheckIcon aria-hidden className="size-3.5" /> : null}
+          </button>
+        ))}
+        {picker}
+      </div>
+    );
+  }
 
   if (layout === "inline") {
     return picker;
