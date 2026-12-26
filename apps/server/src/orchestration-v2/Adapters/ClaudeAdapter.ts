@@ -13000,6 +13000,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           yield* continuationRequests.offer({
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
+            providerInstanceId: adapterOptions.instanceId,
             driver: CLAUDE_PROVIDER,
             detail: buffered?.detail ?? null,
             ...(notification === null ? {} : { notification }),

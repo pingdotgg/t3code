@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { EventId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -7,6 +7,56 @@ import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt-5.5" };
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
+
+const bufferedWake = {
+  createdBy: "agent",
+  creationSource: "provider",
+  notification: {
+    source: { kind: "background_task" },
+    outcome: "updated",
+    summary: "Background activity updated",
+  },
+} as const;
+
+const usageLimit = {
+  message: "Usage limit reached",
+  class: "usage_limit",
+  code: "usage_limit",
+  resetInMs: 60 * 60_000,
+} as const;
+
+const switchedModel = {
+  ...altModel,
+  options: [{ id: "reasoningEffort", value: "high" }],
+};
+
+const seedLegacyProviderSwitch = (threadId: ThreadId) =>
+  Story.seedEvents(threadId, ({ thread, runs }, now) => [
+    ...runs
+      .filter((run) => run.status === "queued")
+      .map((run) => ({
+        id: EventId.make(`legacy:${run.id}:hold`),
+        type: "run.updated" as const,
+        threadId: thread.id,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: { ...run, queueHeld: true },
+      })),
+    {
+      id: EventId.make(`legacy:${thread.id}:switch`),
+      type: "thread.provider-switched",
+      threadId: thread.id,
+      providerInstanceId: switchedModel.instanceId,
+      occurredAt: now,
+      payload: {
+        ...thread,
+        providerInstanceId: switchedModel.instanceId,
+        modelSelection: switchedModel,
+        updatedAt: now,
+      },
+    },
+  ]);
 
 describe("Spec: Queue and Holds", () => {
   it.effect.each(["provider_error", "usage_limit"] as const)(
@@ -248,6 +298,119 @@ describe("Spec: Queue and Holds", () => {
       );
     },
   );
+
+  it.effect("drains a buffered wake without reverting a same-instance model pick", () => {
+    const story = Story.make({
+      name: "queue-buffered-wake-model",
+      defaultModel: { ...claudeModel, model: "claude-fable-5" },
+      providers: { claude: { driver: "claudeAgent" } },
+    });
+    const { claude } = story.providers;
+    const t1 = Thread.ref("buffered-wake-model");
+    const picked = {
+      ...claudeModel,
+      model: "claude-opus-5-5",
+      options: [{ id: "effort", value: "medium" }],
+    };
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "Background task completed.", bufferedWake)),
+      Story.when(Thread.setModel(t1, picked)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(claude.applyModelSelection, { threadId: t1 }),
+      Story.succeed(claude.applyModelSelection),
+      Story.turnStarts(t1, undefined, { model: picked.model }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, ({ thread, runs }) => {
+        assert.deepEqual(thread.modelSelection, picked);
+        assert.deepEqual(runs[1]?.modelSelection, picked);
+        assert.equal(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+      }),
+      Story.when(Thread.send(t1, "Continue")),
+      Story.turnStarts(t1, "Continue", { model: picked.model }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, ({ runs }) => {
+        assert.deepEqual(runs[2]?.modelSelection, picked);
+      }),
+    );
+  });
+
+  describe("buffered wakes after a provider usage limit", () => {
+    const story = Story.make({
+      name: "queue-buffered-wake",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, codex_alt: { driver: "codex" } },
+    });
+    const { codex, codex_alt } = story.providers;
+    const queueWake = (threadId: ThreadId) =>
+      Story.when(Thread.queue(threadId, "Background task completed.", bufferedWake));
+    const queueFollowUp = (threadId: ThreadId) =>
+      Story.when(
+        Thread.queue(threadId, "Follow up", { createdBy: "agent", creationSource: "mcp" }),
+      );
+
+    it.effect("cancels the buffered wake only when the picker switches instances", () => {
+      const t1 = Thread.ref("switch-limited-provider");
+      return story(
+        Story.runningTurn(t1, "active"),
+        queueWake(t1),
+        Story.emit(Provider.turnFailed(t1, usageLimit)),
+        Story.when(Thread.setModel(t1, { ...codexModel, model: switchedModel.model })),
+        Story.runs(t1, ["failed", "queued"]),
+        Story.when(Thread.setModel(t1, switchedModel)),
+        Story.runs(t1, ["failed", "cancelled"]),
+        Story.when(Thread.send(t1, "Continue")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /Continue/, { provider: codex_alt }),
+        queueFollowUp(t1),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /Follow up/, { provider: codex_alt }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["failed", "cancelled", "completed", "completed"]),
+      );
+    });
+
+    it.effect("ignores an already stale wake when picking and draining a queued follow-up", () => {
+      const t1 = Thread.ref("stale-wake-tail");
+      return story(
+        Story.runningTurn(t1, "active"),
+        queueWake(t1),
+        Story.emit(Provider.turnFailed(t1, usageLimit)),
+        seedLegacyProviderSwitch(t1),
+        Story.runs(t1, ["failed", "queued:held"]),
+        Story.when(Thread.send(t1, "Continue")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /Continue/, { provider: codex_alt }),
+        Story.runs(t1, ["failed", "queued", "running"]),
+        queueFollowUp(t1),
+        Story.projection(t1, ({ runs }) => {
+          assert.deepEqual(runs.at(-1)?.modelSelection, switchedModel);
+        }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /Follow up/, { provider: codex_alt }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["failed", "cancelled", "completed", "completed"]),
+      );
+    });
+
+    it.effect("resumes a held queue past a stale wake on the limited instance", () => {
+      const t1 = Thread.ref("stale-wake-resume");
+      return story(
+        Story.runningTurn(t1, "active"),
+        queueWake(t1),
+        Story.when(Thread.queue(t1, "Pinned follow-up", { modelSelection: switchedModel })),
+        Story.emit(Provider.turnFailed(t1, usageLimit)),
+        seedLegacyProviderSwitch(t1),
+        Story.runs(t1, ["failed", "queued:held", "queued:held"]),
+        Story.when(Thread.resumeQueue(t1)),
+        Story.turnStarts(t1, /Pinned follow-up/, { provider: codex_alt }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["failed", "cancelled", "completed"]),
+      );
+    });
+  });
 
   it.effect("edits, re-targets provider/model, and removes queued runs", () => {
     const story = Story.make({

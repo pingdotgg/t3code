@@ -48,7 +48,7 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -264,7 +264,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
   const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const continuationChanges = yield* PubSub.unbounded<void>();
   const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
-    instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+    instanceId: options.modelSelection?.instanceId ?? ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
     settings: options.settings ?? DEFAULT_CLAUDE_SETTINGS,
     environment: options.environment ?? {},
     attachmentsDir,
@@ -10956,6 +10956,31 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.claude.emitAndWait(F.init());
         yield* h.awaitContinuation(2);
         assert.lengthOf(h.continuationRequests, 2);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["cancelled", "rejected"] as const)(
+    "re-offers later buffered frames with the same provider when a wake is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("claude-secondary");
+        const h = yield* makeClaudeHarness({
+          modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, instanceId },
+        });
+        yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+        yield* h.awaitTerminal(1);
+
+        yield* h.claude.emitAll([wakeNotification, wakeTurnInit, wakeAssistant, wakeResult]);
+        const first = yield* h.awaitContinuation(1);
+        yield* h.claude.emitAndWait(F.init());
+
+        yield* outcome === "cancelled"
+          ? first.onRunEndedWithoutStarting!()
+          : first.clearIfCurrent!();
+        const second = yield* h.awaitContinuation(2);
+        assert.equal(second.providerThreadId, first.providerThreadId);
+        assert.propertyVal(second, "providerInstanceId", instanceId);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

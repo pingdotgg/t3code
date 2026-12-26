@@ -290,6 +290,9 @@ export const layer = Layer.effectDiscard(
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
+            ...(request.delivery === "message_text" || request.providerInstanceId === undefined
+              ? {}
+              : { expectedProviderInstanceId: request.providerInstanceId }),
           })
           .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
         yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
@@ -302,6 +305,7 @@ export const layer = Layer.effectDiscard(
                 projectId: error.projectId,
                 instanceId: error.instanceId,
               }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
+            OrchestratorBufferedWakeStaleError: () => request.clearIfCurrent?.() ?? Effect.void,
           }),
         );
       },

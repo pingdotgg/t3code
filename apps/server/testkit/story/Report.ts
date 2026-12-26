@@ -44,6 +44,8 @@ export const describeStep = (step: Step): string => {
       return `${describeOp(step.op)} → ${step.summary}`;
     case "Emit":
       return `${step.event.threadId}: ${step.event.label}`;
+    case "SeedEvents":
+      return `${step.threadId} persisted events`;
     case "Projection":
       return step.threadId;
     case "Shell":
