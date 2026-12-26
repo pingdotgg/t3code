@@ -531,15 +531,10 @@ private constructor(
     AndroidNavigationChrome.setSearchActive(false)
   }
 
-  private fun isFilterCustomized(): Boolean {
-    if (filters.isEmpty()) return false
-    val firstByGroup = HashSet<String>()
-    for (filter in filters) {
-      val isFirstInGroup = firstByGroup.add(filter.group)
-      if (!isFirstInGroup && filter.on) return true
-    }
-    return false
-  }
+  // A group narrows the list once its first choice, its "all", is off and another one is on.
+  // Settings also checks every environment while "all" is on.
+  private fun isFilterCustomized(): Boolean =
+    filters.groupBy { it.group }.values.any { group -> !group.first().on && group.any { it.on } }
 
   private fun clearToolbar() {
     buttonMenu?.dismiss()

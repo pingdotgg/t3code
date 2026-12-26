@@ -5,6 +5,7 @@ import {
   ServerUpdateTerminalError,
   nudgeReconnectDuringUpdateRestart,
   serverUpdateStateAtom,
+  splitMoreInfoLink,
 } from "@t3tools/client-runtime/state/server";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
@@ -23,7 +24,11 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { desktopUpdateStateAtom } from "~/state/desktopUpdate";
 import { serverEnvironment } from "~/state/server";
 import { resolveVersionMismatch } from "~/versionSkew";
-import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
+import {
+  ServerUpdateErrorText,
+  type ServerUpdateOutcome,
+  type ServerUpdateTarget,
+} from "../ServerUpdateAction";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   closeFinishedUpdateRun,
@@ -292,6 +297,27 @@ function takeSavedUpdateEverythingResult(): typeof SavedResult.Type | null {
   }
 }
 
+function formatUpdateEverythingToastDescription(text: string) {
+  const lines = text.split("\n");
+  if (!lines.some((line) => splitMoreInfoLink(line).moreInfoUrl !== null)) {
+    return <span className="whitespace-pre-line">{text}</span>;
+  }
+  const seen = new Map<string, number>();
+  return (
+    <span className="flex max-h-48 flex-col gap-1.5 overflow-y-auto overscroll-contain pr-0.5">
+      {lines.map((line) => {
+        const count = (seen.get(line) ?? 0) + 1;
+        seen.set(line, count);
+        return (
+          <span key={count === 1 ? line : `${line}#${count}`} className="break-words">
+            <ServerUpdateErrorText message={line} />
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
 export function showUpdateEverythingResult(result: UpdateEverythingResult, m: M): void {
   const view = getUpdateEverythingToastView(result, APP_VERSION, m);
   if (!view) return;
@@ -300,7 +326,7 @@ export function showUpdateEverythingResult(result: UpdateEverythingResult, m: M)
       type: view.type,
       title: view.title,
       ...(view.description
-        ? { description: <span className="whitespace-pre-line">{view.description}</span> }
+        ? { description: formatUpdateEverythingToastDescription(view.description) }
         : {}),
     }),
   );

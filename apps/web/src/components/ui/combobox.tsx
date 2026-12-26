@@ -202,6 +202,15 @@ function ComboboxPopup({
                 : "max-h-[min(var(--available-height),23rem)]",
             )}
             data-slot="combobox-popup"
+            // Base UI focuses the popup, not its search input, on every touch open to keep the
+            // on-screen keyboard down. Only touch-first devices need that, not touchscreen laptops.
+            onFocus={(event) => {
+              if (event.target !== event.currentTarget) return;
+              if (window.matchMedia("(pointer: coarse)").matches) return;
+              event.currentTarget
+                .querySelector<HTMLInputElement>('input[role="combobox"]')
+                ?.focus();
+            }}
             {...props}
           >
             {children}
