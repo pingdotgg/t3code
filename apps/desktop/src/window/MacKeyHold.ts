@@ -3,15 +3,18 @@ const COMBINED_SESSION_STATE = 0;
 const KEY_UP_EVENT = 11;
 // HIToolbox/Events.h: every key that can type a letter, in any layout, has a virtual key code up to kVK_ANSI_Grave.
 const LAST_TYPING_KEY_CODE = 0x32;
+// CGEventTypes.h: kCGEventFlagMaskCommand.
+const COMMAND_FLAG = 0x0010_0000n;
 
 interface MacKeyboard {
   readonly isDown: (keyCode: number) => boolean;
+  readonly isCommandDown: () => boolean;
   readonly releaseCount: () => number;
 }
 
 let macKeyboard: Promise<MacKeyboard> | undefined;
 
-const loadMacKeyboard = (): Promise<MacKeyboard> =>
+export const loadMacKeyboard = (): Promise<MacKeyboard> =>
   (macKeyboard ??= import("ffi-rs").then(({ DataType, load, open }) => {
     const library = "t3-macos-core-graphics";
     open({ library, path: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics" });
@@ -24,6 +27,16 @@ const loadMacKeyboard = (): Promise<MacKeyboard> =>
           paramsType: [DataType.I32, DataType.I32],
           paramsValue: [COMBINED_SESSION_STATE, keyCode],
         }),
+      isCommandDown: () => {
+        const flags = load({
+          library,
+          funcName: "CGEventSourceFlagsState",
+          retType: DataType.BigInt,
+          paramsType: [DataType.I32],
+          paramsValue: [COMBINED_SESSION_STATE],
+        }) as bigint;
+        return (flags & COMMAND_FLAG) !== 0n;
+      },
       releaseCount: () =>
         load({
           library,
