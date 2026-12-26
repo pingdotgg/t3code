@@ -391,7 +391,7 @@ function SidebarRowLayoutEditor({
           {announcement}
         </div>
         <div className="grid gap-6 min-[880px]:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-          <section className="flex min-h-0 min-w-0 flex-col gap-3 min-[880px]:min-h-[28rem]">
+          <section className="flex min-h-0 min-w-0 flex-col gap-3 min-[880px]:min-h-[30rem]">
             <PreviewSidebar
               selectedKey={drag?.key ?? selectedKey}
               layout={layout}
@@ -522,14 +522,15 @@ function Lane(props: {
           </Menu>
         ) : null}
       </div>
-      <div className="mt-1 divide-y divide-border/60">
+      <div className="mt-2 flex flex-col gap-0.5">
         {tokens.map((token, index) => (
           <div
             key={token.key}
             onFocus={() => props.onSelect(token.key)}
             onPointerDown={() => props.onSelect(token.key)}
             className={cn(
-              props.selectedKey === token.key && "rounded-md bg-info/10",
+              "rounded-lg border border-transparent has-[[data-layout-key]:focus-visible]:border-ring",
+              props.selectedKey === token.key && "border-foreground/15 bg-foreground/5",
               props.insertAt !== null &&
                 index === props.insertAt &&
                 "border-t-2 border-t-foreground",
@@ -569,7 +570,7 @@ function DraggableChip(props: {
   const { attributes, listeners, setNodeRef } = useDraggable({ id: props.token.key });
   const name = label(props.token.id);
   return (
-    <div className={cn("flex min-h-10 items-center gap-1 px-1", props.dragging && "opacity-40")}>
+    <div className={cn("flex min-h-9 items-center gap-1 px-1", props.dragging && "opacity-40")}>
       <span
         ref={setNodeRef}
         {...attributes}
@@ -578,7 +579,7 @@ function DraggableChip(props: {
         data-layout-key={props.token.key}
         data-layout-item-line={props.line}
         aria-label={gt`Move ${{ item: name }}`}
-        className="flex min-w-0 flex-1 cursor-grab touch-none items-center gap-2 rounded-md py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
+        className="flex min-w-0 flex-1 cursor-grab touch-none items-center gap-2 rounded-md py-2 text-sm outline-none active:cursor-grabbing"
       >
         <GripVerticalIcon className="size-4 shrink-0 text-muted-foreground/60" />
         {props.token.id === "spacer" ? gt`Spacer` : <ItemFace token={props.token} />}
