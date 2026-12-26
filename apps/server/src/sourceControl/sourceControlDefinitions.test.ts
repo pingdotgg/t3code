@@ -48,6 +48,7 @@ it.each([
 it.each([
   "gitlab.com/acme/projects/core/repos/web",
   "gitlab.acme.test/acme/projects/core/repos/web",
+  "code.acme.test/acme/projects/core/repos/web",
 ])("keeps the GitLab repository %s below a group named projects", (key) => {
   expect(sourceControlDefinitions.canonicalRepositoryKey(key)).toBe(key);
 });
