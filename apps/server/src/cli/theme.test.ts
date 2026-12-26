@@ -106,6 +106,29 @@ describe("t3 theme", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("prints an unknown theme id as a plain message", () =>
+    Effect.gen(function* () {
+      yield* runCliWith(["theme", "set", "nightfal", "--base-dir", makeBaseDir()], {
+        version: "0.0.0",
+      }).pipe(Effect.flip);
+
+      assert.include(
+        (yield* TestConsole.errorLines).join("\n"),
+        'No theme named "nightfal". Available: ',
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          NetService.layer,
+          FetchHttpClient.layer,
+          TestConsole.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("rejects a file that is not a theme and sets nothing", () =>
     Effect.gen(function* () {
       const baseDir = makeBaseDir();
