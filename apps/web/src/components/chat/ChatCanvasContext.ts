@@ -3,7 +3,7 @@ import type { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import type { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
-/** The inline details card's measured full-density height at a card width. */
+/** The inline details card's measured full content height at a card width. */
 export interface DetailsCardMeasurement {
   readonly threadRef: ScopedThreadRef;
   readonly width: number;

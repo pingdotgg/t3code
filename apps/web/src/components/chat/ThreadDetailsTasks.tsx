@@ -3,10 +3,10 @@ import { CheckIcon, ChevronDownIcon, CircleDotIcon, CircleIcon } from "lucide-re
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
-import { textDirection } from "~/textDirection";
 import { cn } from "../../lib/utils";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { type TaskListPlan } from "../../session-logic";
+import { textDirection } from "~/textDirection";
 import { Button } from "../ui/button";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
@@ -16,14 +16,8 @@ const STATUS_LABEL = {
   completed: msg("Completed"),
 } satisfies Record<OrchestrationV2PlanStep["status"], string | Msg>;
 
-/** The agent's latest task list; collapsed, or in a short card, it keeps only the current step. */
-export function ThreadDetailsTasks({
-  plan,
-  compact,
-}: {
-  readonly plan: TaskListPlan;
-  readonly compact: boolean;
-}) {
+/** The agent's latest task list; collapsed, it keeps only the current step. */
+export function ThreadDetailsTasks({ plan }: { readonly plan: TaskListPlan }) {
   const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
@@ -41,29 +35,6 @@ export function ThreadDetailsTasks({
       {done}/{plan.steps.length}
     </span>
   );
-
-  if (compact) {
-    const label = current?.text ?? gt`All done`;
-    return (
-      <ThreadDetailsSection
-        headingId="thread-details-tasks-heading"
-        title={gt`Tasks`}
-        showHeading={false}
-        data-thread-details-compact-rows
-      >
-        <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
-          <span className="shrink-0 text-muted-foreground">{gt`Tasks`}</span>
-          <span
-            className="min-w-0 flex-1 truncate text-left text-foreground/80"
-            dir={textDirection(label)}
-          >
-            {label}
-          </span>
-          {count}
-        </div>
-      </ThreadDetailsSection>
-    );
-  }
 
   return (
     <ThreadDetailsSection
@@ -118,6 +89,7 @@ export function ThreadDetailsTasks({
               )}
             </span>
             <span
+              dir={textDirection(step.text)}
               className={cn(
                 "min-w-0 flex-1 wrap-anywhere",
                 step.status === "completed"
