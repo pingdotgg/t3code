@@ -5,6 +5,17 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
+/** Whether an automatic resume is armed for the thread's latest usage-limit failure. */
+export const isLimitRecoveryArmed = (
+  thread: Pick<
+    ProjectionStore.ProjectionLimitRecoveryCandidate,
+    "limitRecovery" | "latestRunId" | "usageLimitResetAt"
+  >,
+): boolean =>
+  thread.limitRecovery?.autoResume === true &&
+  thread.limitRecovery.runId === thread.latestRunId &&
+  thread.limitRecovery.resetAt === thread.usageLimitResetAt;
+
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
