@@ -20,6 +20,7 @@ if [ -n "$JAVA_HOME" ]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
 `;
 
 const sshDeviceSource = rawAsset("device/sshDevice.raw.cjs");
+const sshDeviceLauncher = rawAsset("device/sshDeviceLauncher.raw.cjs");
 
 /** Runs on the host and returns host-local paths. */
 export const remoteDeviceScript = (
@@ -29,8 +30,11 @@ export const remoteDeviceScript = (
   `
 const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
+async function bootstrap(owner, mode) {
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
-` +
-  deviceToolMaintenanceScript +
-  sshDeviceSource;
+${deviceToolMaintenanceScript}
+${sshDeviceSource}
+}
+${sshDeviceLauncher}
+`;

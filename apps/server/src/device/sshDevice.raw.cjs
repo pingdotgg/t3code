@@ -204,7 +204,7 @@ async function install(name, version, entry) {
     release();
   }
 }
-(async () => {
+return (async () => {
   const ios = process.platform === "darwin" && run("xcrun", ["simctl", "help"]).status === 0;
   // The SSH shell setup chose ANDROID_HOME, so later commands use the SDK accepted here.
   const sdk = process.env.ANDROID_HOME;
@@ -247,8 +247,7 @@ async function install(name, version, entry) {
       throw Error("Node 22.12 or newer is required on the device host.");
     if (run("npm", ["--version"]).status !== 0)
       throw Error("npm is missing from the non-interactive SSH PATH.");
-    console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() }));
-    return;
+    return { nodePath: process.execPath, platforms, tools: versions() };
   }
   fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   // Serialize starts and stops for this environment/host owner, including agent startup.
@@ -463,24 +462,19 @@ async function install(name, version, entry) {
       ],
       true,
     ).catch(() => {});
-    console.log(
-      JSON.stringify({
-        nodePath: process.execPath,
-        platforms,
-        tools: versions(),
-        hubPort: hub.port,
-        hubToken: hub.token,
-        ...agentResult,
-        helpers: {
-          serveSimAxSettings: optional(path.join(vendor, "simax/serve-sim-ax-settings")),
-          serveSimCli: optional(path.join(vendor, "serve-sim.js")),
-        },
-      }),
-    );
+    return {
+      nodePath: process.execPath,
+      platforms,
+      tools: versions(),
+      hubPort: hub.port,
+      hubToken: hub.token,
+      ...agentResult,
+      helpers: {
+        serveSimAxSettings: optional(path.join(vendor, "simax/serve-sim-ax-settings")),
+        serveSimCli: optional(path.join(vendor, "serve-sim.js")),
+      },
+    };
   } finally {
     releaseHost();
   }
-})().catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+})();
