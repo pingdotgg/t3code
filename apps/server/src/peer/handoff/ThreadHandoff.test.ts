@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -59,6 +60,7 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
@@ -324,6 +326,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // The box runs a version from before moves named the provider account.
+  olderBox = false,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -343,7 +347,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined
+      lostImportReplies === undefined && !olderBox
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -352,9 +356,20 @@ const makeLaptop = (
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
                 call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
+                  (olderBox &&
+                  tool.name === "t3_thread_import" &&
+                  Predicate.hasProperty(input, "providerAccount")
+                    ? Effect.fail(
+                        new OrchestratorMcpFailure({
+                          code: "invalid_request",
+                          message:
+                            "Invalid parameters for tool 't3_thread_import': Unknown argument \"providerAccount\". Accepted arguments: source, pin.",
+                        }),
+                      )
+                    : peer.call(scope, tool, environmentId, input)
+                  ).pipe(
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import"
+                      lostImportReplies !== undefined && tool.name === "t3_thread_import"
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -431,6 +446,7 @@ const makeLaptop = (
             ),
           );
     const layerHere = ThreadHandoff.layer.pipe(
+      Layer.provide(ProviderRegistryMock.layer([ProviderRegistryMock.codexLogin])),
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       Layer.provide(layerTaskFolders),
@@ -599,12 +615,13 @@ it.live("finishes the original thread move after disconnecting during packaging"
 );
 
 it.live.each([
-  { lost: 0, checkoutRemoved: false },
-  { lost: 2, checkoutRemoved: false },
-  { lost: 2, checkoutRemoved: true },
+  { lost: 0, checkoutRemoved: false, olderBox: false },
+  { lost: 0, checkoutRemoved: false, olderBox: true },
+  { lost: 2, checkoutRemoved: false, olderBox: false },
+  { lost: 2, checkoutRemoved: true, olderBox: false },
 ])(
-  "a thread moves with its conversation and work after $lost lost import replies (checkout removed: $checkoutRemoved)",
-  ({ lost, checkoutRemoved }) =>
+  "a thread moves with its conversation and work after $lost lost import replies (checkout removed: $checkoutRemoved, older box: $olderBox)",
+  ({ lost, checkoutRemoved, olderBox }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -614,7 +631,17 @@ it.live.each([
         const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
         const dropped = yield* Ref.make(lost);
-        const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
+        const a = yield* makeLaptop(
+          laptopRepo,
+          laptopTurns,
+          undefined,
+          dropped,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          olderBox,
+        );
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
         yield* a.orchestrator.dispatch({

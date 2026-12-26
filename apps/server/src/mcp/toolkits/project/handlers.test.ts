@@ -8,6 +8,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -28,6 +29,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import { handoffAccount } from "../../../peer/handoff/providerAccount.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -41,6 +43,8 @@ const clientLaunchHarness = (input: {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
+  /** Instances configured in Settings; unconfigured ones are on only under a default id. */
+  readonly providerInstances?: ServerSettings["providerInstances"];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   /** The environment's default model, for a project without its own, turned off in the model list. */
@@ -81,6 +85,9 @@ const clientLaunchHarness = (input: {
     },
     settings: {
       fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.providerInstances === undefined
+        ? {}
+        : { providerInstances: input.providerInstances }),
       ...(input.hiddenEnvironmentModel === undefined
         ? {}
         : {
@@ -1126,4 +1133,45 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
     }),
   ),
+);
+
+it.effect("a moved thread lands on the instance signed in to its account", () =>
+  Effect.gen(function* () {
+    const here = {
+      ...ProviderRegistryMock.codexLogin,
+      instanceId: ProviderInstanceId.make("codex_work"),
+    };
+    const there = { ...here, instanceId: ProviderInstanceId.make("codex") };
+    const landed: ProviderInstanceId[] = [];
+    const { projectId, call } = yield* clientLaunchHarness({
+      linked: true,
+      runtimeModeCeiling: "auto",
+      launched: [],
+      providers: [here],
+      providerInstances: { [here.instanceId]: { driver: here.driver, enabled: true } },
+      importThread: (input) => {
+        landed.push(input.modelSelection.instanceId);
+        return Effect.succeed({
+          threadId: ThreadId.make("thread:import:test"),
+          projectId: input.projectId,
+          created: true,
+          runId: null,
+        });
+      },
+    });
+    const move = {
+      projectId,
+      title: "Move",
+      messages: [],
+      modelSelection: { instanceId: there.instanceId, model: "gpt-5.4" },
+      source: { environmentId, threadId: ThreadId.make("remote"), handoffId: "move" },
+    };
+    yield* call("t3_thread_import", {
+      ...move,
+      providerAccount: handoffAccount("move", there)!,
+    });
+    // An older sender names no account, and the thread keeps its instance id.
+    yield* call("t3_thread_import", move);
+    expect(landed).toEqual([here.instanceId, there.instanceId]);
+  }).pipe(Effect.scoped),
 );

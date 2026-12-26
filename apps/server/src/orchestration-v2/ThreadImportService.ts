@@ -135,7 +135,7 @@ const make = Effect.gen(function* () {
     "ThreadImportService.importThread",
   )(function* (input) {
     const threadId = yield* importedThreadId(crypto, input.source);
-    const created = yield* imports.withLock(
+    const { created, instanceId } = yield* imports.withLock(
       threadId,
       Effect.gen(function* () {
         const existing = yield* threads
@@ -242,10 +242,21 @@ const make = Effect.gen(function* () {
         if (workspace?.commit !== undefined) {
           yield* workspace.commit;
         }
-        return landed === null;
+        return {
+          created: landed === null,
+          // Sign-ins here may have changed since the import picked its instance, so a retry
+          // keeps it. A thread the user has since moved to another model is left to the request.
+          instanceId:
+            landed?.modelSelection.model === input.modelSelection.model
+              ? landed.modelSelection.instanceId
+              : input.modelSelection.instanceId,
+        };
       }),
     );
-    const runId = yield* startContinuation(threadId, input);
+    const runId = yield* startContinuation(threadId, {
+      ...input,
+      modelSelection: { ...input.modelSelection, instanceId },
+    });
     return { threadId, projectId: input.projectId, created, runId };
   });
 

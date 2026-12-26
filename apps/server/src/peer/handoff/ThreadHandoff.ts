@@ -49,6 +49,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
@@ -59,6 +60,7 @@ import { isPeerTransportFailure } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
+import { handoffAccount } from "./providerAccount.ts";
 
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
@@ -241,6 +243,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
   const crypto = yield* Digest.Digest;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
@@ -855,6 +858,10 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const provider = (yield* registry.getProviders).find(
+        (candidate) => candidate.instanceId === thread.modelSelection.instanceId,
+      );
+      const providerAccount = provider && handoffAccount(handoff.handoffId, provider);
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -871,13 +878,16 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const placement: Pick<OrchestratorMcpThreadImportInput, "group" | "pin"> = {
-        ...(thread.group ? { group: thread.group } : {}),
-        ...(thread.pinnedAt
-          ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
-          : {}),
-      };
-      const importWith = (args: typeof importArgs & typeof placement) =>
+      // Older importers refuse these; the move goes on without the ones they do not know.
+      const optional: Pick<OrchestratorMcpThreadImportInput, "group" | "pin" | "providerAccount"> =
+        {
+          ...(providerAccount ? { providerAccount } : {}),
+          ...(thread.group ? { group: thread.group } : {}),
+          ...(thread.pinnedAt
+            ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
+            : {}),
+        };
+      const importWith = (args: typeof importArgs & typeof optional) =>
         Effect.suspend(() =>
           forwarding.call(
             scope,
@@ -886,17 +896,20 @@ const make = Effect.gen(function* () {
             scratch === undefined ? args : { ...args, scratch },
           ),
         );
-      const sendImport = importWith({ ...importArgs, ...placement }).pipe(
+      const sendImport = importWith({ ...importArgs, ...optional }).pipe(
         Effect.catchIf(
           (error) =>
-            (refusesArgument(error, "group") || refusesArgument(error, "pin")) &&
+            Object.keys(optional).some((name) => refusesArgument(error, name)) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { group, pin } = placement;
+            const { group, pin, providerAccount } = optional;
             return importWith({
               ...importArgs,
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
+              ...(providerAccount && !refusesArgument(error, "providerAccount")
+                ? { providerAccount }
+                : {}),
             });
           },
         ),

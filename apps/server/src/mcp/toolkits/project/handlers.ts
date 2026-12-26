@@ -28,6 +28,7 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import { handoffProviderInstance } from "../../../peer/handoff/providerAccount.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -860,8 +861,26 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
         const cwd = worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
-        const { instanceId, options } = input.modelSelection;
         let providers = yield* registry.getProviders;
+        const settings = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.flatMap((service) => service.getSettings),
+          Effect.option,
+        );
+        // Instance ids are local to a server, so the thread's account may have another one here.
+        const modelSelection = {
+          ...input.modelSelection,
+          instanceId: Option.isNone(settings)
+            ? input.modelSelection.instanceId
+            : handoffProviderInstance({
+                handoffId: input.source.handoffId,
+                requested: input.modelSelection.instanceId,
+                account: input.providerAccount,
+                providers,
+                settings: settings.value,
+                projectId,
+              }),
+        };
+        const { instanceId, options } = modelSelection;
         const workspaceSnapshot = providers
           .find((candidate) => candidate.instanceId === instanceId)
           ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
@@ -874,13 +893,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         yield* refuseAgentModePick({
           callerRuntimeMode: runtimeMode,
-          picked: input.modelSelection.options,
+          picked: options,
           descriptors: providerOptionDescriptors(provider),
           held: undefined,
         });
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
         const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
-          modelSelection: input.modelSelection,
+          modelSelection,
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
         const imports = yield* ThreadImportService.ThreadImportService;
@@ -899,10 +918,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   uploadOwner,
                 });
         // A moved thread keeps its group only where Thread groups is on.
-        const { group, ...moved } = input;
+        const { group, providerAccount: _account, ...moved } = input;
         return yield* imports
           .importThread({
             ...moved,
+            modelSelection,
             projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),

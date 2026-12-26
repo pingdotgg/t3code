@@ -895,6 +895,14 @@ export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessa
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
+  /** Per-move digests of the thread's signed-in account; instance ids differ between servers. */
+  providerAccount: Schema.optional(
+    Schema.Struct({
+      login: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      profile: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+      workspace: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+    }),
+  ),
   group: Schema.optional(ThreadGroup),
   /** Set when the thread was pinned, with its place among the pins. */
   pin: Schema.optional(

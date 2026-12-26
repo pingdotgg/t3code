@@ -163,6 +163,16 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.notEqual(again.threadId, first.threadId);
       assert.isNull(again.runId);
       assert.equal((yield* Ref.get(dispatched)).length, 2);
+
+      // Sign-ins changed before the retry that starts the run: it stays on the instance it landed on.
+      const resumed = yield* imports.importThread({
+        ...request,
+        source: { ...source, handoffId: "handoff-2" },
+        modelSelection: { ...modelSelection, instanceId: ProviderInstanceId.make("codex_other") },
+      });
+      assert.isNotNull(resumed.runId);
+      const resumedThread = yield* projections.getThreadProjection(again.threadId);
+      assert.equal(resumedThread.thread.providerInstanceId, modelSelection.instanceId);
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );
