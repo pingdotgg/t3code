@@ -135,8 +135,8 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - Moving a tunnel from one machine to another turns the old one off last, once the new one is
   connected: the old tunnel can be the only way back to its machine, and a new one can fail to
   start. The client that asked may be gone by then, so the machine that takes the tunnel finishes
-  the move. It redeems a short-lived token the relay signed for the owner, because a machine's own
-  credential must never reach another machine's tunnel. The account is one tunnel over its limit
+  the move. It redeems a short-lived token the relay signed for the owner and for that one tunnel,
+  because a machine's own credential must never reach another machine's tunnel. The account is one tunnel over its limit
   meanwhile, and stays so if that machine stops halfway.
 - A host that learns its link was removed stops listening on private networks, and a restart does
   not link it again even where the CLI asked for a link. It asks the relay once at startup, because
