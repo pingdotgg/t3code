@@ -5,6 +5,7 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
 
 import {
@@ -432,6 +433,20 @@ describe("composer rich text document model", () => {
       expect(roundTrip(value).value).toBe(value);
     },
   );
+
+  it("keeps a rule when a chip is inserted on the empty line below it", () => {
+    const skillLabelFor = (name: string) => ({ label: name, description: null });
+    const doc = ProseMirrorNode.fromJSON(schema, buildDocJson("---", skillLabelFor));
+    const map = serializeEditorDoc(doc);
+    const caret = flatToMarkdown(map, pmToFlat(map, TextSelection.atEnd(doc).from));
+    const { prompt } = insertInlineContextReference(map.value, caret, {
+      kind: "image",
+      contextId: "image_1",
+      label: "shot.png",
+    });
+    const blocks = buildDocJson(prompt, skillLabelFor).content.map((node) => node.type);
+    expect(blocks).toEqual(["horizontalRule", "paragraph"]);
+  });
 
   it.each([
     "# Heading",
