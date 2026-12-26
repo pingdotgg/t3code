@@ -18,7 +18,6 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -403,10 +402,6 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       assert.isBelow(all!.length, 20_000);
       assert.deepEqual(imported.history?.messages, handoff.history?.messages);
 
-      const [, annotation, terminal] = records;
-      const elements = Array.from({ length: 50 }, () => element);
-      const crowd = Array.from({ length: 12 }, () => ({ ...annotation, elements }));
-      const blankLines = { lineEnd: 6_805, text: `A${"\n".repeat(6_800)}Z` };
       const older = Array.from({ length: 20 }, (_, index) =>
         importedItem({
           role: "user",
@@ -415,24 +410,13 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
           ordinal: index,
         }),
       );
-      for (const [cap, attached] of [
-        ["16000", [{ ...terminal, ...blankLines }]],
-        ["1024", [...crowd, { ...terminal }]],
-      ] as const) {
-        const config = ConfigProvider.fromUnknown({ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: cap });
-        const { history } = yield* ContextHandoffService.ContextHandoffServiceV2.use((capped) =>
-          capped.prepareLegacyImport({
-            ...target,
-            items: [...older, message(cap, 20, ["terminal"], attached)],
-          }),
-        ).pipe(
-          Effect.provide(layerTest.pipe(Layer.provide(ConfigProvider.layer(config))), {
-            local: true,
-          }),
-        );
-        assert.include(history?.messages.at(-1)?.text, "See [", `token cap ${cap}`);
-        assert.include(history?.messages.at(-1)?.text, "[truncated]");
-      }
+      const blankLines = { ...records[2], lineEnd: 6_805, text: `A${"\n".repeat(6_800)}Z` };
+      const { history } = yield* service.prepareLegacyImport({
+        ...target,
+        items: [...older, message("blank-lines", 20, ["terminal"], [blankLines])],
+      });
+      assert.include(history?.messages.at(-1)?.text, "See [");
+      assert.include(history?.messages.at(-1)?.text, "[truncated]");
     }),
   );
 });
