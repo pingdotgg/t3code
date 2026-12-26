@@ -8743,6 +8743,32 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
         }),
     );
+
+    // regression: #66240 a post-checkout hook that writes over 1 MB failed a switch Git had made
+    it.effect("switches branches when the post-checkout hook writes over 1 MB", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["branch", "feature"]);
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/post-checkout",
+          "#!/bin/sh\nhead -c 1100000 /dev/zero | tr '\\0' x >&2\nexit 0\n",
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/post-checkout"), 0o755);
+
+        const result = yield* driver.switchRef({ cwd, refName: "feature" }).pipe(Effect.result);
+
+        assert.isTrue(
+          Result.isSuccess(result),
+          Result.isFailure(result) ? result.failure.message : "",
+        );
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "feature");
+      }),
+    );
   });
 
   describe("worktree operations", () => {
@@ -11966,6 +11992,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(error.message, "pre-push hook exited with status 1");
           assert.notInclude(error.message, "script");
         }
+      }),
+    );
+
+    // regression: #66240 a pre-push hook that writes over 1 MB failed the push on the output cap
+    it.effect("pushes when the pre-push hook writes over 1 MB", () =>
+      Effect.gen(function* () {
+        const repo = yield* repoToPush();
+        const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
+        NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
+        NodeFS.writeFileSync(
+          hook,
+          "#!/bin/sh\nhead -c 1100000 /dev/zero | tr '\\0' x >&2\nexit 0\n",
+          { mode: 0o755 },
+        );
+
+        const result = yield* repo.driver.pushCurrentBranch(repo.cwd, null).pipe(Effect.result);
+
+        assert.isTrue(
+          Result.isSuccess(result),
+          Result.isFailure(result) ? result.failure.message : "",
+        );
+        assert.include(
+          yield* git(repo.cwd, ["ls-remote", "origin", "refs/heads/topic"]),
+          yield* git(repo.cwd, ["rev-parse", "HEAD"]),
+        );
       }),
     );
 
