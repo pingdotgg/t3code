@@ -30,10 +30,11 @@ import {
 } from "@t3tools/shared/markdownHast";
 
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
-import { rehypeHeadingIds } from "../components/chat/markdownFragments";
+import { createHeadingIds, rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
+import { CLOSES_PARAGRAPH, hastSize, type HtmlBlock, htmlBlocks, TAG, VOID } from "./htmlBlocks";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -95,22 +96,10 @@ const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-tem
 
 const RAW_HEADING = /<h[12][\s/>]/i;
 const HEADING = /^h[1-6]$/;
-const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
-
-// Unlike CommonMark, an HTML parser keeps `=` in an unquoted attribute value (`src=a.png?size=2`).
-// As in an HTML parser, an attribute can follow a quoted value directly, and a `/` after a space
-// or quote that does not end the tag (`<img src="a" / >`) separates attributes like a space.
-const TAG =
-  /<(\/?)([a-zA-Z][\w:-]*)((?:(?:(?:[\t\n\f\r ]|(?<=[\t\n\f\r "'])\/(?!>))+|(?<=["']))[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'<>`]+))?)*)(?:[\t\n\f\r ]|(?<=[\t\n\f\r "'])\/(?!>))*(\/?)>|<!--(?:-?>|[\s\S]*?-->)|<![^>]*>|<\?[\s\S]*?\?>/g;
 const ATTRIBUTE =
   /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'<>`]+)))?/g;
 
-// Start tags an HTML parser closes an open `<p>` for, and the elements that scope that search.
-const CLOSES_PARAGRAPH = new Set(
-  "address article aside blockquote center details dialog dir div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr li listing main menu nav ol p plaintext pre search section summary table ul xmp dd dt".split(
-    " ",
-  ),
-);
+// The elements that scope the search for an open `<p>`.
 const PARAGRAPH_SCOPE = new Set([
   "applet",
   "caption",
@@ -198,6 +187,8 @@ interface Tokenized {
   readonly positioned: Element[];
   /** `<br />` elements followed by `\n`; raw `<br />\n` can match this shape until filtered. */
   readonly hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }>;
+  /** How much of the HTML was read. */
+  readonly end: number;
 }
 
 const markdownHardBreaks = new WeakSet<Element>();
@@ -239,18 +230,20 @@ function opensWithAlertMarker(quote: Element): boolean {
 /**
  * Hast for Words' HTML. Its own markup is well formed; raw HTML closes where its end tags say,
  * and is sanitized afterwards, so a misnested tag can only change structure, never safety.
+ * With `blockAt`, it reads only the top-level block that starts there.
  */
 function tokenize(
   html: string,
   offsetOf: (byte: number) => number,
   rawBreakTag?: string,
+  blockAt?: number,
 ): Tokenized {
   const root: Root = { type: "root", children: [] };
   const positioned: Element[] = [];
   const hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }> = [];
   const stack: Array<Root | Element> = [root];
   let svgDepth = 0;
-  let last = 0;
+  let last = blockAt ?? 0;
   // rehypePreserveBareAnchorPlaceholders: an `<a>` with no attributes that never closes is text.
   // One that does close also closed the attributed anchor it opened in (`nested`), as `<a>` does.
   const anchors: Array<{
@@ -278,7 +271,14 @@ function tokenize(
     if (previous?.type === "text") previous.value += value;
     else parent.children.push({ type: "text", value } as Text);
   };
-  for (const match of html.matchAll(TAG)) {
+  const tags = new RegExp(TAG);
+  tags.lastIndex = last;
+  let isWholeBlock = false;
+  for (const match of html.matchAll(tags)) {
+    if (blockAt !== undefined && stack.length === 1 && root.children.length > 0) {
+      isWholeBlock = !anchors.some((anchor) => anchor !== null);
+      if (isWholeBlock) break;
+    }
     text(match.index);
     last = match.index + match[0].length;
     const tagName = match[2]?.toLowerCase();
@@ -433,7 +433,8 @@ function tokenize(
       last += /^(?:\r\n?|\n)/.exec(html.slice(last, last + 2))?.[0].length ?? 0;
     }
   }
-  text(html.length);
+  const end = isWholeBlock ? last : html.length;
+  if (!isWholeBlock) text(end);
   for (const anchor of anchors) {
     if (anchor) unclosed.set(anchor.element, anchor);
   }
@@ -462,12 +463,12 @@ function tokenize(
   }
   normalizeRawTables(root);
   // Words ends each block with a newline; hast from remark has none after the last.
-  const end = root.children.at(-1);
-  if (end?.type === "text") {
-    end.value = end.value.replace(/\n$/, "");
-    if (end.value.trim() === "") root.children.pop();
+  const lastChild = root.children.at(-1);
+  if (lastChild?.type === "text") {
+    lastChild.value = lastChild.value.replace(/\n$/, "");
+    if (lastChild.value.trim() === "") root.children.pop();
   }
-  return { root, positioned, hardBreaks };
+  return { root, positioned, hardBreaks, end };
 }
 
 const positionKey = (node: Element) =>
@@ -497,36 +498,52 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
 function parse(markdown: string, options: RenderOptions): Root {
-  const offsetOf = utf16Offsets(markdown);
-  const render = (escapeHtml?: true) =>
-    tokenize(
+  return parseHtml(markdownHtml(markdown, options), (html) => html);
+}
+
+interface MarkdownHtml {
+  readonly markdown: string;
+  readonly options: RenderOptions;
+  readonly offsetOf: (byte: number) => number;
+  /** Words' HTML, for the Markdown as written or as respelled to tell two spellings apart. */
+  readonly render: (respell?: (markdown: string) => string, escapeHtml?: true) => string;
+  readonly copiesPositions: boolean;
+}
+
+function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
+  return {
+    markdown,
+    options,
+    offsetOf: utf16Offsets(markdown),
+    render: (respell, escapeHtml) =>
       decoder.decode(
-        renderToHtml(markdown, {
-          ...options,
-          ...(escapeHtml ? { escapeHtml } : {}),
-          sourcePositions: true,
-        }),
+        renderToHtml(
+          respell ? respell(markdown) : markdown,
+          { ...options, ...(escapeHtml && { escapeHtml }), sourcePositions: true },
+          markdown,
+        ),
       ),
-      offsetOf,
-    );
-  const { root, positioned, hardBreaks } = render();
+    copiesPositions: !options.escapeHtml && !options.skipHtml && /-sourcepos/i.test(markdown),
+  };
+}
+
+const RAW_BREAK_TAG = `<br data-t3-raw-br-${Math.random().toString(36).slice(2)} />`;
+const tagRawBreaks = (markdown: string) => markdown.replaceAll("<br />", RAW_BREAK_TAG);
+const respellAlerts = (markdown: string) => markdown.replace(WRITTEN_ALERT_MARKER, "[\uE000");
+
+/** `part` picks what to read from the HTML: all of it, or the same blocks from each render. */
+function parseHtml(
+  { markdown, options, offsetOf, render, copiesPositions }: MarkdownHtml,
+  part: (html: string, respell?: (markdown: string) => string) => string,
+): Root {
+  const htmlOf = (respell?: (markdown: string) => string) => part(render(respell), respell);
+  const { root, positioned, hardBreaks } = tokenize(htmlOf(), offsetOf);
   // Only alert detection asks which breaks are Markdown's, so skip the probe render without a marker.
   if (hardBreaks.length > 0 && markdown.includes("[!")) {
     if (options.escapeHtml || options.skipHtml || !markdown.includes("<br />")) {
       for (const { element } of hardBreaks) markdownHardBreaks.add(element);
     } else {
-      const rawBreakTag = `<br data-t3-raw-br-${Math.random().toString(36).slice(2)} />`;
-      const probed = tokenize(
-        decoder.decode(
-          renderToHtml(
-            markdown.replaceAll("<br />", rawBreakTag),
-            { ...options, sourcePositions: true },
-            markdown,
-          ),
-        ),
-        offsetOf,
-        rawBreakTag,
-      ).hardBreaks;
+      const probed = tokenize(htmlOf(tagRawBreaks), offsetOf, RAW_BREAK_TAG).hardBreaks;
       for (let index = 0; index < hardBreaks.length; index++) {
         if (probed[index]?.raw === false) markdownHardBreaks.add(hardBreaks[index]!.element);
       }
@@ -536,25 +553,15 @@ function parse(markdown: string, options: RenderOptions): Root {
   if (quotes.some(opensWithAlertMarker)) {
     // Escaped and entity-written markers render as the same text. Respelling each marker written
     // as is leaves the block structure alone, so a quote still showing one got it from an escape.
-    const probed = blockquotes(
-      tokenize(
-        decoder.decode(
-          renderToHtml(markdown.replace(WRITTEN_ALERT_MARKER, "[\uE000"), {
-            ...options,
-            sourcePositions: true,
-          }),
-        ),
-        offsetOf,
-      ).root,
-    );
+    const probed = blockquotes(tokenize(htmlOf(respellAlerts), offsetOf).root);
     quotes.forEach((quote, index) => {
       const twin = probed[index];
       if (twin && opensWithAlertMarker(twin) && opensWithAlertMarker(quote))
         escapedAlertQuotes.add(quote);
     });
   }
-  if (!options.escapeHtml && !options.skipHtml && /data-sourcepos/i.test(markdown)) {
-    verifyPositions(positioned, render(true).positioned);
+  if (copiesPositions) {
+    verifyPositions(positioned, tokenize(part(render(undefined, true)), offsetOf).positioned);
   }
   if (options.math && markdown.includes("$")) {
     for (const node of positioned) {
@@ -751,18 +758,40 @@ interface Walk {
   readonly breakHeadings: boolean;
 }
 
+const OFFSET_STEP = 256;
+
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
 function utf16Offsets(source: string): (byte: number) => number {
   if (!/[^\x00-\x7f]/.test(source)) return (byte) => byte;
-  const offsets: number[] = [];
-  for (let index = 0; index < source.length; index++) {
-    const code = source.codePointAt(index)!;
-    const bytes = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    for (let byte = 0; byte < bytes; byte++) offsets.push(index);
-    if (code >= 0x10000) index++;
-  }
-  offsets.push(source.length);
-  return (byte) => offsets[byte] ?? source.length;
+  const bytesAt = (index: number) => {
+    const code = source.charCodeAt(index);
+    if (code < 0x80) return 1;
+    if (code < 0x800) return 2;
+    return source.codePointAt(index)! >= 0x10000 ? 4 : 3;
+  };
+  // Every OFFSET_STEP bytes, the character there and the byte it starts at; the rest is counted.
+  // Read only as far as asked, since a preview shows the start of a file first.
+  const steps: number[] = [];
+  let readIndex = 0;
+  let readByte = 0;
+  return (byte) => {
+    while (readIndex < source.length && readByte <= byte) {
+      const bytes = bytesAt(readIndex);
+      if (readByte + bytes > (steps.length / 2) * OFFSET_STEP) steps.push(readIndex, readByte);
+      readByte += bytes;
+      readIndex += bytes === 4 ? 2 : 1;
+    }
+    const step = Math.min(Math.floor(byte / OFFSET_STEP), steps.length / 2 - 1) * 2;
+    let index = steps[step]!;
+    let start = steps[step + 1]!;
+    while (index < source.length) {
+      const bytes = bytesAt(index);
+      if (start + bytes > byte) return index;
+      start += bytes;
+      index += bytes === 4 ? 2 : 1;
+    }
+    return source.length;
+  };
 }
 
 const sourceOf = (node: Element, source: string) =>
@@ -953,16 +982,16 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
   const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);
-  for (const { index, path } of paths) {
+  for (const { index, path, href, isDrivePath } of paths) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
-    // A path in prose holds no escapes: `%20` in it is part of the file's name.
-    const href = path.replaceAll("%", "%25");
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.
     parts.push(
-      isWindowsDrivePath(path)
-        ? link(driveFileUrl(href), path, { dataBareDrivePath: "" })
-        : link(href, path),
+      link(
+        isWindowsDrivePath(path) ? driveFileUrl(href) : href,
+        path,
+        isDrivePath ? { dataBareDrivePath: "" } : {},
+      ),
     );
     offset = index + path.length;
   }
@@ -1360,7 +1389,7 @@ function decodeMathMarkerIndex(digits: string): number {
 }
 
 interface MathSearchTarget {
-  readonly entry: StashedMath;
+  readonly entry: { searchText: string };
   readonly start: number;
   readonly end: number;
   readonly raw: string;
@@ -1388,7 +1417,31 @@ function populateMathSearchText(walk: Walk): void {
     targets.push({ entry, start, end, raw });
   }
   if (!needsParse || !walk.options.mathSearch) return;
+  normalizeMathSearchText(targets, walk);
+}
 
+/** Search text for all of a file's math at once, by `positionKey`: it takes a parse of the file. */
+function documentMathSearchTexts(
+  html: string,
+  walk: Walk,
+  offsetOf: (byte: number) => number,
+): ReadonlyMap<string, string> {
+  const targets = new Map<string, MathSearchTarget>();
+  for (const match of html.matchAll(/<svg [^>]*?data-sourcepos="(\d+)-(\d+)"/g)) {
+    const start = offsetOf(Number(match[1]));
+    const end = offsetOf(Number(match[2]));
+    const raw = walk.source.slice(start, end);
+    if (raw && !/^(?:`{3,}|~{3,})/.test(raw)) {
+      targets.set(`svg:${start}-${end}`, { entry: { searchText: raw }, start, end, raw });
+    }
+  }
+  if ([...targets.values()].some(({ raw }) => MATH_SEARCH_MARKDOWN_SYNTAX.test(raw))) {
+    normalizeMathSearchText([...targets.values()], walk);
+  }
+  return new Map([...targets].map(([key, { entry }]) => [key, entry.searchText]));
+}
+
+function normalizeMathSearchText(targets: MathSearchTarget[], walk: Walk): void {
   targets.sort((left, right) => left.start - right.start);
   const disjoint: MathSearchTarget[] = [];
   let prevEnd = 0;
@@ -1900,15 +1953,14 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 }
 
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
-export function wordsHast(markdown: string, options: WordsHastOptions): Root {
+function wordsOptions(options: WordsHastOptions): RenderOptions {
   const { extensions } = options;
-  const text = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
-  const mathEnabled = options.math && !extensions.userMessage;
-  const renderOptions: RenderOptions = {
-    math: mathEnabled,
+  const math = options.math && !extensions.userMessage;
+  return {
+    math,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as
     // escaped brackets, so change request bodies keep them as text.
-    texDelimiters: mathEnabled && !extensions.changeRequest,
+    texDelimiters: math && !extensions.changeRequest,
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
@@ -1924,11 +1976,19 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
         ? { skipHtml: true }
         : { escapeHtml: options.escapeHtml }),
   };
-  const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
-  const tree = insights?.tree ?? parse(source, renderOptions);
+}
+
+/** Makes the state for one `transform`. Those for parts of a file share what reads all of it. */
+function walks(
+  source: string,
+  options: WordsHastOptions,
+  renderOptions: RenderOptions,
+  insightMarker: RegExp | null = null,
+): () => Walk {
+  const { leadingWhitespace } = options.extensions;
   let documentDefinitions: string[] | undefined;
-  const walk: Walk = {
+  const breakHeadings = options.breaks && !hasRawHeading(source, renderOptions);
+  return () => ({
     definitions: (markdown) =>
       [
         ...markdownReferenceDefinitions(markdown),
@@ -1939,23 +1999,37 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
     render: (markdown, indent) =>
       parse(markdown, {
         ...renderOptions,
-        leadingWhitespace: extensions.leadingWhitespace === true && { indent },
+        leadingWhitespace: leadingWhitespace === true && { indent },
       }),
     source,
     options,
     renderOptions,
-    mathEnabled,
+    mathEnabled: renderOptions.math === true,
     math: new Map(),
     mathEntries: [],
     mathKey: `t3-math-${Math.random().toString(36).slice(2)}`,
-    insightMarker: insights?.marker ?? null,
-    breakHeadings: options.breaks && !hasRawHeading(source, renderOptions),
-  };
+    insightMarker,
+    breakHeadings,
+  });
+}
+
+/** Words' hast with the chat's additions, sanitized. Its math waits for `restoreMath`. */
+function chatHast(tree: Root, walk: Walk): Root {
   transform(tree, walk, false, false);
   if (walk.mathEntries.length > 0) populateMathSearchText(walk);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
-  const hast = sanitizeChatHast(tree);
+  return sanitizeChatHast(tree);
+}
+
+export function wordsHast(markdown: string, options: WordsHastOptions): Root {
+  const { extensions } = options;
+  const text = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
+  const renderOptions = wordsOptions(options);
+  const insights = options.insights ? insightSource(text, renderOptions) : null;
+  const source = insights?.source ?? text;
+  const walk = walks(source, options, renderOptions, insights?.marker)();
+  const hast = chatHast(insights?.tree ?? parse(source, renderOptions), walk);
   if (insights) {
     restorePositions(hast, insights.toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
@@ -1973,6 +2047,133 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   groupChipPunctuation(hast as never);
   return hast;
 }
+
+export interface WordsBlocks {
+  /** The file's top-level blocks. One without a `tagName` stands for the whole file. */
+  readonly blocks: ReadonlyArray<Omit<HtmlBlock, "tagName"> & { readonly tagName?: string }>;
+  /** Blocks `first` up to `last` as `wordsHast` gives them for the whole file. */
+  readonly hast: (first: number, last: number, mathSearch?: boolean) => Root;
+  /** The ids in those blocks when headings have them all, which is quicker to tell than `hast`. */
+  readonly headingIds: (first: number, last: number) => readonly string[] | null;
+}
+
+/**
+ * A file's Markdown for a list that shows a few blocks at a time. Words reads the whole file, so
+ * references and footnotes resolve, but making hast of its HTML takes over ten times as long, so
+ * that waits until blocks are asked for.
+ */
+export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
+  const options: WordsHastOptions = {
+    math,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions: {},
+  };
+  const source = markdownHtml(markdown, wordsOptions(options));
+  const renders = new Map<
+    ((markdown: string) => string) | undefined,
+    { readonly html: string; readonly blocks: readonly HtmlBlock[] }
+  >();
+  const render = (respell?: (markdown: string) => string) => {
+    let result = renders.get(respell);
+    if (!result) {
+      const html = source.render(respell);
+      const blocks = htmlBlocks(html, (start) => {
+        const { root, end } = tokenize(html, () => 0, undefined, start);
+        return { end, size: hastSize(root) };
+      });
+      result = { html, blocks };
+      renders.set(respell, result);
+    }
+    return result;
+  };
+  const part = (first: number, last: number, respell?: (markdown: string) => string) => {
+    const { html, blocks } = render(respell);
+    return html.slice(first === 0 ? 0 : blocks[first]?.start, blocks[last]?.start);
+  };
+  // Telling Words' positions from copied ones compares renders whose blocks differ.
+  const isWhole = source.copiesPositions || render().blocks.length === 0;
+  const parseRange = (first: number, last: number) =>
+    parseHtml(
+      isWhole ? source : { ...source, render: (respell) => part(first, last, respell) },
+      (html) => html,
+    );
+  const nextWalk = walks(markdown, options, source.options);
+  let searchTexts: ReadonlyMap<string, string> | undefined;
+  const contentOf = (first: number, last: number, mathSearch: boolean) => {
+    const walk = nextWalk();
+    const hast = chatHast(parseRange(first, last), walk);
+    if (walk.math.size === 0) return hast;
+    if (mathSearch) {
+      searchTexts ??= documentMathSearchTexts(render().html, walk, source.offsetOf);
+      for (const entry of walk.mathEntries) {
+        entry.searchText = searchTexts.get(positionKey(entry.svg)) ?? entry.searchText;
+      }
+    }
+    restoreMath(hast, walk.math);
+    return hast;
+  };
+
+  // A repeated heading's id counts those before it, so they are read once the blocks after are.
+  const headingIds = createHeadingIds();
+  const idsByBlock = new Map<number, ReadonlyArray<string | undefined>>();
+  let idsUpTo = 0;
+  let isReserved = false;
+  const readIdsUpTo = (block: number) => {
+    if (!isReserved) {
+      isReserved = true;
+      // Words' own footnote ids get two prefixes, so no heading's id meets one.
+      if (HAS_ID.test(markdown)) {
+        const { blocks } = render();
+        for (let index = 0; index < blocks.length; index++) {
+          if (HAS_ID.test(part(index, index + 1))) {
+            headingIds.reserve(contentOf(index, index + 1, false));
+          }
+        }
+      }
+    }
+    for (; idsUpTo < block; idsUpTo++) {
+      if (!HEADING_TAG.test(part(idsUpTo, idsUpTo + 1))) continue;
+      idsByBlock.set(idsUpTo, headingIds.assign(contentOf(idsUpTo, idsUpTo + 1, false)));
+    }
+  };
+
+  const idsIn = (first: number, last: number) => {
+    const ids: Array<string | undefined> = [];
+    for (let index = first; index < last; index++) ids.push(...(idsByBlock.get(index) ?? []));
+    return ids;
+  };
+
+  return {
+    blocks: isWhole ? [{ start: 0, end: markdown.length, size: markdown.length }] : render().blocks,
+    hast: (first, last, mathSearch = false) => {
+      const hast = contentOf(first, last, mathSearch);
+      if (isWhole) addHeadingIds(hast);
+      else {
+        readIdsUpTo(first);
+        if (idsUpTo === first) {
+          idsByBlock.set(first, headingIds.assign(hast));
+          idsUpTo = last;
+        } else {
+          headingIds.restore(hast, idsIn(first, last));
+        }
+      }
+      addTextDirection(hast as never);
+      groupChipPunctuation(hast as never);
+      return hast;
+    },
+    headingIds: (first, last) => {
+      if (isWhole || HAS_ID.test(part(first, last))) return null;
+      readIdsUpTo(last);
+      return idsIn(first, last).filter((id) => id !== undefined);
+    },
+  };
+}
+
+// An attribute can follow a quoted value or a `/` with no space.
+const HAS_ID = /[\s"'/]id\s*=/i;
+const HEADING_TAG = /<h[1-6][\s>]/i;
 
 export interface CodexDirectiveSource {
   readonly name: string;

@@ -85,6 +85,48 @@ describe("subagent shell events", () => {
     expect(shouldPublishShellApplicationEvent(stored("child", "run.updated"), subagents)).toBe(
       true,
     );
+    // Non-shell events skip full shell rebuilds for regular threads too, while shell-affecting variants pass.
+    const parentEvent = (type: string, payload: object) =>
+      ({ event: { threadId: "parent", type, payload } }) as ApplicationStoredEvent;
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("message.updated", { role: "assistant" }),
+        subagents,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("message.updated", { role: "user" }),
+        subagents,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(parentEvent("provider-turn.updated", {}), subagents),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("node.updated", { kind: "root_turn", runId: "run:parent" }),
+        subagents,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("node.updated", { kind: "root_turn", runId: null }),
+        subagents,
+      ),
+    ).toBe(true);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("plan.updated", { kind: "todo_list" }),
+        subagents,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPublishShellApplicationEvent(
+        parentEvent("plan.updated", { kind: "proposed_plan" }),
+        subagents,
+      ),
+    ).toBe(true);
   });
 
   it("tracks subagents created after the subscription starts", () => {

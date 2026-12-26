@@ -8,6 +8,8 @@ import {
   detectPastedSecret,
   detectPastedSecrets,
   pastedSecretsInEdit,
+  secretForUrl,
+  secretForUrlOrSaved,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -335,5 +337,71 @@ describe("pastedSecretsInEdit", () => {
     expect(pastedSecretsInEdit(key.slice(0, -1), key)).toBeNull();
     expect(pastedSecretsInEdit(`${key} more`, key)).toBeNull();
     expect(pastedSecretsInEdit("", "a pasted sentence that is long but plain")).toBeNull();
+  });
+});
+
+describe("saving an entry with a secret", () => {
+  const url = "https://hub.test";
+  const moved = "https://other.test";
+  const reference = { provider: SecretProviderId.make("work"), reference: "op://Work/Hub/key" };
+  const typed = "typed-fixture";
+  const marker = "marker-fixture";
+  it.each([
+    {
+      secret: marker,
+      to: url,
+      entered: "",
+      value: marker,
+      stored: true,
+      leftBehind: false,
+      refused: false,
+    },
+    {
+      secret: marker,
+      to: moved,
+      entered: "",
+      value: "",
+      stored: false,
+      leftBehind: true,
+      refused: false,
+    },
+    {
+      secret: marker,
+      to: moved,
+      entered: typed,
+      value: typed,
+      stored: false,
+      leftBehind: true,
+      refused: false,
+    },
+    {
+      secret: reference,
+      to: url,
+      entered: reference,
+      value: reference,
+      stored: false,
+      leftBehind: false,
+      refused: false,
+    },
+    {
+      secret: reference,
+      to: moved,
+      entered: reference,
+      value: reference,
+      stored: false,
+      leftBehind: true,
+      refused: true,
+    },
+  ])(
+    "keeps a saved secret only for its own address: %#",
+    ({ secret, to, entered, ...expected }) => {
+      expect(secretForUrl({ url, secret }, to, entered)).toEqual(expected);
+    },
+  );
+
+  it("keeps a reference that a form for several environments can't show", () => {
+    const saved = { url, secret: reference };
+    expect(secretForUrlOrSaved(saved, url, "").value).toEqual(reference);
+    expect(secretForUrlOrSaved(saved, moved, "")).toMatchObject({ value: "", leftBehind: true });
   });
 });

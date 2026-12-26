@@ -475,15 +475,20 @@ it.each([
   },
 );
 
-it.each([{ richText: true, composing: false, text: "*", expected: "*word*" }])(
+it.each([
+  { richText: true, composing: false, selectAll: false, text: "*", expected: "*word*" },
+  { richText: true, composing: false, selectAll: true, text: "(", expected: "(word)" },
+])(
   "replaces or surrounds selected text: %j",
-  async ({ richText, composing, text, expected }) => {
+  async ({ richText, composing, selectAll, text, expected }) => {
     await using screen = await mountEditor("word", richText);
     const { editor } = screen;
     await act(async () => {
-      editor.commands.setTextSelection({ from: 1, to: 5 });
+      if (selectAll) editor.commands.selectAll();
+      else editor.commands.setTextSelection({ from: 1, to: 5 });
       if (composing) editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
-      typeText(editor, 1, 5, text);
+      const { from, to } = editor.state.selection;
+      typeText(editor, from, to, text);
     });
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
   },
@@ -559,6 +564,34 @@ it.each([
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
   expect(serializeEditorDoc(editor.state.doc).value).toBe(pasted);
+});
+
+// A drag leaves the code styled; a caret in it shows its backticks, one position each.
+it.each([
+  { place: "at the caret", from: 9, to: 9, expected: "run `fooone $babysit bar` out" },
+  { place: "over a keyboard selection", from: 6, to: 9, expected: "run `one $babysit bar` out" },
+  { place: "over a mouse selection", from: 5, to: 8, expected: "run `one $babysit bar` out" },
+])("keeps a paste $place in inline code", async ({ place, from, to, expected }) => {
+  const value = "run `foo bar` out";
+  await using screen = await mountEditor(value, true, [babysit]);
+  const { editor } = screen;
+  await act(async () => {
+    if (place.includes("mouse")) editor.view.dom.dispatchEvent(new MouseEvent("mousedown"));
+    else editor.commands.setTextSelection(7);
+    editor.commands.setTextSelection({ from, to });
+  });
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "one\n$babysit");
+    clipboardData.setData("text/html", 'one<br><a href="https://example.com/">$babysit</a>');
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  window.dispatchEvent(new MouseEvent("mouseup"));
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+  await act(async () => {
+    editor.commands.undo();
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
 });
 
 // Pasted lines land as if typed: the first continues the caret's line, the last runs into the text after it.

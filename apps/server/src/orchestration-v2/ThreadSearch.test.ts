@@ -1361,6 +1361,13 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       snippet(`\`f(**a, ${"x".repeat(40)} needle **b)\` ok`, "needle"),
       "…needle **b) ok",
     );
+    assert.equal(
+      ThreadSearch.buildSearchSnippet(
+        '| Write marmot docs | <input type="checkbox" checked disabled> |',
+        0,
+      ),
+      "| Write marmot docs | |",
+    );
     // Short text still moves a late match into view.
     assert.equal(snippet(`${"word ".repeat(20)}needle`, "needle"), "…word word word word needle");
   }),

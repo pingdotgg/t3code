@@ -356,7 +356,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const candidates = macs.length > 0 ? macs : loadBalancingCandidates;
     return loadBalancing.refreshSelection(candidates).then(async (picked) => {
       const current = readCurrentRouting();
-      if (!current) return false;
+      if (!current) return "changed";
       // A machine that dropped out since cannot take the thread.
       const balancedTo = current.loadBalancingCandidates.find((id) => id === picked) ?? null;
       const cloneTarget = current.input.cloneTargets.find(
@@ -381,7 +381,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               },
             )
           : undefined;
-      if (cloned === null) return readCurrentRouting() !== null;
+      if (cloned === null) return readCurrentRouting() !== null ? true : "changed";
       const balancedProjectId =
         cloned ??
         current.input.logicalProjectEnvironments.find(
@@ -405,7 +405,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               ? null
               : originalDraft.branch;
         const latest = readCurrentRouting();
-        if (!latest) return false;
+        if (!latest) return "changed";
         // A project cloned just now may not be listed yet; the clone itself resolved it.
         if (
           moved &&
