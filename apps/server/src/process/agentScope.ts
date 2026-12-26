@@ -17,7 +17,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
@@ -100,6 +99,26 @@ function parseKeyValues(text: string): Map<string, string> {
 function parseCgroupCounter(text: string, key: string): number | undefined {
   const match = new RegExp(`^${key} (\\d+)$`, "m").exec(text);
   return match === null ? undefined : Number(match[1]);
+}
+
+/**
+ * Mount points by FUSE connection, from /proc/self/mountinfo. The connection is the minor of
+ * the mount's device, which has major 0.
+ */
+function parseFuseMounts(mountinfo: string): Map<string, Array<string>> {
+  const mounts = new Map<string, Array<string>>();
+  for (const line of mountinfo.split("\n")) {
+    const [, , device, , mountPoint] = line.split(" ");
+    if (mountPoint === undefined || !device!.startsWith("0:")) continue;
+    if (!/ - fuse(\.\S+)? /.test(line)) continue;
+    const connection = device!.slice(2);
+    // The kernel writes a space, tab, newline or backslash in a path as a three-digit octal escape.
+    const path = mountPoint.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+      String.fromCharCode(Number.parseInt(octal, 8)),
+    );
+    mounts.set(connection, [...(mounts.get(connection) ?? []), path]);
+  }
+  return mounts;
 }
 
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
@@ -746,23 +765,57 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const servesMount = (pid: string) =>
+  /** The FUSE connections a process serves. A descriptor that was never mounted has none. */
+  const servedConnections = (pid: string) =>
     fileSystem.readDirectory(`/proc/${pid}/fd`).pipe(
       Effect.flatMap(
-        Effect.findFirst((fd) =>
+        Effect.forEach((fd) =>
           fileSystem.readLink(`/proc/${pid}/fd/${fd}`).pipe(
-            Effect.map((target) => target === "/dev/fuse"),
-            Effect.orElseSucceed(() => false),
+            Effect.flatMap((target) =>
+              target === "/dev/fuse"
+                ? fileSystem.readFileString(`/proc/${pid}/fdinfo/${fd}`)
+                : Effect.succeed(""),
+            ),
+            Effect.map((info) => /^fuse_connection:\s*(\d+)$/m.exec(info)?.[1]),
+            Effect.orElseSucceed(() => undefined),
           ),
         ),
       ),
-      Effect.map(Option.isSome),
-      Effect.orElseSucceed(() => false),
+      Effect.map(Arr.filter((connection) => connection !== undefined)),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
     );
 
+  /** The mount points among `mounts` that a process outside the control group works in. */
+  const mountsUsedOutside = Effect.fn("agentScope.mountsUsedOutside")(function* (
+    controlGroup: string,
+    mounts: ReadonlyArray<string>,
+  ) {
+    const used = new Set<string>();
+    const pids = yield* fileSystem
+      .readDirectory("/proc")
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    for (const pid of pids) {
+      if (!/^\d+$/.test(pid)) continue;
+      const cwd = yield* fileSystem
+        .readLink(`/proc/${pid}/cwd`)
+        .pipe(Effect.orElseSucceed(() => ""));
+      const mount = mounts.find((mount) => cwd === mount || cwd.startsWith(`${mount}/`));
+      if (mount === undefined || used.has(mount)) continue;
+      const own = /^0::(.*)$/m.exec(
+        yield* fileSystem
+          .readFileString(`/proc/${pid}/cgroup`)
+          .pipe(Effect.orElseSucceed(() => "")),
+      )?.[1];
+      if (own !== undefined && own !== controlGroup && !own.startsWith(`${controlGroup}/`))
+        used.add(mount);
+    }
+    return used;
+  });
+
   /**
-   * A FUSE server that outlives the stop signal has a mount in use, often by another thread:
-   * the kill at TimeoutStopSec would break that mount. It moves to a scope of its own instead.
+   * A FUSE server that outlives the stop signal while a process outside the scope works in its
+   * mount is shared, often with another thread: the kill at TimeoutStopSec would break that
+   * mount. It moves to a scope of its own instead. Everything else stays to be killed.
    */
   const keepBusyMounts = Effect.fn("agentScope.keepBusyMounts")(function* (
     unit: string,
@@ -772,7 +825,22 @@ export const make = Effect.gen(function* () {
     const remaining = (yield* readCgroupFile(controlGroup, "cgroup.procs"))
       .split("\n")
       .filter((pid) => /^\d+$/.test(pid));
-    const pids = yield* Effect.filter(remaining, servesMount);
+    const servers = (yield* Effect.forEach(remaining, (pid) =>
+      servedConnections(pid).pipe(Effect.map((connections) => ({ pid, connections }))),
+    )).filter((server) => server.connections.length > 0);
+    if (servers.length === 0) return;
+    const mountsByConnection = parseFuseMounts(
+      yield* fileSystem.readFileString("/proc/self/mountinfo").pipe(Effect.orElseSucceed(() => "")),
+    );
+    const mountsOf = (connections: ReadonlyArray<string>) =>
+      connections.flatMap((connection) => mountsByConnection.get(connection) ?? []);
+    const used = yield* mountsUsedOutside(
+      controlGroup,
+      servers.flatMap((server) => mountsOf(server.connections)),
+    );
+    const pids = servers
+      .filter((server) => mountsOf(server.connections).some((mount) => used.has(mount)))
+      .map((server) => server.pid);
     if (pids.length === 0) return;
     const busctl = yield* resolve("busctl", hostEnvironment);
     // systemd-run cannot adopt a running process; the manager's D-Bus call can.

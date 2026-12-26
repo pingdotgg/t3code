@@ -656,20 +656,49 @@ describe("AgentScope service", () => {
     }),
   );
 
-  it.effect("moves a mount server that outlives the stop out of the scope, and nothing else", () =>
+  it.effect("moves only a mount server another scope works in out of the stopped scope", () =>
     withFakeSystemd(({ scope, units, calls, nextCall, cgroupRoot, procRoot }) =>
       Effect.gen(function* () {
         const unit = unitOf(
           yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
         );
-        exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0, procs: [200, 201] });
-        for (const [pid, file] of [
-          [200, "/dev/null"],
-          [201, "/dev/fuse"],
-        ] as const) {
-          NodeFS.mkdirSync(NodePath.join(procRoot, String(pid), "fd"), { recursive: true });
-          NodeFS.symlinkSync(file, NodePath.join(procRoot, String(pid), "fd", "3"));
-        }
+        exitedAgent(units, cgroupRoot, unit, {
+          populated: true,
+          oomKills: 0,
+          procs: [200, 201, 202, 203],
+        });
+        const fakeProcess = (
+          pid: number,
+          { cwd, cgroup = `/${unit}`, fuse }: { cwd: string; cgroup?: string; fuse?: string },
+        ) => {
+          const dir = NodePath.join(procRoot, String(pid));
+          NodeFS.mkdirSync(NodePath.join(dir, "fd"), { recursive: true });
+          NodeFS.mkdirSync(NodePath.join(dir, "fdinfo"));
+          NodeFS.symlinkSync(cwd, NodePath.join(dir, "cwd"));
+          NodeFS.writeFileSync(NodePath.join(dir, "cgroup"), `0::${cgroup}\n`);
+          NodeFS.symlinkSync("/dev/null", NodePath.join(dir, "fd", "0"));
+          if (fuse === undefined) return;
+          NodeFS.symlinkSync("/dev/fuse", NodePath.join(dir, "fd", "3"));
+          NodeFS.writeFileSync(NodePath.join(dir, "fdinfo", "3"), `pos:\t0\nino:\t88\n${fuse}`);
+        };
+        // A tool of the stopped session that ignores the stop, working in the private mount.
+        fakeProcess(200, { cwd: "/mnt/private/src" });
+        // Opened /dev/fuse and stalled before mounting.
+        fakeProcess(201, { cwd: "/", fuse: "" });
+        fakeProcess(202, { cwd: "/", fuse: "fuse_connection:\t54\n" });
+        fakeProcess(203, { cwd: "/", fuse: "fuse_connection:\t55\n" });
+        // Another thread's shell, working in a checkout of the shared mount.
+        fakeProcess(300, { cwd: "/mnt/shared dir/s2", cgroup: "/t3code-acp-0badcafe.scope" });
+        NodeFS.mkdirSync(NodePath.join(procRoot, "self"));
+        NodeFS.writeFileSync(
+          NodePath.join(procRoot, "self", "mountinfo"),
+          [
+            "30 1 0:55 / /run rw shared:5 - tmpfs tmpfs rw",
+            "938 32 0:54 / /mnt/private rw,nosuid shared:835 - fuse /dev/fuse rw,user_id=1000",
+            "939 32 0:55 / /mnt/shared\\040dir rw,nosuid shared:836 - fuse.checkouts checkouts rw",
+            "",
+          ].join("\n"),
+        );
         const moves = () => calls.filter((args) => args.includes("StartTransientUnit"));
 
         yield* scope.stop(unit);
@@ -682,7 +711,7 @@ describe("AgentScope service", () => {
           "PIDs",
           "au",
           "1",
-          "201",
+          "203",
           "CollectMode",
           "s",
           "inactive-or-failed",
