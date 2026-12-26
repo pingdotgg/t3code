@@ -1003,7 +1003,7 @@ export const IssuesView = Html.component({
                     ),
                   h.span
                     .class(
-                      `@container/pr-row-meta flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} ${MUTED}`,
+                      `@container/pr-row-meta container-unskipped flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} ${MUTED}`,
                     )
                     .children(
                       ActorLabel(h, issue.author),

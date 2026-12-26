@@ -992,6 +992,18 @@ html[data-theme-id="iris"] {
   }
 }
 
+/* Electron 44.13.2+ crashes the window when a size container inside a content-visibility:auto row has
+   its style update postponed to a layout that never reaches it (electron/electron#56405). Chromium
+   does not postpone containers that set scroll-marker-group. The marker group itself stays hidden:
+   it would take up a flex gap next to a clipped container. */
+@utility container-unskipped {
+  scroll-marker-group: after;
+
+  &::scroll-marker-group {
+    display: none;
+  }
+}
+
 @utility live-activity-focus {
   --live-activity-focus-width: 4.5rem;
 

@@ -2250,7 +2250,7 @@ export const PullRequestsView = Html.component({
                     ),
                   h.span
                     .class(
-                      `@container/pr-row-meta flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} text-muted-foreground`,
+                      `@container/pr-row-meta container-unskipped flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} text-muted-foreground`,
                     )
                     .children(
                       // apps/web names the host once there is more than one to tell apart.
