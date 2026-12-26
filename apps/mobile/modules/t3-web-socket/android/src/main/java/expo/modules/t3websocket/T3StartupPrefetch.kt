@@ -88,6 +88,8 @@ internal object T3StartupPrefetch {
         try {
           connection.connectTimeout = TIMEOUT_MS
           connection.readTimeout = TIMEOUT_MS
+          // An answer from another address says nothing about this one.
+          connection.instanceFollowRedirects = false
           connection.setRequestProperty("Cache-Control", "no-cache")
           // JS asks again after any failure.
           if (connection.responseCode == HttpURLConnection.HTTP_OK) {
