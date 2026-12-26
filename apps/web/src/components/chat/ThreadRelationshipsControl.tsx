@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -893,6 +895,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       mergeErrorToastId.current = toastManager.add({
         type: "error",
         title: gt`Could not merge back`,
+        description: errorDisplayMessage(squashAtomCommandFailure(result), m),
       });
       return;
     }

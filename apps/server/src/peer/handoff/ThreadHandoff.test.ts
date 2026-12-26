@@ -2,6 +2,8 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -657,6 +659,16 @@ it.live.each([
           })
           .pipe(Effect.flip);
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
+        const rewound = yield* a.orchestrator
+          .dispatch({
+            type: "checkpoint.rollback",
+            commandId: CommandId.make("command:rewind:after-move"),
+            threadId,
+            scopeId: CheckpointScopeId.make("scope:after-move"),
+            checkpointId: CheckpointId.make("checkpoint:after-move"),
+          })
+          .pipe(Effect.flip);
+        expect(rewound.message).toBe(refused.message);
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
@@ -1569,10 +1581,47 @@ it.live(
         yield* idle(a.orchestrator, threadId);
         expect(yield* handoffState).toBe(null);
 
+        const fork = {
+          sourcePoint: { type: "latest_stable" },
+          createdBy: "user",
+          creationSource: "web",
+        } as const;
+        const forkId = ThreadId.make("thread:laptop-fork");
+        yield* a.orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("command:fork"),
+          sourceThreadId: threadId,
+          targetThreadId: forkId,
+          ...fork,
+        });
         // A message queued behind the turn calls the move off too, and then gets its turn.
         yield* runTurn("turn-queued", "Ask once more.");
         yield* askToMove;
         expect((yield* accept).state).toBe("pending");
+        // The move takes the history as this turn leaves it.
+        const refused = yield* Effect.forEach(
+          [
+            {
+              type: "thread.merge_back",
+              commandId: CommandId.make("command:merge-back:waiting"),
+              sourceThreadId: forkId,
+              targetThreadId: threadId,
+              ...fork,
+            },
+            {
+              type: "checkpoint.rollback",
+              commandId: CommandId.make("command:rewind:waiting"),
+              threadId,
+              scopeId: CheckpointScopeId.make("scope:waiting"),
+              checkpointId: CheckpointId.make("checkpoint:waiting"),
+            },
+          ] as const,
+          (command) => Effect.flip(a.orchestrator.dispatch(command)),
+        );
+        expect(refused).toMatchObject([
+          { cause: "Cancel the current machine move before merging back." },
+          { cause: "Cancel the current machine move before rewinding." },
+        ]);
         yield* a.orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",

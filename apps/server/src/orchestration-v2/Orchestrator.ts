@@ -7851,6 +7851,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.targetThreadId} is archived or deleted.`,
       });
     }
+    yield* refuseMovingThread(command, targetProjection.thread, "merging back");
     // Queued runs cannot consume merge-back context. Refuse under the target's
     // command lock before a pending transfer can block its ordinary messages.
     if (targetProjection.runs.some((run) => isActiveRun(run) || run.status === "queued")) {
@@ -8936,6 +8937,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         label: handoff.label,
         state: handoff.state,
+      });
+    }
+  });
+
+  /** Also refuses a thread still waiting to move: the move takes its history as the turn left it. */
+  const refuseMovingThread = Effect.fnUntraced(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    thread: OrchestrationV2AppThread,
+    action: string,
+  ) {
+    yield* refuseMovedThread({ commandId: command.commandId, threadId: thread.id }, thread.handoff);
+    if (thread.handoff?.state === "pending") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Cancel the current machine move before ${action}.`,
       });
     }
   });
@@ -12693,6 +12710,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const next = command.handoff?.state ?? null;
       if (next === "departing" && projection.runs.length > 0) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
+      }
+      if (
+        (current === null || current === "failed") &&
+        next !== null &&
+        (yield* pendingRollback(thread).pipe(mapDispatchError(command)))
+      ) {
+        return yield* reject("Wait for the thread to finish rewinding before moving it.");
       }
       const now = yield* DateTime.now;
       if (command.acceptRequestId !== undefined) {
@@ -17791,6 +17815,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is archived.`,
         });
       }
+      yield* refuseMovingThread(command, projection.thread, "rewinding");
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === projection.thread.activeProviderThreadId,
       );

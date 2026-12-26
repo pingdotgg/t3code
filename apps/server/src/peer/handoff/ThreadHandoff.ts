@@ -293,7 +293,14 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.asVoid,
         Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+          (error) =>
+            new ThreadHandoffError({
+              reason: "refused",
+              message:
+                error._tag === "OrchestratorDispatchError" && typeof error.cause === "string"
+                  ? error.cause
+                  : error.message,
+            }),
         ),
       );
 

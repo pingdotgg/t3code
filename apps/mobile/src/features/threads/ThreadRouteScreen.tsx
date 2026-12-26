@@ -894,7 +894,13 @@ function ThreadRouteContent(
       },
     });
     mergeBackBusyRef.current = false;
-    if (result._tag !== "Success") return;
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(gt`Couldn't merge back`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+      }
+      return;
+    }
     selectDetail({
       name: "Thread",
       params: { environmentId: selectedThread.environmentId, threadId: mergeBackTargetThreadId },
