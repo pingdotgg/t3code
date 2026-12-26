@@ -20522,6 +20522,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }
+    // A target that ended before the promotion already skipped the held message in its run-end reaction.
+    if (
+      command.type === "queued-message.promote-to-steer" &&
+      committed.storedEvents.some(
+        ({ event }) =>
+          event.type === "run.updated" &&
+          event.payload.id === command.queuedRunId &&
+          event.payload.status === "queued",
+      )
+    ) {
+      yield* mapDispatchError(command)(
+        startNextQueuedRun(command.threadId, {
+          userStarted: true,
+          queuedRunId: command.queuedRunId,
+        }),
+      );
+    }
     if (
       command.type === "notification.delivery.accept" ||
       // A restart or cancellation can reserve a new wake for a sibling.
