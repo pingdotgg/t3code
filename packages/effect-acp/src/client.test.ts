@@ -1262,6 +1262,136 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
+  const encodeMcpMessage = (id: number | string, params: unknown) =>
+    encodeJsonl(jsonRpcRequest("mcp/message", Schema.Unknown), {
+      jsonrpc: "2.0",
+      id,
+      method: "mcp/message",
+      params,
+      headers: [],
+    });
+
+  it.effect("reuses IDs after a request-scoped mcp/message is cancelled before dispatch", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { stdio, input, output } = yield* makeInMemoryStdio();
+        const acp = yield* AcpClient.make(stdio);
+        const params = {
+          serverId: "t3-code",
+          requestId: "list-1",
+          method: "tools/list",
+          sessionId: "agent-session",
+          toolCallId: "agent-tool-call",
+          params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
+        };
+        let calls = 0;
+        yield* acp.handleMcpMessage((request) => {
+          calls++;
+          assert.deepEqual(request, params);
+          return Effect.succeed({ result: { tools: [] } });
+        });
+        const reply = Queue.take(output).pipe(
+          Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))),
+        );
+        yield* Queue.offer(
+          input,
+          yield* encodeJsonl(Schema.Unknown, {
+            jsonrpc: "2.0",
+            id: true,
+            method: "mcp/message",
+            params,
+          }),
+        );
+        assert.property(yield* reply, "error");
+
+        const message = yield* encodeMcpMessage("outer-1", params);
+        const cancel = yield* encodeJsonl(jsonRpcNotification("$/cancel_request", Schema.Unknown), {
+          jsonrpc: "2.0",
+          method: "$/cancel_request",
+          params: { requestId: "outer-1" },
+        });
+        yield* Queue.offer(input, concatBytes([message, cancel]));
+        assert.deepEqual(yield* reply, {
+          jsonrpc: "2.0",
+          id: "outer-1",
+          error: { code: -32800, message: "Request cancelled" },
+        });
+        assert.equal(calls, 0);
+
+        yield* Queue.offer(input, message);
+        assert.deepEqual(yield* reply, {
+          jsonrpc: "2.0",
+          id: "outer-1",
+          result: { result: { tools: [] } },
+        });
+        assert.equal(calls, 1);
+
+        yield* Queue.offer(
+          input,
+          yield* encodeMcpMessage("outer-2", { serverId: "t3-code", method: "tools/list" }),
+        );
+        assert.deepEqual(yield* reply, {
+          jsonrpc: "2.0",
+          id: "outer-2",
+          error: { code: -32602, message: "Invalid params" },
+        });
+      }),
+    ),
+  );
+
+  it.effect("cancels only the MCP call identified by the outer ACP request ID", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { stdio, input, output } = yield* makeInMemoryStdio();
+        const acp = yield* AcpClient.make(stdio);
+        const started = yield* Queue.unbounded<void>();
+        const finish = yield* Deferred.make<void>();
+        const stopped = yield* Deferred.make<void>();
+        yield* acp.handleMcpMessage(() =>
+          Queue.offer(started, undefined).pipe(
+            Effect.andThen(Deferred.await(finish)),
+            Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
+            Effect.as({ result: { tools: [] } }),
+          ),
+        );
+        for (const [id, requestId] of [
+          [7, "first"],
+          ["7", "second"],
+        ] as const) {
+          yield* Queue.offer(
+            input,
+            yield* encodeMcpMessage(id, { serverId: "t3-code", requestId, method: "tools/list" }),
+          );
+          yield* Queue.take(started);
+        }
+        const malformed = { method: "$/cancel_request", params: { requestId: "7" } };
+        yield* Queue.offer(input, yield* encodeJsonl(Schema.Unknown, malformed));
+        yield* Queue.offer(
+          input,
+          yield* encodeJsonl(Schema.Unknown, [
+            { ...malformed, jsonrpc: "2.0", id: null },
+            { jsonrpc: "2.0", method: "$/cancel_request", params: { requestId: 7 } },
+          ]),
+        );
+        const reply = Queue.take(output).pipe(
+          Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))),
+        );
+        assert.deepEqual(yield* reply, {
+          jsonrpc: "2.0",
+          id: 7,
+          error: { code: -32800, message: "Request cancelled" },
+        });
+        assert.isTrue(yield* Deferred.isDone(stopped));
+        yield* Deferred.succeed(finish, undefined);
+        assert.deepEqual(yield* reply, {
+          jsonrpc: "2.0",
+          id: "7",
+          result: { result: { tools: [] } },
+        });
+      }),
+    ),
+  );
+
   it.effect("routes MCP-over-ACP connect, message, notification, and disconnect callbacks", () =>
     Effect.gen(function* () {
       const handle = yield* makeHandle({ ACP_MOCK_MCP_OVER_ACP: "1" });

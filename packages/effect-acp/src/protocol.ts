@@ -25,6 +25,7 @@ import { CLIENT_METHODS } from "./_generated/meta.gen.ts";
 import * as AcpError from "./errors.ts";
 import { groupV2SessionUpdateVariants, isolateNotificationHandler } from "./_internal/shared.ts";
 const isAcpError = Schema.is(AcpError.AcpError);
+const isAcpRequestId = Schema.is(AcpError.AcpRequestId);
 
 export interface AcpProtocolLogEvent {
   readonly direction: "incoming" | "outgoing";
@@ -283,6 +284,21 @@ const decodeSessionUpdate: DecodeSessionUpdate = (payload) => {
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
+const isCancellation = Schema.is(Schema.Struct({ method: Schema.Literal("$/cancel_request") }));
+
+// The codec discards jsonrpc and maps both missing and null IDs to "". Drop
+// malformed cancellations before it counts batch replies or normalizes IDs.
+function filterCancellationFrames(line: string): string | undefined {
+  // Method names can contain JSON Unicode escapes. Avoid parsing ordinary updates twice.
+  if (!line.includes("cancel_request") && !line.includes("\\u")) return line;
+  const keep = (frame: unknown) =>
+    !isCancellation(frame) || ("jsonrpc" in frame && frame.jsonrpc === "2.0" && !("id" in frame));
+  const raw: unknown = JSON.parse(line);
+  if (!Array.isArray(raw)) return keep(raw) ? line : undefined;
+  const frames = raw.filter(keep);
+  return frames.length === raw.length ? line : JSON.stringify(frames);
+}
+
 const parserFactory = RpcSerialization.ndJsonRpc();
 // ndJsonRpc skips lines that are not JSON. A malformed agent line has to end the
 // session, so frames are split here and each nonblank one goes through the strict codec.
@@ -290,13 +306,16 @@ const makeStrictNdJsonRpcParser = () => {
   const codec = RpcSerialization.jsonRpc().makeUnsafe();
   const decoder = new TextDecoder();
   let buffer = "";
-  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> =>
-    codec.decode(line).map((message) => ({
+  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> => {
+    const filtered = filterCancellationFrames(line);
+    if (filtered === undefined) return [];
+    return codec.decode(filtered).map((message) => ({
       message: normalizeAcpJsonRpcError(
         message as RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
       ),
       lineLength: line.length,
     }));
+  };
   return {
     // Every message in a batch line is charged the whole line.
     decode: (bytes: Uint8Array | string): ReadonlyArray<AcpDecodedWireMessage> => {
@@ -830,6 +849,9 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         lineLength,
       );
     }
+
+    // RpcServer rejects invalid wire IDs before dispatch, including extension requests.
+    if (!isAcpRequestId(message.id)) return Queue.offer(serverQueue, message).pipe(Effect.asVoid);
 
     const observeIncoming =
       options.onIncomingRequest?.(acpRequestIdentity(message.id), message.tag, message.payload) ??
