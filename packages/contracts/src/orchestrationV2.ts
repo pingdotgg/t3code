@@ -1189,6 +1189,11 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /**
+   * The run there ended before it started, so Retry there can still run it. Its follower keeps
+   * listening for that, across restarts.
+   */
+  retryable: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -4415,6 +4420,19 @@ const OrchestrationV2InternalCommand = Schema.Union([
     stoppedThere: Schema.optional(Schema.Literals(["ran-out", "stopped"])),
     /** The stop generation this report acknowledges; absent for the original unnumbered stop. */
     stopCount: Schema.optional(NonNegativeInt),
+    /** Sets `remoteChild.retryable` on a task this report completes. */
+    retryable: Schema.optional(Schema.Literal(true)),
+  }),
+  /**
+   * Settles a `retryable` remote task. `retried`: Retry there started its run again, so the task
+   * reopens unless its parent no longer waits for it. Otherwise no Retry there can be heard.
+   */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.remote.reopen"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    retried: Schema.Boolean,
   }),
   /**
    * Owes a stop to the thread there of a remote task that already has its result, as Stop on

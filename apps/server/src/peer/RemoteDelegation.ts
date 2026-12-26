@@ -64,6 +64,7 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -147,7 +148,8 @@ export class RemoteDelegation extends Context.Service<
     ) => Effect.Effect<OrchestratorMcpThreadRun["status"] | null>;
     /**
      * Follows every open remote task until it ends, including after a
-     * restart, and a finished one again when a Stop here owes it a stop there.
+     * restart, and a finished one again when a Stop here owes it a stop there. One whose run
+     * there never started is listened to until Retry there starts it.
      */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
@@ -172,6 +174,7 @@ const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
+  const threadRelay = yield* PeerThreadRelay.PeerThreadRelay;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -597,6 +600,7 @@ const make = Effect.gen(function* () {
     answer?: {
       readonly runId: RunId;
       readonly executedModel: string | undefined;
+      readonly retryable: boolean;
     },
   ) {
     const attempt = yield* random.uuidV4();
@@ -611,6 +615,7 @@ const make = Effect.gen(function* () {
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(answer === undefined ? {} : { remoteResultRunId: answer.runId }),
+        ...(answer?.retryable === true ? { retryable: true as const } : {}),
         ...(answer?.executedModel === undefined ? {} : { executedModel: answer.executedModel }),
       })
       .pipe(
@@ -861,7 +866,8 @@ const make = Effect.gen(function* () {
       newestFirst ?? (yield* findOldestFirst(scope, remote, runId, failed, probeSuccess));
     const reply = error ?? found.reply;
     const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
+    const neverStarted = run?.startedAt === null;
+    if (reply === undefined) return { text: undefined, executedModel, neverStarted };
     let text = reply.text ?? "";
     let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
@@ -880,6 +886,7 @@ const make = Effect.gen(function* () {
     return {
       text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
       executedModel,
+      neverStarted,
     };
   });
 
@@ -1029,6 +1036,77 @@ const make = Effect.gen(function* () {
     });
 
   /**
+   * Listens to the thread there until Retry starts the task's run again, then reopens the task
+   * here. Nothing there calls back over a link, so this holds its thread stream open, but only for
+   * a task whose run never started. Also returns once the task here stops being retryable.
+   */
+  const awaitRetryThere = Effect.fn("RemoteDelegation.awaitRetryThere")(function* (
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    remote: OrchestrationV2RemoteTaskChild,
+    sequence: number,
+  ) {
+    const retried = threadRelay
+      .subscribe({ environmentId: remote.environmentId, threadId: remote.threadId })
+      .pipe(
+        Stream.filter((item) => {
+          const run =
+            item.kind === "snapshot"
+              ? item.projection.runs.find((candidate) => candidate.id === remote.runId)
+              : item.kind === "event" &&
+                  item.event.type === "run.updated" &&
+                  item.event.payload.id === remote.runId
+                ? item.event.payload
+                : undefined;
+          return run !== undefined && (run.startedAt !== null || !isTerminal(run.status));
+        }),
+        Stream.runHead,
+        Effect.map(Option.isSome),
+        Effect.catchTags({
+          // Only an unreachable machine is worth asking again.
+          PeerLinkThreadReadError: (error) =>
+            error.reason === "unreachable" ? Effect.fail(error) : Effect.succeed(false),
+        }),
+      );
+    const settledHere = threads
+      .streamStoredEventsFrom({
+        threadId: parentThreadId,
+        afterSequence: sequence,
+        eventType: "subagent.updated",
+      })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "subagent.updated" &&
+            event.payload.id === taskId &&
+            event.payload.remoteChild?.retryable !== true,
+        ),
+        Stream.runHead,
+        Effect.andThen((ended) => (Option.isSome(ended) ? Effect.undefined : Effect.never)),
+      );
+    const heard = yield* Effect.raceFirst(retried, settledHere);
+    if (heard === undefined) return;
+    yield* threads
+      .dispatch({
+        type: "delegated_task.remote.reopen",
+        commandId: CommandId.make(`command:remote-task-reopen:${taskId}:${yield* random.uuidV4()}`),
+        parentThreadId,
+        taskId,
+        retried: heard,
+      })
+      .pipe(
+        // A Stop recorded meanwhile already settled it.
+        Effect.catch((error) =>
+          readTask(parentThreadId, taskId).pipe(
+            Effect.flatMap(({ task }) =>
+              task?.remoteChild?.retryable === true ? Effect.fail(error) : Effect.void,
+            ),
+          ),
+        ),
+      );
+  });
+
+  /**
    * One wait on the task's thread there; true once the task here is done.
    * A task completed here first (cancelled, or its parent stopped) is
    * stopped there, and done once that stop is recorded here.
@@ -1078,7 +1156,9 @@ const make = Effect.gen(function* () {
         );
         return yield* settled(parentThreadId, taskId);
       }
-      return true;
+      if (remote.retryable !== true) return true;
+      yield* awaitRetryThere(parentThreadId, taskId, remote, sequence);
+      return false;
     }
     const endedHere = threads
       .streamStoredEventsFrom({
@@ -1201,7 +1281,7 @@ const make = Effect.gen(function* () {
         const reply =
           owner?.result == null
             ? yield* lastReply(scope, remote, runId, status === "failed", status === "completed")
-            : { text: owner.result, executedModel: owner.executedModel };
+            : { text: owner.result, executedModel: owner.executedModel, neverStarted: false };
         yield* complete(
           parentThreadId,
           taskId,
@@ -1209,7 +1289,14 @@ const make = Effect.gen(function* () {
           reply.text ?? noReply,
           "ran-out",
           undefined,
-          { runId, executedModel: reply.executedModel },
+          {
+            runId,
+            executedModel: reply.executedModel,
+            retryable:
+              reply.neverStarted &&
+              runId === remote.runId &&
+              (status === "failed" || status === "interrupted"),
+          },
         );
       }),
     );
@@ -1220,11 +1307,14 @@ const make = Effect.gen(function* () {
    * Whether the task is done here after the follower reported its run ran
    * out there. A cancel or Stop that landed while the reply was read keeps
    * its result, and still owes a stop there for what may follow the run;
-   * the next look sends it.
+   * the next look sends it. The next look also listens for a Retry there.
    */
   const settled = (parentThreadId: ThreadId, taskId: NodeId) =>
     readTask(parentThreadId, taskId).pipe(
-      Effect.map(({ task }) => task?.remoteChild?.stoppedThere === true),
+      Effect.map(
+        ({ task }) =>
+          task?.remoteChild?.stoppedThere === true && task.remoteChild.retryable !== true,
+      ),
     );
 
   const following = new Map<

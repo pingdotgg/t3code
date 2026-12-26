@@ -25,6 +25,8 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { OrchestrationV2ThreadStreamItem } from "@t3tools/contracts/orchestrationV2";
+import { PEER_LINK_THREAD_STREAM_ROUTE } from "@t3tools/contracts/peerLink";
 import type { OrchestratorMcpThreadReadInput } from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -34,6 +36,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -43,10 +46,12 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
@@ -56,6 +61,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -80,6 +86,7 @@ import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
+import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 
 // The laptop's agent delegates a task to the box through a link. The box is
@@ -88,7 +95,10 @@ import * as RemoteDelegation from "./RemoteDelegation.ts";
 // would for a local child.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", { runScopedThreadWait: true });
+const box = descriptorOf("environment-box", "Box", {
+  runScopedThreadWait: true,
+  linkThreadStream: true,
+});
 /** The box on a version whose thread waits name the thread's latest answer, whoever sent it. */
 const olderBox = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
@@ -124,6 +134,10 @@ interface BoxThread {
   /** The first message the thread there was launched with. */
   readonly message: Ref.Ref<string | null>;
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
+  /** Its run ended while its workspace was still being set up. */
+  readonly neverStarted: Ref.Ref<boolean>;
+  /** The one update the thread there streams over the link. */
+  readonly streamed: Deferred.Deferred<OrchestrationV2ThreadStreamItem>;
   readonly reply: Ref.Ref<string | null>;
   readonly error: Ref.Ref<string | null>;
   /** A later run's reply, after the task's own, as a follow-up message would leave. */
@@ -179,6 +193,8 @@ const makeBoxThread = Effect.gen(function* () {
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
     message: yield* Ref.make<string | null>(null),
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
+    neverStarted: yield* Ref.make(false),
+    streamed: yield* Deferred.make<OrchestrationV2ThreadStreamItem>(),
     reply: yield* Ref.make<string | null>("Working…"),
     error: yield* Ref.make<string | null>(null),
     laterReply: yield* Ref.make<string | null>(null),
@@ -244,7 +260,22 @@ interface BoxOptions {
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
-  servePeer(box, boxToolkitLayer(thread, options)).pipe(
+  servePeer(
+    box,
+    boxToolkitLayer(thread, options),
+    HttpRouter.add(
+      "GET",
+      PEER_LINK_THREAD_STREAM_ROUTE,
+      Effect.succeed(
+        eventStreamResponse(
+          Stream.concat(Stream.fromEffect(Deferred.await(thread.streamed)), Stream.never),
+          Schema.encodeEffect(
+            Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
+          ),
+        ),
+      ),
+    ),
+  ).pipe(
     Effect.tap((peer) =>
       options?.defaultThreadEnvMode === undefined
         ? Effect.void
@@ -326,7 +357,10 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         runs: runless
           ? []
           : [
-              runOf(status),
+              {
+                ...runOf(status),
+                ...((yield* Ref.get(thread.neverStarted)) ? { startedAt: null } : {}),
+              },
               ...(sent.length === 0
                 ? []
                 : [runOf(laterEnded ? "completed" : "running", boxLaterRunId, 2)]),
@@ -947,6 +981,7 @@ const makeLaptop = (
             ),
           ),
           Layer.provideMerge(PeerForwarding.layer),
+          Layer.provide(PeerThreadRelay.layer),
           Layer.provide(
             Layer.effect(
               ProjectService.ProjectService,
@@ -1704,6 +1739,95 @@ it.effect("the same key from another provider session is another task", () =>
       expect(second.taskId).not.toBe(first.taskId);
       expect(second.remoteChild.threadId).not.toBe(first.remoteChild.threadId);
       expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("[#65341] a Retry there after a failed setup reopens the task across a restart", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      yield* Ref.set(thread.reply, null);
+      yield* Ref.set(thread.error, "git worktree add failed.");
+      yield* Ref.set(thread.status, "failed");
+      yield* Ref.set(thread.neverStarted, true);
+      yield* Deferred.succeed(thread.finished, undefined);
+      const { taskId, remoteChild } = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const before = yield* makeLaptop(database, offers);
+          yield* linkTo(before.links, b, "full-access");
+          yield* seedParent(before);
+          const delegated = yield* delegateToBox(before);
+          expect(yield* taskResult(before, delegated.taskId)).toMatchObject({
+            status: "failed",
+            result: "git worktree add failed.",
+          });
+          return delegated;
+        }),
+      );
+
+      const after = yield* makeLaptop(database, offers);
+      yield* linkTo(after.links, b, "full-access");
+      yield* after.remote.start();
+      yield* Ref.set(thread.error, null);
+      yield* Ref.set(thread.reply, "The suite passed.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Ref.set(thread.neverStarted, false);
+      const ended = yield* after.orchestrator
+        .streamStoredEventsFrom({
+          threadId: parentThreadId,
+          afterSequence: 0,
+          eventType: "subagent.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "subagent.updated" && event.payload.result === "The suite passed.",
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+      yield* Deferred.succeed(thread.streamed, {
+        kind: "event",
+        sequence: 1,
+        event: {
+          id: EventId.make("event:box-retried"),
+          type: "run.updated",
+          threadId: remoteChild.threadId,
+          runId: boxRunId,
+          occurredAt: DateTime.makeUnsafe(0),
+          payload: {
+            id: boxRunId,
+            threadId: remoteChild.threadId,
+            ordinal: 1,
+            providerInstanceId: instanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("msg:box"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "preparing",
+            requestedAt: DateTime.makeUnsafe(0),
+            startedAt: null,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+      });
+      expect(Option.isSome(yield* Fiber.join(ended))).toBe(true);
+
+      const { subagents } = yield* after.orchestrator.getThreadProjection(parentThreadId);
+      expect(subagents).toHaveLength(1);
+      expect(subagents[0]).toMatchObject({ id: taskId, status: "completed" });
+      expect(subagents[0]?.completionDelivery?.state).not.toBe("disposed");
+      expect(subagents[0]?.remoteChild?.retryable).toBeUndefined();
+      expect(yield* after.projections.getOpenRemoteDelegatedTasks).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -39,6 +39,7 @@ import * as PeerForwarding from "../src/peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../src/peer/PeerLinks.ts";
 import * as PeerMcpClient from "../src/peer/PeerMcpClient.ts";
+import * as PeerThreadRelay from "../src/peer/PeerThreadRelay.ts";
 import * as RemoteDelegation from "../src/peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
@@ -125,6 +126,7 @@ const layerVcsDerived = Layer.mergeAll(
   Layer.fresh(HandoffGit.layer),
   SecretRequests.layer,
   Layer.fresh(PeerForwarding.layer),
+  Layer.fresh(PeerThreadRelay.layer),
   Layer.fresh(PeerLinkRequests.layer),
 ).pipe(Layer.provideMerge(layerSourceControlDrivers));
 

@@ -903,6 +903,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.remote.complete":
     case "delegated_task.remote.start":
     case "delegated_task.remote.stop":
+    case "delegated_task.remote.reopen":
     case "delegated_task.wake-policy":
     case "delegated_task.completion-delivery.acknowledge":
     case "delegated_task.completion-delivery.dispose":
@@ -1251,6 +1252,13 @@ function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]
     status === "cancelled" ||
     status === "interrupted"
   );
+}
+
+function withoutRetryable({
+  retryable: _retryable,
+  ...remoteChild
+}: OrchestrationV2RemoteTaskChild): OrchestrationV2RemoteTaskChild {
+  return remoteChild;
 }
 
 function delegatedTaskTerminalStatus(
@@ -13045,7 +13053,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
-      remoteChild,
+      remoteChild: command.retryable === true ? { ...remoteChild, retryable: true } : remoteChild,
       status: command.status,
       result: command.result,
       ...(command.remoteResultRunId === undefined
@@ -13243,6 +13251,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
   });
 
+  const dispatchRemoteDelegatedTaskReopen = Effect.fn(
+    "orchestrationV2.dispatch.remoteDelegatedTaskReopen",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "delegated_task.remote.reopen" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const {
+      subagents: [task],
+    } = yield* loadProjectionForCommand(command, ["subagents"], {
+      subagentIds: [command.taskId],
+    });
+    if (task?.remoteChild?.retryable !== true) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Delegated task ${command.taskId} is not a retryable remote task of thread ${command.parentThreadId}.`,
+      });
+    }
+    const now = yield* DateTime.now;
+    const remoteChild = withoutRetryable(task.remoteChild);
+    const ended = command.retried
+      ? yield* readReopenableTask(command, command.parentThreadId, task.id)
+      : undefined;
+    if (ended === undefined) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "subagent.updated",
+        threadId: command.parentThreadId,
+        ...(task.runId === null ? {} : { runId: task.runId }),
+        nodeId: task.id,
+        driver: task.driver,
+        occurredAt: now,
+        payload: { ...task, remoteChild, updatedAt: now },
+      });
+      return;
+    }
+    // The run there answers again, so nothing of its earlier end may stand for it.
+    const { stoppedThere: _stopped, ...openChild } = remoteChild;
+    const { remoteResultRunId: _result, executedModel: _model, ...openTask } = ended.task;
+    return yield* emitTaskReopened(
+      command,
+      events,
+      { ...ended, task: { ...openTask, remoteChild: openChild } },
+      now,
+    );
+  });
+
   const emitRemoteStopOwed = Effect.fn("orchestrationV2.dispatch.remoteStopOwed")(function* (
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     command: Extract<
@@ -13266,7 +13326,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: {
         ...task,
         remoteChild: {
-          ...remoteChild,
+          ...withoutRetryable(remoteChild),
           stoppedThere: false,
           stopCount: (remoteChild.stopCount ?? 0) + 1,
         },
@@ -15680,6 +15740,91 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  /** An ended task whose parent still waits for results, with the records that show it. */
+  const readReopenableTask = Effect.fn("Orchestrator.readReopenableTask")(function* (
+    command: OrchestrationV2ServerCommand,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+  ) {
+    const parent = yield* projectionStore
+      .getThreadRecords(parentThreadId, ["nodes", "subagents", "turnItems"], {
+        nodeIds: [taskId],
+        subagentIds: [taskId],
+        turnItemNodeIds: [taskId],
+        turnItemTypes: ["subagent"],
+      })
+      .pipe(mapDispatchError(command));
+    const [task] = parent.subagents;
+    const [node] = parent.nodes;
+    const item = parent.turnItems.find(
+      (row) => row.type === "subagent" && row.subagentId === taskId,
+    );
+    if (
+      parent.thread.archivedAt !== null ||
+      parent.thread.deletedAt !== null ||
+      task?.origin !== "app_owned" ||
+      task.runId === null ||
+      (task.status !== "failed" && task.status !== "interrupted") ||
+      task.cancelledRunId !== undefined ||
+      task.completionDelivery?.state === "disposed" ||
+      node === undefined ||
+      item?.type !== "subagent"
+    )
+      return;
+    const {
+      runs: [run],
+    } = yield* projectionStore
+      .getThreadRecords(parentThreadId, ["runs"], { runIds: [task.runId] })
+      .pipe(mapDispatchError(command));
+    if (
+      run === undefined ||
+      (run.delegatedCompletion !== undefined && run.delegatedCompletion.disposition !== "open")
+    )
+      return;
+    return { task, run, node, item };
+  });
+
+  /**
+   * Puts an ended task back to running and takes it out of any outstanding wake, so it can claim a
+   * new result. Returns the parent run of which only `delegatedCompletion` may be written.
+   */
+  const emitTaskReopened = Effect.fn("Orchestrator.emitTaskReopened")(function* (
+    command: OrchestrationV2ServerCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ended: NonNullable<Effect.Success<ReturnType<typeof readReopenableTask>>>,
+    now: DateTime.Utc,
+  ) {
+    const { task, run, node, item } = ended;
+    const parentRunId = yield* removeTaskFromDelivery(command, events, task, run, now);
+    const emitEvent = emit(events, command);
+    const scope = {
+      threadId: task.threadId,
+      runId: run.id,
+      nodeId: task.id,
+      providerInstanceId: task.providerInstanceId,
+      occurredAt: now,
+    };
+    const active = { status: "running" as const, completedAt: null };
+    yield* emitEvent({ ...scope, type: "node.updated", payload: { ...node, ...active } });
+    yield* emitEvent({
+      ...scope,
+      type: "turn-item.updated",
+      payload: { ...item, ...active, result: null, updatedAt: now },
+    });
+    yield* emitEvent({
+      ...scope,
+      type: "subagent.updated",
+      payload: {
+        ...task,
+        ...active,
+        result: null,
+        updatedAt: now,
+        completionDelivery: { state: "pending", observedByRunId: null },
+      },
+    });
+    return parentRunId;
+  });
+
   const reopenDelegatedTask = Effect.fn("Orchestrator.reopenDelegatedTask")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.retry" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -15715,76 +15860,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         t.targetRunId === runId,
     );
     if (endedResult === undefined) return;
-    const parent = yield* projectionStore
-      .getThreadRecords(parentThreadId, ["runs", "nodes", "subagents", "turnItems"], {
-        runIds: [runId],
-        nodeIds: [id],
-        subagentIds: [id],
-        turnItemNodeIds: [id],
-        turnItemTypes: ["subagent"],
-      })
-      .pipe(mapDispatchError(command));
-    const [task] = parent.subagents;
-    const [run] = parent.runs;
-    const [node] = parent.nodes;
-    const item = parent.turnItems.find((row) => row.type === "subagent" && row.subagentId === id);
+    const ended = yield* readReopenableTask(command, parentThreadId, id);
     if (
-      parent.thread.archivedAt !== null ||
-      parent.thread.deletedAt !== null ||
-      task?.origin !== "app_owned" ||
-      task.childThreadId !== child.id ||
-      task.runId !== runId ||
-      task.status !== endedStatus ||
-      task.cancelledRunId !== undefined ||
-      task.completionDelivery?.state === "disposed" ||
-      run === undefined ||
-      (run.delegatedCompletion !== undefined && run.delegatedCompletion.disposition !== "open") ||
-      node?.runId !== runId ||
-      item?.type !== "subagent" ||
-      item.id !== spawn.sourcePoint.turnItemId
+      ended === undefined ||
+      ended.task.childThreadId !== child.id ||
+      ended.task.status !== endedStatus ||
+      ended.run.id !== runId ||
+      ended.item.id !== spawn.sourcePoint.turnItemId
     )
       return;
-
-    // Retry reuses the child run. Retire its earlier result and detach any outstanding
-    // wake before the same task can claim a new result.
-    yield* removeTaskFromDelivery(command, events, task, run, now);
-    const emitEvent = emit(events, command);
-    const scope = {
+    // Retry reuses the child run, so its earlier result must not count as this one's.
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "context-transfer.updated",
       threadId: parentThreadId,
       runId,
-      providerInstanceId: task.providerInstanceId,
+      providerInstanceId: ended.task.providerInstanceId,
       occurredAt: now,
-    };
-    yield* emitEvent({
-      ...scope,
-      type: "context-transfer.updated",
       payload: { ...endedResult, status: "superseded", updatedAt: now },
     });
-    const active = { status: "running" as const, completedAt: null };
-    yield* emitEvent({
-      ...scope,
-      nodeId: id,
-      type: "node.updated",
-      payload: { ...node, ...active },
-    });
-    yield* emitEvent({
-      ...scope,
-      nodeId: id,
-      type: "turn-item.updated",
-      payload: { ...item, ...active, result: null, updatedAt: now },
-    });
-    yield* emitEvent({
-      ...scope,
-      nodeId: id,
-      type: "subagent.updated",
-      payload: {
-        ...task,
-        ...active,
-        result: null,
-        updatedAt: now,
-        completionDelivery: { state: "pending", observedByRunId: null },
-      },
-    });
+    return yield* emitTaskReopened(command, events, ended, now);
   });
 
   const dispatchPreparedRunRetry = Effect.fn("Orchestrator.dispatchPreparedRunRetry")(function* (
@@ -15903,9 +16000,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
-    if (preparationOwnsQueue) {
-      yield* reopenDelegatedTask(command, events, projection.thread, state.run.status, now);
-    }
+    const parentRunId = preparationOwnsQueue
+      ? yield* reopenDelegatedTask(command, events, projection.thread, state.run.status, now)
+      : undefined;
     for (const run of projection.runs) {
       if (!preparationOwnsQueue || run.status !== "queued" || run.queueHeld !== true) continue;
       yield* emitEvent({
@@ -15917,6 +16014,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...run, queueHeld: false },
       });
     }
+    return parentRunId;
   });
 
   // Ends each native subagent's record, its own thread's runless root turns, and the
@@ -19847,7 +19945,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchPreparedRunFail(command, events);
         break;
       case "prepared-run.retry":
-        yield* dispatchPreparedRunRetry(command, events);
+        updateDelegatedCompletionOnlyRunId = yield* dispatchPreparedRunRetry(command, events);
         break;
       case "runtime-request.respond":
         yield* dispatchRuntimeRequestRespond(command, events, effects);
@@ -20093,6 +20191,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "delegated_task.remote.stop":
         yield* dispatchRemoteDelegatedTaskStop(command, events);
+        break;
+      case "delegated_task.remote.reopen":
+        updateDelegatedCompletionOnlyRunId = yield* dispatchRemoteDelegatedTaskReopen(
+          command,
+          events,
+        );
         break;
       case "delegated_task.wake-policy":
         updateDelegatedCompletionOnlyRunId = yield* dispatchDelegatedTaskWakePolicy(

@@ -17,3 +17,7 @@ export const OPEN_REMOTE_DELEGATED_TASK = `(
   )
   OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false'
 )`;
+
+/** A finished one whose run Retry there can still start, which recovery listens for again. */
+export const RETRYABLE_REMOTE_DELEGATED_TASK_CONDITION = `${REMOTE_DELEGATED_TASK_CONDITION}
+  AND json_type(payload_json, '$.remoteChild.retryable') = 'true'`;

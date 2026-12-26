@@ -635,7 +635,7 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         [],
         "threads_subagent_result_idx",
         "runs_delegated_task_idx",
-        "context_transfers_subagent_result_idx",
+        "COVERING INDEX orchestration_v2_projection_context_transfers_subagent_result_idx",
       ],
     ] as const) {
       const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];

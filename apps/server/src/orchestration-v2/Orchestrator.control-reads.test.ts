@@ -42,6 +42,7 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
@@ -5234,3 +5235,127 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     assert.lengthOf(yield* tasks, 4);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("keeps a parent run completed while Retry reopens its delegated task", () => {
+  const quiescence = Quiescence.makeController();
+  const threadId = ThreadId.make("thread:retry-settlement-race");
+  let onParentRead: { readonly runId: RunId; readonly settle: Effect.Effect<void> } | undefined;
+  const layer = makeTestLayer((store) => ({
+    ...store,
+    getThreadRecords: (id, fields, filter) =>
+      store.getThreadRecords(id, fields, filter).pipe(
+        Effect.tap(() => {
+          const pending = onParentRead;
+          if (pending === undefined || !filter?.runIds?.includes(pending.runId)) return Effect.void;
+          onParentRead = undefined;
+          return pending.settle;
+        }),
+      ),
+  })).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)));
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const completedAt = DateTime.add(now, { seconds: 5 });
+    const modes = { runtimeMode: "full-access", interactionMode: "default" } as const;
+    const parentRun = projections
+      .getThreadRecords(threadId, ["runs"])
+      .pipe(Effect.map(({ runs }) => runs[0]!));
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:retry-settlement-race"),
+      threadId,
+      projectId: ProjectId.make("project:retry-settlement-race"),
+      title: "Parent",
+      modelSelection,
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      ...modes,
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send:retry-settlement-race"),
+      threadId,
+      messageId: MessageId.make("message:retry-settlement-race"),
+      text: "Delegate this",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      dispatchMode: { type: "start_immediately" },
+    });
+    const parent = yield* parentRun;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate:retry-settlement-race"),
+      parentThreadId: threadId,
+      parentRunId: parent.id,
+      parentNodeId: parent.rootNodeId!,
+      task: "Review",
+      workspaceStrategy: { type: "worktree", baseRef: "main" },
+      completionWake: "always",
+      modelSelection,
+      createdBy: "agent",
+      creationSource: "mcp",
+      ...modes,
+    });
+    const readTask = projections
+      .getThreadRecords(threadId, ["subagents"])
+      .pipe(Effect.map(({ subagents }) => subagents[0]!));
+    const childThreadId = (yield* readTask).childThreadId!;
+    const { runs } = yield* projections.getThreadRecords(childThreadId, ["runs"]);
+    const child = { threadId: childThreadId, runId: runs[0]!.id };
+    yield* orchestrator.dispatch({
+      ...child,
+      type: "prepared-run.fail",
+      commandId: CommandId.make("fail:retry-settlement-race"),
+      failure: makeProviderFailure({
+        message: "git worktree add failed.",
+        class: "validation_error",
+        retryable: false,
+      }),
+    });
+    yield* quiescence.awaitIdle;
+    assert.equal((yield* readTask).completionDelivery?.state, "claimed");
+
+    const { delegatedCompletion: _, ...lifecycle } = yield* parentRun;
+    let settled = false;
+    onParentRead = {
+      runId: parent.id,
+      settle: eventSink
+        .write({
+          events: [
+            {
+              id: EventId.make("event:retry-settlement-race:completed"),
+              type: "run.updated",
+              threadId,
+              runId: parent.id,
+              occurredAt: completedAt,
+              payload: { ...lifecycle, status: "completed", startedAt: now, completedAt },
+            },
+          ],
+        })
+        .pipe(
+          Effect.orDie,
+          Effect.andThen(
+            Effect.sync(() => {
+              settled = true;
+            }),
+          ),
+        ),
+    };
+    yield* orchestrator.dispatch({
+      ...child,
+      type: "prepared-run.retry",
+      commandId: CommandId.make("retry:retry-settlement-race"),
+    });
+    assert.isTrue(settled);
+    assert.equal((yield* readTask).status, "running");
+    const run = yield* parentRun;
+    assert.equal(run.status, "completed");
+    assert.deepEqual(run.completedAt, completedAt);
+    assert.isNull(run.delegatedCompletion?.delivery);
+  }).pipe(Effect.provide(layer));
+});

@@ -143,6 +143,7 @@ import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 import {
   OPEN_REMOTE_DELEGATED_TASK,
   REMOTE_DELEGATED_TASK_CONDITION,
+  RETRYABLE_REMOTE_DELEGATED_TASK_CONDITION,
 } from "./remoteDelegatedTask.ts";
 import {
   isFoldableTurnItemCandidate,
@@ -14035,6 +14036,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         INDEXED BY orchestration_v2_projection_subagents_remote_idx
       WHERE ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}
         AND ${sql.literal(OPEN_REMOTE_DELEGATED_TASK)} = 1
+      UNION
+      SELECT thread_id, subagent_id FROM orchestration_v2_projection_subagents
+        INDEXED BY orchestration_v2_projection_subagents_remote_retryable_idx
+      WHERE ${sql.literal(RETRYABLE_REMOTE_DELEGATED_TASK_CONDITION)}
     `.pipe(
       Effect.map((rows) =>
         rows.map((row) => ({
