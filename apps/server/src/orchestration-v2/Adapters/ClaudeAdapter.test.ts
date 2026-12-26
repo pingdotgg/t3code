@@ -10549,14 +10549,29 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "carries a rejected wake rate limit into the continuation failure and ignores empty 0-turn lifecycle result",
-    () =>
+  it.effect.each([
+    { beforeReplay: "nothing", secondWakeRepeatsRejection: false },
+    { beforeReplay: "allowed", secondWakeRepeatsRejection: false },
+    { beforeReplay: "allowed then rejected", secondWakeRepeatsRejection: false },
+    { beforeReplay: "nothing", secondWakeRepeatsRejection: true },
+  ] as const)(
+    "carries a rejected wake rate limit into the continuation failure and ignores empty 0-turn lifecycle result (before replay: $beforeReplay, second wake repeats rejection: $secondWakeRepeatsRejection)",
+    ({ beforeReplay, secondWakeRepeatsRejection }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         const resetsAt = 1790298600;
         yield* h.startTurn("Run the build in the background.");
-        yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+        yield* h.claude.emitAll([
+          wakeTaskStarted,
+          F.taskStarted({
+            taskId: "blimitwake",
+            toolUseId: "toolu_limit_wake_second",
+            description: WAKE_TASK_DESCRIPTION,
+            isBackgrounded: true,
+            taskType: "local_bash",
+          }),
+          turnOneResult,
+        ]);
         yield* h.awaitTerminal(1);
 
         yield* h.claude.emit(wakeNotification);
@@ -10600,13 +10615,31 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             terminalReason: null,
           }),
         );
+        // Replay handles the failure result after these later frames; the last one decides.
+        if (beforeReplay !== "nothing") {
+          yield* h.claude.emitAndWait(
+            F.rateLimit({ status: "allowed", rateLimitType: "five_hour" }),
+          );
+        }
+        if (beforeReplay === "allowed then rejected") {
+          yield* h.claude.emitAndWait(
+            F.rateLimit({
+              status: "rejected",
+              rateLimitType: "five_hour",
+              resetsAt,
+              overageStatus: "rejected",
+            }),
+          );
+        }
 
         yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
         const terminal = yield* h.awaitTerminal(2);
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
-        assert.equal(terminal.failure.resetAt, "2026-09-25T01:10:00.000Z");
+        if (beforeReplay !== "allowed") {
+          assert.equal(terminal.failure.resetAt, "2026-09-25T01:10:00.000Z");
+        }
         const pause = yield* h.harness.awaitEventOf(
           "turn_item.updated",
           (e) =>
@@ -10614,6 +10647,46 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             e.turnItem.message.includes("This turn is paused until the 5-hour limit"),
         );
         assert.equal(pause.turnItem.type, "system_notice");
+
+        // The CLI does not repeat the rejection, and a wake while it holds never reaches the
+        // model; completing that wake would drop the thread's auto-resume.
+        if (secondWakeRepeatsRejection) {
+          yield* h.claude.emitAndWait(
+            F.rateLimit({
+              status: "rejected",
+              rateLimitType: "five_hour",
+              resetsAt,
+              overageStatus: "rejected",
+            }),
+          );
+        }
+        yield* h.claude.emitAndWait(
+          F.taskNotification({
+            taskId: "blimitwake",
+            toolUseId: "toolu_limit_wake_second",
+            summary: WAKE_SUMMARY,
+          }),
+        );
+        yield* h.claude.emitAndWait(F.init());
+        yield* h.claude.emitAndWait(
+          F.result({
+            result: "",
+            numTurns: 0,
+            origin: { kind: "task-notification" },
+            terminalReason: null,
+          }),
+        );
+        yield* h.awaitContinuation(2);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+        const limitedWake = yield* h.awaitTerminal(3);
+        if (beforeReplay === "allowed") {
+          assert.equal(limitedWake.status, "completed");
+          return;
+        }
+        assert.equal(limitedWake.status, "failed");
+        if (limitedWake.status !== "failed") return;
+        assert.equal(limitedWake.failure.class, "usage_limit");
+        assert.equal(limitedWake.failure.resetAt, "2026-09-25T01:10:00.000Z");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
