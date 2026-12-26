@@ -21,6 +21,8 @@ export interface ProviderVersionAdvisory {
   readonly emphasis: "normal" | "strong";
   /** The version T3 Code recommends when the latest isn't the one to install. */
   readonly targetVersion: string | null;
+  /** It says the lookup failed, not that there is an update. */
+  readonly checkFailed?: true;
 }
 
 /** The last lookup failed, and there is no usable update known from before to offer instead. */
@@ -77,6 +79,7 @@ export function getProviderVersionAdvisoryPresentation(
       updateCommand: null,
       emphasis: "normal",
       targetVersion: null,
+      checkFailed: true,
     };
   }
   if (

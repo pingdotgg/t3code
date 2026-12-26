@@ -23,7 +23,6 @@ import {
   signInKeyText,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { providerModelsForDisplay } from "@t3tools/client-runtime/provider-models";
-import { providerUpdateCheckFailed } from "@t3tools/client-runtime/provider-update";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -539,10 +538,7 @@ export function ProviderInstanceDetail({
           <Alert variant={strongAdvisory ? "warning" : "info"} role="status">
             {strongAdvisory ? (
               <AlertTriangleIcon />
-            ) : providerUpdateCheckFailed(
-                provider?.versionAdvisory,
-                provider?.compatibilityAdvisory,
-              ) ? (
+            ) : advisory.checkFailed ? (
               <InfoIcon />
             ) : (
               <ArrowUpCircleIcon />

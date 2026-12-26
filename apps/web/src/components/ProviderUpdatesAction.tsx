@@ -142,7 +142,7 @@ export function useProviderUpdates() {
 }
 
 export function ProviderUpdatesAction() {
-  const { machines, updateAll } = useProviderUpdates();
+  const { machines, uncheckedNote, updateAll } = useProviderUpdates();
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
   if (machines.length === 0 && !isPending) {
@@ -170,14 +170,19 @@ export function ProviderUpdatesAction() {
           {isPending ? <T>Updating…</T> : <T>Update all</T>}
         </Button>
       }
-      label={machines.map((machine) => (
-        <div key={machine.environmentId}>
-          {machine.label}:{" "}
-          {machine.candidates
-            .map((candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver)
-            .join(", ")}
-        </div>
-      ))}
+      label={
+        <>
+          {machines.map((machine) => (
+            <div key={machine.environmentId}>
+              {machine.label}:{" "}
+              {machine.candidates
+                .map((candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver)
+                .join(", ")}
+            </div>
+          ))}
+          {uncheckedNote === null ? null : <div>{uncheckedNote}</div>}
+        </>
+      }
     />
   );
 }
