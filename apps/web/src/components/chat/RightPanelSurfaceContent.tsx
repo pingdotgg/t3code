@@ -197,10 +197,11 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
   const htmlRenderSelectionAction = (
     action: ((citation: AssistantCitation) => boolean) | undefined,
+    sourceThreadRef: ScopedThreadRef,
     messageId: string | undefined,
   ) =>
     action && messageId
-      ? (text: string) => action(htmlRenderCitation(props.threadRef, messageId, text))
+      ? (text: string) => action(htmlRenderCitation(sourceThreadRef, messageId, text))
       : undefined;
   return (
     <>
@@ -238,6 +239,7 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
       })}
       {htmlRenderPanels.map(({ panel, key }) => {
         const shown = panel.id === surface?.id;
+        const citationThreadRef = panel.sourceThreadRef ?? props.threadRef;
         return (
           <div
             key={key}
@@ -253,9 +255,14 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
               environmentId={props.environmentId}
               surface={panel}
               threadRef={props.threadRef}
-              onCite={htmlRenderSelectionAction(props.onCiteAssistantText, panel.messageId)}
+              onCite={htmlRenderSelectionAction(
+                props.onCiteAssistantText,
+                citationThreadRef,
+                panel.messageId,
+              )}
               onAskInSideChat={htmlRenderSelectionAction(
                 props.onAskAssistantTextInSideChat,
+                citationThreadRef,
                 panel.messageId,
               )}
             />

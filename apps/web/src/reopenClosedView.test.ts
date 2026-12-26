@@ -10,6 +10,7 @@ import { __setClientSettingsForTests } from "./hooks/useSettings";
 import { readThreadPreviewState, resetPreviewStateForTests } from "./previewStateStore";
 import { planNextReopen, type ReopenOwnerState, reopenClosedView } from "./reopenClosedView";
 import {
+  hostRightPanel,
   selectThreadRightPanelState,
   showPanelOnPage,
   type ThreadRightPanelState,
@@ -144,7 +145,16 @@ describe("reopenClosedView", () => {
       height: 500,
       heights: [[728, 500]] as const,
     };
-    panels.openHtmlRender(threadRef, htmlRender, "row-99");
+    const sideThreadRef = {
+      environmentId: "local" as ScopedThreadRef["environmentId"],
+      threadId: "side-thread-2" as ScopedThreadRef["threadId"],
+    };
+    const releaseHost = hostRightPanel(sideThreadRef, threadRef);
+    try {
+      panels.openHtmlRender(sideThreadRef, htmlRender, "row-99");
+    } finally {
+      releaseHost();
+    }
     panels.closeSurface(threadRef, "html-render:att-h5");
 
     const entries = useClosedViewStore.getState().entries;
@@ -158,6 +168,7 @@ describe("reopenClosedView", () => {
           kind: "html-render",
           htmlRender,
           messageId: "row-99",
+          sourceThreadRef: sideThreadRef,
         },
       },
     ]);
@@ -180,6 +191,7 @@ describe("reopenClosedView", () => {
           kind: "html-render",
           htmlRender,
           messageId: "row-99",
+          sourceThreadRef: sideThreadRef,
         },
       ],
     });

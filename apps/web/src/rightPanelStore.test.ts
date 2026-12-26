@@ -1174,13 +1174,26 @@ describe("rightPanelStore", () => {
     store.openHtmlRender(refA, board, "msg-2");
     store.openHtmlRender(refA, chart);
 
+    const releaseHost = hostRightPanel(refB, refA);
+    const sideCard = {
+      attachmentId: "att-side",
+      title: "Side Card",
+      height: 320,
+    };
+    try {
+      store.openHtmlRender(refB, sideCard, "side-msg-1");
+    } finally {
+      releaseHost();
+    }
+
     const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(state.isOpen).toBe(true);
-    expect(state.activeSurfaceId).toBe("html-render:att-chart");
+    expect(state.activeSurfaceId).toBe("html-render:att-side");
     expect(state.surfaces).toEqual([
       htmlRenderSurface(chart, "msg-1"),
       { id: "diff", kind: "diff" },
       htmlRenderSurface(board, "msg-2"),
+      htmlRenderSurface(sideCard, "side-msg-1", refB),
     ]);
   });
 
@@ -1201,6 +1214,7 @@ describe("rightPanelStore", () => {
                 heights: [[728, 360]],
               },
               messageId: "msg-42",
+              sourceThreadRef: refB,
             },
             {
               id: "html-render:att-2",
@@ -1211,6 +1225,7 @@ describe("rightPanelStore", () => {
                 height: 240,
               },
               messageId: "",
+              sourceThreadRef: { environmentId: "", threadId: "bad" },
             },
             {
               id: "html-render:broken",
@@ -1240,6 +1255,7 @@ describe("rightPanelStore", () => {
             heights: [[728, 360]],
           },
           messageId: "msg-42",
+          sourceThreadRef: refB,
         },
         {
           id: "html-render:att-2",

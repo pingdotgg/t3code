@@ -124,7 +124,8 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         htmlRender !== undefined &&
         surface.id === `html-render:${htmlRender.attachmentId}` &&
         (surface.messageId === undefined ||
-          (typeof surface.messageId === "string" && surface.messageId.length > 0))
+          (typeof surface.messageId === "string" && surface.messageId.length > 0)) &&
+        (surface.sourceThreadRef === undefined || isThreadRef(surface.sourceThreadRef))
       );
     }
     default:
