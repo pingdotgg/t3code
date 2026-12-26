@@ -16,6 +16,7 @@ import {
   vi,
 } from "vite-plus/test";
 
+import * as NodeEvents from "node:events";
 import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -97,7 +98,12 @@ describe("server browser capture deadlines", () => {
           outcome = cause;
         });
       const evaluation = control.agent("agent", () =>
-        ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
+        ServerBrowserPage.evaluate(
+          new NodeEvents.EventEmitter() as unknown as Page,
+          cdp,
+          { expression: "document.title" },
+          1_000,
+        ),
       );
 
       await vi.advanceTimersByTimeAsync(3_000);
@@ -506,6 +512,7 @@ describe("server browser element refs", () => {
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "await Promise.resolve(); document.title" },
       5_000,
@@ -515,6 +522,7 @@ describe("server browser element refs", () => {
 
   it("still awaits the promise an async function returns", async () => {
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "(async () => { await 0; return 1 })()" },
       5_000,
@@ -530,6 +538,7 @@ describe("server browser element refs", () => {
     });
     await page.goto("http://preview.test/");
     const evaluation = ServerBrowserPage.evaluate(
+      page,
       cdp,
       {
         expression:
