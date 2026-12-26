@@ -4,11 +4,18 @@ import * as Query from "effect/ui/Query";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
 import { ChatGptHandoffInput, ChatGptTransferredProfile } from "@t3tools/contracts/providerSetup";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { chatGptSignInHint, chatGptSignOutWarning } from "@t3tools/client-runtime/chatgpt-accounts";
+import {
+  CHATGPT_METHOD,
+  chatGptSignInHint,
+  chatGptSignOutWarning,
+  OTHER_CHATGPT_ACCOUNT_METHOD,
+} from "@t3tools/client-runtime/chatgpt-accounts";
 import { managedCodexStatus } from "@t3tools/client-runtime/provider-install";
+import { isProviderSignInActive } from "@t3tools/client-runtime/provider-sign-in";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
@@ -20,7 +27,7 @@ import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { ChevronRight, ExternalLink } from "lucide";
+import { ChevronDown, ChevronRight, ExternalLink } from "lucide";
 
 import { AgentsAuthState, AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
 import {
@@ -34,13 +41,18 @@ import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import {
   Button,
+  ConfirmDialog,
+  CopyButton,
   Dialog,
   Input,
   LinkButton,
   LucideIcon,
+  Menu,
   RadioGroup,
   Settings,
+  Spinner,
 } from "../../ui/index.ts";
+import * as Toast from "../../ui/Toast.ts";
 import {
   isInstallRunning,
   isSavedProfile,
@@ -358,6 +370,8 @@ class OpenCodexSignInPage extends Command.Service<OpenCodexSignInPage>()(
 }
 
 export const CodexProviderFacts = Schema.Struct({
+  /** apps/web's providerNames: the instance's display name, else Codex. */
+  name: Schema.String,
   authenticated: Schema.Boolean,
   email: Schema.NullOr(Schema.String),
   canInstall: Schema.Boolean,
@@ -369,6 +383,7 @@ export type CodexProviderFacts = typeof CodexProviderFacts.Type;
 export const codexProviderFacts = (row: {
   readonly live?:
     | {
+        readonly displayName?: string | null | undefined;
         readonly authStatus: string;
         readonly authEmail: string | null;
         readonly canInstall?: boolean | undefined;
@@ -379,6 +394,7 @@ export const codexProviderFacts = (row: {
   row.live === undefined
     ? null
     : {
+        name: row.live.displayName ?? "Codex",
         authenticated: row.live.authStatus === "authenticated",
         email: row.live.authEmail,
         canInstall: row.live.canInstall === true,
@@ -394,6 +410,8 @@ export const CodexSetupProps = Schema.Struct({
   /** The add-account dialog starts setup as soon as the new instance can install. */
   autoStart: Schema.Boolean,
   allowExistingCli: Schema.Boolean,
+  /** The page's header offers the runtime's update, so this section doesn't repeat it. */
+  headerOffersUpdate: Schema.Boolean,
 });
 
 export const CodexSetupEvents = UiSchema.TaggedEnum({
@@ -405,14 +423,17 @@ const CodexSetupMessage = UiSchema.TaggedEnum({
   ReceivedAuth: { state: AgentsAuthState },
   ReceivedInstall: { state: AgentsInstallState },
   PressedConnect: {},
-  PressedDifferentAccount: {},
   PressedExistingCli: {},
-  PressedChangeAccount: {},
+  PressedSwitchAccount: {},
+  ToggledAccountMenu: { open: Schema.Boolean },
+  PressedSignOut: {},
+  ConfirmedRemoval: {},
+  CancelledRemoval: {},
+  FailedCopySignInLink: {},
   ClosedPicker: {},
   ChangedPickerSelection: { value: Schema.String },
   PressedPickerContinue: {},
   PressedRemoveConnection: { methodId: Schema.String },
-  PressedDisconnect: {},
   PressedUpdateCodex: {},
   PressedCancelSignIn: {},
   PressedCancelInstall: {},
@@ -428,6 +449,7 @@ const CodexSetupMessage = UiSchema.TaggedEnum({
   StartedSignIn: { started: Schema.NullOr(StartedSignIn), error: Schema.NullOr(Schema.String) },
   CompletedCallback: { flowId: Schema.String, error: Schema.NullOr(Schema.String) },
   CompletedRun: { error: Schema.NullOr(Schema.String) },
+  CompletedSignOut: { error: Schema.NullOr(Schema.String) },
   OpenedPage: { opened: Schema.Boolean },
   CaughtCallback: { url: Schema.String, result: CaughtCallback },
   ReceivedHandoff: { state: AgentsChatGptHandoff },
@@ -438,8 +460,33 @@ const CodexSetupMessage = UiSchema.TaggedEnum({
 type CodexSetupMessage = typeof CodexSetupMessage.Type;
 const Msg = CodexSetupMessage;
 
+const CodexAction = Schema.Literals([
+  "signIn",
+  "import",
+  "callback",
+  "cancel",
+  "update",
+  "removeMethod",
+  "signOut",
+]);
+type CodexAction = typeof CodexAction.Type;
+
+/** apps/web's two confirms: sign out, and remove a saved ChatGPT connection. */
+const CodexConfirm = ConfirmDialog.State(
+  Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("signOut") }),
+    Schema.Struct({ kind: Schema.Literal("removeMethod"), methodId: Schema.String }),
+  ]),
+);
+
 const CodexSetupModel = Schema.Struct({
-  pending: Schema.Boolean,
+  /** The step this client runs, so only its button spins. */
+  pending: Schema.NullOr(CodexAction),
+  confirm: CodexConfirm,
+  accountMenuOpen: Schema.Boolean,
+  /** apps/web's useFinishedToast: a sign-in or update says it finished only if seen running. */
+  signInRunning: Schema.Boolean,
+  updateRunning: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   /** This client started a sign-in (or a handoff) and waits for the provider to report it. */
   awaiting: Schema.NullOr(Schema.Literals(["sign-in", "handoff"])),
@@ -517,7 +564,9 @@ const CodexSetupDefinition = Html.component({
   restore: (model) => ({
     ...model,
     callbackDraft: { flowId: "", value: "" },
-    pending: false,
+    pending: null,
+    confirm: null,
+    accountMenuOpen: false,
     afterInstall: null,
     openFlow: null,
     handoff: null,
@@ -563,10 +612,11 @@ function derive(
     auth?.phase === "waiting" ||
     auth?.phase === "verifying";
   const installActive = isInstallRunning(installation);
-  const authActive = startingAutomatically || authInProgress || (model.pending && !installActive);
+  const authActive =
+    startingAutomatically || authInProgress || (model.pending === "signIn" && !installActive);
   const queryFailed = AsyncResult.isFailure(queries.auth) || AsyncResult.isFailure(queries.install);
-  const unavailable = props.readOnly || !props.enabled || model.pending || queryFailed;
-  const busy = model.pending || authInProgress || installActive;
+  const unavailable = props.readOnly || !props.enabled || model.pending !== null || queryFailed;
+  const busy = model.pending !== null || authInProgress || installActive;
   const methods = auth?.methods ?? [];
   return {
     auth,
@@ -623,9 +673,9 @@ const transfer = (
   profile: ChatGptTransferredProfile,
   patch: Partial<CodexSetupModel> = {},
 ) =>
-  $.model.pending
+  $.model.pending !== null
     ? $.evolve(patch)
-    : $.evolve({ ...patch, pending: true, error: null }).run(
+    : $.evolve({ ...patch, pending: "import", error: null }).run(
         ImportCodexProfile.make({ instanceId: $.props.instanceId, profile }).pipe(
           Command.match({
             onSuccess: () => Msg.CompletedImport({ error: null }),
@@ -635,8 +685,17 @@ const transfer = (
         ),
       );
 
+const signedInToast = (props: typeof CodexSetupProps.Type, locale: string) => {
+  const name = props.provider?.name ?? "Codex";
+  return Toast.add({
+    id: `codex-signed-in:${props.instanceId}`,
+    variant: "success",
+    title: messagesFor(locale)(msg`Signed in to ${{ provider: name }}`),
+  });
+};
+
 const signIn = ($: Step, methodId: string, patch: Partial<CodexSetupModel>) =>
-  $.evolve({ ...patch, pending: true, error: null, requestedMethodId: methodId }).run(
+  $.evolve({ ...patch, pending: "signIn", error: null, requestedMethodId: methodId }).run(
     StartCodexSignIn.make({ instanceId: $.props.instanceId, methodId }).pipe(
       Command.match({
         onSuccess: (started) => Msg.StartedSignIn({ started, error: null }),
@@ -653,9 +712,9 @@ const setup = (
   methodId: string,
   patch: Partial<CodexSetupModel> = {},
 ) => {
-  if (view.unavailable || view.busy) return patch.pickerOpen === false ? $.evolve(patch) : $.model;
+  if (view.unavailable || view.busy) return $.evolve(patch);
   if (view.installed && !view.updateAvailable) return signIn($, methodId, patch);
-  return $.evolve({ ...patch, pending: true, error: null }).run(
+  return $.evolve({ ...patch, pending: "signIn", error: null }).run(
     StartCodexInstall.make({ instanceId: $.props.instanceId }).pipe(
       Command.match({
         onSuccess: (state) => Msg.StartedInstall({ methodId, state, error: null }),
@@ -666,9 +725,23 @@ const setup = (
   );
 };
 
+/** apps/web's chooseAccount: the saved-account picker, else a sign-in for a new account. */
+const chooseAccount = (
+  $: Step,
+  view: ReturnType<typeof derive>,
+  patch: Partial<CodexSetupModel> = {},
+) =>
+  view.hasSavedAccount
+    ? $.evolve({ ...patch, pickerOpen: true, pickerSelection: null })
+    : setup($, view, view.authenticated ? OTHER_CHATGPT_ACCOUNT_METHOD : CHATGPT_METHOD, patch);
+
 const CodexSetupNoDeps = CodexSetupDefinition.make({
   init: () => ({
-    pending: false,
+    pending: null,
+    confirm: null,
+    accountMenuOpen: false,
+    signInRunning: false,
+    updateRunning: false,
     error: null,
     awaiting: null,
     pickerOpen: false,
@@ -698,15 +771,22 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
         awaiting !== null && state.phase === "succeeded" && state.flowId !== $.model.refreshedFlow;
       const page =
         $.model.openFlow === null ? undefined : settleAuthorizationPage(state, $.model.openFlow);
+      const running = isProviderSignInActive(state);
+      const signedIn = $.model.signInRunning && !running && state.phase === "succeeded";
       const patch = {
         awaiting,
         refreshedFlow: refresh ? state.flowId : $.model.refreshedFlow,
         openFlow: page === undefined ? $.model.openFlow : null,
+        signInRunning: running,
       };
-      const next =
+      const opened =
         typeof page === "string"
           ? openPage($, page, state.flowId, $.model.clientCallback, patch)
           : $.evolve(patch);
+      // A handed-off sign-in says so when its profile is imported instead.
+      const next = signedIn
+        ? opened.send(Toast.Owner, signedInToast($.props, $.reads.i18n.locale))
+        : opened;
       // apps/web fires this refresh and moves on; the pushed provider shows the result.
       return refresh
         ? next.run(
@@ -717,33 +797,85 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
         : next;
     },
     ReceivedInstall: ($, { state }) => {
+      const running = isInstallRunning(state) && $.props.provider?.authenticated === true;
+      const updated = $.model.updateRunning && !running && state.phase === "succeeded";
+      const tracked = { updateRunning: running };
       const after = $.model.afterInstall;
       const ready = after === null ? undefined : settleProviderInstall(after.started, state);
-      if (after !== null && ready !== undefined) {
-        return ready
-          ? signIn($, after.methodId, { afterInstall: null })
-          : $.evolve({ afterInstall: null });
-      }
       // apps/web's auto-start: once the new instance can install, set it up unasked.
       const view = derive($.props, $.model, $.queries);
-      return $.props.autoStart &&
-        !$.model.autoStartHandled &&
-        !view.unavailable &&
-        !view.busy &&
-        $.props.provider?.canInstall === true
-        ? setup($, view, "chatgpt", { autoStartHandled: true })
-        : $.model;
+      const next =
+        after !== null && ready !== undefined
+          ? ready
+            ? signIn($, after.methodId, { ...tracked, afterInstall: null })
+            : $.evolve({ ...tracked, afterInstall: null })
+          : $.props.autoStart &&
+              !$.model.autoStartHandled &&
+              !view.unavailable &&
+              !view.busy &&
+              $.props.provider?.canAuthenticate === true &&
+              $.props.provider.canInstall
+            ? setup($, view, "chatgpt", { ...tracked, autoStartHandled: true })
+            : $.evolve(tracked);
+      return updated
+        ? next.send(
+            Toast.Owner,
+            Toast.add({
+              id: `codex-updated:${$.props.instanceId}`,
+              variant: "success",
+              title: messagesFor($.reads.i18n.locale)(msg("Updated Codex")),
+            }),
+          )
+        : next;
     },
-    PressedConnect: ($) => {
-      const view = derive($.props, $.model, $.queries);
-      return view.hasSavedAccount
-        ? $.evolve({ pickerOpen: true, pickerSelection: null })
-        : setup($, view, "chatgpt");
+    PressedConnect: ($) => chooseAccount($, derive($.props, $.model, $.queries)),
+    PressedSwitchAccount: ($) =>
+      chooseAccount($, derive($.props, $.model, $.queries), { accountMenuOpen: false }),
+    ToggledAccountMenu: ($, { open }) => $.evolve({ accountMenuOpen: open }),
+    PressedSignOut: ($) => {
+      const m = messagesFor($.reads.i18n.locale);
+      const name = $.props.provider?.name ?? "Codex";
+      return $.evolve({
+        accountMenuOpen: false,
+        confirm: ConfirmDialog.opened(
+          {
+            title: m(
+              msg`Sign out of ${{ provider: name }}? This stops running threads that share this sign-in. Thread history is kept.`,
+            ),
+            confirmLabel: m(msg("Sign out")),
+          },
+          { kind: "signOut" as const },
+        ),
+      });
     },
-    PressedDifferentAccount: ($) =>
-      setup($, derive($.props, $.model, $.queries), "chatgpt-change-account"),
+    ConfirmedRemoval: ($) => {
+      const confirm = $.model.confirm;
+      if (confirm === null || !confirm.open || $.model.pending !== null) return $.model;
+      const closed = { confirm: ConfirmDialog.closed(confirm), error: null };
+      const subject = confirm.subject;
+      return subject.kind === "signOut"
+        ? $.evolve({ ...closed, pending: "signOut" }).run(
+            DisconnectCodex.make({ instanceId: $.props.instanceId }).pipe(
+              Command.match({
+                onSuccess: () => Msg.CompletedSignOut({ error: null }),
+                onFailure: (error: SettingsAgentsApi.SettingsAgentsError) =>
+                  Msg.CompletedSignOut({ error: errorText(error) }),
+              }),
+            ),
+          )
+        : $.evolve({ ...closed, pending: "removeMethod" }).run(
+            RemoveCodexAccount.make({
+              instanceId: $.props.instanceId,
+              methodId: subject.methodId,
+            }).pipe(toRun),
+          );
+    },
+    CancelledRemoval: ($) => $.evolve({ confirm: (confirm) => ConfirmDialog.closed(confirm) }),
+    FailedCopySignInLink: ($) =>
+      $.evolve({
+        error: messagesFor($.reads.i18n.locale)(msg("Could not copy the sign-in link.")),
+      }),
     PressedExistingCli: ($) => $.emit(CodexSetupEvents.RequestedExistingCli()),
-    PressedChangeAccount: ($) => $.evolve({ pickerOpen: true, pickerSelection: null }),
     ClosedPicker: ($) => $.evolve({ pickerOpen: false }),
     ChangedPickerSelection: ($, { value }) => $.evolve({ pickerSelection: value }),
     PressedPickerContinue: ($) => {
@@ -756,22 +888,29 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
         { pickerOpen: false },
       );
     },
-    PressedRemoveConnection: ($, { methodId }) =>
-      $.model.pending
-        ? $.model
-        : $.evolve({ pending: true, error: null }).run(
-            RemoveCodexAccount.make({ instanceId: $.props.instanceId, methodId }).pipe(toRun),
-          ),
-    PressedDisconnect: ($) =>
-      $.model.pending
-        ? $.model
-        : $.evolve({ pending: true, error: null }).run(
-            DisconnectCodex.make({ instanceId: $.props.instanceId }).pipe(toRun),
-          ),
+    PressedRemoveConnection: ($, { methodId }) => {
+      const connection = derive($.props, $.model, $.queries).methods.find(
+        (method) => method.id === methodId,
+      )?.name;
+      if (connection === undefined || $.model.pending !== null) return $.model;
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve({
+        confirm: ConfirmDialog.opened(
+          {
+            title: m(
+              msg`Remove the connection to ${{ connection }}? You can sign in with that account again.`,
+            ),
+            confirmLabel: m(msg("Remove connection")),
+            destructive: true,
+          },
+          { kind: "removeMethod" as const, methodId },
+        ),
+      });
+    },
     PressedUpdateCodex: ($) =>
-      $.model.pending
+      $.model.pending !== null
         ? $.model
-        : $.evolve({ pending: true, error: null }).run(
+        : $.evolve({ pending: "update", error: null }).run(
             StartCodexInstall.make({ instanceId: $.props.instanceId }).pipe(toRun),
           ),
     PressedCancelSignIn: ($) => {
@@ -785,13 +924,13 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
         }).emit(CodexSetupEvents.CancelledSignIn());
       }
       const flowId = authOf($.queries.auth)?.flowId;
-      if (!flowId || $.model.pending) return $.model;
+      if (!flowId || $.model.pending !== null) return $.model;
       return $.evolve({
         awaiting: null,
         afterInstall: null,
         openFlow: null,
         receiving: null,
-        pending: true,
+        pending: "cancel",
         error: null,
       })
         .run(
@@ -802,8 +941,8 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
     },
     PressedCancelInstall: ($) => {
       const operationId = installOf($.queries.install)?.operationId;
-      if (!operationId || $.model.pending) return $.model;
-      return $.evolve({ afterInstall: null, openFlow: null, pending: true, error: null }).run(
+      if (!operationId || $.model.pending !== null) return $.model;
+      return $.evolve({ afterInstall: null, openFlow: null, pending: "cancel", error: null }).run(
         CancelCodexInstall.make({ instanceId: $.props.instanceId, operationId }).pipe(toRun),
       );
     },
@@ -820,8 +959,8 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
       const flowId = authOf($.queries.auth)?.flowId;
       const value =
         $.model.callbackDraft.flowId === flowId ? $.model.callbackDraft.value.trim() : "";
-      if (!flowId || value.length === 0 || $.model.pending) return $.model;
-      return $.evolve({ pending: true, error: null }).run(
+      if (!flowId || value.length === 0 || $.model.pending !== null) return $.model;
+      return $.evolve({ pending: "callback", error: null }).run(
         CompleteCodexSignIn.make({
           instanceId: $.props.instanceId,
           flowId,
@@ -836,19 +975,19 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
       );
     },
     StartedInstall: ($, { methodId, state, error }) => {
-      if (state === null || methodId === null) return $.evolve({ pending: false, error });
+      if (state === null || methodId === null) return $.evolve({ pending: null, error });
       const ready = settleProviderInstall(state, installOf($.queries.install));
       return ready === undefined
-        ? $.evolve({ pending: false, error, afterInstall: { started: state, methodId } })
+        ? $.evolve({ pending: null, error, afterInstall: { started: state, methodId } })
         : ready
           ? signIn($, methodId, {})
-          : $.evolve({ pending: false, error });
+          : $.evolve({ pending: null, error });
     },
     StartedSignIn: ($, { started, error }) => {
-      if (started === null) return $.evolve({ pending: false, error });
+      if (started === null) return $.evolve({ pending: null, error });
       if (started.kind === "handoff") {
         return $.evolve({
-          pending: false,
+          pending: null,
           transferFailed: false,
           handoff: { primaryEnvironmentId: started.primaryEnvironmentId, input: started.input },
           handoffState: null,
@@ -863,7 +1002,7 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
           ? null
           : settleAuthorizationPage(started.state, flowId);
       const patch = {
-        pending: false,
+        pending: null,
         awaiting: "sign-in" as const,
         transferFailed: false,
         remoteWeb: started.remoteWeb,
@@ -914,13 +1053,13 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
     CompletedImport: ($, { error }) =>
       error === null
         ? $.evolve({
-            pending: false,
+            pending: null,
             awaiting: "handoff",
             handoff: null,
             handoffState: null,
             transferFailed: false,
-          })
-        : $.evolve({ pending: false, error, transferFailed: true }),
+          }).send(Toast.Owner, signedInToast($.props, $.reads.i18n.locale))
+        : $.evolve({ pending: null, error, transferFailed: true }),
     CaughtCallback: ($, { url, result }) => {
       const receiving = $.model.receiving === url ? null : $.model.receiving;
       const failed = messagesFor($.reads.i18n.locale)(
@@ -934,11 +1073,24 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
     },
     CompletedCallback: ($, { flowId, error }) =>
       $.evolve({
-        pending: false,
+        pending: null,
         error,
         callbackDraft: error === null ? { flowId, value: "" } : $.model.callbackDraft,
       }),
-    CompletedRun: ($, { error }) => $.evolve({ pending: false, error }),
+    CompletedRun: ($, { error }) => $.evolve({ pending: null, error }),
+    CompletedSignOut: ($, { error }) => {
+      const next = $.evolve({ pending: null, error });
+      if (error !== null) return next;
+      const name = $.props.provider?.name ?? "Codex";
+      return next.send(
+        Toast.Owner,
+        Toast.add({
+          id: `codex-sign-out:${$.props.instanceId}`,
+          variant: "success",
+          title: messagesFor($.reads.i18n.locale)(msg`Signed out of ${{ provider: name }}`),
+        }),
+      );
+    },
     OpenedPage: ($, { opened }) =>
       opened
         ? $.model
@@ -971,57 +1123,52 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const props = h.props;
+    // apps/web's CodexSetupSection holds the setup back until the provider can sign in.
+    if (props.provider === null || !props.provider.canAuthenticate) {
+      return Settings.Row(h, {
+        title: m(msg("ChatGPT account")),
+        description: SignInStatus(h, true, m(msg("Preparing sign-in…"))),
+      });
+    }
     const view = derive(props, model, h.queries);
     const { auth, installation } = view;
     const url = auth?.url ?? null;
     const needsManualCallback = model.remoteWeb;
+    const name = props.provider.name;
     const runtimeDescription = managedCodexStatus(
       installation,
       new Intl.NumberFormat(localeOf(m), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
       m,
     );
     const signInHint = chatGptSignInHint(auth, model.requestedMethodId);
-    const accountDescription = view.finishingSignIn
-      ? m(msg("Finishing sign-in..."))
-      : view.installActive
-        ? runtimeDescription
-        : view.authActive || auth?.phase === "failed" || auth?.phase === "cancelled"
-          ? signInHint !== null
-            ? m(signInHint)
-            : (auth?.message ?? m(msg("Finish signing in in your browser.")))
-          : view.authenticated
-            ? props.provider?.email?.trim()
-              ? m(msg`Signed in as ${{ email: props.provider.email.trim() }}.`)
-              : m(msg("Signed in with ChatGPT."))
-            : (view.reconnectEmail ?? m(msg("Use your ChatGPT subscription.")));
-
-    const handoffFinished = model.handoffState?.phase === "finished";
-    const waitingControl = handoffFinished
-      ? Button(h, {
-          size: "sm",
-          variant: model.remoteWeb ? "default" : "outline",
-          disabled: model.pending || !model.transferFailed,
-          onPress: Msg.PressedRetryTransfer(),
-        }).children(
-          model.transferFailed ? m(msg("Retry connection")) : m(msg("Finishing sign-in...")),
+    const signInPageUrl =
+      view.authActive && !view.finishingSignIn && auth?.phase === "waiting" ? url : null;
+    const handedOffProfile =
+      model.handoffState?.phase === "finished" ? model.handoffState.profile : null;
+    const email = props.provider.email?.trim();
+    const accountDescription = view.authActive
+      ? SignInStatus(
+          h,
+          !model.transferFailed,
+          view.finishingSignIn || handedOffProfile !== null
+            ? m(msg("Finishing sign-in…"))
+            : signInHint !== null
+              ? m(signInHint)
+              : signInPageUrl
+                ? m(msg("Waiting for you to finish in your browser…"))
+                : (auth?.message ?? m(msg("Starting sign-in…"))),
         )
-      : LinkButton(h, {
-          href: url ?? "#",
-          size: "sm",
-          variant: model.remoteWeb ? "default" : "outline",
-        })
-          .attr("aria-disabled", !url || auth?.phase !== "waiting" ? "true" : undefined)
-          .class(!url || auth?.phase !== "waiting" ? "pointer-events-none opacity-64" : "")
-          .on("click", Msg.PressedOpenPage(), { preventDefault: true })
-          .children(
-            view.finishingSignIn
-              ? m(msg("Finishing sign-in..."))
-              : auth?.phase === "waiting"
-                ? model.remoteWeb
-                  ? m(msg("Open ChatGPT sign-in"))
-                  : m(msg("Open sign-in page"))
-                : m(msg("Signing in...")),
-          );
+      : view.installActive
+        ? SignInStatus(h, true, h.span.class("tabular-nums").children(runtimeDescription))
+        : view.authenticated
+          ? email
+            ? m(msg`Signed in as ${{ email }}`)
+            : m(msg("Signed in with ChatGPT."))
+          : !props.enabled
+            ? m(msg`Turn on ${{ provider: name }} to sign in.`)
+            : view.reconnectEmail
+              ? m(msg`Previously signed in as ${{ email: view.reconnectEmail }}`)
+              : m(msg("Use your ChatGPT subscription."));
 
     const callbackUrl =
       model.callbackDraft.flowId === auth?.flowId ? model.callbackDraft.value : "";
@@ -1044,10 +1191,14 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
             import.meta.env.DEV,
           )
         : null;
+    const busySpinner = (action: CodexAction) =>
+      model.pending === action ? Spinner(h, { size: 12, resolve: m }) : null;
     const callbackCompletion =
       model.handoff === null && auth?.phase === "waiting" && url
         ? h.div
-            .class("flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground")
+            .class(
+              "flex w-full flex-col items-start gap-3 text-xs leading-relaxed text-muted-foreground",
+            )
             .children(
               h.p.children(
                 m(
@@ -1057,13 +1208,14 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
                 ),
               ),
               h.form
-                .class("flex flex-col gap-2 sm:flex-row sm:items-center")
+                .class("flex w-full flex-col gap-2 sm:flex-row sm:items-center")
                 .on("submit", Msg.SubmittedCallbackUrl(), { preventDefault: true })
                 .children(
                   h.div.class("min-w-0 flex-1").children(
                     Input(h, {
                       value: callbackUrl,
-                      disabled: model.pending || props.readOnly,
+                      size: "sm",
+                      disabled: model.pending !== null || props.readOnly,
                       onUpdate: (value) => Msg.ChangedCallbackUrl({ value }),
                     })
                       .attr("type", "password")
@@ -1073,31 +1225,20 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
                       .attr("placeholder", m(msg("Paste the URL from the sign-in tab"))),
                   ),
                   Button(h, {
+                    size: "sm",
                     variant: "outline",
                     type: "submit",
-                    disabled: model.pending || props.readOnly || callbackUrl.trim().length === 0,
-                  }).children(m(msg("Connect"))),
+                    disabled:
+                      model.pending !== null || props.readOnly || callbackUrl.trim().length === 0,
+                  }).children(busySpinner("callback"), m(msg("Connect"))),
                 ),
-              !model.remoteWeb
-                ? h.div.children(
-                    LinkButton(h, { href: url, size: "xs", variant: "ghost-muted" }).children(
-                      m(msg("Try sign-in in your browser")),
-                      LucideIcon(h, ExternalLink, { size: 14 }),
-                    ),
-                  )
-                : null,
               handoffUrl
-                ? h.details.children(
-                    h.summary.class("cursor-pointer").children(m(msg("Other ways to connect"))),
-                    LinkButton(h, {
-                      href: handoffUrl,
-                      size: "sm",
-                      variant: "outline",
-                      external: false,
-                    })
-                      .class("mt-2")
-                      .children(m(msg("Use T3 desktop for automatic return"))),
-                  )
+                ? LinkButton(h, {
+                    href: handoffUrl,
+                    size: "sm",
+                    variant: "outline",
+                    external: false,
+                  }).children(m(msg("Use T3 desktop for automatic return")))
                 : null,
             )
         : null;
@@ -1105,28 +1246,23 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
     const callbackFallback = needsManualCallback
       ? callbackCompletion
       : callbackCompletion
-        ? h.div.class("space-y-3 text-xs leading-relaxed text-muted-foreground").children(
-            h.button
-              .attr("type", "button")
-              .attr("aria-label", m(msg("Having trouble signing in?")))
+        ? h.div.class("flex flex-col items-start gap-2").children(
+            Button(h, {
+              size: "xs",
+              variant: "ghost-muted",
+              onPress: Msg.ToggledCallbackHelp(),
+            })
               .attr("aria-expanded", model.callbackHelpOpen ? "true" : "false")
               .attr("aria-controls", callbackHelpId)
-              .class(
-                "inline-flex items-center gap-1.5 rounded-sm text-left leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              )
-              .on("click", Msg.ToggledCallbackHelp())
               .children(
                 m(msg("Having trouble signing in?")),
                 h.span
                   .attr("aria-hidden", "true")
                   .class("inline-flex shrink-0", model.callbackHelpOpen ? "rotate-90" : "")
-                  .children(LucideIcon(h, ChevronRight, { size: 12 })),
+                  .children(LucideIcon(h, ChevronRight, { size: 14 })),
               ),
             model.callbackHelpOpen
-              ? h.div
-                  .attr("id", callbackHelpId)
-                  .class("w-full border-t border-border/50 pt-3")
-                  .children(callbackCompletion)
+              ? h.div.attr("id", callbackHelpId).class("w-full").children(callbackCompletion)
               : null,
           )
         : null;
@@ -1139,133 +1275,266 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
 
     const controls = view.authActive
       ? [
-          waitingControl,
-          view.finishingSignIn
-            ? null
-            : Button(h, {
+          signInPageUrl
+            ? LinkButton(h, { href: signInPageUrl, size: "sm" })
+                .on("click", Msg.PressedOpenPage(), { preventDefault: true })
+                .children(m(msg("Open sign-in page")), LucideIcon(h, ExternalLink, { size: 14 }))
+            : handedOffProfile !== null && model.transferFailed
+              ? Button(h, {
+                  size: "sm",
+                  disabled: model.pending !== null,
+                  onPress: Msg.PressedRetryTransfer(),
+                }).children(busySpinner("import"), m(msg("Retry connection")))
+              : null,
+          // apps/web's CopySignInLinkButton, for a browser other than the one the page opens in.
+          signInPageUrl
+            ? CopyButton(h, {
+                key: `copy-sign-in:${props.instanceId}`,
+                text: signInPageUrl,
+                label: m(msg("Copy sign-in link")),
+                iconOnly: true,
+                size: "icon-sm",
+                onFailed: () => Msg.FailedCopySignInLink(),
+              })
+            : null,
+          !view.finishingSignIn && (model.handoff !== null || auth?.flowId)
+            ? Button(h, {
                 size: "sm",
                 variant: "ghost",
-                disabled: model.pending || props.readOnly,
+                disabled: model.pending !== null || props.readOnly,
                 onPress: Msg.PressedCancelSignIn(),
-              }).children(m(msg("Cancel"))),
+              })
+                .attr("aria-label", m(msg("Cancel sign-in")))
+                .children(busySpinner("cancel"), m(msg("Cancel")))
+            : null,
         ]
       : view.installActive
         ? [
-            Button(h, {
-              size: "sm",
-              variant: "ghost",
-              disabled: model.pending || props.readOnly,
-              onPress: Msg.PressedCancelInstall(),
-            }).children(m(msg("Cancel"))),
+            installation?.operationId
+              ? Button(h, {
+                  size: "sm",
+                  variant: "ghost",
+                  disabled: model.pending !== null || props.readOnly,
+                  onPress: Msg.PressedCancelInstall(),
+                })
+                  .attr("aria-label", m(msg("Cancel installation")))
+                  .children(busySpinner("cancel"), m(msg("Cancel")))
+              : null,
           ]
-        : view.authenticated
-          ? [
-              view.updateAvailable
-                ? Button(h, {
-                    size: "sm",
-                    variant: "outline",
-                    disabled: view.unavailable || view.busy,
-                    onPress: Msg.PressedUpdateCodex(),
-                  }).children(m(msg("Update Codex")))
-                : null,
-              Button(h, {
-                size: "sm",
-                variant: "outline",
-                disabled: view.unavailable || view.busy,
-                onPress: Msg.PressedChangeAccount(),
-              }).children(m(msg("Change account"))),
-              Button(h, {
-                size: "sm",
-                variant: "ghost",
-                disabled: view.unavailable || view.busy,
-                onPress: Msg.PressedDisconnect(),
-              }).children(m(msg("Disconnect"))),
-            ]
-          : [
-              connectButton(
-                model.pending
-                  ? m(msg("Setting up..."))
-                  : view.hasSavedAccount
+        : view.queryFailed
+          ? []
+          : view.authenticated
+            ? [
+                view.updateAvailable && !props.headerOffersUpdate
+                  ? Button(h, {
+                      size: "sm",
+                      variant: "outline",
+                      disabled: view.unavailable || view.busy,
+                      onPress: Msg.PressedUpdateCodex(),
+                    }).children(busySpinner("update"), m(msg("Update Codex")))
+                  : null,
+                AccountMenu(h, m, {
+                  open: model.accountMenuOpen,
+                  switchLabel: props.enabled ? m(msg("Switch account")) : null,
+                  pending: model.pending === "signOut",
+                  disabled: view.unavailable || view.busy,
+                  signOutDisabled: props.readOnly || view.busy,
+                }),
+              ]
+            : [
+                connectButton(
+                  view.hasSavedAccount
                     ? m(msg("Reconnect account"))
                     : m(msg("Continue with ChatGPT")),
-                view.unavailable ||
-                  view.busy ||
-                  (!view.installed
-                    ? props.provider?.canInstall !== true
-                    : props.provider?.canAuthenticate !== true),
-                Msg.PressedConnect(),
-              ),
-              view.hasSavedAccount
-                ? Button(h, {
-                    size: "sm",
-                    variant: "ghost",
-                    disabled: view.unavailable || view.busy,
-                    onPress: Msg.PressedDifferentAccount(),
-                  }).children(m(msg("Use a different account")))
-                : null,
-              props.allowExistingCli
-                ? Button(h, {
-                    size: "sm",
-                    variant: "ghost",
-                    disabled: props.readOnly || view.busy,
-                    onPress: Msg.PressedExistingCli(),
-                  }).children(m(msg("Use existing CLI")))
-                : null,
-            ];
+                  view.unavailable ||
+                    view.busy ||
+                    (!view.installed
+                      ? props.provider.canInstall !== true
+                      : props.provider.canAuthenticate !== true),
+                  Msg.PressedConnect(),
+                ),
+                props.allowExistingCli
+                  ? Button(h, {
+                      size: "sm",
+                      variant: "ghost",
+                      disabled: props.readOnly || view.busy,
+                      onPress: Msg.PressedExistingCli(),
+                    }).children(m(msg("Use existing CLI")))
+                  : null,
+              ];
 
     const logoutWarning = chatGptSignOutWarning(auth);
-    const failure =
+    const problem =
       model.error ??
       (installation?.phase === "failed"
         ? installation.message
         : view.queryFailed
           ? m(msg("Could not read Codex setup status. Reconnect and try again."))
-          : null);
+          : !view.authActive && auth?.phase === "failed"
+            ? auth.message
+            : null);
+    const installNote =
+      !view.authActive &&
+      !view.authenticated &&
+      props.enabled &&
+      !view.installed &&
+      installation?.phase === "idle"
+        ? runtimeDescription
+        : null;
+    const downloadPercent =
+      installation?.phase === "downloading" && installation.totalBytes
+        ? Math.min(100, (installation.downloadedBytes / installation.totalBytes) * 100)
+        : null;
+    const status =
+      downloadPercent !== null || installNote || logoutWarning || problem
+        ? h.div.class("space-y-1").children(
+            downloadPercent !== null
+              ? h.progress
+                  .attr("aria-label", m(msg`${{ name: "Codex" }} download`))
+                  .attr("value", String(downloadPercent))
+                  .attr("max", "100")
+                  .class(
+                    "block h-1 w-full max-w-80 appearance-none overflow-hidden rounded-full bg-muted forced-colors:border [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary forced-colors:[&::-moz-progress-bar]:bg-[Highlight] [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary forced-colors:[&::-webkit-progress-value]:bg-[Highlight]",
+                  )
+              : null,
+            installNote ? h.p.children(installNote) : null,
+            logoutWarning ? h.p.attr("role", "alert").children(logoutWarning) : null,
+            problem
+              ? h.p
+                  .attr("role", "alert")
+                  .class("text-destructive [overflow-wrap:anywhere]")
+                  .children(problem)
+              : null,
+          )
+        : undefined;
 
-    return h.section
-      .attr("aria-label", m(msg("Codex setup")))
-      .class("divide-y divide-border/50")
-      .children(
-        AccountPicker(h, m, {
-          open: model.pickerOpen,
-          methods: view.methods,
-          selection: model.pickerSelection,
-          disabled: view.unavailable || view.busy,
-          canRemove: !props.readOnly,
-          error: model.error,
-        }),
-        Settings.Row(h, {
-          title: m(msg("ChatGPT account")),
-          description: accountDescription,
-          control: h.div
-            .class("flex max-w-88 flex-wrap items-center justify-end gap-2")
-            .children(controls),
-        }),
-        view.authenticated
-          ? h.div.class("flex justify-end px-3 py-1 sm:px-4").children(
-              LinkButton(h, {
-                href: CHATGPT_USAGE_URL,
-                variant: "ghost-muted",
-                size: "sm",
-              }).children(m(msg("Manage usage")), LucideIcon(h, ExternalLink, { size: 14 })),
-            )
-          : null,
-        logoutWarning
-          ? h.p
-              .attr("role", "alert")
-              .class("px-3 py-2 text-xs text-muted-foreground sm:px-4")
-              .children(logoutWarning)
-          : null,
-        callbackFallback ? h.div.class("px-3 py-3 sm:px-4").children(callbackFallback) : null,
-        failure
-          ? h.p
-              .attr("role", "alert")
-              .class("px-3 py-2 text-xs text-destructive sm:px-4")
-              .children(failure)
-          : null,
-      );
+    return h.div.class("divide-y divide-border/50").children(
+      Settings.Row(h, {
+        title: m(msg("ChatGPT account")),
+        description: accountDescription,
+        status,
+        control: h.div
+          .class("flex flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end")
+          .children(controls),
+        children: callbackFallback ? [h.div.class("py-2").children(callbackFallback)] : [],
+      }),
+      AccountPicker(h, m, {
+        open: model.pickerOpen,
+        methods: view.methods,
+        selection: model.pickerSelection,
+        disabled: view.unavailable || view.busy,
+        canRemove: !props.readOnly,
+        signedIn: view.authenticated,
+        removing: model.pending === "removeMethod",
+        error: model.error,
+      }),
+      view.authenticated
+        ? Settings.Row(h, {
+            title: m(msg("ChatGPT usage")),
+            description: m(msg("Your limits and credits, on ChatGPT's site.")),
+            control: LinkButton(h, {
+              href: CHATGPT_USAGE_URL,
+              variant: "outline",
+              size: "sm",
+            }).children(m(msg("Manage usage")), LucideIcon(h, ExternalLink, { size: 14 })),
+          })
+        : null,
+      ConfirmDialog.Root(h, {
+        key: "codex-confirm",
+        m,
+        state: model.confirm,
+        onConfirm: Msg.ConfirmedRemoval(),
+        onCancel: Msg.CancelledRemoval(),
+      }),
+    );
   },
 });
+
+/** apps/web's SignInStatus: where a sign-in stands, with a spinner while it runs. */
+const SignInStatus = (h: H, busy: boolean, text: View.Input<CodexSetupMessage>) =>
+  h.span
+    .attr("role", "status")
+    .class("flex items-start gap-1.5")
+    .children(
+      busy
+        ? h.span
+            .attr("aria-hidden", "true")
+            .class("mt-0.75 inline-flex shrink-0")
+            .children(Spinner(h, { size: 12 }))
+        : null,
+      h.span.class("min-w-0").children(text),
+    );
+
+/**
+ * apps/web's ProviderAccountMenu for one sign-in method: a "Manage" menu with the switch and the
+ * sign-out, or a plain sign-out where no other account can be chosen.
+ */
+const AccountMenu = (
+  h: H,
+  m: M,
+  options: {
+    readonly open: boolean;
+    readonly switchLabel: string | null;
+    readonly pending: boolean;
+    readonly disabled: boolean;
+    readonly signOutDisabled: boolean;
+  },
+) => {
+  const { switchLabel } = options;
+  const spinner = options.pending ? Spinner(h, { size: 12, resolve: m }) : null;
+  if (switchLabel === null) {
+    return Button(h, {
+      size: "sm",
+      variant: "outline",
+      disabled: options.signOutDisabled,
+      onPress: Msg.PressedSignOut(),
+    }).children(spinner, m(msg("Sign out")));
+  }
+  const signOutLabel = m(msg("Sign out"));
+  return Menu.Root(h, {
+    key: "codex-account-menu",
+    props: {
+      open: options.open,
+      items: [
+        { value: "switch", label: switchLabel, disabled: options.disabled },
+        { value: "sign-out", label: signOutLabel, disabled: options.signOutDisabled },
+      ],
+      side: "bottom",
+      align: "end",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => Msg.ToggledAccountMenu({ open: true }),
+      onClose: () => Msg.ToggledAccountMenu({ open: false }),
+      onPick: (value) =>
+        value === "switch"
+          ? Msg.PressedSwitchAccount()
+          : value === "sign-out"
+            ? Msg.PressedSignOut()
+            : undefined,
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Button(h, {
+          size: "sm",
+          variant: "outline",
+          disabled: options.disabled && options.signOutDisabled,
+          element: menu.trigger({ element: h.button }),
+        })
+          .attr("aria-label", m(msg("Manage account")))
+          .children(
+            m(msg({ context: "button, opens a menu for the signed-in account" })`Manage`),
+            spinner ?? LucideIcon(h, ChevronDown, { size: 14 }),
+          ),
+        Menu.Popup(h, menu).children(
+          Menu.Item(h, menu, { value: "switch" }).key("switch").children(switchLabel),
+          Menu.Separator(h, menu),
+          Menu.Item(h, menu, { value: "sign-out", variant: "destructive" })
+            .key("sign-out")
+            .children(signOutLabel),
+        ),
+      ),
+  });
+};
 
 /** apps/web's ChatGptAccountPicker: reconnect a saved ChatGPT profile or use another account. */
 function AccountPicker(
@@ -1281,6 +1550,9 @@ function AccountPicker(
     readonly selection: string | null;
     readonly disabled: boolean;
     readonly canRemove: boolean;
+    /** Another account replaces the current one, instead of signing in again. */
+    readonly signedIn: boolean;
+    readonly removing: boolean;
     readonly error: string | null;
   },
 ) {
@@ -1299,7 +1571,9 @@ function AccountPicker(
         resolve: m,
         children: [
           Dialog.Header(h).children(
-            Dialog.Title(h, dialog).children(m(msg("Reconnect ChatGPT"))),
+            Dialog.Title(h, dialog).children(
+              options.signedIn ? m(msg("Switch ChatGPT account")) : m(msg("Reconnect ChatGPT")),
+            ),
             Dialog.Description(h, dialog).children(
               m(msg("On OpenAI, sign in with the account you choose here.")),
             ),
@@ -1356,7 +1630,10 @@ function AccountPicker(
                   variant: "ghost",
                   disabled: options.disabled || !options.canRemove,
                   onPress: Msg.PressedRemoveConnection({ methodId: selected }),
-                }).children(m(msg("Remove connection")))
+                }).children(
+                  options.removing ? Spinner(h, { size: 12, resolve: m }) : null,
+                  m(msg("Remove connection")),
+                )
               : null,
             Button(h, {
               disabled: options.disabled,
@@ -1419,16 +1696,23 @@ export const CodexManagedRuntime = Html.component({
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const install = h.queries.install;
-      const executablePath = installOf(install)?.executablePath ?? "";
       const unavailable = m(msg({ context: "path cannot be read" })`Unavailable`);
-      const pathInput = (label: string, value: string, placeholder: string) =>
-        h.div.class("w-full sm:w-80").children(
-          Input(h, { value, disabled: true })
-            .attr("dir", "ltr")
-            .attr("aria-label", label)
-            .attr("title", value || undefined)
-            .attr("placeholder", placeholder),
-        );
+      // apps/web's ManagedPathRow: a path T3 Code picks, shown to be read and copied, not edited.
+      const pathRow = (
+        title: string,
+        description: string,
+        path: string | null | undefined,
+        missing: string,
+      ) =>
+        Settings.Row(h, {
+          title,
+          description,
+          control: path
+            ? h.code
+                .class("max-w-full text-xs break-all text-muted-foreground select-all sm:max-w-80")
+                .children(path)
+            : h.span.class("text-xs text-muted-foreground").children(missing),
+        });
       return h.section
         .attr("id", `provider-instance-${h.props.instanceId}-runtime`)
         .class("outline-none")
@@ -1456,39 +1740,36 @@ export const CodexManagedRuntime = Html.component({
               ),
             ),
             model.open
-              ? h.div.class("overflow-hidden rounded-2xl border bg-card").children(
-                  Settings.Row(h, {
-                    title: m(msg("Binary path")),
-                    description: m(msg("Selected by T3 Code.")),
-                    control: pathInput(
-                      m(msg("Codex binary path")),
-                      executablePath,
+              ? h.div
+                  .class("overflow-hidden rounded-2xl border bg-card")
+                  .children(
+                    pathRow(
+                      m(msg("Command")),
+                      m(msg("The copy of Codex that T3 Code installed.")),
+                      installOf(install)?.executablePath,
                       AsyncResult.isFailure(install)
                         ? m(msg("Could not read runtime path"))
                         : m(msg("Not installed")),
                     ),
-                  }),
-                  Settings.Row(h, {
-                    title: m(msg("CODEX_HOME path")),
-                    description: m(msg("Shared Codex config, sessions, and state.")),
-                    control: pathInput(
-                      m(msg("Codex home path")),
-                      h.props.homePath ?? "",
+                    pathRow(
+                      m(msg("Config folder")),
+                      m(msg("Where Codex keeps its settings and sessions.")),
+                      h.props.homePath,
                       unavailable,
                     ),
-                  }),
-                  Settings.Row(h, {
-                    title: m(msg("Shadow home path")),
-                    description: h.props.shadowHomePath
-                      ? m(msg("Account-specific home sharing the Codex state above."))
-                      : m(msg("This instance uses the shared Codex home directly.")),
-                    control: pathInput(
-                      m(msg("Codex shadow home path")),
-                      h.props.shadowHomePath ?? "",
-                      h.props.pathsKnown ? m(msg("Not used")) : unavailable,
-                    ),
-                  }),
-                )
+                    h.props.shadowHomePath
+                      ? pathRow(
+                          m(msg("Account folder")),
+                          m(
+                            msg(
+                              "Holds this account's sign-in. Everything else is shared with the config folder.",
+                            ),
+                          ),
+                          h.props.shadowHomePath,
+                          unavailable,
+                        )
+                      : null,
+                  )
               : null,
           ),
         );

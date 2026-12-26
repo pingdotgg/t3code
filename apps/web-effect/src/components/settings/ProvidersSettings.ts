@@ -144,13 +144,13 @@ import {
   WIZARD_DRIVERS,
 } from "./AgentsProviderAddDialog.ts";
 import {
+  acpRequiredError,
   acpSelectionError,
-  addWizardSteps,
+  ADD_STEPS,
   draftConfig,
   invalidDraftField,
   LOCAL_ACP_DRAFT,
   resolveAddNavigation,
-  savesBeforeLastStep,
 } from "./AgentsProviderAddSteps.ts";
 import {
   Alert,
@@ -541,14 +541,18 @@ const environmentOf = (queries: {
   return projected;
 };
 
-/** The pushed provider when the page follows the server, else the fetched projection. */
+/**
+ * The pushed provider when the page follows the server, else the fetched snapshot's, as apps/web
+ * reads the fetched config before any push.
+ */
 const pushedProviderOf = (
   config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  environment: AgentsEnvironment,
   row: AgentsProviderRow,
 ) =>
-  AsyncResult.isSuccess(config)
-    ? config.value.providers.find((provider) => provider.instanceId === row.instanceId)
-    : undefined;
+  (AsyncResult.isSuccess(config) ? config.value.providers : environment.serverProviders)?.find(
+    (provider) => provider.instanceId === row.instanceId,
+  );
 
 const liveProviderOf = (
   config: AsyncResult.AsyncResult<ServerConfig, unknown>,
@@ -609,6 +613,7 @@ const planCreateProvider = (
   const typed = addInstanceIdOf(model, environment);
   if (addDialogInstanceIdError(m, typed, environment) !== null) return { kind: "blocked", step: 1 };
   if (acpSelectionError(model, m) !== null) return { kind: "blocked", step: 0 };
+  if (acpRequiredError(model, m) !== null) return { kind: "blocked", step: 1 };
   const definition = ADDABLE_DRIVERS.find((option) => option.driverKind === model.addDriver);
   if (invalidDraftField(definition, model.addConfig) !== null) return { kind: "blocked", step: 1 };
   // A picked registry agent's config is already what apps/web saves.
@@ -1408,6 +1413,7 @@ const Editor = (
             readOnly: false,
             autoStart: false,
             allowExistingCli: true,
+            headerOffersUpdate: view.version.run !== null,
           },
           onEmit: (event) =>
             event._tag === "RequestedExistingCli"
@@ -1618,7 +1624,7 @@ const ProvidersSettingsDefinition = Html.component({
       query: SearchAcpRegistry,
       debounce: "300 millis",
       args: ({ model }) =>
-        model.adding && model.addShowMore ? { query: model.acpQuery } : undefined,
+        model.adding && model.addStep === 0 ? { query: model.acpQuery } : undefined,
     },
   },
   restore: restoreProvidersSettings,
@@ -1697,7 +1703,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     addLabel: "",
     addStep: 0,
     addInstanceId: null,
-    addShowMore: false,
+    addManualMenuOpen: false,
     addAttempted: false,
     addAccentColor: "",
     addConfig: {},
@@ -1707,7 +1713,6 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     addSaving: false,
     addAdvancedOpen: false,
     addCodexAccount: "cli",
-    addCreatedInstanceId: null,
     addCommandArgs: [],
     addVariables: [],
     chatGptAccountName: null,
@@ -2481,7 +2486,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addLabel: driverLabelOf(driver),
         addStep: 0,
         addInstanceId: null,
-        addShowMore: false,
+        addManualMenuOpen: false,
         addAttempted: false,
         addAccentColor: "",
         addConfig: {},
@@ -2491,7 +2496,6 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addSaving: false,
         addAdvancedOpen: false,
         addCodexAccount: "cli",
-        addCreatedInstanceId: null,
         addCommandArgs: [],
         addVariables: [],
         chatGptAccountName: null,
@@ -2507,7 +2511,6 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
             adding: false,
             chatGptAccountName: null,
             chatGptInstanceId: null,
-            addCreatedInstanceId: null,
           }),
     ChangedAddDriver: ($, { driver }) =>
       $.evolve({ ...switchAddDriver($.model, driver), addAcpMode: null, addAttempted: false }),
@@ -2530,12 +2533,16 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addLabel: "",
         addInstanceId: null,
         addAttempted: false,
+        addManualMenuOpen: false,
+        addStep: 1,
       }),
     PressedAcpLocal: ($) =>
       $.evolve({
         ...switchAddDriver($.model, ACP_REGISTRY_DRIVER),
         addAcpMode: "local",
         addAcpAgent: null,
+        addManualMenuOpen: false,
+        addStep: 1,
         addConfig: LOCAL_ACP_DRAFT,
         addLabel: messagesFor($.reads.i18n.locale)(msg("Local ACP")),
         addInstanceId: null,
@@ -2584,10 +2591,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       }),
     PressedRemoveLocalVariable: ($, { index }) =>
       $.evolve({ addVariables: (variables) => variables.filter((_, at) => at !== index) }),
-    PressedAcpSearchRegistry: ($) => $.evolve({ addAcpMode: null, addAttempted: false }),
     ChangedAddLabel: ($, { value }) => $.evolve({ addLabel: value }),
     ChangedAddInstanceId: ($, { value }) => $.evolve({ addInstanceId: value }),
-    ToggledAddShowMore: ($) => $.evolve({ addShowMore: !$.model.addShowMore }),
+    ToggledAcpManualMenu: ($, { open }) => $.evolve({ addManualMenuOpen: open }),
     ToggledAddAdvanced: ($) => $.evolve({ addAdvancedOpen: !$.model.addAdvancedOpen }),
     ChangedAddCodexAccount: ($, { value }) => $.evolve({ addCodexAccount: value }),
     PressedContinueWithChatGpt: ($) =>
@@ -2628,12 +2634,10 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     // apps/web's resolveWizardNavigation; the registry flow saves where its Sign in step starts.
     ChangedAddStep: ($, { step }) => {
       const model = $.model;
-      if (model.addSaving || model.acpPreparing !== null || model.addCreatedInstanceId !== null) {
-        return model;
-      }
+      if (model.addSaving || model.acpPreparing !== null) return model;
       const m = messagesFor($.reads.i18n.locale);
       const environment = environmentOf($.queries);
-      const navigation = resolveAddNavigation(model.addStep, step, addWizardSteps(model).length, {
+      const navigation = resolveAddNavigation(model.addStep, step, ADD_STEPS.length, {
         selectionError: acpSelectionError(model, m),
         instanceIdError:
           environment === null
@@ -2643,17 +2647,11 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       if (navigation.kind === "blocked") {
         return $.evolve({ addStep: navigation.step, addAttempted: true });
       }
-      if (!savesBeforeLastStep(model) || navigation.step !== 2) {
-        return $.evolve({ addStep: navigation.step });
-      }
-      const plan = planCreateProvider(model, environment, m);
-      return plan.kind === "blocked"
-        ? $.evolve({ addStep: plan.step, addAttempted: true })
-        : $.evolve({ addSaving: true, addAttempted: true }).run(createProvider(plan));
+      return $.evolve({ addStep: navigation.step });
     },
     PressedCreateProvider: ($) => {
       const model = $.model;
-      if (model.addSaving || model.addCreatedInstanceId !== null) return model;
+      if (model.addSaving) return model;
       const plan = planCreateProvider(
         model,
         environmentOf($.queries),
@@ -2681,15 +2679,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           }),
         );
       }
-      if (savesBeforeLastStep($.model)) {
-        return $.evolve({
-          addSaving: false,
-          addCreatedInstanceId: instanceId,
-          addStep: 2,
-          selectedInstanceId: instanceId,
-          authPending: instanceId,
-        }).run(runAuth("read", instanceId, undefined));
-      }
+      // apps/web's settings page opens the new provider, whose page has its own sign-in.
       return $.evolve({ adding: false, addSaving: false, selectedInstanceId: instanceId }).send(
         Toast.Owner,
         Toast.add({
@@ -2724,7 +2714,10 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     CompletedPrepareAcp: ($, { agent, error }) => {
       const environment = environmentOf($.queries);
       if (error !== null || environment === null) {
-        return $.evolve({ acpPreparing: null, acpPrepareError: error });
+        return $.evolve({
+          acpPreparing: null,
+          acpPrepareError: error === null ? null : { agentId: agent.id, message: error },
+        });
       }
       const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
       return $.evolve({
@@ -2896,7 +2889,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                                 row,
                                 selected?.instanceId === row.instanceId,
                                 model.updating.includes(row.instanceId),
-                                pushedProviderOf(h.queries.config, row),
+                                pushedProviderOf(h.queries.config, environment, row),
                               ),
                             ),
                           ),
@@ -2919,7 +2912,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                             model,
                             projects,
                             liveProviderOf(h.queries.config, selected),
-                            pushedProviderOf(h.queries.config, selected),
+                            pushedProviderOf(h.queries.config, environment, selected),
                           )
                         : h.p
                             .class("px-3 py-6 text-sm text-muted-foreground sm:px-4")

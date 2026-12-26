@@ -355,6 +355,7 @@ export function projectAgentsEnvironment(config: ServerConfigValue): AgentsEnvir
     platform: config.environment.platform.os,
     cwd: config.cwd,
     providers: config.providers.map(projectLiveProvider),
+    serverProviders: config.providers,
     providerInstances: settings.providerInstances,
     hiddenModels: Record.map(
       settings.providerModelPreferences ?? {},
