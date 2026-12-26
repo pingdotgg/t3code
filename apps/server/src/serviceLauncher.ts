@@ -1057,6 +1057,36 @@ async function applyStagedWal(staged: string): Promise<void> {
   }
 }
 
+const allocatedBytes = ({ size, blocks }: NodeFS.Stats) => Math.min(size, blocks * 512);
+
+function isOutOfSpace(error: unknown): boolean {
+  const { code, errcode } = error as { readonly code?: unknown; readonly errcode?: unknown };
+  // SQLite reports a full disk as SQLITE_FULL; extended codes keep the primary code in the low byte.
+  return (
+    code === "ENOSPC" ||
+    code === "EDQUOT" ||
+    (typeof errcode === "number" && (errcode & 0xff) === 13)
+  );
+}
+
+// Each retry would otherwise fill the disk before failing. Allocated sizes are a lower bound, so
+// this does not refuse a copy that fits on a filesystem that compresses.
+async function assertRoomToRestore(
+  mainBackup: string,
+  mainTarget: string,
+  reclaimed = 0,
+): Promise<void> {
+  const { canClone, readFreeBytes } = filesystemBackupSpaceProbe;
+  const directory = NodePath.dirname(mainTarget);
+  const files = await statDatabaseFiles(mainBackup);
+  const needed = files.reduce((total, file) => total + allocatedBytes(file), 0) - reclaimed;
+  const free = await readFreeBytes(directory);
+  if (free >= needed || (await canClone(mainBackup, directory).catch(() => true))) return;
+  throw Object.assign(new Error(`${needed} bytes needed, ${free} bytes available`), {
+    code: "ENOSPC",
+  });
+}
+
 // Copying over files another process holds lets it write stale pages into the restore. Under
 // SQLite's lock no such process exists, so copy in place. Otherwise rename new files into place:
 // the holder keeps the old inodes, and SQLite skips its close-time checkpoint and WAL delete
@@ -1100,6 +1130,12 @@ async function restoreDatabaseBackup(
     };
     try {
       await removeSidecars();
+      const replaced = await NodeFSP.stat(mainTarget).catch(() => undefined);
+      await assertRoomToRestore(
+        mainBackup,
+        mainTarget,
+        replaced === undefined ? 0 : allocatedBytes(replaced),
+      );
       if (lock === undefined) {
         // SQLite could not take a lock (not a database, a full disk), and nothing shows another
         // process: copy in place as before. The rename below needs room for a second copy.
@@ -1123,6 +1159,7 @@ async function restoreDatabaseBackup(
     return;
   }
 
+  await assertRoomToRestore(mainBackup, mainTarget);
   // Match the live file's mode and btrfs No_COW flag, which a copy in place keeps.
   const { mode } = await NodeFSP.stat(mainTarget);
   await NodeFSP.writeFile(staged, "", { flag: "wx", mode: mode & 0o777 });
@@ -1705,8 +1742,13 @@ export class Launcher {
   async #deferForDiskSpace(retry: () => Promise<void>): Promise<boolean> {
     const reason = await this.#serviceStartDiskSpaceBlocker();
     if (reason === undefined) return false;
-    // A stop during the probe must not arm a retry that outlives it.
-    if (this.#stopRequested) return true;
+    this.#waitForDiskSpace(reason, retry);
+    return true;
+  }
+
+  #waitForDiskSpace(reason: string, retry: () => Promise<void>): void {
+    // A stop during the probe or the restore must not arm a retry that outlives it.
+    if (this.#stopRequested) return;
     this.#clearTimer();
     this.#releaseServing();
     this.#log(`[service-launcher] ${reason} Waiting for free space before retrying.\n`);
@@ -1721,7 +1763,6 @@ export class Launcher {
         }),
       DISK_SPACE_RETRY_MS,
     );
-    return true;
   }
 
   async #selectState(next: ServiceState, requestedAt?: number): Promise<void> {
@@ -2254,9 +2295,18 @@ export class Launcher {
     await stagedRestorePath(pending)
       .then(removeStagedRestore)
       .catch(() => undefined);
-    if (await this.#deferForDiskSpace(() => this.#returnToPrevious(pending, status, reason)))
+    const retry = () => this.#returnToPrevious(pending, status, reason);
+    if (await this.#deferForDiskSpace(retry)) return;
+    try {
+      await restoreDatabaseBackup(this.#baseDir, pending);
+    } catch (error) {
+      if (!isOutOfSpace(error)) throw error;
+      this.#waitForDiskSpace(
+        `No room to restore the database after a failed update: ${error instanceof Error ? error.message : String(error)}.`,
+        retry,
+      );
       return;
-    await restoreDatabaseBackup(this.#baseDir, pending);
+    }
     const outcome = terminalUpdate({ pending, status, reason });
     const next: ServiceState = {
       ...this.#state,
