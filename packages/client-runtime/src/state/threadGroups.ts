@@ -185,13 +185,29 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
   return differences;
 });
 
+function differencesFor(
+  environment: boolean,
+  model: boolean,
+  pullRequest: boolean,
+  project: boolean,
+): GroupDifferences {
+  return DIFFERENCES[
+    (environment ? 1 : 0) | (model ? 2 : 0) | (pullRequest ? 4 : 0) | (project ? 8 : 0)
+  ]!;
+}
+
 export function threadGroupRowLayout(
   differences: GroupDifferences,
   rowLayout: SidebarRowLayout,
 ): SidebarRowLayout {
+  // A hidden provider must not count toward the second line, even when models differ.
+  const visible =
+    differences.model && rowLayout.hidden.some((token) => token.id === "agents")
+      ? differencesFor(differences.environment, false, differences.pullRequest, differences.project)
+      : differences;
   return rowLayout.hidden.some((token) => token.id === "subagents")
-    ? differences.layout
-    : (DIFFERENCES_WITH_SUBAGENTS.get(differences) ?? differences.layout);
+    ? visible.layout
+    : (DIFFERENCES_WITH_SUBAGENTS.get(visible) ?? visible.layout);
 }
 
 function groupDifferences<T extends GroupMember>(
@@ -201,18 +217,16 @@ function groupDifferences<T extends GroupMember>(
   const first = members[0]!;
   const pullRequest = pullRequestIdentity(first);
   const differs = (same: (thread: T) => boolean) => members.some((thread) => !same(thread));
-  return DIFFERENCES[
-    (differs((t) => t.environmentId === first.environmentId) ? 1 : 0) |
-      (differs(
-        (t) =>
-          t.modelSelection.model === first.modelSelection.model &&
-          t.modelSelection.instanceId === first.modelSelection.instanceId,
-      )
-        ? 2
-        : 0) |
-      (differs((t) => pullRequestIdentity(t) === pullRequest) ? 4 : 0) |
-      (differs((t) => projectKey(t) === projectKey(first)) ? 8 : 0)
-  ]!;
+  return differencesFor(
+    differs((t) => t.environmentId === first.environmentId),
+    differs(
+      (t) =>
+        t.modelSelection.model === first.modelSelection.model &&
+        t.modelSelection.instanceId === first.modelSelection.instanceId,
+    ),
+    differs((t) => pullRequestIdentity(t) === pullRequest),
+    differs((t) => projectKey(t) === projectKey(first)),
+  );
 }
 
 export interface ThreadGroupRow {
