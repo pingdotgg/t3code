@@ -823,7 +823,7 @@ function serializeNode(
     // reads a `---` underline as a rule, and the underline would absorb list text above it.
     const content = serializeChildren(element, inTableCell)
       .trim()
-      .replace(/[ \t]*\n[ \t]*/g, " ")
+      .replace(/(?:(?<![ \t])[ \t]+)?\n[ \t]*/g, " ")
       .replace(/(^|[ \t])(#+)$/, "$1\\$2");
     return `${BLOCK_GUARD}${"#".repeat(Number(headingLevel))} ${content}\n\n`;
   }
