@@ -408,6 +408,9 @@ export function openAppLink(link: AppLink): void {
     case "chats":
       container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
       return;
+    case "wrapped":
+      openTabDetail("UsageTab", "Wrapped");
+      return;
     case "usage":
       if (hasTab("UsageTab")) {
         container.navigate("Tabs", { screen: "UsageTab" });
