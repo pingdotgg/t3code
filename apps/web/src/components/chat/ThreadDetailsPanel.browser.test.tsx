@@ -403,6 +403,7 @@ function Panel({
           onDeleteProjectScript={scriptResult}
           usage={{} as never}
           taskList={null}
+          subagentsWorking={false}
         />
       </ChatCanvasContext>
     </RegistryContext.Provider>

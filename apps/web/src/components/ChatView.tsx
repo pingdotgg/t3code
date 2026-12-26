@@ -4896,6 +4896,10 @@ export default function ChatView(props: ChatViewProps) {
                     contextWindow: activeContextWindow,
                   }}
                   taskList={detailsTaskList}
+                  subagentsWorking={hasActiveSubagents}
+                  {...(subagentsSurfaceAvailable
+                    ? { onShowSubagents: addSubagentsSurfaceStable }
+                    : {})}
                 />
 
                 <PullRequestThreadDialogHost
