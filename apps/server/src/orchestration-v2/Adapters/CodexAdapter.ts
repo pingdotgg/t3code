@@ -174,7 +174,11 @@ import {
   codexDecodedAudioBytes,
   isCodexAudio,
 } from "../../provider/CodexAudio.ts";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  buildCodexAttachedTextContext,
+  CODEX_ATTACHED_TEXT_MAX_BYTES,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   persistableCodexMcpTool,
@@ -2714,6 +2718,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
+        // Codex before 0.173 can keep the prompt and lose the text attached to it, such as when
+        // compacting before the turn fails.
+        let supportsAttachedTexts = false;
         let supportsRestartSteerReceipts = false;
         let supportsCompactionThreshold = false;
         let supportsMcpToolRefresh = false;
@@ -2810,6 +2817,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
+              supportsAttachedTexts =
+                parsedVersion.major > 0 ||
+                parsedVersion.minor > 173 ||
+                (parsedVersion.minor === 173 && parsedVersion.prerelease.length === 0);
               supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
               // The first 0.163 prereleases still take only a boolean.
               supportsCompactionThreshold =
@@ -2848,8 +2859,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             yield* Ref.set(initialized, true);
           }),
         );
-        // A failed open is discarded, so the next turn spawns the updated binary.
-        if (adapterOptions.compatibility !== undefined) yield* ensureInitialized;
+        // A failed open is discarded, so the next turn spawns the updated binary. The first prompt
+        // is also built before its thread loads, from what this version supports.
+        yield* ensureInitialized;
         // Failing the event stream makes the session manager release this app-server.
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
@@ -9656,6 +9668,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               .request("turn/start", {
                 ...turnStartParams,
                 input,
+                // Keep attachments out of the compaction cache and off retries without a prompt.
+                ...(input.length && turnInput.message.attachedTexts?.length
+                  ? {
+                      additionalContext: {
+                        ...turnStartParams.additionalContext,
+                        ...buildCodexAttachedTextContext(turnInput.message.attachedTexts),
+                      },
+                    }
+                  : {}),
                 ...(turnTrigger === undefined ? {} : { turnTrigger }),
                 // Retries and continuations resend no prompt, so they carry no steers to confirm.
                 ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
@@ -10467,6 +10488,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
           prefersMessageReferences: true,
+          canAttachMessageText: (text) =>
+            supportsAttachedTexts && Buffer.byteLength(text) <= CODEX_ATTACHED_TEXT_MAX_BYTES,
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           reportsSteerAcceptance: true,
           startTurn: (turnInput) => {
@@ -10585,11 +10608,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
               );
-              // turn/steer takes no additionalContext, so notes the thread has not been sent go
-              // as quoted user input, the way restoreAdditionalContext resends them.
+              // Notes the thread has not been sent go as quoted user input, the way
+              // restoreAdditionalContext resends them.
               const sentContext = (yield* Ref.get(additionalContextByThread)).get(threadId);
               const unsentNotes = (turnInput.appContext ?? []).filter(
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
+              );
+              const attachedContext = buildCodexAttachedTextContext(
+                turnInput.message.attachedTexts,
               );
               // Register before sending: Codex can record the steer before it answers the request.
               const clientUserMessageId = turnInput.message.messageId;
@@ -10619,6 +10645,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ...codexInput,
                   ],
                   threadId,
+                  // The map replaces the thread's active entries, so it repeats the turn's own.
+                  ...(Object.keys(attachedContext).length === 0
+                    ? {}
+                    : { additionalContext: { ...sentContext, ...attachedContext } }),
                 })
                 .pipe(
                   // A steer Codex did not take is not waiting to be read; the caller handles the

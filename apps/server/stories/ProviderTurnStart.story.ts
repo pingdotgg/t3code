@@ -4,6 +4,7 @@ import * as NodeVM from "node:vm";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
@@ -600,12 +601,111 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
-  it.effect("[#59206] Codex does not get another thread's full message as user input", () => {
+  it.effect(
+    "a waiting agent steer keeps its text when joined and gets a new key after refusal",
+    () => {
+      const thread = Thread.ref("waiting-steer");
+      const body = "agent update ".repeat(100);
+      // Both notices fit, but only one body fits alongside the prompt.
+      const first = "First prompt".padEnd(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - 2_000, "x");
+      const steer = (text: string) =>
+        Thread.send(thread, text, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+          deliveryIntent: "steer",
+        });
+      const keys: string[] = [];
+      const refuse = Story.fail(Provider.startTurn, (call) => {
+        assert.lengthOf(call.raw.message.attachedTexts ?? [], 1);
+        const [part] = call.raw.message.attachedTexts ?? [];
+        assert.equal(part?.text, body);
+        assert.isDefined(part);
+        keys.push(part.key);
+        return Provider.startError("refused", { refusedBeforePrompt: true })(call);
+      });
+      return Story.make({
+        name: "waiting-agent-steer",
+        providers: {
+          codex: {
+            scriptOpenSession: true,
+            prefersMessageReferences: true,
+            attachesMessageText: true,
+          },
+        },
+      })(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, first)),
+        Story.call(Provider.openSession, { threadId: thread }),
+        Story.when(steer(body), steer("later update ".repeat(100))),
+        Story.succeed(Provider.openSession),
+        Story.call(Provider.startTurn, {
+          threadId: thread,
+          text: /^First prompt[\s\S]*attached above/,
+        }),
+        refuse,
+        Story.runs(thread, ["failed", "queued:held", "queued:held"]),
+        Story.when(Thread.resumeQueue(thread)),
+        Story.call(Provider.startTurn, { threadId: thread, text: /attached above/ }),
+        refuse,
+        Story.projection(thread, () => {
+          assert.lengthOf(new Set(keys), 2);
+        }),
+      );
+    },
+  );
+
+  it.effect("a refused resume leaves a read notice, not an attachment only its prompt had", () => {
+    const thread = Thread.ref("stopped-agent-message");
+    const attached = { threadId: thread, text: /attached above as t3_message_\w+\.$/ };
+    return Story.make({
+      name: "stopped-agent-message",
+      providers: { codex: { prefersMessageReferences: true, attachesMessageText: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, "agent update ".repeat(100), {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+        }),
+      ),
+      Story.call(Provider.startTurn, attached),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+      Story.when(Thread.continue(thread)),
+      Story.call(Provider.startTurn, attached),
+      Story.fail(Provider.startTurn, Provider.startError("refused", { refusedBeforePrompt: true })),
+      Story.when(Thread.send(thread, "Do what the worker asked")),
+      Story.turnStarts(
+        thread,
+        /^(?![\s\S]*attached above)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:[\s\S]*Do what the worker asked$/,
+      ),
+    );
+  });
+
+  it.effect.each([
+    {
+      name: "long message by reference",
+      body: `MARKER_UPDATE_BODY ${"recognizable update text ".repeat(80)}`,
+      expected:
+        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
+      attachesMessageText: false,
+    },
+    {
+      name: "short message intact",
+      // Shorter than a read notice. Codex needs the original input to resolve the skill.
+      body: "Please check the results from the latest build and then run $zebra-probe",
+      expected: /then run \$zebra-probe$/,
+      attachesMessageText: true,
+    },
+  ])("[#59206] Codex gets a $name", ({ body, expected, attachesMessageText }) => {
     const thread = Thread.ref("inter-thread-receiver");
-    const body = `MARKER_UPDATE_BODY ${"recognizable update text ".repeat(80)}`;
     return Story.make({
       name: "inter-thread-receiver",
-      providers: { codex: { prefersMessageReferences: true } },
+      providers: { codex: { prefersMessageReferences: true, attachesMessageText } },
     })(
       Story.runningTurn(thread, "Baseline"),
       Story.emit(Provider.turnCompleted(thread)),
@@ -616,11 +716,7 @@ describe("Regressions: Provider turn startup", () => {
           senderThreadId: Thread.ref("inter-thread-sender"),
         }),
       ),
-      // Codex keeps every user message verbatim across compactions, so the body must not be one.
-      Story.turnStarts(
-        thread,
-        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
-      ),
+      Story.turnStarts(thread, expected),
     );
   });
 });

@@ -9,7 +9,10 @@ import {
   type OrchestrationV2RunAttempt,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type {
+  ProviderAdapterSessionRuntime,
+  ProviderAdapterTurnMessage,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -50,6 +53,8 @@ const canJoinPrompt = (message: OrchestrationV2ConversationMessage) =>
 export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaitingSteers")(
   function* (input: {
     readonly run: OrchestrationV2Run;
+    readonly attemptId: OrchestrationV2RunAttempt["id"];
+    readonly attachedTexts: NonNullable<ProviderAdapterTurnMessage["attachedTexts"]>;
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -61,19 +66,22 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       readonly queued: OrchestrationV2Run;
       readonly message: OrchestrationV2ConversationMessage;
     }> = [];
+    const attachedTexts = [...input.attachedTexts];
     let { promptText, attachments } = input;
-    if (!canJoinPrompt(input.providerMessage)) return { steers, promptText, attachments };
+    if (!canJoinPrompt(input.providerMessage))
+      return { steers, promptText, attachments, attachedTexts };
     const { thread, runs } = yield* store.getThreadRecords(run.threadId, ["runs"], {
       runStatuses: ["queued"],
     });
     const waiting = runs
       .filter((queued) => queued.steerWhenReadyRunId === run.id)
       .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal));
-    if (waiting.length === 0) return { steers, promptText, attachments };
+    if (waiting.length === 0) return { steers, promptText, attachments, attachedTexts };
     const messages = yield* store.getMessagesById(
       run.threadId,
       waiting.map((queued) => queued.userMessageId),
     );
+    let attachedChars = attachedTexts.reduce((sum, part) => sum + part.text.length, 0);
     let previous = input.providerMessage;
     for (const queued of waiting) {
       const message = messages.get(queued.userMessageId);
@@ -90,23 +98,24 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         (session.driver === "claudeAgent" && hasClaudeSkillMention(message.text))
       )
         break;
-      const text = promptPartText(
-        withMessageReferences(message, session, false),
-        previous.createdBy,
-      );
+      const part = withMessageReferences(message, session, false, input.attemptId);
+      const text = promptPartText(part, previous.createdBy);
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
       const files = [...attachments, ...message.attachments];
+      // The prompt names each attachment, but Codex receives its body in the same request.
+      for (const entry of part.attachedTexts ?? []) attachedChars += entry.text.length;
       if (
-        joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
+        joined.length + attachedChars > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
         getProviderAttachmentLimitError(files) !== undefined
       )
         break;
       promptText = joined;
+      if (part.attachedTexts) attachedTexts.push(...part.attachedTexts);
       attachments = files;
       previous = message;
       steers.push({ queued, message });
     }
-    return { steers, promptText, attachments };
+    return { steers, promptText, attachments, attachedTexts };
   },
 );
 
@@ -114,7 +123,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
   function* (input: {
     readonly attempt: OrchestrationV2RunAttempt;
     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
-    readonly providerMessage: OrchestrationV2ConversationMessage;
+    readonly providerMessage: OrchestrationV2ConversationMessage &
+      Pick<ProviderAdapterTurnMessage, "attachedTexts">;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
@@ -146,7 +156,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               !item.textOmitted &&
               !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [withMessageReferences(item, input.session, false)]
+                ? [withMessageReferences(item, input.session, false, attempt.id)]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
@@ -159,6 +169,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     return {
       promptText,
       promptAttachments,
+      attachedTexts: promptMessages.flatMap((part) => part.attachedTexts ?? []),
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };
   },

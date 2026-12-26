@@ -730,6 +730,46 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect("a requeued agent steer attaches its full text again under a new key", () => {
+    const t = Thread.ref("attached-steer");
+    const body = "long update ".repeat(200);
+    const keys: Array<string | undefined> = [];
+    const delivered = {
+      threadId: t,
+      text: /^\[T3 Code: [^\n]*worker[^\n]*\n\nThe full message is attached above as t3_message_\w+\.$/,
+      raw: { message: { attachedTexts: [{ text: body }] } },
+    };
+    return Story.make({
+      name: "attached-agent-text",
+      providers: { codex: { prefersMessageReferences: true, attachesMessageText: true } },
+    })(
+      Story.runningTurn(t, "first"),
+      Story.when(
+        Thread.send(t, body, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+          deliveryIntent: "auto",
+        }),
+      ),
+      Story.call(Provider.steerTurn, delivered),
+      Story.fail(Provider.steerTurn, (call) => {
+        keys.push(call.raw.message.attachedTexts?.[0]?.key);
+        return Provider.steerDeclined()(call);
+      }),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.call(Provider.startTurn, delivered),
+      Story.fail(Provider.startTurn, (call) => {
+        keys.push(call.raw.message.attachedTexts?.[0]?.key);
+        return Provider.startError("refused", { refusedBeforePrompt: true })(call);
+      }),
+      Story.projection(t, () => {
+        // Codex skips a key it still holds, so a reused one could leave the resend without its text.
+        assert.lengthOf(new Set(keys), 2);
+      }),
+    );
+  });
+
   it.effect("requeues an unread steer when the replacement drops its prompt", () => {
     const t = Thread.ref("dropped-restart");
     return story(

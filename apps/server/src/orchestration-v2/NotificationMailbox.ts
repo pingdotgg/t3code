@@ -1,4 +1,7 @@
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps withMessageReferences pure.
+import * as NodeCrypto from "node:crypto";
+
+import type { MessageId, ProviderTurnId, RunAttemptId } from "@t3tools/contracts/baseSchemas";
 import {
   latestProviderTurnForAttempt,
   withMessageSenderNote,
@@ -7,7 +10,10 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import type {
+  ProviderAdapterSessionRuntime,
+  ProviderAdapterTurnMessage,
+} from "@t3tools/provider-core/server/ProviderAdapter";
 
 export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
   return taskIds.length === 1
@@ -46,18 +52,55 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
   );
 }
 
+/** The notice that stands in for the text and still works in later turns; undefined when it is sent as is. */
+export function messageReference(
+  message: PromptMessage,
+  session: ProviderAdapterSessionRuntime,
+  opensThread: boolean,
+): string | undefined {
+  if (session.prefersMessageReferences !== true) return undefined;
+  if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
+    return delegatedCompletionText(message.delegatedCompletion.taskIds);
+  }
+  if (!isThreadMessage(message, opensThread)) return undefined;
+  const reference = threadMessageReference(message);
+  // Keep short messages in the prompt so the adapter still sees inline skill mentions.
+  return reference.length < message.text.length ? reference : undefined;
+}
+
+/**
+ * `deliveryId` names this attempt to deliver the message. Codex skips an attachment whose key and
+ * text it still holds, so a resend gets a new key and never depends on what Codex kept.
+ */
 export function withMessageReferences<Message extends PromptMessage>(
   message: Message,
   session: ProviderAdapterSessionRuntime,
   opensThread: boolean,
-): Message {
-  if (session.prefersMessageReferences !== true) return message;
-  if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
-    return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
+  deliveryId: RunAttemptId | ProviderTurnId,
+): Message & Pick<ProviderAdapterTurnMessage, "attachedTexts"> {
+  const reference = messageReference(message, session, opensThread);
+  if (reference === undefined) return message;
+  const taskIds =
+    "delegatedCompletion" in message ? message.delegatedCompletion?.taskIds : undefined;
+  const withText = (text: string, attachedTexts?: ProviderAdapterTurnMessage["attachedTexts"]) => ({
+    ...message,
+    text,
+    attachedTexts,
+  });
+  // A recovered completion already is the reference.
+  if (message.text !== reference && session.canAttachMessageText?.(message.text) === true) {
+    const key = `t3_message_${NodeCrypto.createHash("sha256")
+      .update(JSON.stringify([deliveryId, message.id]))
+      .digest("hex")
+      .slice(0, 12)}`;
+    const text = `${
+      taskIds === undefined
+        ? "The full message is"
+        : `Delegated ${taskIds.length === 1 ? "task" : "tasks"} finished. Details are`
+    } attached above as ${key}.`;
+    return withText(text, [{ key, text: message.text }]);
   }
-  if (!isThreadMessage(message, opensThread)) return message;
-  const text = threadMessageReference(message);
-  return text.length < message.text.length ? { ...message, text } : message;
+  return withText(reference);
 }
 
 export function isLaunchCompletion(

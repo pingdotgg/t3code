@@ -137,6 +137,10 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   delegatedCompletion: OrchestrationV2ConversationMessage.fields.delegatedCompletion,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  /** Agent-written text `text` refers to by key; see `canAttachMessageText`. */
+  attachedTexts: Schema.optional(
+    Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String })),
+  ),
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });
@@ -1069,6 +1073,11 @@ export interface ProviderAdapterSessionRuntime {
    * arrive as references the agent reads with a tool.
    */
   readonly prefersMessageReferences?: boolean;
+  /**
+   * Whether this session can deliver the text in full outside the retained user input. Such text
+   * arrives in `attachedTexts` in place of a reference.
+   */
+  readonly canAttachMessageText?: (text: string) => boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */

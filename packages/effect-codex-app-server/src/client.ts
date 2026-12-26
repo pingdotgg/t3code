@@ -97,6 +97,15 @@ export const V2TurnStartParams = CodexSchema.V2TurnStartParams.pipe(
   }),
 );
 
+/** The generated `turn/steer` schema is lazy, so it cannot be extended with the field it omits. */
+const V2TurnSteerParams = Schema.Struct({
+  clientUserMessageId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  expectedTurnId: Schema.String,
+  input: Schema.Array(CodexSchema.V2UserInput),
+  threadId: Schema.String,
+  additionalContext: V2TurnStartParams.fields.additionalContext,
+});
+
 export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make")(function* (
   stdio: Stdio.Stdio,
   options: CodexAppServerClientOptions = {},
@@ -134,7 +143,9 @@ export const make = Effect.fn("effect-codex-app-server/CodexAppServerClient.make
     | undefined =>
     method === "turn/start"
       ? (V2TurnStartParams as never)
-      : (CodexRpc.CLIENT_REQUEST_PARAMS[method] as never);
+      : method === "turn/steer"
+        ? (V2TurnSteerParams as never)
+        : (CodexRpc.CLIENT_REQUEST_PARAMS[method] as never);
 
   const getClientRequestResponseSchema = <M extends CodexRpc.ClientRequestMethod>(
     method: M,
