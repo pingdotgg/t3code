@@ -571,11 +571,26 @@ export const CodexDriver: ProviderDriver<
       );
     };
     if (effectiveConfig.enabled) {
-      // An auth overlay links config.toml from the shared home but owns its auth.json.
+      // A shared config created after overlay setup has no link yet. Only add the
+      // missing file before debouncing both events. Leave local files and live locks alone.
+      const linkSharedConfig = Effect.gen(function* () {
+        const shared = pathService.join(homeLayout.sharedHomePath, "config.toml");
+        const local = pathService.join(accountKey, "config.toml");
+        if ((yield* fileSystem.exists(local)) || !(yield* fileSystem.exists(shared))) return;
+        yield* fileSystem.symlink(shared, local).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "AlreadyExists",
+            () => Effect.void,
+          ),
+        );
+      }).pipe(Effect.ignoreCause({ log: true }));
       const changes =
         accountKey === homeLayout.sharedHomePath
           ? watchHome(accountKey)
-          : Stream.merge(watchHome(accountKey), watchHome(homeLayout.sharedHomePath));
+          : Stream.merge(
+              watchHome(accountKey),
+              watchHome(homeLayout.sharedHomePath).pipe(Stream.tap(() => linkSharedConfig)),
+            );
       yield* changes.pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
