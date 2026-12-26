@@ -284,7 +284,7 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
         cause,
       }),
   }).pipe(
-    // Nothing listening is what the message answers; an unsafe socket directory keeps its cause.
+    // A desktop app that is not running is an expected outcome: print its message, not a stack.
     Effect.catchIf(
       (error) => isSocketUnavailable(error.cause),
       (error) => Effect.fail(new CliError.UserError({ cause: error, userMessage: error.message })),
