@@ -98,7 +98,7 @@ export const layer = Layer.effectDiscard(
           : [],
       )[0];
       if (created === undefined) return;
-      const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
+      const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting ?? request.clearIfCurrent;
       // It queues when the run before it has not closed yet. A held run waits for the user.
       const isOnItsWay = (run: OrchestrationV2Run) =>
         run.status === "queued" && run.queueHeld !== true;

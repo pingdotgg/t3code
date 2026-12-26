@@ -709,16 +709,8 @@ describe("ProviderContinuationService", () => {
         event.payload.ordinal === ordinal &&
         event.payload.status === status,
     );
+  /** The latch shares one permit with the dispatch, as in the ACP adapter. */
   const offerWake = Effect.fnUntraced(function* (providerThreadId: ProviderThreadId) {
-    yield* (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
-      threadId,
-      providerThreadId,
-      driver,
-      detail: null,
-    });
-  });
-  /** Offers a wake whose latch shares one permit with its dispatch, as in the ACP adapter. */
-  const offerDiscardedWake = Effect.fnUntraced(function* (providerThreadId: ProviderThreadId) {
     const permit = yield* Semaphore.make(1);
     const cleared = yield* Deferred.make<void>();
     yield* (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
@@ -730,7 +722,7 @@ describe("ProviderContinuationService", () => {
       clearIfCurrent: () =>
         permit.withPermit(Deferred.succeed(cleared, undefined).pipe(Effect.asVoid)),
     });
-    yield* Deferred.await(cleared);
+    return { cleared: Deferred.await(cleared) };
   });
 
   it.effect("[#63693] a wake runs on the session that owns it, with that session's model", () =>
@@ -787,7 +779,7 @@ describe("ProviderContinuationService", () => {
       yield* send("after-clear", { freshContext: true });
       yield* completeRun(2);
 
-      yield* offerDiscardedWake(old.providerThreadId!);
+      yield* (yield* offerWake(old.providerThreadId!)).cleared;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
     }).pipe(Effect.provide(harnessLayer("continuation-before-clear")), Effect.scoped),
@@ -806,7 +798,7 @@ describe("ProviderContinuationService", () => {
       });
       yield* TestClock.adjust("1 second");
       const queued = yield* awaitRunStatus(3, "queued");
-      yield* offerWake(codex.providerThreadId!);
+      const queuedWake = yield* offerWake(codex.providerThreadId!);
       yield* Fiber.join(queued);
 
       const switched = yield* awaitRunStatus(2, "starting");
@@ -815,8 +807,9 @@ describe("ProviderContinuationService", () => {
       const cancelled = yield* awaitRunStatus(3, "cancelled");
       yield* completeRun(2);
       yield* Fiber.join(cancelled);
+      yield* queuedWake.cleared;
 
-      yield* offerDiscardedWake(codex.providerThreadId!);
+      yield* (yield* offerWake(codex.providerThreadId!)).cleared;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.lengthOf(projection.runs, 3);
@@ -857,7 +850,7 @@ describe("ProviderContinuationService", () => {
       yield* send("codex-4", { modelSelection });
       const codexAgain = yield* completeRun(4);
       assert.notEqual(codexAgain.providerThreadId, codex.providerThreadId);
-      yield* offerDiscardedWake(codex.providerThreadId!);
+      yield* (yield* offerWake(codex.providerThreadId!)).cleared;
       assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 4);
     }).pipe(
       Effect.provide(
