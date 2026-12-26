@@ -1,4 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
+import { getStandardThemeColors } from "@t3tools/shared/themeColors";
+import type { ThemeColors } from "@t3tools/shared/themePalettes";
+import { applyThemeColorPreview, applyThemePalette } from "~/themePalette";
 import { maskBroadcastText } from "./useBroadcastMode";
 
 it("masks pasted and streamed credentials without editing the underlying message", async () => {
@@ -60,4 +63,28 @@ it("masks pasted and streamed credentials without editing the underlying message
   await expectMasked("192.0.2.1");
   preview.remove();
   await expectMasked();
+});
+
+it("changes the mask only when the gray would vanish into a theme surface", () => {
+  const message = document.createElement("p");
+  message.textContent = "Contact demo@example.org";
+  document.body.append(message);
+  using _message = { [Symbol.dispose]: () => message.remove() };
+  using _theme = { [Symbol.dispose]: () => applyThemePalette("light") };
+  const stop = maskBroadcastText(document);
+  using _mask = { [Symbol.dispose]: () => stop?.() };
+  const maskWith = (colors: Partial<ThemeColors>) => {
+    applyThemeColorPreview({ ...getStandardThemeColors("light"), ...colors }, "light", undefined);
+    return getComputedStyle(message, "::highlight(broadcast)").backgroundColor;
+  };
+  const gray = "rgb(128, 128, 128)";
+  expect(maskWith({ messageSurface: "#202020", mutedForeground: "#202020" })).toBe(gray);
+  // The darkest and lightest masks would vanish into the bubble and the canvas.
+  expect(maskWith({ messageSurface: "#202020", surface: "#808080" })).toBe("rgb(85, 85, 85)");
+  // A translucent row paints #555555 on this sidebar, not on the white canvas.
+  const translucentRow = { sidebar: "#202020", sidebarRowActive: "#ffffff3d" };
+  expect(maskWith({ ...translucentRow, canvas: "#ffffff", surface: "#808080" })).toBe(
+    "rgb(170, 170, 170)",
+  );
+  expect(maskWith({})).toBe(gray);
 });

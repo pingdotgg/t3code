@@ -7,11 +7,15 @@
 ::highlight(broadcast),
 [data-broadcast-highlight]::highlight(broadcast) {
   color: transparent;
-  background-color: #808080;
+  background-color: var(--broadcast-mask, #808080);
   text-shadow: none;
 }
 
 @media (forced-colors: active) {
+  [data-broadcast-highlight]::highlight(broadcast) {
+    background-color: #808080;
+  }
+
   [data-broadcast-highlight] {
     forced-color-adjust: none;
     color: CanvasText;
