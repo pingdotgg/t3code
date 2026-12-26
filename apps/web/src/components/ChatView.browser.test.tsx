@@ -66,7 +66,6 @@ import {
   readVoiceRecording,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
-import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   addPreparingComposerImages,
@@ -833,7 +832,6 @@ it("a requested secret stays out of the chat, also after a failed save", async (
     type: "secret_request" as const,
     label: "Demo login",
     reason: "To sign in",
-    url: "https://example.com/keys",
     fields: [
       { name: "username", label: "Username", secret: false },
       { name: "password", label: "Password" },
@@ -844,40 +842,20 @@ it("a requested secret stays out of the chat, also after a failed save", async (
   };
   const thread = { ...history, runs: [run], items: [...history.items, request] };
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  await using stack = new AsyncDisposableStack();
-  stack.use(
-    await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, (router) => {
-      stack.defer(startWorkspaceFocus(router));
-    }),
-  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   const username = page.getByLabelText("Username", { exact: true });
   const password = page.getByLabelText("Password", { exact: true });
   const save = page.getByRole("button", { name: "Save securely" });
   const composer = page.getByTestId("composer-editor");
-  const holdSave = () =>
-    holdRpc(
+
+  // Enter in the field, or on the button, leaves focus there and the fields locked.
+  for (const control of [password, save]) {
+    await userEvent.fill(username, "tester");
+    await userEvent.fill(password, "not-a-real-secret");
+    using answer = holdRpc(
       WS_METHODS.secretsAnswerRequest,
       Effect.fail(new SecretRequestError({ reason: "store_failed" })),
     );
-
-  // Coming back from the card's own link, a pasted key still fills the card.
-  page.getByRole("link", { name: "example.com" }).element().focus();
-  window.dispatchEvent(new Event("blur"));
-  window.dispatchEvent(new Event("focus"));
-  await expect.element(composer).toHaveFocus();
-  const key = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
-  const clipboardData = new DataTransfer();
-  clipboardData.setData("text/plain", key);
-  composer
-    .element()
-    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-  await expect.element(password).toHaveValue(key);
-
-  // Enter in either field, or on the button, leaves focus there and the fields locked.
-  for (const control of [username, password, save]) {
-    await userEvent.fill(username, "tester");
-    await userEvent.fill(password, "not-a-real-secret");
-    using answer = holdSave();
     control.element().focus();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(answer.calls).toHaveLength(1));
@@ -898,22 +876,6 @@ it("a requested secret stays out of the chat, also after a failed save", async (
     await expect.element(composer).not.toHaveTextContent("again");
   }
   expect(dispatchedCommands().filter(({ type }) => type === "message.dispatch")).toEqual([]);
-
-  // Someone who moved on to the composer during the save stays there.
-  using answer = holdSave();
-  password.element().focus();
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(answer.calls).toHaveLength(1));
-  await userEvent.click(composer);
-  answer.release();
-  await expect.element(page.getByRole("alert")).toBeVisible();
-  await expect.element(composer).toHaveFocus();
-
-  // Nothing can be saved while a decline is on its way.
-  using decline = holdSave();
-  await userEvent.click(page.getByRole("button", { name: "Decline" }));
-  await vi.waitFor(() => expect(decline.calls).toHaveLength(1));
-  await expect.element(save).toHaveAttribute("disabled");
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {

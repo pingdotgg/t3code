@@ -70,7 +70,6 @@ export function SecretSourceSelect(props: {
   readonly sources: ReadonlyArray<Pick<SecretSource, "id" | "label">>;
   readonly label: string;
   readonly disabled?: boolean;
-  readonly readOnly?: boolean;
   readonly onValueChange: (provider: SecretProviderId | null) => void;
 }) {
   const gt = useGT();
@@ -86,7 +85,6 @@ export function SecretSourceSelect(props: {
         )
       }
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
-      {...(props.readOnly === undefined ? {} : { readOnly: props.readOnly })}
     >
       <SharedTooltipTrigger
         render={

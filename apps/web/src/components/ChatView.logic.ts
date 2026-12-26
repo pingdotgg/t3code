@@ -1249,7 +1249,7 @@ export function hasServerAcknowledgedLocalDispatch(input: {
 
 // Window return puts the caret in the composer unless focus or a selection is deliberate: another
 // text field, a terminal, an open dialog, menu, or popup, a region, timeline, or sidebar row reached
-// from the keyboard, a region with its own keys (aria-keyshortcuts), a secret request's button, or
+// from the keyboard, a region with its own keys (aria-keyshortcuts), a secret request's Save, or
 // selected text the composer would clear. Any other plain button or a clicked row yields.
 export function shouldRefocusComposerOnWindowFocus(
   activeElement:
@@ -1272,7 +1272,7 @@ export function shouldRefocusComposerOnWindowFocus(
   }
   return (
     activeElement.closest(
-      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts], [data-v2-item-type="secret_request"] button',
+      '[data-workspace-keyboard-focus], [data-sidebar-row]:focus-visible, [role="dialog"], [role="alertdialog"], [role="application"], [role="menu"], [role="listbox"], [data-slot$="-popup"], [data-terminal-owner], [aria-keyshortcuts], [data-v2-item-type="secret_request"] [type="submit"]',
     ) === null
   );
 }
