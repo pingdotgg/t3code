@@ -4621,6 +4621,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // Terminal events are volatile; reconnects lose events and restarted servers cannot end lost executions.
     let streamFailure: string | undefined;
     let reconnected = yield* Deferred.make<void>();
+    // Until then `client` is the lost connection, and quick failures use up the caller's retries.
+    const awaitReconnect = Effect.suspend(() =>
+      streamFailure === undefined
+        ? Effect.void
+        : Deferred.await(reconnected).pipe(Effect.timeout(RECONNECT_WAIT), Effect.ignore),
+    );
     const failAll = Effect.fnUntraced(function* (message: string) {
       streamFailure = message;
       yield* Deferred.succeed(reconnected, undefined);
@@ -6383,6 +6389,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               runtimePolicy: threadInput.runtimePolicy,
             });
           }
+          yield* awaitReconnect;
           yield* readModelsOnce(threadInput.runtimePolicy.cwd);
           const model = listedModelRef(threadInput.modelSelection, threadInput.runtimePolicy.cwd);
           if (model === undefined) {
@@ -6454,6 +6461,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       resumeThread: Effect.fn("OpenCode2Adapter.resumeThread")(
         function* (threadInput) {
           const sessionId = yield* sessionIdOf(threadInput.providerThread);
+          yield* awaitReconnect;
           if (threadInput.runtimePolicy !== undefined) {
             yield* readModelsOnce(threadInput.runtimePolicy.cwd);
           }
@@ -6515,9 +6523,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         function* (turnInput) {
           // Waited out before the session's gate, so a rollback or fork is not
           // held behind a reconnect.
-          if (streamFailure !== undefined) {
-            yield* Deferred.await(reconnected).pipe(Effect.timeout(RECONNECT_WAIT), Effect.ignore);
-          }
+          yield* awaitReconnect;
           if (streamFailure !== undefined) {
             return yield* new ProviderAdapter.ProviderAdapterEventStreamError({
               driver,
