@@ -75,6 +75,14 @@ export function resolvePendingUserInputAnswer(
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
+  // A validated default can be a literal space. A blank edit could clear a required number.
+  if (
+    question.initialAnswer !== undefined &&
+    question.required === true &&
+    (!customAnswer || (customAnswer !== question.initialAnswer && !customAnswer.trim()))
+  ) {
+    return null;
+  }
   if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
     return customAnswer;
   }

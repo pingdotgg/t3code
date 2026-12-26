@@ -228,6 +228,7 @@ function buildAskQuestionOptions(
     readonly title?: string;
     readonly description?: string;
   }>,
+  parsed: UserInputQuestion["options"],
 ): {
   readonly options: Array<UserInputQuestion["options"][number]>;
   readonly labelToConst: ReadonlyMap<string, string>;
@@ -258,7 +259,8 @@ function buildAskQuestionOptions(
     }
     used.add(label);
     labelToConst.set(label, entry.const);
-    const description = entry.description?.trim() || label;
+    const option = parsed[index]!;
+    const description = option.description === option.label ? label : option.description;
     return { label, description };
   });
   return { options, labelToConst };
@@ -332,7 +334,9 @@ export const extractAntigravityElicitationForm: NonNullable<
   const builtOptions = isAskQuestion
     ? ordered.map((question) => {
         const entries = rawAskQuestionChoiceEntries(properties[question.id]);
-        return entries === undefined ? undefined : buildAskQuestionOptions(entries);
+        return entries === undefined
+          ? undefined
+          : buildAskQuestionOptions(entries, question.options);
       })
     : [];
   const labelToConstByQuestion = new Map<string, ReadonlyMap<string, string>>();

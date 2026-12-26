@@ -3170,6 +3170,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submissionTarget,
       event,
       onSend: (sendEvent) => {
+        if (isLiteralPendingAnswer) {
+          sendEvent?.preventDefault();
+          onAdvanceActivePendingUserInput();
+          return true;
+        }
         providerInputRejectedRef.current = false;
         onSend(
           sendEvent,
