@@ -91,9 +91,20 @@ export class GitHubStackRebaseFailedError extends Schema.TaggedError<GitHubStack
   }
 }
 
+export class GitHubStackLowerLayersOpenError extends Schema.TaggedError<GitHubStackLowerLayersOpenError>()(
+  "GitHubStackLowerLayersOpenError",
+  { ...stackErrorIdentity, lowerNumbers: Schema.Array(Schema.Int) },
+) {
+  override get message(): string {
+    const layers = this.lowerNumbers.map((number) => `#${number}`).join(", ");
+    return `Pull request #${this.number} sits above open stack layers: ${layers}. Merge those first, or merge the stack.`;
+  }
+}
+
 export type GitHubStackActionError =
   | GitHubStackChangedError
   | GitHubStackUnsupportedError
+  | GitHubStackLowerLayersOpenError
   | GitHubStackResponseInvalidError
   | GitHubStackMergeRejectedError
   | GitHubStackMergePendingError
@@ -115,9 +126,11 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   repository: string;
   host: string;
   number: number;
-  stackNumber: number;
+  stackNumber?: number;
   expectedStackHeads?: ReadonlyArray<PullRequestStackHead>;
   action: PullRequestAction;
+  mergeQueue?: boolean;
+  commitMessage?: string;
   resolveMergeMethod: (
     branch: string,
   ) => Effect.Effect<Exclude<PullRequestMergeMethod, "fast-forward">, E>;
@@ -126,7 +139,7 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   const identity = {
     repository: input.repository,
     number: input.number,
-    stackNumber: input.stackNumber,
+    stackNumber: input.stackNumber ?? 0,
   };
   if (
     input.action !== "merge" &&
@@ -147,15 +160,26 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   const targetIndex = stack?.layers.findIndex((layer) => layer.number === input.number) ?? -1;
   const target = stack?.layers[targetIndex];
   if (
-    stack?.number !== input.stackNumber ||
+    stack === null ||
+    (input.stackNumber !== undefined && stack.number !== input.stackNumber) ||
     target === undefined ||
     (input.action === "update-branch" && targetIndex !== stack.layers.length - 1)
   ) {
     return yield* new GitHubStackChangedError({ ...identity, number: input.number, completed: 0 });
   }
+  identity.stackNumber = stack.number;
   const affectedLayers =
     input.action === "update-branch" ? stack.layers : stack.layers.slice(0, targetIndex + 1);
   const open = affectedLayers.filter((layer) => layer.state !== "merged");
+  if (input.stackNumber === undefined) {
+    const below = open.filter((layer) => layer.number !== input.number);
+    const lowerNumbers = below
+      .filter((layer) => layer.state === "open")
+      .map((layer) => layer.number);
+    if (lowerNumbers.length > 0)
+      return yield* new GitHubStackLowerLayersOpenError({ ...identity, lowerNumbers });
+    if (below.length > 0) return yield* new GitHubStackUnsupportedError({ ...identity });
+  }
   if (input.action !== "update-branch" && target.state !== "open")
     return yield* new GitHubStackUnsupportedError({ ...identity });
   if (
@@ -238,7 +262,10 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
   }
   if (open.some((layer) => layer.isDraft))
     return yield* new GitHubStackUnsupportedError({ ...identity });
-  const mergeMethod = yield* input.resolveMergeMethod(stack.base);
+  const mergeMethod =
+    input.mergeQueue && input.action === "merge"
+      ? undefined
+      : yield* input.resolveMergeMethod(stack.base);
   // Auto-merge is armed by the caller's GraphQL mutation once the layers are pinned here.
   if (input.action === "enable-auto-merge") return mergeMethod;
   const decode = (raw: string) =>
@@ -250,11 +277,14 @@ export const runGitHubStackAction = Effect.fn("runGitHubStackAction")(function* 
     operation: "runGitHubStackAction",
     method: "PUT",
     path: `${endpoint}/pulls/${input.number}/merge-async`,
-    body: {
-      merge_method: mergeMethod,
-      merge_action: "default",
-      sha: target.headSha,
-    },
+    body: input.mergeQueue
+      ? { merge_action: "merge_queue", sha: target.headSha }
+      : {
+          merge_method: mergeMethod,
+          merge_action: "default",
+          sha: target.headSha,
+          ...(input.commitMessage === undefined ? {} : { commit_message: input.commitMessage }),
+        },
   });
   let result = yield* decode(request.body);
   const deadline = (yield* Clock.currentTimeMillis) + 5 * 60_000;

@@ -2686,6 +2686,126 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "routes single-PR merge and auto-merge through stack endpoints for the lowest open stack layer",
+    () =>
+      Effect.gen(function* () {
+        const stackBody = [
+          {
+            number: 3,
+            url: "https://api.github.com/repos/acme/web/stacks/3",
+            base: { ref: "main" },
+            pull_requests: [
+              {
+                number: 5,
+                head: { ref: "zero", sha: "000" },
+                state: "closed",
+                merged_at: "2026-01-01T00:00:00Z",
+              },
+              { number: 6, head: { ref: "one", sha: "aaa" }, state: "open", draft: false },
+              { number: 7, head: { ref: "two", sha: "bbb" }, state: "open", draft: false },
+            ],
+          },
+        ];
+        const stacked = (overrides: Record<string, unknown> = {}) =>
+          actionState({
+            id: "PR_6",
+            headRefOid: "aaa",
+            baseRefName: "main",
+            mergeStateStatus: "CLEAN",
+            stack: { baseRefName: "main" },
+            ...overrides,
+          });
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const target = {
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          number: 6,
+          expectedHeadSha: "aaa",
+          mergeMethod: "squash" as const,
+        };
+        const creditMsg = mergeMessage(
+          "Details\n\nCo-authored-by: Alice <alice@example.com>\nCo-authored-by: Claude <noreply@anthropic.com>",
+        );
+
+        route(
+          ["query PullRequestActionState", stacked()],
+          ["stacks?pull_request=6", stackBody],
+          ["query PullRequestMergeMessage", creditMsg],
+          ["merge-async", { status: "merged", details: {} }],
+        );
+        yield* cli.runPullRequestAction({
+          ...target,
+          action: "merge",
+          removeAgentCreditsOnMerge: true,
+        });
+        expect(variablesOf("mergePullRequest(")).toEqual([]);
+        expect(restCallsTo("merge-async")[0]?.body).toEqual({
+          merge_method: "squash",
+          merge_action: "default",
+          sha: "aaa",
+          commit_message: "Details\n\nCo-authored-by: Alice <alice@example.com>",
+        });
+
+        // Blocked auto-merge arms with includeStack and the cleaned message.
+        route(
+          ["query PullRequestActionState", stacked({ mergeStateStatus: "BLOCKED" })],
+          ["stacks?pull_request=6", stackBody],
+          ["query PullRequestMergeMessage", creditMsg],
+        );
+        yield* cli.runPullRequestAction({
+          ...target,
+          action: "enable-auto-merge",
+          removeAgentCreditsOnMerge: true,
+        });
+        expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([
+          {
+            input: {
+              pullRequestId: "PR_6",
+              mergeMethod: "SQUASH",
+              expectedHeadOid: "aaa",
+              commitBody: "Details\n\nCo-authored-by: Alice <alice@example.com>",
+              includeStack: true,
+            },
+          },
+        ]);
+
+        // A merge queue picks its own method.
+        route(
+          ["query PullRequestActionState", stacked({ isMergeQueueEnabled: true })],
+          ["stacks?pull_request=6", stackBody],
+          ["merge-async", { status: "enqueued", details: {} }],
+        );
+        yield* cli.runPullRequestAction({ ...target, action: "merge" });
+        expect(variablesOf("enqueuePullRequest(")).toEqual([]);
+        expect(restCallsTo("merge-async")[1]?.body).toEqual({
+          merge_action: "merge_queue",
+          sha: "aaa",
+        });
+
+        // Upper layers with open layers below refuse without mutating.
+        route(
+          [
+            "query PullRequestActionState",
+            stacked({ id: "PR_7", headRefOid: "bbb", isMergeQueueEnabled: true }),
+          ],
+          ["stacks?pull_request=7", stackBody],
+        );
+        const upper = yield* Effect.flip(
+          cli.runPullRequestAction({
+            ...target,
+            number: 7,
+            expectedHeadSha: "bbb",
+            action: "merge",
+          }),
+        );
+        expect(upper._tag).toBe("GitHubStackLowerLayersOpenError");
+        expect(upper.message).toContain("#6");
+        expect(restCallsTo("merge-async")).toHaveLength(2);
+      }),
+  );
+
   it.effect.each(["merge"] as const)(
     "removes agent credits from the proposed message for %s",
     (action) =>
