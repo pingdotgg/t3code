@@ -826,6 +826,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   );
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
+  const sharedWakeIndefinite =
+    heading.sharedWakeAt !== null && isIndefiniteSnooze(heading.sharedWakeAt);
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
@@ -1021,7 +1023,13 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
                 tintColorClassName="accent-adaptive-sky-600-400"
                 type="monochrome"
               />
-              <Text className="text-xs text-adaptive-sky-600-400" numberOfLines={1}>
+              <Text
+                className={cn(
+                  sharedWakeIndefinite ? "text-[22px] leading-[17px]" : "text-xs",
+                  "text-adaptive-sky-600-400",
+                )}
+                numberOfLines={1}
+              >
                 {props.sharedWakeLabelText}
               </Text>
             </View>
