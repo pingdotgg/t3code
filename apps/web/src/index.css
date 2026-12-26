@@ -151,6 +151,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --z-sheet: 46;
   --glass-blur: 12px;
   --glass-opacity: 80%;
+  /* Keep bright images behind the floating composer from obscuring its controls. */
+  --chat-composer-glass-opacity: max(var(--glass-opacity), 95%);
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
