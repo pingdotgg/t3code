@@ -132,7 +132,9 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
   requestId: RuntimeRequestId;
 }) {
-  const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"]);
+  const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"], {
+    turnItemRequestIds: [input.requestId],
+  });
   const request = context.projection.runtimeRequests.find(
     (request) => request.id === input.requestId && request.kind === "user_input",
   );
@@ -343,7 +345,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         if (input.action === "list") {
-          const { projection } = yield* readThread(input.threadId, ["runtimeRequests"]);
+          const { projection } = yield* readThread(input.threadId, ["runtimeRequests"], {
+            runtimeRequestStatuses: ["pending"],
+          });
           return {
             requestIds: projection.runtimeRequests
               .filter((request) => request.kind === "user_input" && request.status === "pending")
@@ -479,7 +483,23 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             }));
           }
           case "promote_to_steer": {
-            const targetRunId = yield* required(input.targetRunId, "targetRunId");
+            const { targetRunId } = input;
+            if (targetRunId === undefined) {
+              const { threads, projection } = yield* readThread(input.threadId);
+              const steered = yield* threads
+                .steerQueuedRun({
+                  threadId: projection.thread.id,
+                  commandId: yield* newCommandId(),
+                  queuedRunId: runId,
+                })
+                .pipe(Effect.mapError(dispatchFailure));
+              if (steered) return { delivery: "steered" as const };
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message:
+                  "The thread has no running turn that can take this message now, so it stays queued.",
+              });
+            }
             return yield* dispatch(input.threadId, (common) => ({
               ...common,
               type: "queued-message.promote-to-steer",

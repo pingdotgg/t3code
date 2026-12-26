@@ -288,6 +288,31 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           expect(ops).not.toContain("tunnel.getToken");
         }),
 
+        // Once the host reports a lost DNS record, recovery restores it on the same connected tunnel.
+        Story.Cloudflare.setConnections(box, 1),
+        Story.do("lose the DNS record outside the relay", ({ ctx }) => {
+          ctx.cloudflare.dnsRecords.clear();
+        }),
+        Story.Host.recoverTunnel(box, {
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
+          dnsMissing: true,
+        }),
+        Story.response("same connector token", (res) => {
+          expect(res.status).toBe(200);
+          expect(res.body).toMatchObject({
+            endpoint: { httpBaseUrl: initialBaseUrl },
+            endpointRuntime: { connectorToken: freshConnectorToken },
+          });
+        }),
+        Story.expect("DNS record points at the same tunnel again", (state) => {
+          expect(Array.from(state.ctx.cloudflare.dnsRecords.values())).toMatchObject([
+            {
+              name: new URL(initialBaseUrl).hostname,
+              content: `${state.getLinkedHost(box).tunnelId}.cfargotunnel.com`,
+            },
+          ]);
+        }),
+
         // Forced deprovision disconnects active connectors and removes both tunnel and DNS.
         Story.Cloudflare.setConnections(box, 2),
         Story.do("force deprovision active tunnel", (state) =>

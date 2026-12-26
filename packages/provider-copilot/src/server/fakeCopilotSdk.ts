@@ -151,8 +151,8 @@ export class FakeCopilotSession {
         if (index === -1) throw new Error("Event not found");
         this.history.length = index;
       },
-      compact: async () => {
-        await call("compact");
+      compact: async (instructions) => {
+        await call(instructions === undefined ? "compact" : `compact:${instructions}`);
         return true;
       },
       abortCompaction: () => call("abortCompaction"),
@@ -238,6 +238,7 @@ export class FakeCopilotRuntime {
     }),
     settings: async () => this.settings,
     models: async () => [],
+    ownModels: async () => [],
     autoTiers: async () => [],
     quota: async () => ({ quotaSnapshots: {} }),
     skills: async () => [],

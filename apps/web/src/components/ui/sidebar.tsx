@@ -191,8 +191,15 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
   return {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
+      const mobileQuery = window.matchMedia(SIDEBAR_MOBILE_QUERY);
+      // Otherwise a sheet left open reappears over the page when the window narrows again.
+      const closeSheetWhenWidened = () => {
+        if (!mobileQuery.matches) setOpenMobile(false);
+      };
+      mobileQuery.addEventListener("change", closeSheetWhenWidened);
       return () => {
         listeners.delete(listener);
+        mobileQuery.removeEventListener("change", closeSheetWhenWidened);
       };
     },
     getSnapshot: () => state,

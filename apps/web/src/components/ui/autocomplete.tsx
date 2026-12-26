@@ -4,9 +4,18 @@ import { ChevronsUpDownIcon, XIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { PopupActionsProvider, renderWithCloseOnBack, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
-const Autocomplete = AutocompletePrimitive.Root;
+// The cast keeps Base UI's overloads, which infer an item from flat or grouped `items`.
+const Autocomplete = ((props: AutocompletePrimitive.Root.Props<unknown>) => {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  return (
+    <PopupActionsProvider value={actionsRef}>
+      <AutocompletePrimitive.Root {...props} actionsRef={actionsRef} />
+    </PopupActionsProvider>
+  );
+}) as typeof AutocompletePrimitive.Root;
 
 function AutocompleteInput({
   className,
@@ -98,6 +107,7 @@ function AutocompletePopup({
         anchor={anchor}
         className="z-[130] select-none data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="autocomplete-positioner"
+        render={renderWithCloseOnBack}
         side={side}
         sideOffset={sideOffset}
       >

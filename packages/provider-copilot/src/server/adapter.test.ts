@@ -9,6 +9,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -18,7 +20,13 @@ import {
   makeFakeCopilotAdapter,
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
-import { CopilotSdk, copilotInstanceEnvironment, type CopilotMessageOptions } from "./sdk.ts";
+import { copilotProviderModels } from "./models.ts";
+import {
+  CopilotSdk,
+  copilotEnvironmentProvider,
+  copilotInstanceEnvironment,
+  type CopilotMessageOptions,
+} from "./sdk.ts";
 
 const CWD = "/work/project";
 const MODEL = { instanceId: ProviderInstanceId.make("copilot-test"), model: "auto" };
@@ -98,6 +106,34 @@ const finishBackgroundAgent = (session: FakeCopilotSession) => {
   session.say("The agent found two files");
   session.idle();
 };
+
+describe("copilotEnvironmentProvider", () => {
+  it("takes the provider and model the CLI would, unless a providers file is named", () => {
+    const environment = {
+      COPILOT_PROVIDER_BASE_URL: "https://gateway.test/v1",
+      COPILOT_PROVIDER_BEARER_TOKEN: "secret",
+      COPILOT_PROVIDER_HEADERS: "X-Tenant: a:b\\nX-Team: c",
+      COPILOT_PROVIDER_WIRE_MODEL: "deployment",
+      COPILOT_MODEL: "org/large",
+    };
+    assert.deepEqual(copilotEnvironmentProvider(environment), {
+      providers: [
+        {
+          provider: {
+            name: "custom",
+            baseUrl: "https://gateway.test/v1",
+            bearerToken: "secret",
+            headers: { "X-Tenant": "a:b", "X-Team": "c" },
+          },
+        },
+      ] as never,
+      models: [{ provider: "custom", id: "org/large", name: "org/large", wireModel: "deployment" }],
+    });
+    assert.isUndefined(
+      copilotEnvironmentProvider({ ...environment, COPILOT_PROVIDERS_CONFIG: "/p.json" }),
+    );
+  });
+});
 
 describe("CopilotAdapter", () => {
   it.layer(COPILOT_TEST_LAYER)((it) => {
@@ -233,6 +269,33 @@ describe("CopilotAdapter", () => {
           const wake = yield* thread.turn("", { createdBy: "agent", creationSource: "provider" });
           assert.include(harness.assistantText(wake.turn), "two files");
           assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
+        }),
+      ),
+    );
+
+    it.effect("a failed answer keeps its background agent and delivers the result", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              launchBackgroundAgent(session, message);
+              session.emit("session.error", { errorType: "query", message: "Overloaded" });
+              session.idle();
+            },
+          });
+          const { terminal } = yield* thread.turn("Launch and keep working");
+          assert.equal(terminal.status, "failed");
+          assert.isTrue(terminal.childTurnsContinue);
+          assert.equal(harness.subagents().at(-1)?.status, "running");
+          assert.notInclude(copilot.session.calls, "cancelTask:agent-1");
+          finishBackgroundAgent(copilot.session);
+          yield* harness.awaitEventOf(
+            "subagent.updated",
+            ({ subagent }) => subagent.status === "completed",
+          );
+          yield* (yield* ProviderContinuationRequests).take;
+          const wake = yield* thread.turn("", { createdBy: "agent", creationSource: "provider" });
+          assert.include(harness.assistantText(wake.turn), "two files");
         }),
       ),
     );
@@ -811,6 +874,21 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("compacts with the instructions after /compact instead of sending them", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("hello");
+          yield* thread.turn("/compact keep the schema");
+          assert.include(copilot.session.calls, "compact:keep the schema");
+          assert.lengthOf(
+            copilot.session.calls.filter((call) => call.startsWith("send")),
+            1,
+          );
+        }),
+      ),
+    );
+
     it.effect("sends a mentioned skill's instructions with the prompt", () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -905,6 +983,64 @@ describe("CopilotAdapter", () => {
           assert.equal(current, "gateway/team/large");
           yield* Effect.promise(() => opened.switchModel("gateway/small", {}));
           assert.equal(current, "gateway/small");
+        }),
+      ),
+    );
+
+    it.effect("offers the reasoning levels providers.json gives a saved model", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const model = { provider: "azure", id: "gpt-6-luna", maxPromptTokens: 922_000 };
+          const provider = { name: "azure", baseUrl: "https://gateway.test/v1" };
+          const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+          yield* (yield* FileSystem.FileSystem).writeFileString(
+            (yield* Path.Path).join(home, "providers.json"),
+            JSON.stringify({
+              providers: [provider],
+              models: [
+                {
+                  ...model,
+                  capabilities: { supports: { vision: true, reasoning_effort: ["low", "high"] } },
+                },
+              ],
+            }),
+          );
+          // Copilot CLI 1.0.129 leaves `reasoning_effort` out of what it reads back.
+          const read = {
+            providers: [{ provider }],
+            models: [{ ...model, capabilities: { supports: { vision: true } } }],
+          };
+          const client = CopilotClient.prototype;
+          const spies = [
+            vi.spyOn(client, "start").mockResolvedValue(undefined),
+            vi.spyOn(client, "stop").mockResolvedValue(undefined as never),
+            vi
+              .spyOn(client, "rpc", "get")
+              .mockReturnValue({ providers: { config: { read: async () => read } } } as never),
+          ];
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              for (const spy of spies) spy.mockRestore();
+            }),
+          );
+
+          const copilot = yield* (yield* CopilotSdk).open({
+            binaryPath: process.execPath,
+            environment: { COPILOT_HOME: home },
+            cwd: CWD,
+          });
+          const [listed] = copilotProviderModels(
+            yield* Effect.promise(() => copilot.ownModels()),
+            [],
+          );
+          assert.equal(listed?.slug, "azure/gpt-6-luna");
+          const reasoning = listed?.capabilities?.optionDescriptors?.find(
+            ({ id }) => id === "reasoningEffort",
+          );
+          assert.deepEqual(
+            reasoning?.type === "select" ? reasoning.options.map(({ id }) => id) : [],
+            ["low", "high"],
+          );
         }),
       ),
     );
