@@ -61,6 +61,7 @@ import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
 } from "./lib/windowControlsOverlay";
+import { isMacPlatform } from "./lib/utils";
 import { isLocalEnvironmentDisabled } from "./localEnvironment";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
@@ -117,6 +118,14 @@ function startClientAppearance(): void {
         root.style.removeProperty("--glass-blur");
         root.style.removeProperty("--glass-backdrop-filter");
       }
+      // At 100% the shared glass has no filter, so skip the extra render pass. A few hardcoded
+      // blurs remain.
+      root.classList.toggle(
+        "mac-chromium-glass",
+        settings.glassOpacity !== 100 &&
+          isMacPlatform(navigator.platform) &&
+          /\bChrom(e|ium)\//.test(navigator.userAgent),
+      );
     }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||

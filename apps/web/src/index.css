@@ -1999,6 +1999,14 @@ body {
   overflow: hidden;
 }
 
+/* On high-refresh Macs, Chromium can drop dialogs and glass for a frame while a backdrop-filter
+   draws in the window's root render pass (https://issues.chromium.org/issues/524030512). The hint
+   moves the app and its portals into a non-root pass without filtering anything. Body fills the
+   viewport and never scrolls, so fixed elements keep their place. */
+html.mac-chromium-glass body {
+  will-change: filter;
+}
+
 #root {
   height: 100%;
   width: 100%;
