@@ -18,6 +18,7 @@ import {
   type TerminalWriteInput,
   type TerminalEvent,
   type TerminalOpenInput,
+  type TerminalSessionSnapshot,
 } from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FfiRs from "ffi-rs";
@@ -2838,42 +2839,59 @@ it.layer(
       }),
   );
 
-  it.effect("puts the size back after a repaint and leaves a completely replayed PTY alone", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      yield* manager.open(openInput());
-      const process = ptyAdapter.processes[0]!;
-      const nudged = yield* Deferred.make<void>();
-      const restored = yield* Deferred.make<void>();
-      const resize = process.resize.bind(process);
-      process.resize = (cols, rows) => {
-        resize(cols, rows);
-        Deferred.doneUnsafe(rows === 24 ? restored : nudged, Effect.void);
-      };
-      const attach = (maxHistoryBytes: number) =>
-        Effect.acquireRelease(
-          manager.attachStream({ ...openInput(), maxHistoryBytes }, () => Effect.void),
-          (detach) => Effect.sync(detach),
+  it.effect(
+    "repaints for each cut replay, including a caught-up client's, and puts the size back",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        yield* manager.open(openInput());
+        const process = ptyAdapter.processes[0]!;
+        const resizedRows = yield* Queue.unbounded<number>();
+        const resize = process.resize.bind(process);
+        process.resize = (cols, rows) => {
+          resize(cols, rows);
+          Queue.offerUnsafe(resizedRows, rows);
+        };
+        const attach = Effect.fnUntraced(function* (
+          maxHistoryBytes: number,
+          cursor: Pick<TerminalSessionSnapshot, "sessionGeneration"> & {
+            readonly afterSequence?: number | undefined;
+          } = {},
+        ) {
+          const snapshots: TerminalSessionSnapshot[] = [];
+          const detach = yield* manager.attachStream(
+            { ...openInput(), maxHistoryBytes, ...cursor },
+            (event) =>
+              Effect.sync(() => {
+                if (event.type === "snapshot") snapshots.push(event.snapshot);
+              }),
+          );
+          detach();
+          return snapshots[0]!;
+        });
+        const received = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "output"
+            ? Deferred.succeed(received, undefined).pipe(Effect.asVoid)
+            : Effect.void,
         );
-      const received = yield* Deferred.make<void>();
-      const unsubscribe = yield* manager.subscribe((event) =>
-        event.type === "output"
-          ? Deferred.succeed(received, undefined).pipe(Effect.asVoid)
-          : Effect.void,
-      );
-      process.emitData("0123456789");
-      yield* Deferred.await(received);
-      unsubscribe();
+        process.emitData("0123456789");
+        yield* Deferred.await(received);
+        unsubscribe();
 
-      yield* attach(1024);
-      yield* attach(4);
-      yield* Deferred.await(nudged);
-      yield* Deferred.await(restored);
-      expect(process.resizeCalls).toEqual([
-        { cols: 100, rows: 23 },
-        { cols: 100, rows: 24 },
-      ]);
-    }).pipe(Effect.provide(layerWithHostPlatform("linux"))),
+        yield* attach(1024);
+        const full = yield* attach(4);
+        expect(yield* Queue.takeN(resizedRows, 2)).toEqual([23, 24]);
+
+        // A remounted view replays the client's own buffer, which is cut at the same size.
+        const caughtUp = yield* attach(4, {
+          afterSequence: full.sequence,
+          sessionGeneration: full.sessionGeneration,
+        });
+        expect(caughtUp).toMatchObject({ incremental: true, history: "" });
+        expect(yield* Queue.takeN(resizedRows, 2)).toEqual([23, 24]);
+        expect(process.resizeCalls).toHaveLength(4);
+      }).pipe(Effect.provide(layerWithHostPlatform("linux"))),
   );
 
   it.effect("observes terminal history and live output without changing the process", () =>

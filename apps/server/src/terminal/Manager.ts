@@ -4453,7 +4453,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.stopOnSettle = input.stopOnSettle;
     }
     const attached = snapshotForAttach(session, input);
-    if (!resized && !attached.incremental) yield* repaintCutScreen(session, input.maxHistoryBytes);
+    // A client with a cursor can still have a new, empty view that replays its own cut buffer.
+    if (!resized) yield* repaintCutScreen(session, input.maxHistoryBytes);
     return attached;
   });
 
