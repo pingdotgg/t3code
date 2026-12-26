@@ -28,8 +28,6 @@ export interface SourceControlProviderContext {
   readonly remoteName: string;
   readonly remoteUrl: string;
   readonly requestedHost?: string;
-  /** The server ssh connects to, when the remote's host is an alias from the user's ssh config. */
-  readonly sshHostName?: string;
 }
 
 export interface SourceControlRefSelector {

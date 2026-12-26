@@ -482,27 +482,6 @@ function refineWithSpec(input: {
   );
 }
 
-// A CLI can hold its login under the alias itself, when that is also the server's short name.
-function refineAsWrittenFirst(input: Parameters<typeof refineWithSpec>[0]) {
-  const { sshHostName, ...context } = input.context;
-  const asWritten = refineWithSpec({ ...input, context });
-  if (sshHostName === undefined || input.spec.type !== "cli") return asWritten;
-  const resolved = refineWithSpec(input);
-  return asWritten.pipe(
-    Effect.matchEffect({
-      // Finding nothing on the server does not answer for the name that failed.
-      onFailure: (error) =>
-        resolved.pipe(
-          Effect.filterOrFail(
-            (provider) => provider !== null,
-            () => error,
-          ),
-        ),
-      onSuccess: (provider) => (provider === null ? resolved : Effect.succeed(provider)),
-    }),
-  );
-}
-
 export const refineUnknownRemoteProvider = Effect.fn("refineUnknownRemoteProvider")(
   function* (input: {
     readonly specs: ReadonlyArray<SourceControlProviderDiscoverySpec>;
@@ -511,7 +490,7 @@ export const refineUnknownRemoteProvider = Effect.fn("refineUnknownRemoteProvide
     readonly context: SourceControlProvider.SourceControlProviderContext;
   }): Effect.fn.Return<UnknownRemoteVerdict> {
     const results = yield* Effect.forEach(input.specs, (spec) =>
-      refineAsWrittenFirst({ ...input, spec }).pipe(Effect.result),
+      refineWithSpec({ ...input, spec }).pipe(Effect.result),
     );
     // An earlier integration that could not answer might have claimed this host.
     let settled = true;

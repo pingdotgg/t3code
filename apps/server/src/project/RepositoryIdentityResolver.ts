@@ -221,9 +221,8 @@ export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshRes
     if (!match) return remoteUrl;
     const [, scheme = "", user = "", host = "", rest = ""] = match;
     if (sourceControlDefinitions.findByPublicHost(host)) return remoteUrl;
-    const config = yield* runSsh(["-G", `${user}${host}`]).pipe(Effect.option);
-    if (config._tag === "None") return remoteUrl;
-    const hostName = config.value
+    const config = yield* runSsh(["-G", `${user}${host}`]);
+    const hostName = config
       .split("\n")
       .find((line) => line.startsWith("hostname "))
       ?.slice("hostname ".length)
@@ -447,25 +446,27 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     return new Unresolved({ stamp: stampCoversConfig ? configStamp : undefined });
   }
   const originUrl = remotes.get("origin");
-  const runSsh = (args: ReadonlyArray<string>) =>
-    processRunner
-      .run({
-        command: "ssh",
-        args,
-        timeout: Duration.seconds(5),
-        maxOutputBytes: 64_000,
-        outputMode: "truncate",
-        timeoutBehavior: "timedOutResult",
-      })
-      .pipe(
-        Effect.filterOrFail((result) => result.code === 0),
-        Effect.map((result) => result.stdout),
-      );
-  const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl, runSsh);
+  const resolveSshAlias = (remoteUrl: string) =>
+    sshResolvedRemoteUrl(remoteUrl, (args) =>
+      processRunner
+        .run({
+          command: "ssh",
+          args,
+          timeout: Duration.seconds(5),
+          maxOutputBytes: 64_000,
+          outputMode: "truncate",
+          timeoutBehavior: "timedOutResult",
+        })
+        .pipe(
+          Effect.filterOrFail((result) => result.code === 0),
+          Effect.map((result) => result.stdout),
+        ),
+    ).pipe(Effect.orElseSucceed(() => remoteUrl));
+  const keyUrl = yield* resolveSshAlias(remote.remoteUrl);
   const originKeyUrl =
     originUrl === undefined || originUrl === remote.remoteUrl
       ? keyUrl
-      : yield* sshResolvedRemoteUrl(originUrl, runSsh);
+      : yield* resolveSshAlias(originUrl);
   return buildRepositoryIdentity({
     ...remote,
     keyUrl,
