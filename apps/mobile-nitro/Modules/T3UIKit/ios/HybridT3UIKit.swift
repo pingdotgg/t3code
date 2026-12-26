@@ -209,31 +209,63 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func shareFile(base64: String, fileName: String) throws -> any Promise<Bool> {
     return .async { @MainActor in
-      guard let bytes = Data(base64Encoded: base64), let presenter = topViewController() else {
-        return false
+      guard let bytes = Data(base64Encoded: base64),
+        let file = try? Self.stagedShareFile(named: fileName),
+        (try? bytes.write(to: file)) != nil
+      else { return false }
+      return await Self.presentShareSheet(for: file) ?? false
+    }
+  }
+
+  func shareFileFromURL(
+    url: String, fileName: String, mimeType: String, shouldShare: any Callback<(), Bool>
+  ) throws -> any Promise<Void>
+  {
+    // Share targets read the type from the file's extension.
+    let _ = mimeType
+    return .async {
+      guard let target = URL(string: url) else {
+        throw RuntimeError("Invalid file URL.")
       }
-      let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
-      let name = (fileName as NSString).lastPathComponent
-      let file = directory.appendingPathComponent(name.isEmpty ? "file" : name)
-      do {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try bytes.write(to: file)
-      } catch {
-        return false
+      let (downloaded, response) = try await URLSession.shared.download(from: target)
+      defer { try? FileManager.default.removeItem(at: downloaded) }
+      if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+        throw RuntimeError("Could not download the file (\(http.statusCode)).")
       }
-      return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-        let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-        share.popoverPresentationController?.sourceView = presenter.view
-        share.popoverPresentationController?.sourceRect = CGRect(
-          x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
-        share.popoverPresentationController?.permittedArrowDirections = []
-        share.completionWithItemsHandler = { _, completed, _, _ in
-          try? FileManager.default.removeItem(at: directory)
-          continuation.resume(returning: completed)
-        }
-        presenter.present(share, animated: true)
+      guard try await shouldShare.callAsync() else { return }
+      let file = try Self.stagedShareFile(named: fileName)
+      try FileManager.default.moveItem(at: downloaded, to: file)
+      guard await Self.presentShareSheet(for: file) != nil else {
+        throw RuntimeError("Could not open the share sheet.")
       }
+    }
+  }
+
+  /// Where to write a file to share: a temporary directory of its own keeps its name intact.
+  private static func stagedShareFile(named fileName: String) throws -> URL {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let name = (fileName as NSString).lastPathComponent
+    return directory.appendingPathComponent(name.isEmpty ? "file" : name)
+  }
+
+  /// Shares a staged file and deletes it once the sheet closes. Whether the user shared it, or nil
+  /// when no sheet could open.
+  @MainActor
+  private static func presentShareSheet(for file: URL) async -> Bool? {
+    defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+    guard let presenter = topViewController() else { return nil }
+    return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+      let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+      share.popoverPresentationController?.sourceView = presenter.view
+      share.popoverPresentationController?.sourceRect = CGRect(
+        x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+      share.popoverPresentationController?.permittedArrowDirections = []
+      share.completionWithItemsHandler = { _, completed, _, _ in
+        continuation.resume(returning: completed)
+      }
+      presenter.present(share, animated: true)
     }
   }
 

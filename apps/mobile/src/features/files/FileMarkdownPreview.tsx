@@ -123,6 +123,8 @@ export function FileMarkdownPreview(props: {
   readonly relativePath: string;
   readonly threadId: ThreadId | null;
   readonly onRefresh?: () => Promise<void> | void;
+  /** Each piece is its own native text, so Select All stops at one; this copies the whole file. */
+  readonly copyDocumentAction?: { readonly title: string; readonly onPress: () => void };
 }) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -291,6 +293,7 @@ export function FileMarkdownPreview(props: {
       resolveImageSource={resolveImageSource}
       onImagePress={onImagePress}
       textStyle={styles.nativeTextStyle}
+      copyDocumentAction={props.copyDocumentAction}
     />
   );
   const modals = (

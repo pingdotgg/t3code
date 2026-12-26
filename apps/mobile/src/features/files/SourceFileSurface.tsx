@@ -1,5 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useGT } from "gt-react-native";
+import { selectableSourceHtml, selectableSourceScript } from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -39,12 +40,10 @@ import {
 } from "./nativeSourceFileAdapter";
 import { SourceText } from "@t3tools/mobile-source-text";
 
-import {
-  boundedSelectableSourceTokens,
-  prepareSourceFileDocument,
-  selectableSourceHtml,
-} from "./source-file-document";
+import { boundedSelectableSourceTokens, prepareSourceFileDocument } from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
+
+const NATIVE_SELECTION_MAX_CHARS = 1024 * 1024;
 
 interface SourceFileSurfaceProps {
   readonly contents: string;
@@ -293,8 +292,11 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   ) : undefined;
 
   const usesLineList = !props.selectable;
-  // Android lays out a full selectable TextView on the UI thread, which can stall large files.
-  const usesWebSelection = props.selectable === true && Platform.OS === "android";
+  // One selectable native text lays out the whole file on the UI thread: Android stalls at any
+  // size and iOS past the 1 MB preview, so those select in a web page instead.
+  const usesWebSelection =
+    props.selectable === true &&
+    (Platform.OS === "android" || normalizedContents.length > NATIVE_SELECTION_MAX_CHARS);
   const usesTextSelection = props.selectable === true && !usesWebSelection;
 
   // Layout effect so a pending jump is cancelled in the commit that swaps the file.
@@ -397,16 +399,14 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
         }),
       }}
       originWhitelist={["*"]}
-      // Android pastes copied HTML as styled text with collapsed whitespace, so copy plain text.
-      // Wrapped text reflows once the WebView reaches its final width, so scroll again then.
-      injectedJavaScript={`addEventListener("copy",(event)=>{event.clipboardData.setData("text/plain",getSelection().toString());event.preventDefault();});${
-        targetIndex === null
-          ? ""
-          : `const line=document.getElementById("L${targetIndex + 1}");const reveal=()=>line?.scrollIntoView({block:"center"});reveal();addEventListener("resize",reveal,{once:true});`
-      }true;`}
+      injectedJavaScript={selectableSourceScript(targetIndex)}
       domStorageEnabled={false}
       cacheEnabled={false}
       setSupportMultipleWindows={false}
+      // react-native-webview on iOS requires onMessage for injectedJavaScript to run.
+      onMessage={() => {}}
+      // react-native-webview defaults to "never", which starts the text under the header.
+      contentInsetAdjustmentBehavior={usesAutomaticInsets ? "automatic" : "never"}
       onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}
       style={{ flex: 1, backgroundColor: "transparent" }}
     />

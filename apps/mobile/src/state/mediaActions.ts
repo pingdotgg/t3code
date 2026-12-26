@@ -19,7 +19,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, ToastAndroid } from "react-native";
 
 import { useRefreshAssetUrl } from "./assets";
@@ -55,6 +55,8 @@ export function useMediaActions(
   options?: {
     /** Lets a started save finish after the viewer closes; only its result UI stops with unmount. */
     readonly keepSavingAfterClose?: boolean;
+    /** One file viewer can switch files without unmounting. */
+    readonly shareTargetKey?: string;
     readonly onAttachFile?: AttachPreviewFile | undefined;
   },
 ) {
@@ -82,14 +84,29 @@ export function useMediaActions(
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [busy, setBusy] = useState<"share" | "save-to-library" | "attach-file" | null>(null);
   const [saved, setSaved] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
-  useEffect(
-    () => () => {
+  const shareTargetKey = options?.shareTargetKey;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retire the previous file's download before the next file becomes interactive
+  useLayoutEffect(() => {
+    const cancel = () => {
       controller.current?.abort();
+      controller.current = null;
       if (savedTimer.current !== null) clearTimeout(savedTimer.current);
-    },
-    [],
-  );
+    };
+    const reset = () => {
+      setBusy(null);
+      setSaved(false);
+    };
+    if (shareTargetKey === undefined) return cancel;
+    reset();
+    const unsubscribe = navigation.addListener("blur", () => {
+      cancel();
+      reset();
+    });
+    return () => {
+      unsubscribe();
+      cancel();
+    };
+  }, [navigation, shareTargetKey]);
 
   const run = (
     kind: NonNullable<typeof busy>,

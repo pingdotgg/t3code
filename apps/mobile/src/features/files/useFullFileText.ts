@@ -1,74 +1,79 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
+import { readFullFileTextResponse } from "@t3tools/client-runtime/file-preview";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useMemo } from "react";
+import { fetch } from "expo/fetch";
 
-import { connectionAtomRuntime } from "../../connection/runtime";
 import { useShownValue } from "../../lib/useShownValue";
 import { useAssetUrlState } from "../../state/assets";
 
-// Whole-file reads past this stay on the 1 MB RPC preview; a phone lays out every source row.
-export const MOBILE_FULL_FILE_MAX_BYTES = 8 * 1024 * 1024;
+class FullFileTextReadError extends Schema.TaggedError<FullFileTextReadError>()(
+  "FullFileTextReadError",
+  { cause: Schema.Defect() },
+) {}
 
 /**
  * A refresh can keep the URL, so the key also carries the revision it downloads for. No idle TTL:
  * the revision cannot see a same-size edit, so a reopened file downloads its text again.
  */
 const fullFileTextAtom = Atom.family((key: string) => {
-  const [uri] = JSON.parse(key) as [string, string];
-  return connectionAtomRuntime
-    .atom(
-      HttpClient.get(uri).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => {
-          // The file can grow after the preview read; never buffer past the cap. React Native's
-          // fetch buffers the whole body, so a response without a length is refused, not trusted.
-          const length = Number(response.headers["content-length"] ?? Number.NaN);
-          return Number.isFinite(length) && length <= MOBILE_FULL_FILE_MAX_BYTES
-            ? response.text
-            : Effect.succeed(null);
-        }),
-        Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
-      ),
-    )
-    .pipe(Atom.withLabel(`full-file-text:${key}`));
+  const [uri, , sizeBytes] = JSON.parse(key) as [string, string, number];
+  return Atom.make(
+    // React Native's own fetch buffers the whole body; expo/fetch streams it, so the cap holds.
+    Effect.tryPromise({
+      try: async (signal) => {
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        if (signal.aborted) {
+          controller.abort();
+        } else {
+          signal.addEventListener("abort", abort, { once: true });
+        }
+        try {
+          const response = await fetch(uri, {
+            signal: controller.signal,
+            headers: { "Cache-Control": "no-cache" },
+          });
+          return await readFullFileTextResponse(response, { sizeBytes });
+        } finally {
+          signal.removeEventListener("abort", abort);
+          // On iOS, expo/fetch reader.cancel() stops delivery without cancelling URLSessionTask.
+          controller.abort();
+        }
+      },
+      catch: (cause) => new FullFileTextReadError({ cause }),
+    }),
+  ).pipe(Atom.withLabel(`full-file-text:${key}`));
 });
 
 const noFullFileTextAtom = Atom.make(AsyncResult.success(null));
 
 /**
- * Downloads a thread file's full text past the 1 MB RPC preview; null while loading, after a
- * failure, or when disabled. A new `revision` downloads it again.
+ * Downloads a workspace file's full text past the 1 MB RPC preview; null while loading, after a
+ * failure, or when `resource` is null. A new `revision` downloads it again.
  */
 export function useFullFileText(input: {
   readonly environmentId: EnvironmentId | null;
-  readonly threadId: ThreadId | null;
-  readonly absolutePath: string | null;
+  /** An attachment download: workspace-file URLs serve only previewable types. */
+  readonly resource: AssetResource | null;
   readonly revision: string;
+  /** The file's size on the host; a shorter download was cut off, so its text is not shown. */
+  readonly sizeBytes: number;
 }): string | null {
-  const { threadId, absolutePath } = input;
-  // Workspace-file URLs serve only previewable types; an attachment download serves any file.
-  const resource = useMemo<AssetResource | null>(
-    () =>
-      threadId === null || absolutePath === null
-        ? null
-        : { _tag: "media-file", threadId, path: absolutePath, disposition: "attachment" },
-    [threadId, absolutePath],
-  );
-  const assetUrl = useAssetUrlState(input.environmentId, resource, input.revision);
-  const uri = resource !== null && assetUrl._tag === "Success" ? assetUrl.url : null;
+  const assetUrl = useAssetUrlState(input.environmentId, input.resource, input.revision);
+  const uri = input.resource !== null && assetUrl._tag === "Success" ? assetUrl.url : null;
   const result = useAtomValue(
-    uri === null ? noFullFileTextAtom : fullFileTextAtom(JSON.stringify([uri, input.revision])),
+    uri === null
+      ? noFullFileTextAtom
+      : fullFileTextAtom(JSON.stringify([uri, input.revision, input.sizeBytes])),
   );
   // The caller keeps showing the 1 MB preview and its partial-file notice.
   return useShownValue(
-    JSON.stringify([input.environmentId, resource, input.revision]),
+    JSON.stringify([input.environmentId, input.resource, input.revision]),
     AsyncResult.isSuccess(result) ? result.value : null,
   );
 }

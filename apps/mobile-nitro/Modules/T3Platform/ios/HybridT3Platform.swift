@@ -276,10 +276,13 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async { @MainActor in UIPasteboard.general.string }
   }
 
-  func copyText(text: String) throws {
-    DispatchQueue.main.async {
+  func copyText(text: String, verify: Bool) throws -> any Promise<Bool> {
+    // The pasteboard takes text of any size, and reading it back can ask the user first.
+    let _ = verify
+    return .async { @MainActor in
       UIPasteboard.general.string = text
       UINotificationFeedbackGenerator().notificationOccurred(.success)
+      return true
     }
   }
 
