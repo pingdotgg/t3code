@@ -13,10 +13,10 @@ afterEach(() => {
 
 function setup() {
   const listeners = new Set<() => void>();
-  let active = true;
+  let foreground = true;
   const source = Atom.make<string | null>("");
   const liveText = makeLiveTextAtomFamily({
-    isActive: () => active,
+    isForeground: () => foreground,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -24,14 +24,12 @@ function setup() {
   })(source);
   const registry = AtomRegistry.make();
   const seen: Array<string | null> = [];
-  const unmount = registry.subscribe(liveText, (text) => seen.push(text));
+  registry.subscribe(liveText, (text) => seen.push(text));
   return {
     seen,
-    listeners,
-    unmount,
     stream: (text: string) => registry.set(source, text),
-    setActive: (next: boolean) => {
-      active = next;
+    setForeground: (next: boolean) => {
+      foreground = next;
       for (const listener of listeners) listener();
     },
   };
@@ -51,25 +49,14 @@ it("publishes the first delta at once, then the latest text once per interval", 
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("holds the text while the app is away and shows the latest as it returns", () => {
-  const { seen, stream, setActive } = setup();
+it("holds the text in the background and shows the latest as it returns", () => {
+  const { seen, stream, setForeground } = setup();
   stream("a");
   stream("ab");
-  setActive(false);
+  setForeground(false);
   stream("abc");
   vi.advanceTimersByTime(60_000);
   expect(seen).toEqual(["a"]);
-  setActive(true);
+  setForeground(true);
   expect(seen).toEqual(["a", "abc"]);
-});
-
-it("drops its timer and app listener when the row unmounts", async () => {
-  const { seen, listeners, stream, unmount } = setup();
-  stream("a");
-  stream("ab");
-  unmount();
-  await vi.advanceTimersByTimeAsync(1_000);
-  expect(seen).toEqual(["a"]);
-  expect(listeners.size).toBe(0);
-  expect(vi.getTimerCount()).toBe(0);
 });

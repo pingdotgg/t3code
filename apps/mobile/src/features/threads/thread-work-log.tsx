@@ -66,6 +66,7 @@ import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
+import { liveTextAtom } from "../../state/live-text";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -673,7 +674,7 @@ function ThreadReasoningGroupEntry(props: {
     props.row.projectedItem.item.type === "reasoning" ? props.row.projectedItem.item : null;
   const liveReasoningText = useAtomValue(
     props.row.lifecycleStatus === "inProgress" && reasoning?.streaming && props.detailRef != null
-      ? environmentThreadDetails.reasoningTextAtom(props.detailRef, reasoning.id)
+      ? liveTextAtom(environmentThreadDetails.reasoningTextAtom(props.detailRef, reasoning.id))
       : NO_STREAMING_TEXT,
   );
   const fetchedDetail = useTurnItemDetail(
@@ -1248,7 +1249,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   const liveReasoningText = useAtomValue(
     row.lifecycleStatus === "inProgress" && reasoning?.streaming && props.detailRef != null
-      ? environmentThreadDetails.reasoningTextAtom(props.detailRef, reasoning.id)
+      ? liveTextAtom(environmentThreadDetails.reasoningTextAtom(props.detailRef, reasoning.id))
       : NO_STREAMING_TEXT,
   );
   const failureItem = row.projectedItem.item;
@@ -1880,7 +1881,9 @@ export function ThreadWorkGroupToggle(props: {
   const serverIcon = useMcpServerIcon(props.toolSourceKey);
   const liveReasoningText = useAtomValue(
     props.detailRef != null && props.streamingThoughtItemId !== undefined
-      ? environmentThreadDetails.reasoningTextAtom(props.detailRef, props.streamingThoughtItemId)
+      ? liveTextAtom(
+          environmentThreadDetails.reasoningTextAtom(props.detailRef, props.streamingThoughtItemId),
+        )
       : NO_STREAMING_TEXT,
   );
   const thought =
@@ -2001,10 +2004,17 @@ export function ThreadThinkingRow(props: {
   const liveText = useAtomValue(
     props.detailRef != null && props.streamingSource !== undefined
       ? props.streamingSource.type === "reasoning"
-        ? environmentThreadDetails.reasoningTextAtom(props.detailRef, props.streamingSource.itemId)
-        : environmentThreadDetails.assistantMessageTextAtom(
-            props.detailRef,
-            props.streamingSource.itemId,
+        ? liveTextAtom(
+            environmentThreadDetails.reasoningTextAtom(
+              props.detailRef,
+              props.streamingSource.itemId,
+            ),
+          )
+        : liveTextAtom(
+            environmentThreadDetails.assistantMessageTextAtom(
+              props.detailRef,
+              props.streamingSource.itemId,
+            ),
           )
       : NO_STREAMING_TEXT,
   );

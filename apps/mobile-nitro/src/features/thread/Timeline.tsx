@@ -1257,8 +1257,12 @@ const ThinkingRow = memo(function ThinkingRow(props: {
   const liveText = useAtomValue(
     streamingSource !== undefined
       ? streamingSource.type === "reasoning"
-        ? environmentThreadDetails.reasoningTextAtom(threadRef, streamingSource.itemId)
-        : environmentThreadDetails.assistantMessageTextAtom(threadRef, streamingSource.itemId)
+        ? liveTextAtom(
+            environmentThreadDetails.reasoningTextAtom(threadRef, streamingSource.itemId),
+          )
+        : liveTextAtom(
+            environmentThreadDetails.assistantMessageTextAtom(threadRef, streamingSource.itemId),
+          )
       : noStreamingText,
   );
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
@@ -1292,7 +1296,9 @@ const WorkToggle = memo(function WorkToggle(props: {
   const { entry } = props;
   const liveReasoningText = useAtomValue(
     entry.streamingThoughtItemId !== undefined
-      ? environmentThreadDetails.reasoningTextAtom(threadRef, entry.streamingThoughtItemId)
+      ? liveTextAtom(
+          environmentThreadDetails.reasoningTextAtom(threadRef, entry.streamingThoughtItemId),
+        )
       : noStreamingText,
   );
   const thought =
@@ -1649,7 +1655,7 @@ const WorkRow = memo(function WorkRow(props: {
   const item = row.projectedItem.item;
   const liveReasoningText = useAtomValue(
     row.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
-      ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
+      ? liveTextAtom(environmentThreadDetails.reasoningTextAtom(threadRef, item.id))
       : noStreamingText,
   );
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);

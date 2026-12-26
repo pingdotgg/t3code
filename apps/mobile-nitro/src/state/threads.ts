@@ -103,8 +103,10 @@ export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId
   deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
 
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
+
+/** The streamed text of `source`, paced for a row to draw and held while the app is in the background. */
 export const liveTextAtom = makeLiveTextAtomFamily({
-  isActive: () => currentAppState() === "active",
+  isForeground: () => currentAppState() !== "background",
   subscribe: onAppStateChange,
 });
 

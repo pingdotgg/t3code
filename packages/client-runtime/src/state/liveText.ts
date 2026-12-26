@@ -7,11 +7,11 @@ const LIVE_TEXT_INTERVAL_MS = 100;
 /**
  * Streamed text as a row should draw it. `source` holds the whole text after every delta, and
  * laying out a long reply costs far more than reading it, so the atom publishes the latest text
- * at most once per interval, and nothing while the app is not active. It catches up in the same
- * task the app returns in.
+ * at most once per interval, and nothing while the app is in the background. It catches up in the
+ * same task the app returns in.
  */
 export function makeLiveTextAtomFamily(app: {
-  readonly isActive: () => boolean;
+  readonly isForeground: () => boolean;
   readonly subscribe: (onChange: () => void) => () => void;
 }) {
   return Atom.family((source: Atom.Atom<string | null>) =>
@@ -26,7 +26,7 @@ export function makeLiveTextAtomFamily(app: {
       };
       const publish = () => {
         cancel();
-        if (!app.isActive() || published === latest) return;
+        if (!app.isForeground() || published === latest) return;
         published = latest;
         nextPublishAt = performance.now() + LIVE_TEXT_INTERVAL_MS;
         get.setSelf(latest);
@@ -35,7 +35,7 @@ export function makeLiveTextAtomFamily(app: {
       get.addFinalizer(app.subscribe(publish));
       get.subscribe(source, (text) => {
         latest = text;
-        if (timer !== undefined || !app.isActive()) return;
+        if (timer !== undefined || !app.isForeground()) return;
         const wait = nextPublishAt - performance.now();
         if (wait <= 0) publish();
         else timer = setTimeout(publish, wait);
