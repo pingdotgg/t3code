@@ -92,7 +92,12 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
   };
 }
 
-function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEvent): void {
+function openLinkInPreview({
+  tabId,
+  url,
+  background,
+  openedByAgent,
+}: DesktopPreviewOpenLinkEvent): void {
   const source = hostedBrowserSessions(
     readActivePreviewSessions(),
     appAtomRegistry.get(primaryEnvironmentIdAtom),
@@ -103,6 +108,7 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
     url,
     openPreview: (input) => runAtomCommand(appAtomRegistry, previewEnvironment.open, input),
     profileId: source.snapshot.profileId,
+    agentOpenerTabId: openedByAgent ? source.snapshot.tabId : undefined,
     background,
   });
 }

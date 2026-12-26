@@ -660,10 +660,7 @@ const make = Effect.gen(function* () {
   }>();
 
   const closedPendingTabs = new Set<string>();
-  const adoptedPages = new Map<
-    string,
-    { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
-  >();
+  const adoptedPages = new Map<string, { readonly page: Page; readonly desktopMissed: boolean }>();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
@@ -1366,7 +1363,7 @@ const make = Effect.gen(function* () {
       desktop: desktop === null ? null : { close: desktop.close },
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
-      openerTabId: adopted?.openerTabId,
+      openerTabId: snapshot.openerTabId,
       downloads: [],
       fileChooser: null,
       dialog: null,
@@ -1987,7 +1984,6 @@ const make = Effect.gen(function* () {
         beforePublish: (snapshot) =>
           adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
             page: popup,
-            openerTabId: opener.tabId,
             desktopMissed: opener.desktopMissed,
           }),
       }),
@@ -2994,6 +2990,19 @@ const make = Effect.gen(function* () {
     return tab;
   };
 
+  /** A link that answers with a file opens a tab that never starts; its agent can still close it. */
+  const closeUnstartedTab = async (request: PreviewAutomationRequest) => {
+    const { threadId, tabId, agentSessionId } = request;
+    if (!tabId || !agentSessionId) return false;
+    const { sessions } = await runPromise(manager.list({ threadId }));
+    const snapshot = sessions.find((session) => session.tabId === tabId);
+    if (snapshot?.automationOwner !== agentSessionId) return false;
+    // Checked after the wait: a tab that started meanwhile may be under a person's control.
+    if (tabs.has(tabKey(threadId, tabId))) return false;
+    await runPromise(manager.close({ threadId, tabId }));
+    return true;
+  };
+
   const markUsed = (request: PreviewAutomationRequest) => {
     const now = Date.now();
     for (const tab of tabs.values()) {
@@ -3209,6 +3218,7 @@ const make = Effect.gen(function* () {
         return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
       }
     }
+    if (request.operation === "close" && (await closeUnstartedTab(request))) return {};
     const found = requireTab(request);
     const start = { request, found };
     if (request.operation === "recordingStart") startsFindingTab.add(start);

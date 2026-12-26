@@ -1719,7 +1719,7 @@ describe("PreviewManager", () => {
   );
 
   effectIt.effect(
-    "opens a new-tab link in the background only when the agent's input led to it",
+    "opens a new-tab link in the background, as the agent's, only when its input led to it",
     () =>
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
@@ -1736,9 +1736,12 @@ describe("PreviewManager", () => {
         );
         fromId.mockReturnValue(contents);
         const manager = yield* PreviewManager.PreviewManager;
-        const openLinks = yield* Queue.unbounded<boolean>();
-        yield* manager.subscribeOpenLinks(({ background }) =>
-          Queue.offer(openLinks, background).pipe(Effect.asVoid),
+        const openLinks = yield* Queue.unbounded<{
+          readonly background: boolean;
+          readonly openedByAgent: boolean;
+        }>();
+        yield* manager.subscribeOpenLinks(({ background, openedByAgent }) =>
+          Queue.offer(openLinks, { background, openedByAgent }).pipe(Effect.asVoid),
         );
         const attached = yield* Deferred.make<void>();
         yield* host.events.pipe(
@@ -1753,33 +1756,50 @@ describe("PreviewManager", () => {
         yield* manager.registerWebview("tab_1", 42);
         yield* Deferred.await(attached);
         const openWindow = vi.mocked(contents.setWindowOpenHandler).mock.calls[0]![0];
-        const openBlankLink = Effect.suspend(() => {
+        const openBlankLink = () =>
           openWindow({
             url: "https://example.com/next",
             disposition: "foreground-tab",
           } as Electron.HandlerDetails);
-          return Queue.take(openLinks);
-        });
-
-        expect(yield* openBlankLink).toBe(false);
-
-        yield* host.handleCommandLine(
-          JSON.stringify({
-            type: "cdp",
-            ...serverTab,
-            message: JSON.stringify({
-              id: 1,
-              method: "Runtime.evaluate",
-              params: { expression: "document.querySelector('a').click()" },
-              sessionId: "t3-preview-page",
+        const agentOpensBlankLink = (method: string) => {
+          vi.mocked(contents.debugger.sendCommand).mockImplementation(async (sent) => {
+            if (sent === method) openBlankLink();
+          });
+          return host.handleCommandLine(
+            JSON.stringify({
+              type: "cdp",
+              ...serverTab,
+              message: JSON.stringify({
+                id: 1,
+                method,
+                params: {},
+                sessionId: "t3-preview-page",
+              }),
             }),
-          }),
-        );
-        expect(yield* openBlankLink).toBe(true);
+          );
+        };
+        const asAgent = { background: true, openedByAgent: true };
+        const asPerson = { background: false, openedByAgent: false };
+
+        openBlankLink();
+        expect(yield* Queue.take(openLinks)).toEqual(asPerson);
+
+        yield* agentOpensBlankLink("Runtime.callFunctionOn");
+        expect(yield* Queue.take(openLinks), "an agent's select").toEqual(asAgent);
 
         // A person clicking in the guest itself gives it a focused frame.
         Object.assign(contents, { focusedFrame: {} });
-        expect(yield* openBlankLink).toBe(false);
+        openBlankLink();
+        expect(yield* Queue.take(openLinks)).toEqual(asPerson);
+
+        yield* agentOpensBlankLink("Runtime.evaluate");
+        expect(yield* Queue.take(openLinks), "an agent's script").toEqual(asAgent);
+
+        // Reload in the app's window takes the focus from the guest.
+        Object.assign(contents, { focusedFrame: null });
+        host.personTookPage(contents);
+        openBlankLink();
+        expect(yield* Queue.take(openLinks)).toEqual(asPerson);
       }).pipe(Effect.provide(managerLayer()), Effect.scoped),
   );
 
