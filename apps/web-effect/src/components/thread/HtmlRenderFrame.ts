@@ -29,6 +29,7 @@ import {
   selectionClipRects,
 } from "../../lib/selectionActions.ts";
 import { HTML_RENDER_SELECTION_MENU, HtmlRenderSelection, MountHtmlRender } from "./frames.ts";
+import { forgetCite, releasesCite } from "./htmlRenderShortcuts.ts";
 
 // apps/web HtmlRenderFrame + HtmlRenderDialog: an agent's page inline, with a full-screen viewer.
 
@@ -86,10 +87,31 @@ const PlaceSelectionMenu = Mount.make(
         node.style.top = `${(position.y - box.top) / zoom}px`;
       };
       place(initial);
+      // The Cite Selection shortcut the page handed over presses Cite once its key is released here.
+      const view = node.ownerDocument.defaultView ?? window;
+      const onKeyUp = (event: KeyboardEvent) => {
+        if (releasesCite(node, event, view.navigator.platform)) {
+          node.querySelector<HTMLButtonElement>(`[${CITE_BUTTON}]`)?.click();
+        }
+      };
+      const onFocusOut = () => forgetCite(node);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          node.addEventListener("keyup", onKeyUp);
+          node.addEventListener("focusout", onFocusOut);
+        }),
+        () =>
+          Effect.sync(() => {
+            node.removeEventListener("keyup", onKeyUp);
+            node.removeEventListener("focusout", onFocusOut);
+          }),
+      );
       yield* Stream.runForEach(changes, (next) => Effect.sync(() => place(next)));
       return Component.noop;
     }),
 );
+
+const CITE_BUTTON = "data-html-render-cite";
 
 const selectionMenu = <M>(
   h: Html.H<M>,
@@ -117,6 +139,7 @@ const selectionMenu = <M>(
       })
       .children(
         Button(h, { size: "sm", variant: "ghost", disabled: tooLong, onPress: messages.cite })
+          .attr(CITE_BUTTON, "")
           .attr(
             "aria-label",
             tooLong
@@ -310,6 +333,11 @@ export const HtmlRenderFrame = Html.component({
       const expandedSrc = model.expandedSrc;
       const selectable = props.selection !== undefined;
       const selected = model.selected;
+      const citeShortcut = (fullscreen: boolean) =>
+        selectable &&
+        selected !== null &&
+        selected.fullscreen === fullscreen &&
+        selected.text.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH;
       const menu = (fullscreen: boolean) =>
         selectable &&
         selected !== null &&
@@ -330,6 +358,7 @@ export const HtmlRenderFrame = Html.component({
             theme: props.theme,
             ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
             ...(selectable ? { selectable } : {}),
+            ...(citeShortcut(false) ? { citeShortcut: true } : {}),
           }).pipe(
             Mount.map((event) =>
               event._tag === "ChangedSelection"
@@ -417,6 +446,7 @@ export const HtmlRenderFrame = Html.component({
                                       containScroll: false,
                                       fullscreen: true,
                                       ...(selectable ? { selectable } : {}),
+                                      ...(citeShortcut(true) ? { citeShortcut: true } : {}),
                                     }).pipe(
                                       Mount.map((event) =>
                                         event._tag === "ChangedSelection"

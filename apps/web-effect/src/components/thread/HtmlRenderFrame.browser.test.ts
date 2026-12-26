@@ -11,8 +11,12 @@ import {
   HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
+import {
+  compileResolvedKeybindingRule,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import { expect as expectElement } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { cdp, page } from "vite-plus/test/browser";
 
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -48,7 +52,7 @@ const Host = Html.component({
 });
 
 // A real frame can't reach the fake server's origin, so the page is minted as a data URL.
-const appLayer = (page: string) =>
+const appLayer = (page: string, options: Parameters<typeof makeBrowserApp>[0] = {}) =>
   Layer.effect(
     ThreadApi.ThreadApi,
     Effect.map(Effect.service(ThreadApi.ThreadApi), (api) =>
@@ -57,7 +61,7 @@ const appLayer = (page: string) =>
         assetUrl: () => Effect.succeed(`data:text/html,${encodeURIComponent(page)}`),
       }),
     ),
-  ).pipe(Layer.merge(ImageLightbox.layer), Layer.provideMerge(makeBrowserApp()));
+  ).pipe(Layer.merge(ImageLightbox.layer), Layer.provideMerge(makeBrowserApp(options)));
 
 const mountRender = (page: string, attachmentId = "render-1") =>
   Effect.gen(function* () {
@@ -204,6 +208,69 @@ it.live(
             .toBe("cite:Quarterly revenue grew"),
         );
         expect(document.querySelector("[role=toolbar]")).toBeNull();
+      }),
+    ),
+);
+
+const citeRule = compileResolvedKeybindingRule({
+  key: "mod+shift+u",
+  command: "chat.citeSelection",
+});
+
+it.live(
+  "the Cite Selection shortcut pressed in a published page cites its selection on release, as apps/web (#64466)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (container) => Effect.sync(() => container.remove()),
+        );
+        const services = yield* Layer.build(
+          appLayer(
+            `${injectHtmlRenderBootstrap("<!doctype html><html><body><p>Quarterly revenue grew</p></body></html>")}${HTML_RENDER_SELECTION_SCRIPT}`,
+            {
+              primary: {
+                serverConfig: {
+                  keybindings: [...DEFAULT_RESOLVED_KEYBINDINGS, ...(citeRule ? [citeRule] : [])],
+                },
+              },
+            },
+          ),
+        );
+        yield* Layer.build(BrowserHost.mount(SelectionHost, {}, container)).pipe(
+          Effect.provide(services),
+        );
+        yield* Effect.promise(() =>
+          page
+            .frameLocator(page.getByTitle("Report"))
+            .getByText("Quarterly revenue grew")
+            .tripleClick(),
+        );
+        const menu = page.getByRole("toolbar", { name: "Selection actions" });
+        yield* Effect.promise(() => expectElement.element(menu).toBeVisible());
+        const mac = /Mac/.test(navigator.platform);
+        // Ctrl or Meta, with Shift.
+        const chord = {
+          modifiers: (mac ? 4 : 2) + 8,
+          key: "U",
+          code: "KeyU",
+          windowsVirtualKeyCode: 85,
+        };
+        yield* Effect.promise(() =>
+          cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" }),
+        );
+        // The page only reports the chord: the menu takes focus, and Cite waits for the release.
+        yield* Effect.promise(() => expectElement.element(menu).toHaveFocus());
+        expect(container.querySelector("output")?.textContent).toBe("");
+        yield* Effect.promise(() =>
+          cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" }),
+        );
+        yield* Effect.promise(() =>
+          expectElement
+            .poll(() => container.querySelector("output")?.textContent)
+            .toBe("cite:Quarterly revenue grew"),
+        );
       }),
     ),
 );
