@@ -39,7 +39,8 @@ export function dispatchErrorCode(
   if (backgroundWorkRefusals.has(detail)) return ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
   return threadId !== undefined &&
     (detail === new ProjectionStoreThreadNotFoundError({ threadId }).message ||
-      detail === `Thread ${threadId} is deleted.`)
+      detail === `Thread ${threadId} is deleted.` ||
+      detail === `Thread ${threadId} was deleted.`)
     ? ORCHESTRATION_V2_THREAD_NOT_FOUND_CODE
     : undefined;
 }

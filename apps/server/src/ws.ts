@@ -3313,7 +3313,11 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                     const detail = userFacingDispatchErrorMessage(cause);
                     const code = dispatchErrorCode(
                       detail,
-                      "threadId" in command ? command.threadId : undefined,
+                      "threadId" in command
+                        ? command.threadId
+                        : "sourceThreadId" in command
+                          ? command.sourceThreadId
+                          : undefined,
                     );
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,

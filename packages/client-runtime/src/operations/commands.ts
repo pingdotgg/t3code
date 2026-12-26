@@ -374,7 +374,8 @@ function explainMissingThread<E>(error: E) {
   }
   const { message, i18nMessage } = translatableMessage(msg("This thread no longer exists."));
   return withI18nMessage(
-    new OrchestrationV2DispatchCommandError({ ...error, message }),
+    // Spreading an `Error` skips its `cause`, which tells a rejection from an unknown outcome.
+    new OrchestrationV2DispatchCommandError({ ...error, message, cause: error.cause }),
     ...i18nMessage,
   );
 }
