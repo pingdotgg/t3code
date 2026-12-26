@@ -148,6 +148,7 @@ export function PendingTaskRow(props: {
   readonly machine: EnvironmentMachineKind | undefined;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
+  readonly showProjectIcon: boolean;
   /** On the split view's drawer surface: an inset rounded card, like the thread rows. */
   readonly sidebarPane?: boolean;
   /** The thread jump shortcut, while its modifier is held. */
@@ -182,7 +183,8 @@ export function PendingTaskRow(props: {
   const handleAction = (id: string): Promise<boolean> =>
     id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
 
-  const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
+  const iconProject = props.showProjectIcon ? project : null;
+  const titleInset = iconProject === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
       onPress={() => void openPendingTask(task, props.environmentLabel)}
@@ -197,14 +199,14 @@ export function PendingTaskRow(props: {
         }}
       >
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-          {project === null ? null : (
+          {iconProject === null ? null : (
             <View layout={{ height: TITLE_LINE_HEIGHT, justifyContent: "center" }}>
               <ProjectFavicon
                 environmentId={task.environmentId}
-                projectTitle={project.title}
-                workspaceRoot={project.workspaceRoot}
-                faviconPath={project.faviconPath}
-                projectIcon={project.projectIcon}
+                projectTitle={iconProject.title}
+                workspaceRoot={iconProject.workspaceRoot}
+                faviconPath={iconProject.faviconPath}
+                projectIcon={iconProject.projectIcon}
                 size={PROJECT_ICON_SIZE}
                 {...(props.projectIconFallbacks === undefined
                   ? {}
