@@ -1,5 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { MAX_THREAD_FIRST_LOOKS } from "@t3tools/contracts/environmentHttp";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -14,6 +15,12 @@ const MAX_IDLE_PAGES_PER_UPDATE = 8;
 type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settledOverride"> &
   Parameters<typeof isThreadRunWorking>[0] &
   Parameters<typeof effectiveSnoozed>[0];
+
+/** What to save for one environment's threads that stopped in the same update, newest first. */
+export interface IdlePages {
+  readonly firstLooks: ReadonlyArray<ThreadId>;
+  readonly pages: ReadonlyArray<ThreadId>;
+}
 
 interface SeenThread {
   readonly environmentId: EnvironmentId;
@@ -61,20 +68,33 @@ export function threadsThatWentIdle(
     seen: next,
     idle: idle
       .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
-      .slice(0, MAX_IDLE_PAGES_PER_UPDATE)
       .map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id })),
   };
 }
 
+/** Every environment's share of `idle`. First looks reach further down the list than full pages. */
+export function idlePagesByEnvironment(
+  idle: ReadonlyArray<ScopedThreadRef>,
+): ReadonlyMap<EnvironmentId, IdlePages> {
+  const byEnvironment = new Map<EnvironmentId, { firstLooks: ThreadId[]; pages: ThreadId[] }>();
+  idle.forEach(({ environmentId, threadId }, index) => {
+    const share = byEnvironment.get(environmentId) ?? { firstLooks: [], pages: [] };
+    byEnvironment.set(environmentId, share);
+    if (share.firstLooks.length < MAX_THREAD_FIRST_LOOKS) share.firstLooks.push(threadId);
+    if (index < MAX_IDLE_PAGES_PER_UPDATE) share.pages.push(threadId);
+  });
+  return byEnvironment;
+}
+
 /**
- * Calls `save` for each listed thread as it stops working, whatever screen shows, so its latest
- * page is on the device before the user opens it. Returns the stop.
+ * Calls `save` for the listed threads that stop working, whatever screen shows, so their latest
+ * pages are on the device before the user opens them. Returns the stop.
  */
 export function startIdleThreadPageSaver(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   /** The rows a thread list can show: no archived rows and no subagents shown under a parent. */
   readonly threadsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
-  readonly save: (ref: ScopedThreadRef) => void;
+  readonly save: (environmentId: EnvironmentId, input: IdlePages) => void;
 }): () => void {
   let seen: ReadonlyMap<string, SeenThread> = new Map();
   let previous: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -86,7 +106,9 @@ export function startIdleThreadPageSaver(input: {
     // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
     const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
     seen = result.seen;
-    for (const ref of result.idle) input.save(ref);
+    for (const [environmentId, pages] of idlePagesByEnvironment(result.idle)) {
+      input.save(environmentId, pages);
+    }
   };
   return input.registry.subscribe(input.threadsAtom, update, { immediate: true });
 }

@@ -8,8 +8,10 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ProviderSessionId,
   ProviderThreadId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -561,6 +563,7 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
   }),
 );
 
+const decodeTurnItemSync = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const decodeBoundedThreadSnapshot = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot),
 );
@@ -642,6 +645,231 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread s
       "if-none-match": updated.headers.get("etag")!,
     });
     expect(forbidden.status).toBe(403);
+  }),
+);
+
+it.effect("answers a first look for each named thread in one response", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
+    const at = (minute: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 30, 0, minute));
+    const base = { nodeId: null, providerThreadId: null, providerTurnId: null } as const;
+    const seed = (
+      id: string,
+      finishedAt: number | null,
+      turns: number,
+      overrides: Partial<typeof thread> = {},
+    ) => {
+      const threadId = ThreadId.make(id);
+      const updatedAt = at(finishedAt ?? 9);
+      const event = { threadId, occurredAt: updatedAt };
+      const seeded = {
+        ...thread,
+        lineage: { ...thread.lineage, rootThreadId: threadId },
+        ...overrides,
+        id: threadId,
+        updatedAt,
+      };
+      return [
+        {
+          ...event,
+          id: EventId.make(`${id}:created`),
+          type: "thread.created" as const,
+          payload: seeded,
+        },
+        ...Array.from({ length: turns }, (_, turn) => {
+          const runId = RunId.make(`${id}:run:${turn}`);
+          const running = finishedAt === null && turn === turns - 1;
+          const item = (index: number, fields: object) => {
+            const ordinal = turn * 10 + index;
+            return {
+              ...event,
+              id: EventId.make(`${id}:item:${ordinal}`),
+              type: "turn-item.updated" as const,
+              payload: decodeTurnItemSync({
+                ...base,
+                id: `${id}:item:${ordinal}`,
+                threadId,
+                runId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal,
+                status: "completed",
+                title: null,
+                startedAt: updatedAt,
+                completedAt: updatedAt,
+                updatedAt,
+                ...fields,
+              }),
+            };
+          };
+          return [
+            {
+              ...event,
+              id: EventId.make(`${runId}:created`),
+              type: "run.created" as const,
+              payload: {
+                ...rolledBackRun,
+                id: runId,
+                threadId,
+                ordinal: turn + 1,
+                userMessageId: MessageId.make(`${runId}:prompt`),
+                status: running ? ("running" as const) : ("completed" as const),
+                completedAt: running ? null : updatedAt,
+              },
+            },
+            item(0, {
+              type: "user_message",
+              messageId: `${runId}:prompt`,
+              inputIntent: "turn_start",
+              text: `Prompt ${turn}`,
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            }),
+            ...[1, 2, 3].map((index) =>
+              item(index, { type: "command_execution", input: "cat notes.md", output: "Done" }),
+            ),
+            item(4, {
+              type: "assistant_message",
+              messageId: `${runId}:reply`,
+              text: `Reply ${turn}. ${"word ".repeat(400)}`,
+              streaming: false,
+            }),
+          ];
+        }).flat(),
+      ];
+    };
+    yield* eventSink.write({
+      events: [
+        ...seed("finished-last", 30, 9),
+        ...seed("finished-fork", 20, 1, {
+          forkedFrom: {
+            type: "run",
+            threadId: ThreadId.make("finished-last"),
+            runId: RunId.make("finished-last:run:8"),
+          },
+        }),
+        ...seed("asking", null, 2),
+        {
+          id: EventId.make("asking:question"),
+          type: "runtime-request.updated",
+          threadId: ThreadId.make("asking"),
+          occurredAt: at(9),
+          payload: {
+            id: RuntimeRequestId.make("asking:question"),
+            nodeId: NodeId.make("asking:node"),
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "command",
+            status: "pending",
+            responseCapability: {
+              type: "live",
+              providerSessionId: ProviderSessionId.make("asking:session"),
+            },
+            createdAt: at(9),
+            resolvedAt: null,
+          },
+        },
+        // Follow-ups the user queued behind the run that asks. They have no row yet.
+        ...[1, 2].flatMap((index) => {
+          const threadId = ThreadId.make("asking");
+          const runId = RunId.make(`asking:queued:${index}`);
+          const messageId = MessageId.make(`${runId}:prompt`);
+          const event = { threadId, occurredAt: at(9) };
+          return [
+            {
+              ...event,
+              id: EventId.make(`${runId}:message`),
+              type: "message.updated" as const,
+              payload: {
+                id: messageId,
+                threadId,
+                runId,
+                nodeId: null,
+                role: "user" as const,
+                text: `Follow-up ${index}`,
+                attachments: [],
+                streaming: false,
+                createdBy: "user" as const,
+                creationSource: "web" as const,
+                createdAt: at(9),
+                updatedAt: at(9),
+              },
+            },
+            {
+              ...event,
+              id: EventId.make(`${runId}:created`),
+              type: "run.created" as const,
+              payload: {
+                ...rolledBackRun,
+                id: runId,
+                threadId,
+                ordinal: 2 + index,
+                userMessageId: messageId,
+                status: "queued" as const,
+                startedAt: null,
+                completedAt: null,
+              },
+            },
+          ];
+        }),
+      ],
+    });
+
+    const request = Effect.promise(() =>
+      handler(
+        new Request(
+          "http://localhost/api/orchestration/first-looks?threadIds=finished-last&threadIds=missing&threadIds=finished-fork&threadIds=asking",
+          { headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT } },
+        ),
+      ),
+    );
+    const response = yield* request;
+    expect(response.status).toBe(200);
+    const body = (yield* Effect.promise(() => response.json())) as { looks: Array<unknown> };
+    const looks = body.looks.map((look) => decodeBoundedThreadSnapshot(look));
+    expect(looks.map((look) => look.projection.thread.id)).toEqual([
+      "finished-last",
+      "finished-fork",
+      "asking",
+    ]);
+    // Without it a saved copy from before a restored backup would keep a look out.
+    expect(looks.every((look) => look.eventLogId !== undefined)).toBe(true);
+    const asking = looks[2]!.projection;
+    expect(asking.runs.filter((run) => run.status === "queued")).toHaveLength(2);
+    expect(asking.messages.map((message) => message.text)).toEqual(
+      expect.arrayContaining(["Follow-up 1", "Follow-up 2"]),
+    );
+    expect(asking.runtimeRequests.map((request) => request.id)).toEqual(["asking:question"]);
+
+    const [last, fork] = looks;
+    const rows = last!.projection.visibleTurnItems.map((row) => row.item);
+    // Whole turns from the end, each one its prompt, one header for its work, and its reply.
+    expect(rows.slice(-3).map((item) => [item.type, item.deferredWork?.itemCount])).toEqual([
+      ["user_message", undefined],
+      ["command_execution", 3],
+      ["assistant_message", undefined],
+    ]);
+    expect(rows.at(-1)).toMatchObject({ text: expect.stringContaining("Reply 8.") });
+    expect(rows.length).toBeLessThan(9 * 3);
+    expect(last!.hasMoreHistory).toBe(true);
+    expect(last!.historyCursor).not.toBeNull();
+    expect(last!.projection.runs.length).toBeLessThan(9);
+    // The turns a fork inherits fold like its own.
+    const inherited = fork!.projection.visibleTurnItems.filter(
+      (row) => row.visibility === "inherited",
+    );
+    expect(
+      inherited.slice(-3).map((row) => [row.item.type, row.item.deferredWork?.itemCount]),
+    ).toEqual([
+      ["user_message", undefined],
+      ["command_execution", 3],
+      ["assistant_message", undefined],
+    ]);
+
+    allowed = false;
+    expect((yield* request).status).toBe(403);
   }),
 );
 

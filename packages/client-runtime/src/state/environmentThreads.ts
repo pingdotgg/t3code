@@ -444,6 +444,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         sequence: initialSequence,
       };
   const state = yield* SubscriptionRef.make(initialState);
+  // A first look lacks the records events need, so it gives way to a snapshot and is never resumed.
+  let isFirstLook = Option.exists(cached, (snapshot) => snapshot.firstLook === true);
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
@@ -456,7 +458,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     persisted: retained?.persisted ?? Option.isSome(cached),
     acceptsBoundedSnapshots: canLoadHistory,
   };
-  if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+  if (resumeCache?.owner === owner && !isFirstLook) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
   const applyLock = yield* Semaphore.make(1);
   // Save only completed data/cursor updates. A canceled scope must not cache
@@ -487,7 +489,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
     if (resumeCache?.owner === owner) {
-      resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
+      resumeCache.snapshot =
+        (yield* isEnvironmentRegistered) && !isFirstLook ? committed : undefined;
     }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
@@ -559,7 +562,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* Option.match(current.data, {
         onNone: () => Effect.void,
         onSome: (projection) =>
-          !current.history.expanded
+          !current.history.expanded && !isFirstLook
             ? persist(
                 snapshotToPersist(
                   snapshotSequence,
@@ -635,6 +638,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     },
   ) {
     const replacesHistory = options?.history !== undefined || options?.resetHistory === true;
+    if (replacesHistory) isFirstLook = false;
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
     // Atomic with concurrent history meta updates: never get-then-set the whole
@@ -668,7 +672,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Active projections can update many times per second and retain large tool
     // payloads. Persist once the run settles so cache encoding stays off the
     // streaming path. Progressive meta rides along when the window is incomplete.
-    if (shouldPersistThread(thread, next.history)) {
+    // A first look is saved already, and this copy of it would lose its mark.
+    if (!isFirstLook && shouldPersistThread(thread, next.history)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(
@@ -1753,9 +1758,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A subagent can settle on the server without an event a replay would carry, so a cached
   // live subagent opens with a snapshot rather than resuming from the saved cursor.
   const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
-      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-    ),
+    isFirstLook ||
+      Option.exists(cachedThread, (thread) =>
+        thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+      ),
   );
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
@@ -1973,6 +1979,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   return state;
 });
 
+/** A server too busy to answer first looks must not hold back the full pages for long. */
+const FIRST_LOOKS_WAIT = "3 seconds";
+
 /**
  * Every open thread's live state, synced once per thread and shared by everyone reading it.
  * The sync starts with the first reader and stops as soon as the last one leaves; its resume
@@ -2011,6 +2020,14 @@ export class EnvironmentThreads extends Context.Service<
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
+     * Saves the end of each thread nobody reads, all in one request, so every one paints its new
+     * text when it opens. Only for several threads: a single one is as fast with its full page.
+     */
+    readonly saveFirstLooks: (
+      environmentId: EnvironmentIdType,
+      threadIds: ReadonlyArray<ThreadIdType>,
+    ) => Effect.Effect<void>;
+    /**
      * Removes the saved copy of a thread its environment deleted. A reader that leaves before its
      * own delete event arrives does not save the thread again.
      */
@@ -2028,6 +2045,10 @@ const make = Effect.gen(function* () {
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
+  // A resume entry outlives its readers by the idle TTL, so it covers both.
+  const isUnheld = (ref: ScopedThreadRef) =>
+    activeResumes.get(ref.environmentId)?.has(threadKey(ref)) !== true &&
+    SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2143,11 +2164,7 @@ const make = Effect.gen(function* () {
       yield* historyController.value.reconcilePendingWork(ref.environmentId, ref.threadId);
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
-      const key = threadKey(ref);
-      // A resume entry outlives its readers by the idle TTL, so it covers both.
-      const unheld = () =>
-        activeResumes.get(ref.environmentId)?.has(key) !== true &&
-        SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
+      const unheld = () => isUnheld(ref);
       // Without the history controller a client cannot page past a saved bounded window.
       if (Option.isNone(historyController) || !unheld()) return;
       yield* registry
@@ -2163,6 +2180,39 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
+    saveFirstLooks: Effect.fn("EnvironmentThreads.saveFirstLooks")(
+      function* (environmentId, threadIds) {
+        if (Option.isNone(historyController)) return;
+        const wanted = threadIds.filter((threadId) => isUnheld({ environmentId, threadId }));
+        if (wanted.length < 2) return;
+        yield* registry
+          .run(
+            environmentId,
+            Effect.gen(function* () {
+              const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+              const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+              if (
+                Option.isNone(prepared) ||
+                prepared.value.descriptor?.capabilities.threadFirstLooks !== true
+              ) {
+                return;
+              }
+              const looks = yield* snapshotLoader.loadFirstLooks(prepared.value, wanted);
+              yield* Effect.forEach(
+                looks,
+                (look) =>
+                  cache
+                    .saveThreadIfNewer(environmentId, look, () =>
+                      isUnheld({ environmentId, threadId: look.projection.thread.id }),
+                    )
+                    .pipe(Effect.ignore({ log: true })),
+                { discard: true },
+              );
+            }),
+          )
+          .pipe(Effect.timeoutOption(FIRST_LOOKS_WAIT), Effect.ignore);
+      },
+    ),
     forget: Effect.fn("EnvironmentThreads.forget")(function* (ref, deletedAt) {
       // The entry outlives this call by the idle TTL, so a page save in flight sees it as held.
       const resume = yield* RcMap.get(resumes, threadKey(ref));

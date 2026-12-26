@@ -198,6 +198,30 @@ describe("cooperative thread cache encoding", () => {
         expect(isOlderThan(6, "run-2")).toBe(true);
         // An older server sends no id, so only the sequence can tell.
         expect(isOlderThan(6)).toBe(false);
+        // The full page completes a first look of its own sequence, never a newer one.
+        const look = Option.getOrThrow(
+          yield* encode({ ...record, snapshot: { ...record.snapshot, firstLook: true } }),
+        );
+        expect(storedThreadIsOlderThan(look, { snapshotSequence: 7 })).toBe(true);
+        expect(storedThreadIsOlderThan(look, { snapshotSequence: 6 })).toBe(false);
+        expect(storedThreadIsOlderThan(look, { snapshotSequence: 7, firstLook: true })).toBe(false);
+        expect((yield* decodeStoredThreadSnapshot(look)).snapshot.firstLook).toBe(true);
+        // Both marks sit in the head together, in this order.
+        const namedLook = Option.getOrThrow(
+          yield* encode({
+            ...record,
+            snapshot: { ...record.snapshot, eventLogId: "run-1", firstLook: true },
+          }),
+        );
+        expect(
+          storedThreadIsOlderThan(namedLook, { snapshotSequence: 7, eventLogId: "run-1" }),
+        ).toBe(true);
+        expect(
+          storedThreadIsOlderThan(namedLook, { snapshotSequence: 6, eventLogId: "run-1" }),
+        ).toBe(false);
+        expect(
+          storedThreadIsOlderThan(namedLook, { snapshotSequence: 6, eventLogId: "run-2" }),
+        ).toBe(true);
       }
       expect(storedThreadIsOlderThan(undefined, { snapshotSequence: 0 })).toBe(true);
       // A record whose sequence cannot be read is left for a reader to discard.
@@ -307,7 +331,7 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
-  it.effect("writes versions that clients without deferred-turn folds discard", () =>
+  it.effect("writes versions that older clients discard", () =>
     Effect.gen(function* () {
       // Clients before deferred-turn folds read only 5 (full) and 6 (compact). They would open
       // a `deferredTurn` anchor as a work-only fold and hide its replies.
@@ -325,6 +349,17 @@ describe("cooperative thread cache encoding", () => {
           schemaVersion: format === "full" ? 5 : 6,
         });
         expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
+
+        // Clients before first looks read these. They would drop the mark and resume from it.
+        const { snapshot, ...ids } = stored(projection);
+        const firstLook = Option.getOrThrow(
+          yield* makeStoredThreadSnapshotEncoder({ format })({
+            ...ids,
+            snapshot: { ...snapshot, firstLook: true },
+          }),
+        );
+        expect([5, 6, 7, 8]).toContain(record.schemaVersion);
+        expect([5, 6, 7, 8]).not.toContain(JSON.parse(firstLook).schemaVersion);
       }
     }),
   );

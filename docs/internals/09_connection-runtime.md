@@ -94,6 +94,12 @@ active connections stay manageable without extending the credential's lifetime.
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
   store refused could be written over a newer copy. The store replaces only an absent or older
   copy, or one with another `eventLogId`, checked at the write, because another tab can save in between.
+- When one row update shows several stopped threads, as after a wake, the end of each loads in one
+  request before any full page (`saveFirstLooks`). The rows trigger it, not the connection: most
+  connections find nothing finished and must not pay for asking. A saved first look lacks the
+  records that events need, so opening one loads a snapshot instead of resuming, a full page may
+  replace it at the same sequence, and its cache version is one that clients without first looks
+  discard. An older web tab shares the store and would resume from it.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.

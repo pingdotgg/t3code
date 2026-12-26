@@ -4,7 +4,11 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { startIdleThreadPageSaver, threadsThatWentIdle } from "./idleThreadPages.ts";
+import {
+  idlePagesByEnvironment,
+  startIdleThreadPageSaver,
+  threadsThatWentIdle,
+} from "./idleThreadPages.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -133,6 +137,22 @@ describe("threadsThatWentIdle", () => {
   });
 });
 
+describe("idlePagesByEnvironment", () => {
+  it("asks for more first looks than pages, each environment for its own threads", () => {
+    const other = EnvironmentId.make("environment-2");
+    const threadIds = Array.from({ length: 14 }, (_, index) => ThreadId.make(`t${index}`));
+    const shares = idlePagesByEnvironment([
+      { environmentId: other, threadId: ThreadId.make("elsewhere") },
+      ...threadIds.map((threadId) => ({ environmentId, threadId })),
+    ]);
+    expect(shares.get(other)).toEqual({ firstLooks: ["elsewhere"], pages: ["elsewhere"] });
+    expect(shares.get(environmentId)).toEqual({
+      firstLooks: threadIds.slice(0, 12),
+      pages: threadIds.slice(0, 7),
+    });
+  });
+});
+
 describe("startIdleThreadPageSaver", () => {
   it("saves each finished thread once while rows keep their object, move and leave the list", () => {
     const row = (...args: Parameters<typeof thread>) =>
@@ -144,7 +164,7 @@ describe("startIdleThreadPageSaver", () => {
     const stop = startIdleThreadPageSaver({
       registry,
       threadsAtom,
-      save: (ref) => saved.push(ref.threadId),
+      save: (_environmentId, { pages }) => saved.push(...pages),
     });
 
     const finishedB = row("b", "idle");

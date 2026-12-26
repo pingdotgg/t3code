@@ -4910,6 +4910,8 @@ export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2Subscrib
 
 export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
   snapshotSequence: NonNegativeInt,
+  /** Client-side: a saved `threadFirstLooks` answer. It draws, but events must not apply to it. */
+  firstLook: Schema.optionalKey(Schema.Literal(true)),
   eventLogId: EventLogId,
   projection: OrchestrationV2ThreadProjection,
   /** With hasMoreHistory/cursor, this projection is a bounded window, not a complete timeline. */
