@@ -2,7 +2,6 @@ import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { markdownMathRanges, mayContainMath } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
-  absoluteFilePathMatches,
   decodeMarkdownString,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
@@ -235,20 +234,17 @@ function multilineFileLinks(
   return { markdown: cursor === 0 ? markdown : out + markdown.slice(cursor), closed };
 }
 
-/**
- * Destinations, inline code spans and bare file paths the renderer links, as it will see their
- * URLs. A path in code is listed too; no link has its URL.
- */
+/** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkTargets(prepared: string) {
-  const codeSpans = prepared.includes("`")
-    ? extractInlineCodeSpans(prepared).filter((span) =>
-        isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
-      )
-    : [];
-  const paths = absoluteFilePathMatches(prepared);
+  // Bare file paths in prose become links, so their destinations are found the way they are made.
+  const linked = markdownWithProseFileLinks(prepared);
   return {
-    hrefs: prepared.includes("](") ? extractMarkdownLinkHrefs(prepared) : [],
-    files: paths.length === 0 ? codeSpans : [...codeSpans, ...paths.map((match) => match.href)],
+    hrefs: linked.includes("](") ? extractMarkdownLinkHrefs(linked) : [],
+    codeSpans: prepared.includes("`")
+      ? extractInlineCodeSpans(prepared).filter((span) =>
+          isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
+        )
+      : [],
   };
 }
 
@@ -260,7 +256,7 @@ const foldLinkTargets = createMarkdownBlockFold(
   },
   (blocks) => {
     const hrefs = new Set(blocks.flatMap((block) => block.hrefs));
-    return { hrefs, urls: new Set([...hrefs, ...blocks.flatMap((block) => block.files)]) };
+    return { hrefs, urls: new Set([...hrefs, ...blocks.flatMap((block) => block.codeSpans)]) };
   },
 );
 
@@ -273,11 +269,11 @@ function linkUrls(markdown: string): ReadonlySet<string> {
   const tail = linkTargets(
     multilineFileLinks(blocks?.tail ?? markdown, INLINE_CODE_FILE_LINK_REGEX).markdown,
   );
-  if (blocks === null) return new Set([...tail.hrefs, ...tail.files]);
+  if (blocks === null) return new Set([...tail.hrefs, ...tail.codeSpans]);
   const { hrefs, urls } = blocks.finished;
-  if (tail.hrefs.every((href) => hrefs.has(href)) && tail.files.every((file) => urls.has(file)))
+  if (tail.hrefs.every((href) => hrefs.has(href)) && tail.codeSpans.every((span) => urls.has(span)))
     return urls;
-  return new Set([...hrefs, ...tail.hrefs, ...urls, ...tail.files]);
+  return new Set([...hrefs, ...tail.hrefs, ...urls, ...tail.codeSpans]);
 }
 
 /** The URLs of the document's markdown links, linked inline code spans and bare file paths. */

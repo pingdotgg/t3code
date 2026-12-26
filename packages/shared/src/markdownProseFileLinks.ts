@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { absoluteFilePathMatches } from "./markdownLinks.ts";
+import { markdownMathRanges } from "./markdownMath.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 import { isWindowsDrivePath } from "./path.ts";
 
@@ -16,11 +17,15 @@ const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
  * their text. `windowsDrivePaths: false` leaves `C:\x` as text.
  */
 export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?: boolean): string {
-  // In a whole document a path's `*` may be emphasis around it, which the text nodes drop.
-  if (absoluteFilePathMatches(markdown, windowsDrivePaths, true).length === 0) return markdown;
+  // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
+  // text nodes below no longer hold them.
+  if (absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0)
+    return markdown;
   // remark-parse leaves one leading BOM out of its offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
+  // This parser reads a formula as text; a link written into it would become part of the TeX.
+  const math = markdownMathRanges(source);
   const parts: string[] = [];
   let cursor = 0;
   const visit = (node: Root | RootContent) => {
@@ -28,6 +33,7 @@ export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?:
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
       if (start === undefined || end === undefined) return;
+      if (math.some((range) => start < range.end && end > range.start)) return;
       const raw = source.slice(start, end);
       for (const { index, path, href } of absoluteFilePathMatches(raw, windowsDrivePaths)) {
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive

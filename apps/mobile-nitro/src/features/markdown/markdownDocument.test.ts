@@ -1,5 +1,4 @@
 import {
-  absoluteFilePathMatches,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
@@ -387,6 +386,13 @@ describe("markdownLinksJson", () => {
     expect(preparedMarkdown(markdown, false)).toContain(
       "[C:\\\\src\\\\app.ts](<C:\\\\src\\\\app.ts>)",
     );
+    const emphasized = "Saved **/home/user/report.md**.";
+    expect(preparedMarkdown(emphasized, false, false)).toBe(
+      "Saved **[/home/user/report.md](</home/user/report.md>)**.",
+    );
+    expect([...markdownLinkUrls(emphasized)]).toEqual(["/home/user/report.md"]);
+    const formula = "$$\n\\text{saved at /home/user/report.md today}\n$$";
+    expect(preparedMarkdown(formula, false, false)).toBe(formula);
     const labels = (text: string) =>
       JSON.parse(markdownLinksJson(text, "#0096af")).map(
         (entry: { pill: { label: string } }) => entry.pill.label,
@@ -457,7 +463,6 @@ describe("a streaming reply", () => {
             ...extractInlineCodeSpans(whole).filter((span) =>
               isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
             ),
-            ...absoluteFilePathMatches(whole).map((match) => match.href),
           ]),
         ]);
       }
