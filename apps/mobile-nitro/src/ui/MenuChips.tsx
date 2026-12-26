@@ -18,7 +18,7 @@ import { MenuOverlay } from "./MenuButton.tsx";
 import type { FilterGroup } from "./NavigationBar.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
-import { useTextRoles } from "./typography.ts";
+import { useTextScale } from "./typography.ts";
 
 // apps/mobile's Chip: a 32 pt pill, footnote medium in the muted foreground.
 const CHIP_HEIGHT = 32;
@@ -77,7 +77,7 @@ export function FilterMenuChip(props: {
   readonly selectionIcon?: string;
 }) {
   const theme = useTheme();
-  const size = useTextRoles();
+  const size = useTextScale();
   const active = props.active === true;
   const tint = active ? theme.primaryForeground : theme.iconMuted;
   const icon = props.icon ? "line.3.horizontal.decrease" : props.selectionIcon;
@@ -86,7 +86,7 @@ export function FilterMenuChip(props: {
     <View layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
       {icon ? <Icon name={icon} size={15} color={tint} /> : null}
       <Text
-        fontSize={size("label")}
+        fontSize={size(13)}
         fontWeight="medium"
         color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}
@@ -137,7 +137,7 @@ export interface ChipButton {
 
 export function ButtonChip(props: { readonly chip: ChipButton }) {
   const theme = useTheme();
-  const size = useTextRoles();
+  const size = useTextScale();
   const active = props.chip.active === true;
   const hasLeadingIcon = props.chip.icon !== undefined;
   return (
@@ -150,7 +150,7 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
         />
       ) : null}
       <Text
-        fontSize={size("label")}
+        fontSize={size(13)}
         fontWeight="medium"
         color={active ? theme.primaryForeground : theme.muted}
         numberOfLines={1}

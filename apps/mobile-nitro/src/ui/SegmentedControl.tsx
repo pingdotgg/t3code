@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { type Theme, useTheme } from "./theme.ts";
+import { useTextScale } from "./typography.ts";
 
 interface NativeSegmentedControlProps extends SharedViewProps {
   labels?: ReadonlyArray<string>;
@@ -87,10 +88,11 @@ export function SegmentedControl<Value extends string | number>(props: {
   readonly flex?: number;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const colors = segmentedColors(theme);
   const height = props.compact === true ? 34 : 38;
   const fontSize =
-    props.fontSize ?? (props.compact === true ? 13 : props.options.length >= 5 ? 13 : 14);
+    props.fontSize ?? size(props.compact === true || props.options.length >= 5 ? 13 : 14);
   const apportionsByContent = props.apportionsSegmentWidthsByContent ?? props.options.length >= 4;
   const selectedIndex = props.options.findIndex((option) => option.value === props.selected);
 

@@ -29,6 +29,7 @@ import { t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { threadEnvironment } from "../../state/threads.ts";
+import { TextScaleProvider } from "../../ui/AppText.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -100,7 +101,9 @@ export function openMcpSignInSheet(target: SheetTarget) {
     sheet = new ViewController();
     renderRoot(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <SheetContent />
+        <TextScaleProvider>
+          <SheetContent />
+        </TextScaleProvider>
       </RegistryContext.Provider>,
       sheet,
     );

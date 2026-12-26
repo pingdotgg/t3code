@@ -12,7 +12,7 @@ import type {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 import { msg, select, plural, part } from "gt-i18n";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -22,13 +22,13 @@ import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { openUrl } from "../../platform/native.ts";
-import { AppText as Text } from "../../ui/AppText.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
@@ -110,6 +110,7 @@ const STATUS_ACTIONS: ReadonlyArray<PullRequestAction> = [
 
 function StatusMenu(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const { action } = useOverview();
   const status = pullRequestStatus(props.pr);
@@ -120,7 +121,7 @@ function StatusMenu(props: { readonly pr: PullRequestDetail }) {
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}>
       <Icon name={status.icon} size={14} color={color} />
-      <Text fontSize={12} fontWeight="medium" color={color}>
+      <Text fontSize={size(12)} fontWeight="medium" color={color}>
         {statusLabel}
       </Text>
       {actions.length > 0 ? (
@@ -159,9 +160,10 @@ function StatusMenu(props: { readonly pr: PullRequestDetail }) {
 
 function BranchName(props: { readonly name: string }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <Pressable onPress={() => copyText(props.name)} layout={{ flexShrink: 1 }}>
-      <Text fontSize={11} color={theme.secondary} numberOfLines={0}>
+      <Text fontSize={size(11)} color={theme.secondary} numberOfLines={0}>
         {props.name}
       </Text>
     </Pressable>
@@ -175,6 +177,7 @@ export type PullRequestHeaderIdentity =
 
 function StatusBadge(props: { readonly pr: PullRequestHeaderIdentity }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const status = pullRequestStatus({
     state: props.pr.state,
@@ -184,7 +187,7 @@ function StatusBadge(props: { readonly pr: PullRequestHeaderIdentity }) {
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 }}>
       <Icon name={status.icon} size={14} color={color} />
-      <Text fontSize={12} fontWeight="medium" color={color}>
+      <Text fontSize={size(12)} fontWeight="medium" color={color}>
         {m(status.label)}
       </Text>
     </View>
@@ -197,6 +200,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
   readonly nowMs: number;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const { section, selectSection, guidesEnabled, artifactsEnabled } = useOverview();
   const { pr } = props;
@@ -215,14 +219,14 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
           {"visibility" in pr && pr.visibility === "private" ? (
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <Icon name="lock.fill" size={12} color={theme.iconMuted} />
-              <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              <Text fontSize={size(12)} fontWeight="medium" color={theme.secondary}>
                 {m(msg("Private"))}
               </Text>
             </View>
           ) : null}
           {hasStats ? <DiffStats additions={pr.additions!} deletions={pr.deletions!} /> : null}
           {changedFiles !== undefined ? (
-            <Text fontSize={11} color={theme.secondary}>
+            <Text fontSize={size(11)} color={theme.secondary}>
               {m(
                 msg`${plural({ count: changedFiles }, { one: part`${{ count: changedFiles }} file`, other: part`${{ count: changedFiles }} files` })}`,
               )}
@@ -231,13 +235,13 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             <SkeletonBar width={48} height={12} />
           )}
         </View>
-        <Text fontSize={20} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
+        <Text fontSize={size(20)} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
           {pr.title}
         </Text>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Avatar actor={pr.author ?? null} size={20} />
           <Text
-            fontSize={12}
+            fontSize={size(12)}
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
@@ -247,7 +251,12 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
           {updated ? (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+            <Text
+              fontSize={size(11)}
+              color={theme.secondary}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
               {updated}
             </Text>
           ) : null}
@@ -286,6 +295,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
 
 function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const { expanded, toggleExpanded, action } = useOverview();
   const { pr } = props;
@@ -344,7 +354,7 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
             })}
           {shown.length === 0 ? (
             <Text
-              fontSize={12}
+              fontSize={size(12)}
               color={theme.secondary}
               layout={{ paddingLeft: 48, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}
             >
@@ -368,6 +378,7 @@ function ReviewersRow(props: {
   readonly activity: PullRequestActivity | null;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const m = useMessages();
   const { expanded, toggleExpanded, permissions, params } = useOverview();
@@ -418,7 +429,7 @@ function ReviewersRow(props: {
               />
               <Avatar actor={review.author} size={32} />
               <Text
-                fontSize={14}
+                fontSize={size(14)}
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
@@ -428,7 +439,7 @@ function ReviewersRow(props: {
                 {review.author?.login ?? m(msg("Unknown reviewer"))}
               </Text>
               {review.reviewState === "APPROVED" && review.outdated ? (
-                <Text fontSize={14} color={theme.secondary}>
+                <Text fontSize={size(14)} color={theme.secondary}>
                   {m(msg("Outdated"))}
                 </Text>
               ) : null}
@@ -458,7 +469,7 @@ function ReviewersRow(props: {
                 <Icon name="clock" size={18} color={theme.iconMuted} />
                 <Avatar actor={reviewer} size={32} />
                 <Text
-                  fontSize={14}
+                  fontSize={size(14)}
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
@@ -541,6 +552,7 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
 
 function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const { params, permissions, action: stateAction, stack } = useOverview();
   const { pr } = props;
@@ -854,7 +866,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
             <Icon name={status?.icon ?? "arrow.triangle.merge"} size={16} color={iconColor} />
           )}
           <Text
-            fontSize={14}
+            fontSize={size(14)}
             fontWeight="semibold"
             color={textColor}
             textAlign="center"
@@ -899,7 +911,12 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
         ) : null}
       </View>
       {permissions.connected && status === null && reason !== null ? (
-        <Text fontSize={12} color={theme.secondary} numberOfLines={0} layout={{ paddingLeft: 4 }}>
+        <Text
+          fontSize={size(12)}
+          color={theme.secondary}
+          numberOfLines={0}
+          layout={{ paddingLeft: 4 }}
+        >
           {reason}
         </Text>
       ) : null}
@@ -913,6 +930,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
 /** apps/mobile's PullRequestStackCard: this layer's place in its stack, opening into the layers. */
 export function PullRequestStackCard(props: { readonly number: number }) {
   const theme = useTheme();
+  const size = useTextScale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const m = useMessages();
   const { params, stack: state, expanded, toggleExpanded } = useOverview();
@@ -974,7 +992,7 @@ export function PullRequestStackCard(props: { readonly number: number }) {
         {open ? (
           <Text
             key="base"
-            fontSize={12}
+            fontSize={size(12)}
             color={theme.secondary}
             numberOfLines={0}
             layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}
@@ -1008,6 +1026,7 @@ export function PullRequestStatusCard(props: {
 
 export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
+  const size = useTextScale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const m = useMessages();
   const { params, permissions } = useOverview();
@@ -1049,7 +1068,12 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
                 style={{ background: color, cornerRadius: 3 }}
               />
             ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+            <Text
+              fontSize={size(12)}
+              color={theme.secondary}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
               {label.name}
             </Text>
           </View>
@@ -1070,7 +1094,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
           style={{ background: theme.groupedCard, cornerRadius: 16 }}
         >
           <Icon name="tag" size={12} color={theme.foreground} />
-          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+          <Text fontSize={size(12)} fontWeight="medium" color={theme.foreground}>
             {props.pr.labels.length > 0
               ? m(msg({ context: "verb, edit labels" })`Edit`)
               : m(msg("Add labels"))}
@@ -1096,6 +1120,7 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
   readonly pr: PullRequestDetail;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const { params, expanded, toggleExpanded, permissions, activity } = useOverview();
   const body = props.pr.body;
@@ -1108,7 +1133,7 @@ export const PullRequestDescription = memo(function PullRequestDescription(props
     <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Description"))} />
       {!hasBody ? (
-        <Text fontSize={14} color={theme.secondary}>
+        <Text fontSize={size(14)} color={theme.secondary}>
           {m(msg("No description provided."))}
         </Text>
       ) : (
@@ -1142,6 +1167,7 @@ export function PullRequestOverviewLoading(props: {
   readonly summary?: PullRequestListEntry | PullRequestSummary | null;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const { summary } = props;
   if (summary != null) {
@@ -1244,7 +1270,7 @@ export function PullRequestOverviewLoading(props: {
                 }}
                 style={{ background: labelColor(label.color) ?? theme.subtle, cornerRadius: 16 }}
               >
-                <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+                <Text fontSize={size(12)} fontWeight="medium" color={theme.foreground}>
                   {label.name}
                 </Text>
               </View>

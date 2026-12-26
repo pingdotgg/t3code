@@ -1,10 +1,9 @@
 import type { DiffRow } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import { msg, plural, part } from "gt-i18n";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
-import { AppText as Text } from "../../../ui/AppText.tsx";
 import { Button } from "../../../ui/Button.tsx";
 import { Icon } from "../../../ui/Icon.tsx";
 import { Pressable } from "../../../ui/Pressable.tsx";
@@ -27,6 +26,7 @@ export function GuideNoticeCard(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const { notice } = props;
   const failed = notice.kind === "failed" || notice.kind === "unavailable";
   const busy = notice.kind === "loading" || notice.kind === "writing";
@@ -41,12 +41,12 @@ export function GuideNoticeCard(props: {
           size={19}
           color={failed ? theme.danger : theme.iconMuted}
         />
-        <Text fontSize={16} fontWeight="semibold" color={theme.foreground}>
+        <Text fontSize={size(16)} fontWeight="semibold" color={theme.foreground}>
           {props.compact ? notice.title : m(msg("Review guide"))}
         </Text>
       </View>
       <Text
-        fontSize={14}
+        fontSize={size(14)}
         color={theme.muted}
         numberOfLines={0}
         layout={props.compact ? {} : { minHeight: 72 }}
@@ -70,14 +70,14 @@ export function GuideNoticeCard(props: {
             onPress={props.onAction}
           />
         ) : (
-          <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ flex: 1 }}>
+          <Text fontSize={size(12)} color={theme.muted} numberOfLines={0} layout={{ flex: 1 }}>
             {notice.kind === "failed"
               ? m(msg("Reconnect or ask someone with write access to retry."))
               : m(msg("Writing a guide requires a connection and write access."))}
           </Text>
         )}
         {notice.kind === "writing" && props.startedAt !== null ? (
-          <Text fontSize={12} color={theme.muted}>
+          <Text fontSize={size(12)} color={theme.muted}>
             {m(
               msg`Started ${{
                 time: new Date(props.startedAt).toLocaleTimeString([], {
@@ -101,15 +101,16 @@ export function GuideOutlineHeader(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 20, gap: 20 }}>
       <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
-        <Text fontSize={16} fontWeight="semibold" color={theme.foreground}>
+        <Text fontSize={size(16)} fontWeight="semibold" color={theme.foreground}>
           {m(
             msg`${plural({ count: props.stopCount }, { one: part`${{ count: props.stopCount }} stop`, other: part`${{ count: props.stopCount }} stops` })}`,
           )}
         </Text>
-        <Text fontSize={14} color={theme.muted}>
+        <Text fontSize={size(14)} color={theme.muted}>
           {m(
             msg`${plural({ count: props.fileCount }, { one: part`through ${{ count: props.fileCount }} file`, other: part`through ${{ count: props.fileCount }} files` })}`,
           )}
@@ -130,6 +131,7 @@ export function GuideStopRow(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const { stop, paths } = props;
   const filename = paths[0]?.split("/").at(-1);
   return (
@@ -148,7 +150,7 @@ export function GuideStopRow(props: {
           }}
           style={{ background: theme.groupedCard, cornerRadius: 16, borderColor: theme.border }}
         >
-          <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+          <Text fontSize={size(14)} fontWeight="medium" color={theme.foreground}>
             {String(props.position + 1)}
           </Text>
         </View>
@@ -160,13 +162,13 @@ export function GuideStopRow(props: {
         )}
       </View>
       <View layout={{ flex: 1, gap: 8, paddingTop: 2, paddingBottom: 28 }}>
-        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
+        <Text fontSize={size(16)} fontWeight="medium" color={theme.foreground} numberOfLines={0}>
           {stop.title}
         </Text>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {stop.attention ? <Icon name="eye" size={14} color={theme.warningForeground} /> : null}
           <Text
-            fontSize={12}
+            fontSize={size(12)}
             color={theme.muted}
             numberOfLines={1}
             iosRenderer="label"
@@ -252,7 +254,7 @@ export function CodeExcerpt(props: {
         }}
       >
         <Text
-          fontSize={12}
+          fontSize={size(12)}
           color={theme.muted}
           numberOfLines={1}
           iosRenderer="label"
@@ -260,14 +262,14 @@ export function CodeExcerpt(props: {
         >
           {props.path}
         </Text>
-        <Text fontSize={11} color={theme.muted}>
+        <Text fontSize={size(11)} color={theme.muted}>
           {props.range}
         </Text>
         <Icon name="arrow.up.right" size={13} color={theme.iconMuted} />
       </Pressable>
       <View layout={{ height: 1 }} style={{ background: theme.borderSubtle }} />
       {shown.length === 0 ? (
-        <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ padding: 12 }}>
+        <Text fontSize={size(12)} color={theme.muted} numberOfLines={0} layout={{ padding: 12 }}>
           {props.placeholder}
         </Text>
       ) : (
@@ -285,7 +287,7 @@ export function CodeExcerpt(props: {
               }
             >
               <Text
-                fontSize={12}
+                fontSize={size(12)}
                 color={diffTheme.mutedText}
                 layout={{ width: size(36) }}
                 textAlign="end"
@@ -293,7 +295,7 @@ export function CodeExcerpt(props: {
                 {String((row.kind === "deletion" ? row.oldLine : row.newLine) ?? "")}
               </Text>
               <Text
-                fontSize={12}
+                fontSize={size(12)}
                 color={diffTheme.text}
                 numberOfLines={1}
                 iosRenderer="label"
@@ -305,7 +307,7 @@ export function CodeExcerpt(props: {
           ))}
           {props.rows.length > shown.length ? (
             <Text
-              fontSize={12}
+              fontSize={size(12)}
               color={diffTheme.mutedText}
               layout={{ paddingLeft: size(36) + 16, paddingTop: 4 }}
             >

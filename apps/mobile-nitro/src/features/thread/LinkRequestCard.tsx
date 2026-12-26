@@ -47,6 +47,7 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/server.ts";
+import { TextScaleProvider } from "../../ui/AppText.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -234,7 +235,9 @@ function openLinkRequestSheet(target: SheetTarget) {
     sheet = new ViewController();
     renderRoot(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <LinkSheetContent />
+        <TextScaleProvider>
+          <LinkSheetContent />
+        </TextScaleProvider>
       </RegistryContext.Provider>,
       sheet,
     );

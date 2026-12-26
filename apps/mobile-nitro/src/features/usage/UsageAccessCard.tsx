@@ -10,19 +10,19 @@ import {
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
 import { msg } from "gt-i18n";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { AppText as Text } from "../../ui/AppText.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ProblemRow } from "../settings/ProblemRow.tsx";
 
@@ -30,6 +30,7 @@ import { ProblemRow } from "../settings/ProblemRow.tsx";
 export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
@@ -70,10 +71,10 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   return (
     <View layout={{ gap: 20, paddingTop: 32 }}>
       <View layout={{ gap: 8, paddingLeft: 32, paddingRight: 32, paddingBottom: 12 }}>
-        <Text fontSize={20} fontWeight="bold" color={theme.foreground} textAlign="center">
+        <Text fontSize={size(20)} fontWeight="bold" color={theme.foreground} textAlign="center">
           {m(msg("Show agent usage?"))}
         </Text>
-        <Text fontSize={16} color={theme.muted} textAlign="center" numberOfLines={0}>
+        <Text fontSize={size(16)} color={theme.muted} textAlign="center" numberOfLines={0}>
           {m(msg("Pick the agents whose usage T3 Code may read."))}
         </Text>
       </View>
@@ -124,6 +125,7 @@ function UsageAccessRow(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const { agent } = props;
   return (
     <Pressable
@@ -142,10 +144,10 @@ function UsageAccessRow(props: {
     >
       <ProviderIcon driver={agent.driver} iconUrl={agent.iconUrl} size={20} />
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+        <Text fontSize={size(17)} color={theme.foreground} numberOfLines={1}>
           {agent.name}
         </Text>
-        <Text fontSize={14} color={theme.muted} numberOfLines={1}>
+        <Text fontSize={size(14)} color={theme.muted} numberOfLines={1}>
           {usageAccessReadsLabel(agent.driver, m)}
         </Text>
       </View>

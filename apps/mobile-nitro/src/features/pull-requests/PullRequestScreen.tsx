@@ -60,12 +60,12 @@ import {
   type ListDataSourceConfig,
   type ListItem,
   type ListRenderers,
+  Text,
   View,
 } from "nitro-ui-renderer";
 import { msg, plural, part, select } from "gt-i18n";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
-import { AppText as Text } from "../../ui/AppText.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { WebView } from "../../ui/WebView.tsx";
 import {
@@ -91,6 +91,7 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import {
   copyText,
   isListScrolling,
@@ -272,6 +273,7 @@ function separatorStyle(theme: Theme) {
 
 const FileRow = memo(function FileRow(props: Rows["file"]) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const openFile = useContext(OpenFileContext);
   const { file } = props;
@@ -283,16 +285,26 @@ const FileRow = memo(function FileRow(props: Rows["file"]) {
       <View layout={FILE_ROW_INNER_LAYOUT}>
         <Icon name={fileIconName(file.path)} size={20} color={theme.iconMuted} />
         <View layout={FILE_ROW_TEXT_COL_LAYOUT}>
-          <Text fontSize={13} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
+          <Text fontSize={size(13)} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
             {fileName}
           </Text>
           {directory === "" ? null : (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+            <Text
+              fontSize={size(11)}
+              color={theme.secondary}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
               {directory}
             </Text>
           )}
           {file.previousPath ? (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+            <Text
+              fontSize={size(11)}
+              color={theme.secondary}
+              numberOfLines={1}
+              iosRenderer="core-text"
+            >
               {m(msg`Renamed from ${{ path: file.previousPath }}`)}
             </Text>
           ) : null}
@@ -308,12 +320,13 @@ const FileRow = memo(function FileRow(props: Rows["file"]) {
 
 function FilesHeading(props: Rows["filesHeading"]) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, gap: 4 }}>
       <View layout={{ height: 1, marginBottom: 12 }} style={{ background: theme.separator }} />
       <SectionHeading title={m(msg("Changed files"))} />
-      <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+      <Text fontSize={size(12)} color={theme.secondary} numberOfLines={0}>
         {props.summary}
       </Text>
     </View>
@@ -330,6 +343,7 @@ function HtmlArtifact({
   updatedAt: string;
 }) {
   const m = useMessages();
+  const size = useTextScale();
   const [approved, setApproved] = useState<string | null>(null);
   const result = useAtomValue(
     pullRequests.artifacts({
@@ -346,7 +360,9 @@ function HtmlArtifact({
   return (
     <View layout={{ padding: 16, gap: 12 }}>
       {html === undefined || source === null ? (
-        <Text>{result.waiting ? m(msg("Loading…")) : m(msg("Could not load artifacts"))}</Text>
+        <Text fontSize={size(17)}>
+          {result.waiting ? m(msg("Loading…")) : m(msg("Could not load artifacts"))}
+        </Text>
       ) : (
         <>
           <SegmentedControl
@@ -389,6 +405,7 @@ function Artifacts({ url, provider, revision, expanded, target }: PullRequestArt
   const error = result._tag === "Failure" ? formatQueryError(result.cause) : null;
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 20, gap: 12 }}>
       {error ? (
@@ -402,7 +419,12 @@ function Artifacts({ url, provider, revision, expanded, target }: PullRequestArt
           />
         </CardGroup>
       ) : !data || !data.items.length ? (
-        <Text color={theme.secondary} fontSize={14} textAlign="center" layout={{ paddingTop: 24 }}>
+        <Text
+          color={theme.secondary}
+          fontSize={size(14)}
+          textAlign="center"
+          layout={{ paddingTop: 24 }}
+        >
           {data ? m(msg("No artifacts for this revision")) : m(msg("Loading…"))}
         </Text>
       ) : null}
@@ -472,9 +494,10 @@ function Artifacts({ url, provider, revision, expanded, target }: PullRequestArt
 
 function Note(props: Rows["note"]) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <Text
-      fontSize={12}
+      fontSize={size(12)}
       color={theme.secondary}
       numberOfLines={0}
       layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}

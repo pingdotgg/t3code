@@ -8,19 +8,19 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListRenderers, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { AppText as Text } from "../../ui/AppText.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
@@ -68,6 +68,7 @@ function ReplyComposer(props: {
 /** apps/mobile's PullRequestDiscussionScreen: one review thread, its replies, and resolve. */
 export function PullRequestDiscussionScreen() {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
@@ -185,11 +186,11 @@ export function PullRequestDiscussionScreen() {
       node: (
         <View layout={{ gap: 8, paddingBottom: 16 }}>
           {thread.path === null ? null : (
-            <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+            <Text fontSize={size(12)} color={theme.secondary} numberOfLines={0}>
               {`${thread.path}${thread.line ? `:${thread.line}` : ""}`}
             </Text>
           )}
-          <Text fontSize={12} color={theme.secondary}>
+          <Text fontSize={size(12)} color={theme.secondary}>
             {`${
               thread.isResolved
                 ? m(msg({ context: "review thread state" })`Resolved`)
@@ -217,7 +218,7 @@ export function PullRequestDiscussionScreen() {
     blocks.push({
       key: "missing",
       node: (
-        <Text fontSize={15} color={theme.foreground}>
+        <Text fontSize={size(15)} color={theme.foreground}>
           {m(msg("This discussion is no longer available."))}
         </Text>
       ),
@@ -231,7 +232,7 @@ export function PullRequestDiscussionScreen() {
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Avatar actor={comment.author} size={28} />
             <Text
-              fontSize={14}
+              fontSize={size(14)}
               fontWeight="medium"
               color={theme.foreground}
               numberOfLines={1}
@@ -240,7 +241,7 @@ export function PullRequestDiscussionScreen() {
             >
               {comment.author?.login ?? m(msg("Unknown author"))}
             </Text>
-            <Text fontSize={11} color={theme.secondary}>
+            <Text fontSize={size(11)} color={theme.secondary}>
               {formatCompactRelativeTime(comment.createdAt, m, nowMs)}
             </Text>
           </View>
@@ -270,7 +271,7 @@ export function PullRequestDiscussionScreen() {
       <View layout={{ paddingTop: 16, gap: 8 }}>
         <ErrorText message={error ?? loadError} />
         {notice === null ? null : (
-          <Text fontSize={14} color={theme.secondary}>
+          <Text fontSize={size(14)} color={theme.secondary}>
             {notice}
           </Text>
         )}

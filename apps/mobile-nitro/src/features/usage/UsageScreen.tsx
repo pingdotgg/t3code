@@ -36,19 +36,19 @@ import {
 } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListRenderers, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { useWrappedUnopened } from "../../state/wrappedNotice.ts";
-import { AppText as Text } from "../../ui/AppText.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import type { UsageRoutes } from "../../routes.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   ManageUsage,
@@ -108,6 +108,7 @@ function useIsFocused(): boolean {
 
 export function UsageScreen() {
   const theme = useTheme();
+  const size = useTextScale();
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
   const isWrappedUnopened = useWrappedUnopened();
   const m = useMessages();
@@ -272,7 +273,7 @@ export function UsageScreen() {
     add(
       key,
       <Text
-        fontSize={16}
+        fontSize={size(16)}
         color={theme.secondary}
         textAlign="center"
         numberOfLines={0}
@@ -305,7 +306,7 @@ export function UsageScreen() {
       >
         <View layout={{ flex: 1, gap: 2 }}>
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Text fontSize={12} fontWeight="semibold" color={theme.primary}>
+            <Text fontSize={size(12)} fontWeight="semibold" color={theme.primary}>
               {m(msg("Wrapped 2026"))}
             </Text>
             {isWrappedUnopened ? (
@@ -315,11 +316,11 @@ export function UsageScreen() {
               />
             ) : null}
           </View>
-          <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
+          <Text fontSize={size(15)} fontWeight="medium" color={theme.foreground}>
             {m(msg("See your year across connected machines"))}
           </Text>
         </View>
-        <Text fontSize={14} fontWeight="medium" color={theme.tertiary}>
+        <Text fontSize={size(14)} fontWeight="medium" color={theme.tertiary}>
           ›
         </Text>
       </Pressable>
@@ -372,7 +373,7 @@ export function UsageScreen() {
     if (merged.duplicateSources.length > 0) {
       add(
         "duplicates",
-        <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+        <Text fontSize={size(14)} color={theme.secondary} numberOfLines={0}>
           {m(
             msg`Counted once across environments sharing a transcript directory: ${{ sources: merged.duplicateSources.join(", ") }}`,
           )}
@@ -395,7 +396,7 @@ export function UsageScreen() {
           {selectedEnvironments.map((environment) => (
             <Text
               key={environment.environmentId}
-              fontSize={16}
+              fontSize={size(16)}
               color={theme.secondary}
               textAlign="center"
               numberOfLines={0}
@@ -416,7 +417,7 @@ export function UsageScreen() {
       for (const message of sourceMessages) {
         add(
           `source:${message}`,
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+          <Text fontSize={size(14)} color={theme.secondary} numberOfLines={0}>
             {message}
           </Text>,
         );
@@ -520,10 +521,11 @@ export function UsageScreen() {
 
 function SectionCard(props: { readonly title?: string; readonly children: ReactNode }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View layout={{ gap: 8, paddingTop: 12 }}>
       {props.title === undefined ? null : (
-        <Text fontSize={15} color={theme.secondary} layout={{ paddingLeft: 20 }}>
+        <Text fontSize={size(15)} color={theme.secondary} layout={{ paddingLeft: 20 }}>
           {props.title}
         </Text>
       )}
@@ -552,6 +554,7 @@ function ChatGptUsageSummary(props: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const usage = collectExternalUsageLinks(
@@ -563,12 +566,12 @@ function ChatGptUsageSummary(props: {
     <View layout={{ gap: 4 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <ProviderIcon driver="codex" size={16} />
-        <Text fontSize={14} color={theme.foreground} layout={{ flex: 1 }}>
+        <Text fontSize={size(14)} color={theme.foreground} layout={{ flex: 1 }}>
           {m(msg("ChatGPT shared usage"))}
         </Text>
         <ManageUsage url={usage.url} />
       </View>
-      <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+      <Text fontSize={size(12)} color={theme.secondary} numberOfLines={0}>
         {m(
           msg`${{ accounts: usage.accounts.join(", ") }}. Open ChatGPT with the account you connected.`,
         )}
@@ -587,17 +590,18 @@ function sessionLabel(count: number, locale: string, resolve: MessageResolver) {
 function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: UsageChartMetric }) {
   const { merged, metric } = props;
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const locale = useFormattingLocale();
   const sessions = sessionLabel(merged.sessions, locale, m);
   return (
     <View layout={{ gap: 2 }}>
-      <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
+      <Text fontSize={size(36)} fontWeight="bold" color={theme.foreground}>
         {metric === "cost"
           ? formatUsd(merged.costUsd, locale)
           : formatTokens(merged.totalTokens, locale)}
       </Text>
-      <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+      <Text fontSize={size(14)} color={theme.secondary} numberOfLines={0}>
         {metric === "cost"
           ? `${sessions} · ${m(msg("API estimate"))}`
           : `${m(msg("Processed tokens"))} · ${sessions}`}
@@ -618,6 +622,7 @@ function ChartCard(props: {
   readonly progressLabel: string | null;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const locale = useFormattingLocale();
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
@@ -643,16 +648,21 @@ function ChartCard(props: {
           {scrubbed !== null ? (
             <View layout={{ gap: 2 }}>
               <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-                <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
+                <Text fontSize={size(36)} fontWeight="bold" color={theme.foreground}>
                   {props.metric === "cost"
                     ? formatUsd(scrubbed.total, locale)
                     : formatTokens(scrubbed.total, locale)}
                 </Text>
-                <Text fontSize={14} color={theme.secondary}>
+                <Text fontSize={size(14)} color={theme.secondary}>
                   {axisLabel(scrubIndex!, scrubbed.day)}
                 </Text>
               </View>
-              <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+              <Text
+                fontSize={size(14)}
+                color={theme.secondary}
+                numberOfLines={1}
+                iosRenderer="label"
+              >
                 {scrubbed.values.length > 0
                   ? scrubbed.values
                       .map(
@@ -673,7 +683,7 @@ function ChartCard(props: {
         </View>
         {props.progressLabel === null ? null : (
           <Text
-            fontSize={14}
+            fontSize={size(14)}
             color={theme.working}
             numberOfLines={1}
             iosRenderer="label"
@@ -693,16 +703,16 @@ function ChartCard(props: {
         />
       ) : (
         <View layout={{ height: CHART_HEIGHT, justifyContent: "center", alignItems: "center" }}>
-          <Text fontSize={16} color={theme.secondary}>
+          <Text fontSize={size(16)} color={theme.secondary}>
             {m(msg("No activity in this window."))}
           </Text>
         </View>
       )}
       <View layout={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Text fontSize={12} color={theme.tertiary}>
+        <Text fontSize={size(12)} color={theme.tertiary}>
           {axisLabel(0, props.sinceDay)}
         </Text>
-        <Text fontSize={12} color={theme.tertiary}>
+        <Text fontSize={size(12)} color={theme.tertiary}>
           {axisLabel(props.days.length - 1, props.untilDay)}
         </Text>
       </View>
@@ -718,6 +728,7 @@ function UsageRows(props: {
   readonly metric: UsageChartMetric;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const colors = useProviderColors();
   const locale = useFormattingLocale();
@@ -748,12 +759,17 @@ function UsageRows(props: {
           >
             <ProviderIcon driver={provider === "claude" ? "claudeAgent" : provider} size={20} />
             <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
+              <Text fontSize={size(15)} color={theme.foreground} numberOfLines={2}>
                 {model ? entry.model : PROVIDER_LABEL[provider]}
               </Text>
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 {model ? null : <ColorKey color={colors[provider]} />}
-                <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
+                <Text
+                  fontSize={size(12)}
+                  color={theme.secondary}
+                  numberOfLines={2}
+                  layout={{ flex: 1 }}
+                >
                   {[
                     share && (cost ? m(msg`${{ share }} of cost`) : m(msg`${{ share }} of tokens`)),
                     model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m),
@@ -764,10 +780,10 @@ function UsageRows(props: {
               </View>
             </View>
             <View layout={{ alignItems: "flex-end", gap: 2 }}>
-              <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
+              <Text fontSize={size(15)} fontWeight="medium" color={theme.foreground}>
                 {cost ? amount : tokens}
               </Text>
-              <Text fontSize={12} color={theme.secondary}>
+              <Text fontSize={size(12)} color={theme.secondary}>
                 {cost
                   ? m(
                       msg`${plural({ count: Math.round(entry.totalTokens) }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
@@ -788,16 +804,17 @@ function MetricCell(props: {
   readonly detail: string | null;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View layout={{ flex: 1, gap: 2, paddingLeft: 8, paddingRight: 8 }}>
-      <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+      <Text fontSize={size(14)} color={theme.secondary} numberOfLines={0}>
         {props.label}
       </Text>
-      <Text fontSize={20} fontWeight="medium" color={theme.foreground}>
+      <Text fontSize={size(20)} fontWeight="medium" color={theme.foreground}>
         {props.value}
       </Text>
       {props.detail ? (
-        <Text fontSize={12} color={theme.tertiary} numberOfLines={0}>
+        <Text fontSize={size(12)} color={theme.tertiary} numberOfLines={0}>
           {props.detail}
         </Text>
       ) : null}
@@ -895,17 +912,18 @@ function UsageShareBar(props: {
   readonly locale: string;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const visible = props.segments.filter((segment) => segment.value > 0);
   const total = visible.reduce((sum, segment) => sum + segment.value, 0);
   if (total <= 0) return null;
   return (
     <View layout={{ gap: 12, padding: 16 }}>
       <View layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
-        <Text fontSize={14} color={theme.secondary}>
+        <Text fontSize={size(14)} color={theme.secondary}>
           {props.label}
         </Text>
         {props.aside === undefined ? null : (
-          <Text fontSize={14} color={theme.secondary}>
+          <Text fontSize={size(14)} color={theme.secondary}>
             {props.aside}
           </Text>
         )}
@@ -924,10 +942,10 @@ function UsageShareBar(props: {
         {visible.map((segment) => (
           <View key={segment.label} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <ColorKey color={segment.color} />
-            <Text fontSize={14} color={theme.secondary}>
+            <Text fontSize={size(14)} color={theme.secondary}>
               {segment.label}
             </Text>
-            <Text fontSize={14} color={theme.foreground}>
+            <Text fontSize={size(14)} color={theme.foreground}>
               {props.format(segment.value, props.locale)}
             </Text>
           </View>

@@ -1,12 +1,12 @@
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import { Children, Fragment, isValidElement, memo, type ReactNode } from "react";
-import { type ColorValue, Text as FixedText, View } from "nitro-ui-renderer";
+import { type ColorValue, Text, View } from "nitro-ui-renderer";
 
-import { AppText as Text } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 
 /** A full-width capsule button, like apps/mobile's Button; `tone` defaults to its contrast tone. */
 export function PrimaryButton(props: {
@@ -17,6 +17,7 @@ export function PrimaryButton(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const [background, enabledForeground] =
     props.tone === "primary"
       ? [theme.primary, theme.primaryForeground]
@@ -41,7 +42,7 @@ export function PrimaryButton(props: {
       }}
     >
       {props.icon === undefined ? null : <Icon name={props.icon} size={17} color={foreground} />}
-      <Text fontSize={17} fontWeight="semibold" color={foreground}>
+      <Text fontSize={size(17)} fontWeight="semibold" color={foreground}>
         {props.label}
       </Text>
     </Pressable>
@@ -82,6 +83,7 @@ export function CardRow(props: {
   readonly onPress?: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const content = (
     <View
       layout={{
@@ -102,7 +104,7 @@ export function CardRow(props: {
       />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
-          fontSize={14}
+          fontSize={size(14)}
           fontWeight="medium"
           color={props.destructive === true ? theme.danger : theme.foreground}
           numberOfLines={0}
@@ -110,7 +112,7 @@ export function CardRow(props: {
           {props.title}
         </Text>
         {props.detail === undefined ? null : (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={2}>
+          <Text fontSize={size(12)} color={theme.secondary} numberOfLines={2}>
             {props.detail}
           </Text>
         )}
@@ -118,7 +120,7 @@ export function CardRow(props: {
       {props.children ??
         (props.value === undefined ? null : (
           <Text
-            fontSize={12}
+            fontSize={size(12)}
             color={theme.secondary}
             numberOfLines={2}
             textAlign="end"
@@ -151,8 +153,9 @@ export function CardRow(props: {
 
 export function SectionHeading(props: { readonly title: string }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
-    <Text fontSize={17} fontWeight="semibold" color={theme.foreground}>
+    <Text fontSize={size(17)} fontWeight="semibold" color={theme.foreground}>
       {props.title}
     </Text>
   );
@@ -172,13 +175,9 @@ export function Avatar(props: { readonly actor: PullRequestActor | null; readonl
       }}
       style={{ background: theme.subtle, cornerRadius: props.size / 2 }}
     >
-      <FixedText
-        fontSize={Math.round(props.size * 0.45)}
-        fontWeight="semibold"
-        color={theme.secondary}
-      >
+      <Text fontSize={Math.round(props.size * 0.45)} fontWeight="semibold" color={theme.secondary}>
         {(props.actor?.login ?? "?").slice(0, 1).toUpperCase()}
-      </FixedText>
+      </Text>
     </View>
   );
 }
@@ -213,12 +212,13 @@ export const DiffStats = memo(function DiffStats(props: {
   readonly deletions: number;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View layout={DIFF_STATS_LAYOUT}>
-      <Text fontSize={12} fontWeight="medium" color={theme.online}>
+      <Text fontSize={size(12)} fontWeight="medium" color={theme.online}>
         {`+${formatCount(props.additions)}`}
       </Text>
-      <Text fontSize={12} fontWeight="medium" color={theme.danger}>
+      <Text fontSize={size(12)} fontWeight="medium" color={theme.danger}>
         {`−${formatCount(props.deletions)}`}
       </Text>
     </View>
@@ -228,9 +228,10 @@ export const DiffStats = memo(function DiffStats(props: {
 /** Error text in the danger color. */
 export function ErrorText(props: { readonly message: string | null }) {
   const theme = useTheme();
+  const size = useTextScale();
   if (props.message === null) return null;
   return (
-    <Text fontSize={14} color={theme.danger} numberOfLines={0}>
+    <Text fontSize={size(14)} color={theme.danger} numberOfLines={0}>
       {props.message}
     </Text>
   );
