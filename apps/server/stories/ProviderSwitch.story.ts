@@ -6,6 +6,8 @@ import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
 
+import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
+
 describe("Spec: Provider Switch & Context Handoff", () => {
   const codexModel = {
     instanceId: ProviderInstanceId.make("codex"),
@@ -1154,6 +1156,66 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           { provider: claude },
         ),
         Story.emit(Provider.turnCompleted(side)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#65641] a grouped command the provider lists runs bare and leaves the history for the next prompt",
+    () => {
+      const t = Thread.ref("grouped-command-handoff");
+      const path = Thread.ref("path-prompt-handoff");
+      const switchedToClaude = (thread: ThreadId) =>
+        [
+          Story.runningTurn(thread, "Review the release plan"),
+          Story.emit(Provider.assistantMessage(thread, "Ship the cache fix first.")),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.when(Thread.switchProvider(thread, claudeModel)),
+        ] as const;
+      return story(
+        ...switchedToClaude(t),
+        Story.when(Thread.send(t, "/git/hello WORLD")),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, "/git/hello WORLD", { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "What changed?")),
+        Story.turnStarts(t, /Ship the cache fix first\.[\s\S]*What changed\?$/, {
+          provider: claude,
+        }),
+        Story.emit(Provider.turnCompleted(t)),
+
+        // The same shape names a file here, so this prompt still carries the history.
+        ...switchedToClaude(path),
+        Story.when(Thread.send(path, "/etc/hosts looks wrong")),
+        Story.call(codex.unloadThread, { threadId: path }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(path, /Ship the cache fix first\.[\s\S]*\/etc\/hosts looks wrong$/, {
+          provider: claude,
+        }),
+        Story.emit(Provider.turnCompleted(path)),
+      ).pipe(
+        Effect.provideServiceEffect(
+          ProviderRegistry.ProviderRegistry,
+          Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+            ...registry,
+            getProviders: Effect.succeed([
+              {
+                instanceId: claudeModel.instanceId,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: true,
+                installed: true,
+                version: null,
+                status: "ready" as const,
+                auth: { status: "authenticated" as const },
+                checkedAt: "2026-12-25T00:00:00.000Z",
+                models: [],
+                slashCommands: [{ name: "git/hello" }],
+                skills: [],
+              },
+            ]),
+          })).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
+        ),
       );
     },
   );

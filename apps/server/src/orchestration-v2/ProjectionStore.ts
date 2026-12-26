@@ -88,7 +88,6 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
-import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import {
@@ -8530,9 +8529,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 accepted.nativeThreadId !== providerThread?.nativeThreadRef?.nativeId ||
                 lastTurn?.status !== "completed" ||
                 lastTurn.promptDropped === true ||
-                deferred.some(
-                  (message) => message.id === last.userMessageId && isSlashCommandMessage(message),
-                ) ||
+                deferred.some((message) => message.id === last.userMessageId) ||
                 recent.runs.some(
                   (source) =>
                     (source.status === "rolled_back" && source.ordinal > last.ordinal) ||
