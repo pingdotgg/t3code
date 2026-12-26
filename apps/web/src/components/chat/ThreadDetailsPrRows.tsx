@@ -32,6 +32,7 @@ import {
 } from "../ThreadStatusIndicators";
 
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
+import { visibleRowCount } from "./visibleRowCount";
 
 function ThreadDetailsPrLinkRow({
   environmentId,
@@ -118,6 +119,27 @@ function ThreadDetailsPrRows({
           .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink));
   if (rest.length === 0) return currentRow;
 
+  const linkRows = rest.map((link) => (
+    <ThreadDetailsPrLinkRow
+      key={threadPullRequestKeyOf(link)}
+      environmentId={row.environmentId}
+      projectId={projectId}
+      link={link}
+      onOpen={(event) => onOpenLink(event, link.url)}
+      onActed={row.onActed}
+      onStopWatching={stopWatching(link)}
+      composerTarget={row.composerTarget}
+    />
+  ));
+  if (visibleRowCount(rest.length, 0) === rest.length) {
+    return (
+      <>
+        {currentRow}
+        {linkRows}
+      </>
+    );
+  }
+
   // Open, the toggle stays where it was pressed, above the rows it revealed, so it folds them
   // without a scroll past the list.
   return (
@@ -130,18 +152,7 @@ function ThreadDetailsPrRows({
       />
       {expanded ? (
         <div data-thread-details-pr-list className="flex flex-col">
-          {rest.map((link) => (
-            <ThreadDetailsPrLinkRow
-              key={threadPullRequestKeyOf(link)}
-              environmentId={row.environmentId}
-              projectId={projectId}
-              link={link}
-              onOpen={(event) => onOpenLink(event, link.url)}
-              onActed={row.onActed}
-              onStopWatching={stopWatching(link)}
-              composerTarget={row.composerTarget}
-            />
-          ))}
+          {linkRows}
         </div>
       ) : null}
     </>
