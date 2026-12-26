@@ -456,7 +456,7 @@ function limitReading(
   if (weeklyMembers) {
     // The Usage page weights some plans by capacity. Here each reporting account counts once.
     const used = weeklyMembers.reduce((sum, member) => sum + member.window.usedPercent, 0);
-    left = Math.round(100 - used / weeklyMembers.length);
+    left = remainingPercent({ usedPercent: used / weeklyMembers.length });
   }
   const displayed = usageLimitDisplayPercent(left, showUsed);
   const pace = pool ? pool.pace : paceOf(window, now);

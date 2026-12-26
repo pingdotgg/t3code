@@ -61,9 +61,14 @@ export function currentUsageWindows(provider: ServerProvider | undefined, now: n
   const hasClaudePlanWindows =
     provider?.driver === "claudeAgent" &&
     windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+  // Cursor's total only repeats its two pools, and can run out while one still has usage.
+  const hasCursorPools =
+    windows.some((window) => window.id === "apiPercentUsed") &&
+    windows.some((window) => window.id === "autoPercentUsed");
   return windows.filter(
     (window) =>
       !(hasClaudePlanWindows && window.id === "monthly_spend") &&
+      !(hasCursorPools && window.id === "totalPercentUsed") &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
@@ -93,13 +98,8 @@ export function exhaustedUsageWindow(
       .filter((window) => !window.modelIds && !window.providerIds)
       .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
     switch (provider?.driver) {
-      case "claudeAgent": {
-        // Extra spend is a fallback when the subscription includes rolling allowances.
-        const rolling = windows.some(({ id }) => id === "five_hour" || id === "seven_day");
-        return limits.find(
-          ({ id }) => !id.startsWith("seven_day_") && !(rolling && id === "monthly_spend"),
-        );
-      }
+      case "claudeAgent":
+        return limits.find(({ id }) => !id.startsWith("seven_day_"));
       case "cursor":
         if (
           !windows.some(({ id }) => id === "apiPercentUsed") ||
@@ -131,11 +131,7 @@ export function exhaustedUsageWindow(
     case "cursor": {
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      const total =
-        !windows.some(({ id }) => id === "apiPercentUsed") ||
-        !windows.some(({ id }) => id === "autoPercentUsed")
-          ? exhausted.find((window) => window.id === "totalPercentUsed")
-          : undefined;
+      const total = exhausted.find((window) => window.id === "totalPercentUsed");
       return total ?? (/^(auto|default|grok|composer)/.test(model) ? auto && api : api);
     }
     case "antigravity": {

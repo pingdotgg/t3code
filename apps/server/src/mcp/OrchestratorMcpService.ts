@@ -3829,12 +3829,12 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          // A retry replays the accepted task, whose account can differ from `target`.
-          const warning = yield* usageWarning(taskEvent.event.payload);
           const task = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
-          return { ...task, ...warning };
+          if (isTerminalTaskStatus(task.status)) return task;
+          // A retry replays the accepted task, whose account can differ from `target`.
+          return { ...task, ...(yield* usageWarning(taskEvent.event.payload)) };
         }),
       );
     }),
