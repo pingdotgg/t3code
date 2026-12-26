@@ -15,6 +15,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
+import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -333,14 +334,11 @@ export function withStoredThreadModelOptions(
   option: ModelOption,
   stored: ModelSelection,
 ): ModelSelection {
-  const { selection } = option;
-  const pick =
-    !selection.options?.length &&
-    selection.instanceId === stored.instanceId &&
-    selection.model === stored.model
-      ? stored
-      : selection;
-  return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
+  return normalizeSelectionOptions(
+    withStoredModelOptions(option.selection, stored),
+    option.providerDriver,
+    option.capabilities,
+  );
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
