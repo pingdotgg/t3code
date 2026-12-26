@@ -10147,7 +10147,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(NodeFS.statSync(emptiedPath).ino, ino);
         assert.equal(yield* git(emptiedPath, ["status", "--porcelain"]), "");
 
+        // Someone else's lock stays, even when its reason quotes the one T3 keeps.
+        const offlinePath = pathService.join(worktreesRoot, "offline");
+        yield* git(cwd, ["worktree", "add", "-b", "feature/offline", offlinePath]);
+        yield* git(cwd, [
+          "worktree",
+          "lock",
+          "--reason",
+          "offline drive, in use by a T3 Code thread until Friday",
+          offlinePath,
+        ]);
+        yield* fileSystem.rename(offlinePath, `${offlinePath}-unmounted`);
+        yield* driver.pruneWorktrees({ cwd, path: offlinePath, branch: "feature/offline" });
+
         const registered = yield* git(cwd, ["worktree", "list", "--porcelain"]);
+        assert.include(registered, "feature/offline");
         assert.notInclude(registered, "feature/stale");
         assert.isTrue(NodeFS.existsSync(livePath));
         yield* fileSystem.rename(`${awayPath}-unmounted`, awayPath);

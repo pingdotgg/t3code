@@ -82,6 +82,7 @@ import {
   keepCheckoutLocked,
   KEPT_LOCK_REASON,
   linkedAdminDir,
+  releaseMissingCheckoutLock,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./worktreeRemoval.ts";
@@ -12131,13 +12132,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (yield* fileSystem.exists(path.join(target, ".git")).pipe(Effect.orElseSucceed(() => true)))
       )
         return refused;
-      yield* executeGit(
-        "GitVcsDriver.pruneWorktrees",
-        input.cwd,
-        ["worktree", "unlock", "--", target],
-        { timeoutMs: 15_000, allowNonZeroExit: true },
-      );
-      return yield* remove(target);
+      const commonDir = yield* readGitCommonDir(input.cwd);
+      const released =
+        commonDir !== null &&
+        (yield* releaseMissingCheckoutLock(commonDir, target).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ));
+      return released ? yield* remove(target) : refused;
     });
     const target = path.resolve(input.cwd, input.path);
     const reason = `t3-forget ${target}`;

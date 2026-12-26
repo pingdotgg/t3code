@@ -123,8 +123,43 @@ export const releaseKeptLock = Effect.fn("WorktreeRemoval.releaseKeptLock")(func
   const reason = yield* fileSystem
     .readFileString(lockFile)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
-  if (reason?.trim() === KEPT_LOCK_REASON) yield* fileSystem.remove(lockFile, { force: true });
+  if (reason?.trim() !== KEPT_LOCK_REASON) return false;
+  yield* fileSystem.remove(lockFile, { force: true });
+  return true;
 });
+
+/**
+ * `releaseKeptLock` for a checkout that is gone, whose `.git` file can no longer name its
+ * registration. Git's refusal quotes the reason, but a reason someone else wrote can contain
+ * T3's: only the lock file of the registration for this path decides.
+ */
+export const releaseMissingCheckoutLock = Effect.fn("WorktreeRemoval.releaseMissingCheckoutLock")(
+  function* (commonDir: string, worktreePath: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // The folder is gone, so only its parent resolves.
+    const located = (folder: string) =>
+      fileSystem.realPath(path.dirname(folder)).pipe(
+        Effect.map((parent) => path.join(parent, path.basename(folder))),
+        Effect.orElseSucceed(() => path.resolve(folder)),
+      );
+    const target = yield* located(worktreePath);
+    const registrations = path.join(commonDir, "worktrees");
+    for (const name of yield* fileSystem.readDirectory(registrations)) {
+      const adminDir = path.join(registrations, name);
+      const gitdir = yield* fileSystem
+        .readFileString(path.join(adminDir, "gitdir"))
+        .pipe(Effect.option);
+      if (
+        Option.isSome(gitdir) &&
+        (yield* located(path.dirname(path.resolve(adminDir, gitdir.value.trim())))) === target
+      )
+        return yield* releaseKeptLock(adminDir);
+    }
+    return false;
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 /** `releaseKeptLock` for a checkout. */
 export const releaseCheckoutLock = Effect.fn("WorktreeRemoval.releaseCheckoutLock")(function* (

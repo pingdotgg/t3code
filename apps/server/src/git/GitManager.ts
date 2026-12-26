@@ -104,7 +104,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
-import { KEPT_LOCK_REASON } from "../vcs/worktreeRemoval.ts";
+import { KEPT_LOCK_REASON, releaseMissingCheckoutLock } from "../vcs/worktreeRemoval.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -4787,20 +4787,30 @@ export const make = Effect.gen(function* () {
         ) {
           return false;
         }
-        const release = (args: ReadonlyArray<string>) =>
+        const run = (args: ReadonlyArray<string>) =>
           gitCore.execute({
             operation: "GitManager.preparePullRequestThread.releaseWorktree",
             cwd: input.cwd,
-            args: ["worktree", ...args, "--", reservedPath],
+            args,
             timeoutMs: 15_000,
             allowNonZeroExit: true,
           });
-        const refused = yield* release(["remove"]);
+        const remove = run(["worktree", "remove", "--", reservedPath]);
+        const refused = yield* remove;
         if (refused.exitCode === 0) return true;
         // The folder is gone, so the lock T3 kept on its own worktree has nothing left to guard.
         if (!refused.stderr.includes(KEPT_LOCK_REASON)) return false;
-        yield* release(["unlock"]);
-        return (yield* release(["remove"])).exitCode === 0;
+        const commonDir = yield* run(["rev-parse", "--git-common-dir"]);
+        const released =
+          commonDir.exitCode === 0 &&
+          (yield* releaseMissingCheckoutLock(
+            path.resolve(input.cwd, commonDir.stdout.replace(/\n$/, "")),
+            reservedPath,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          ));
+        return released && (yield* remove).exitCode === 0;
       });
 
       const createPullRequestWorktree = Effect.fn("createPullRequestWorktree")(function* (
