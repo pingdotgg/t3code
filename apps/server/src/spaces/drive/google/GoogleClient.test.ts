@@ -69,6 +69,23 @@ it.effect("retries 429 and 5xx a bounded number of times", () => {
   }).pipe(Effect.provide(layerFor(fake)));
 });
 
+it.effect("reads a used-up daily quota as rate limiting, not lost access", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  const token = Redacted.make(fake.grant().accessToken);
+  return Effect.gen(function* () {
+    const google = yield* GoogleDriveClient;
+    fake.fail({
+      match: "/files/",
+      status: 403,
+      times: 10,
+      body: { error: { errors: [{ domain: "usageLimits", reason: "dailyLimitExceeded" }] } },
+    });
+    const failed = yield* google.fileMetadata(token, DOC).pipe(Effect.flip, Effect.forkChild);
+    yield* TestClock.adjust("10 seconds");
+    assert.strictEqual((yield* Fiber.join(failed)).reason, "rate_limited");
+  }).pipe(Effect.provide(layerFor(fake)));
+});
+
 it.effect("downloads images from Google content hosts only, and never sends them the token", () => {
   const fake = FakeGoogle.makeFakeGoogle();
   const image = "https://lh3.googleusercontent.com/image-1";

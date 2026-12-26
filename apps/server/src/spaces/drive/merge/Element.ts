@@ -82,6 +82,9 @@ export function driveElementSimilarity(left: DriveElement, right: DriveElement):
   const b = prepare(right);
   if (a.text === b.text) return a.text === "" ? 0 : 1;
   if (a.text.length < 2 || b.text.length < 2) return 0;
+  // A short line typed on is still that line, though few of its pairs are in the longer one.
+  const [short, long] = a.text.length < b.text.length ? [a.text, b.text] : [b.text, a.text];
+  const grown = short.length >= 3 && (long.startsWith(short) || long.endsWith(short));
   let shared = 0;
   for (let i = 0, j = 0; i < a.grams.length && j < b.grams.length;) {
     const difference = a.grams[i]! - b.grams[j]!;
@@ -89,5 +92,6 @@ export function driveElementSimilarity(left: DriveElement, right: DriveElement):
     if (difference <= 0) i++;
     if (difference >= 0) j++;
   }
-  return (2 * shared) / (a.grams.length + b.grams.length);
+  const dice = (2 * shared) / (a.grams.length + b.grams.length);
+  return grown ? Math.max(dice, 0.5) : dice;
 }

@@ -259,7 +259,9 @@ export const apply = Effect.fnUntraced(function* (
                         mark.type === "block_mention" ||
                         mark.type === "thread_mention"
                       ? ["type", "version", "target"]
-                      : ["type", "version"];
+                      : mark.type === "color" || mark.type === "highlight"
+                        ? ["type", "version", "value"]
+                        : ["type", "version"];
                 const decodedMark = decodeKnownMark(mark);
                 return Object.fromEntries(keys.map((key) => [key, ownValue(decodedMark, key)]));
               }),

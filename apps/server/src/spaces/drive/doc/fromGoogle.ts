@@ -20,7 +20,7 @@ interface Inline {
   readonly runs: ReadonlyArray<DriveRun>;
   /** Something is here that the runs do not carry. */
   readonly foreign: boolean;
-  /** Something suggested here was left out. */
+  /** Something here is only proposed, to be added or removed. */
   readonly suggested: boolean;
   readonly rules: number;
   readonly objects: ReadonlyArray<string>;
@@ -34,14 +34,15 @@ function inline(paragraph: Paragraph): Inline {
   let foreign = (paragraph.positionedObjectIds?.length ?? 0) > 0;
   let suggested = false;
   elements.forEach((element, index) => {
-    // Suggested content is not the Doc's content until someone accepts it.
+    // Suggested content is not the Doc's content until someone accepts it, and what is only
+    // suggested for removal still is.
     if (isSuggested(element)) {
       suggested = true;
       return;
     }
+    if (hasSuggestion(element, "suggestedDeletionIds")) suggested = true;
     if (element.textRun) {
       const { content = "", textStyle = {} } = element.textRun;
-      if (element.textRun.suggestedDeletionIds?.length) foreign = true;
       const raw = index === elements.length - 1 ? content.replace(/\n$/, "") : content;
       const broken = raw.replaceAll("\u000b", "\n");
       const text = sanitizeDriveText(broken);
@@ -62,10 +63,46 @@ function inline(paragraph: Paragraph): Inline {
   return { runs: normalizeRuns(runs), foreign, suggested, rules, objects };
 }
 
-const isSuggested = (element: GoogleParagraphElement) =>
-  [element.textRun, element.inlineObjectElement, element.horizontalRule].some(
-    (part) => part?.suggestedInsertionIds?.length,
+const hasSuggestion = (
+  element: GoogleParagraphElement,
+  field: "suggestedInsertionIds" | "suggestedDeletionIds",
+) =>
+  // Every kind of element carries the ids on its one object.
+  Object.values(element).some(
+    (part) => ((part as { [field]?: ReadonlyArray<string> } | null)?.[field]?.length ?? 0) > 0,
   );
+
+const isSuggested = (element: GoogleParagraphElement) =>
+  hasSuggestion(element, "suggestedInsertionIds");
+
+/** The newline is only proposed, so the line does not end here until it is accepted. */
+const runsOn = (paragraph: Paragraph) => {
+  const newline = paragraph.elements?.at(-1);
+  return newline !== undefined && isSuggested(newline);
+};
+
+const hasAccepted = ({ runs, foreign, rules, objects }: Inline) =>
+  runs.length > 0 || foreign || rules > 0 || objects.length > 0;
+
+const joinInline = (first: Inline, second: Inline): Inline => ({
+  runs: normalizeRuns([...first.runs, ...second.runs]),
+  foreign: first.foreign || second.foreign,
+  suggested: first.suggested || second.suggested,
+  rules: first.rules + second.rules,
+  objects: [...first.objects, ...second.objects],
+});
+
+/** The accepted lines of a table cell. */
+function cellRuns(paragraphs: ReadonlyArray<readonly [Paragraph, Inline]>) {
+  const runs: Array<DriveRun> = [];
+  let ended = false;
+  for (const [paragraph, read] of paragraphs) {
+    if (ended) runs.push({ text: "\n" });
+    runs.push(...read.runs);
+    ended = !runsOn(paragraph);
+  }
+  return normalizeRuns(runs);
+}
 
 /** The image objects anywhere in the Doc, whatever shares their line. */
 export function docImageIds(document: GoogleDocument): ReadonlySet<string> {
@@ -101,12 +138,12 @@ function paragraphElement(
   document: GoogleDocument,
   paragraph: Paragraph,
   range: DriveRange,
+  { runs, foreign, suggested, rules, objects }: Inline,
 ): DriveDocElement | null {
-  const { runs, foreign, suggested, rules, objects } = inline(paragraph);
   const blank = runsText(runs).trim() === "";
-  if (blank && !paragraph.bullet && !foreign && !suggested) {
+  if (blank && !paragraph.bullet && !foreign) {
     if (rules === 1 && objects.length === 0)
-      return { ...range, element: { kind: "divider" }, locked: false };
+      return { ...range, element: { kind: "divider" }, locked: suggested };
     const objectId = objects[0];
     if (
       rules === 0 &&
@@ -115,13 +152,12 @@ function paragraphElement(
       document.inlineObjects?.[objectId]?.inlineObjectProperties?.embeddedObject?.imageProperties
         ?.contentUri
     )
-      return { ...range, element: { kind: "image", objectId }, locked: false };
+      return { ...range, element: { kind: "image", objectId }, locked: suggested };
   }
   const other = foreign || rules > 0 || objects.length > 0;
   // Nothing to show: leave it out, so no operation can reach it. A line that only has something
   // suggested on it stays, unless the line itself is suggested.
-  const newline = paragraph.elements?.at(-1);
-  const proposed = suggested && (!newline || isSuggested(newline));
+  const proposed = suggested && (!paragraph.elements?.length || runsOn(paragraph));
   if (runs.length === 0 && (other || proposed)) return null;
   // Indexes are computed from the text, so a paragraph that disagrees is never written.
   const locked =
@@ -160,11 +196,10 @@ const acceptedRows = (table: Table) =>
 function opaqueTable(table: Table, range: DriveRange): DriveDocElement {
   const rows = acceptedRows(table).map((row) =>
     (row.tableCells ?? []).map((cell) =>
-      normalizeRuns(
-        (cell.content ?? []).flatMap((part, index) => [
-          ...(index > 0 ? [{ text: "\n" }] : []),
-          ...(part.paragraph ? inline(part.paragraph).runs : []),
-        ]),
+      cellRuns(
+        (cell.content ?? []).flatMap(({ paragraph }) =>
+          paragraph ? [[paragraph, inline(paragraph)] as const] : [],
+        ),
       ),
     ),
   );
@@ -190,20 +225,19 @@ function tableElement(table: Table, range: DriveRange): DriveDocElement {
       const span = cell.tableCellStyle;
       if ((span?.rowSpan ?? 1) > 1 || (span?.columnSpan ?? 1) > 1) return opaqueTable(table, range);
       const content = cell.content ?? [];
-      const runs: Array<DriveRun> = [];
-      for (const [index, part] of content.entries()) {
+      const lines: Array<readonly [Paragraph, Inline]> = [];
+      for (const part of content) {
         if (!part.paragraph) return opaqueTable(table, range);
         const read = inline(part.paragraph);
         if (read.rules > 0 || read.objects.length > 0) return opaqueTable(table, range);
-        if (read.foreign || part.paragraph.bullet) locked = true;
-        if (index > 0) runs.push({ text: "\n" });
-        runs.push(...read.runs);
+        if (read.foreign || read.suggested || part.paragraph.bullet) locked = true;
+        lines.push([part.paragraph, read]);
       }
       const first = content[0];
       const last = content.at(-1);
       if (!first || !last) return opaqueTable(table, range);
       const cellRange = { startIndex: first.startIndex ?? 0, endIndex: last.endIndex ?? 0 };
-      const normalized = normalizeRuns(runs);
+      const normalized = cellRuns(lines);
       if (
         content.length !== 1 ||
         cellRange.endIndex - cellRange.startIndex !== runsText(normalized).length + 1
@@ -230,12 +264,28 @@ function bounded(item: DriveDocElement): DriveDocElement {
 /** The Doc's synced elements in order. Everything left out is never written. */
 export function docElements(document: GoogleDocument): ReadonlyArray<DriveDocElement> {
   const { content } = document.body;
+  // A suggested table is not there yet, so a line runs on past it.
+  const following = content.filter((item) => !item.table || accepted(item.table));
+  const next = new Map(following.map((item, index) => [item, following[index + 1]]));
+  /** Accepted content whose line has not ended: it is part of the paragraph that ends it. */
+  let open: { readonly startIndex: number; readonly read: Inline } | null = null;
   return content.flatMap((structural, index) => {
-    const element = structural.paragraph
-      ? paragraphElement(document, structural.paragraph, rangeOf(structural))
-      : structural.table && accepted(structural.table) && acceptedRows(structural.table).length > 0
-        ? tableElement(structural.table, rangeOf(structural))
-        : null;
+    let element: DriveDocElement | null = null;
+    const { paragraph, table } = structural;
+    if (paragraph) {
+      const range = rangeOf(structural);
+      const own = inline(paragraph);
+      const read: Inline = open ? joinInline(open.read, own) : own;
+      const startIndex = open?.startIndex ?? range.startIndex;
+      if (runsOn(paragraph) && next.get(structural)?.paragraph) {
+        if (hasAccepted(own)) open = { startIndex, read };
+        return [];
+      }
+      open = null;
+      element = paragraphElement(document, paragraph, { ...range, startIndex }, read);
+    } else if (table && accepted(table) && acceptedRows(table).length > 0) {
+      element = tableElement(table, rangeOf(structural));
+    }
     if (!element) return [];
     const read = bounded(element);
     // An empty paragraph is only ever locked by a suggestion on it, which leaves it filler.

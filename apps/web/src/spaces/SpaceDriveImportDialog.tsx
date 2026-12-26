@@ -82,6 +82,8 @@ export default function SpaceDriveImportDialog({
     ? null
     : (status.data?.accounts.map((account) => account.label).join(", ") ?? null);
   const noUsableAccount = usableAccounts === "";
+  // Labs has no Google app form without the manage scope.
+  const appNeedsManager = status.data?.enabled === true && needsSetup && !canManage;
 
   const start = async (into: SpaceId) => {
     const controller = new AbortController();
@@ -136,7 +138,14 @@ export default function SpaceDriveImportDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="flex flex-col gap-3 text-sm">
-            {needsSetup ? (
+            {appNeedsManager ? (
+              <p>
+                <T>
+                  Someone with permission to manage providers has to add a Google app before you can
+                  use Google Drive.
+                </T>
+              </p>
+            ) : needsSetup ? (
               <div className="flex flex-col items-start gap-2">
                 <p>
                   {status.data?.enabled === false ? (
@@ -166,9 +175,14 @@ export default function SpaceDriveImportDialog({
                   </p>
                 )}
                 {status.error !== null ? (
-                  <p role="alert" className="text-destructive-foreground">
-                    {status.error}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p role="alert" className="text-destructive-foreground">
+                      {spaceDriveErrorMessage(status.failure, resolveCopy)}
+                    </p>
+                    <Button size="xs" variant="outline" onClick={status.refresh}>
+                      <T>Try again</T>
+                    </Button>
+                  </div>
                 ) : status.data === null ? (
                   <p role="status" className="text-muted-foreground">
                     <T>Checking Google Drive…</T>

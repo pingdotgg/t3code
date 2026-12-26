@@ -27,7 +27,7 @@ interface Written {
   readonly requests: ReadonlyArray<Request>;
   /** A paragraph still to be bulleted: it lies before `end` in the document being edited. */
   readonly bullet?: {
-    readonly kind: ListKind;
+    readonly preset: string;
     readonly start: number;
     readonly end: number;
     readonly length: number;
@@ -41,8 +41,42 @@ const BULLETS = {
   numbered_item: "NUMBERED_DECIMAL_ALPHA_ROMAN",
   todo_item: "BULLET_CHECKBOX",
 } as const;
+/** The other presets, by the symbols of a list's first two levels. */
+const SYMBOL_PRESETS: Record<string, string> = {
+  "\u2756\u27a2": "BULLET_DIAMONDX_ARROW3D_SQUARE",
+  "\u2756\u25c7": "BULLET_DIAMONDX_HOLLOWDIAMOND_SQUARE",
+  "\u2794\u25c6": "BULLET_ARROW_DIAMOND_DISC",
+  "\u2605\u25cb": "BULLET_STAR_CIRCLE_SQUARE",
+  "\u27a2\u25cb": "BULLET_ARROW3D_CIRCLE_SQUARE",
+  "\u25c4\u25c6": "BULLET_LEFTTRIANGLE_DIAMOND_DISC",
+  "\u25c6\u25cb": "BULLET_DIAMOND_CIRCLE_SQUARE",
+};
+const NUMBER_PRESETS: Record<string, string> = {
+  UPPER_ALPHA: "NUMBERED_UPPERALPHA_ALPHA_ROMAN",
+  UPPER_ROMAN: "NUMBERED_UPPERROMAN_UPPERALPHA_DECIMAL",
+  ZERO_DECIMAL: "NUMBERED_ZERODECIMAL_ALPHA_ROMAN",
+};
+interface Level {
+  readonly glyphType?: string;
+  readonly glyphSymbol?: string;
+  readonly glyphFormat?: string;
+}
+
+/** The preset a list looks made with: Docs only adds to the list before when they match. */
+function presetOf([first, second]: ReadonlyArray<Level>): string | undefined {
+  if (first?.glyphType === "DECIMAL") {
+    if (first.glyphFormat?.endsWith(")")) return "NUMBERED_DECIMAL_ALPHA_ROMAN_PARENS";
+    return second?.glyphFormat === "%0.%1." ? "NUMBERED_DECIMAL_NESTED" : undefined;
+  }
+  return (
+    NUMBER_PRESETS[first?.glyphType ?? ""] ??
+    SYMBOL_PRESETS[`${first?.glyphSymbol}${second?.glyphSymbol}`]
+  );
+}
 const STYLE_FIELDS = ["bold", "italic", "strikethrough", "link"] as const;
 
+const presetKind = (preset: string) =>
+  preset === BULLETS.todo_item ? preset : preset.split("_")[0];
 const isText = (element: DriveElement): element is Text => "runs" in element;
 const toDoc = (text: string) => text.replaceAll("\n", "\u000b");
 const span = (startIndex: number, endIndex: number) => ({ startIndex, endIndex });
@@ -62,8 +96,8 @@ const remove = (startIndex: number, endIndex: number): Request => ({
 const unbullet = (startIndex: number, endIndex: number): Request => ({
   deleteParagraphBullets: { range: span(startIndex, endIndex) },
 });
-const bullet = (startIndex: number, endIndex: number, kind: ListKind): Request => ({
-  createParagraphBullets: { range: span(startIndex, endIndex), bulletPreset: BULLETS[kind] },
+const bullet = (startIndex: number, endIndex: number, bulletPreset: string): Request => ({
+  createParagraphBullets: { range: span(startIndex, endIndex), bulletPreset },
 });
 const paragraphStyle = (
   startIndex: number,
@@ -171,7 +205,12 @@ function editRuns(
   return requests;
 }
 
-function updateText(target: DriveDocElement, from: Text, to: Text): Written {
+function updateText(
+  target: DriveDocElement,
+  from: Text,
+  to: Text,
+  presetFor: (kind: ListKind) => string,
+): Written {
   const start = target.startIndex;
   const requests = editRuns(start, from.runs, to.runs);
   const end = start + runsText(to.runs).length + 1;
@@ -198,7 +237,12 @@ function updateText(target: DriveDocElement, from: Text, to: Text): Written {
   if (list.depth > 0) requests.push(insertText(start, "\t".repeat(list.depth)));
   return {
     requests,
-    bullet: { kind: list.kind, start, end: target.endIndex, length: end - start + list.depth },
+    bullet: {
+      preset: presetFor(list.kind),
+      start,
+      end: target.endIndex,
+      length: end - start + list.depth,
+    },
   };
 }
 
@@ -267,6 +311,15 @@ function updateTable(target: DriveDocElement, from: Table, to: Table): Array<Req
   return requests;
 }
 
+const sameList = (source: Listing | null, list: { kind: ListKind; depth: number }) =>
+  source?.kind === list.kind && source.depth === list.depth;
+
+const untouched = (paragraph: NonNullable<GoogleStructuralElement["paragraph"]>) =>
+  (paragraph.elements ?? []).every(
+    ({ textRun }) =>
+      !textRun?.suggestedInsertionIds?.length && !textRun?.suggestedDeletionIds?.length,
+  );
+
 /**
  * `index` is where the new paragraph starts; `split` adds it after the paragraph before. `source`
  * is the list it is split from, which it stays in when that is the one it wants.
@@ -277,9 +330,10 @@ function insertParagraph(
   split: boolean,
   filled: boolean,
   source: Listing | null,
+  presetFor: (kind: ListKind) => string,
 ): Written {
   const list = listOf(element);
-  const inherits = list !== null && source?.kind === list.kind && source.depth === list.depth;
+  const inherits = list !== null && sameList(source, list);
   const tabs = "\t".repeat(inherits ? 0 : (list?.depth ?? 0));
   const runs = list
     ? element.runs.map((run, i) => (i === 0 ? { ...run, text: run.text.replace(/^\t+/, "") } : run))
@@ -292,11 +346,14 @@ function insertParagraph(
   else if (text) requests.push(insertText(index, text));
   if (!inherits)
     requests.push(unbullet(index, end), paragraphStyle(index, end, namedStyle(element), true));
-  else if (source.style !== namedStyle(element))
+  else if (source?.style !== namedStyle(element))
     requests.push(paragraphStyle(index, end, namedStyle(element), false));
   requests.push(...styleAll(index + tabs.length, runs));
   return list && !inherits
-    ? { requests, bullet: { kind: list.kind, start: index, end: index, length: end - index } }
+    ? {
+        requests,
+        bullet: { preset: presetFor(list.kind), start: index, end: index, length: end - index },
+      }
     : { requests };
 }
 
@@ -310,7 +367,13 @@ const plain = (startIndex: number, endIndex: number): Array<Request> => [
  * of the table. With `split`, `at` ends the paragraph before and the empty line follows the table.
  * Either way the line takes a neighbour's style, so it is reset.
  */
-function insertTable(at: number, element: Table, split: boolean): Array<Request> {
+/** `tail` says what becomes of the paragraph left after the table. */
+function insertTable(
+  at: number,
+  element: Table,
+  split: boolean,
+  tail: "leave" | "plain" | "drop",
+): Array<Request> {
   const rows = element.rows.length;
   const columns = element.rows[0]?.length ?? 0;
   if (rows === 0 || columns === 0) return [];
@@ -319,7 +382,9 @@ function insertTable(at: number, element: Table, split: boolean): Array<Request>
   const lengths = element.rows.map((row) => row.map(() => 1));
   const requests: Array<Request> = [
     { insertTable: { rows, columns, location: { index: at } } },
-    ...(split ? plain(after, after + 1) : plain(at, at + 1)),
+    ...(split ? [] : plain(at, at + 1)),
+    ...(tail === "plain" ? plain(after, after + 1) : []),
+    ...(tail === "drop" ? [remove(after, after + 1)] : []),
   ];
   for (let r = rows - 1; r >= 0; r--)
     for (let c = columns - 1; c >= 0; c--) {
@@ -337,12 +402,8 @@ const mergesCleanly = (a: GoogleStructuralElement, b: GoogleStructuralElement) =
   a.paragraph.paragraphStyle?.namedStyleType === b.paragraph.paragraphStyle?.namedStyleType &&
   a.paragraph.bullet?.listId === b.paragraph.bullet?.listId &&
   a.paragraph.bullet?.nestingLevel === b.paragraph.bullet?.nestingLevel &&
-  (a.paragraph.elements ?? []).every(
-    ({ textRun }) =>
-      textRun !== undefined &&
-      !textRun.suggestedInsertionIds?.length &&
-      !textRun.suggestedDeletionIds?.length,
-  );
+  untouched(a.paragraph) &&
+  (a.paragraph.elements ?? []).every(({ textRun }) => textRun !== undefined);
 
 /**
  * The `batchUpdate` requests for `ops`, computed against the `document` the ops' indexes came from.
@@ -394,18 +455,31 @@ export function docRequests(
     const list = isText(element) ? listOf(element) : null;
     return list && { kind: list.kind, depth: list.depth, style: "NORMAL_TEXT" };
   };
+  /** The preset for a paragraph at `index`, so that it can join a list beside it. */
+  const presetAt = (index: number) => (kind: ListKind) => {
+    for (const element of [endingAt.get(index), startingAt.get(index)]) {
+      const list = element?.paragraph?.bullet;
+      if (!list || listKind(document, list) !== kind) continue;
+      // Checklists are only made one way.
+      const levels = document.lists?.[list.listId ?? ""]?.listProperties?.nestingLevels;
+      return (kind !== "todo_item" && presetOf(levels ?? [])) || BULLETS[kind];
+    }
+    return BULLETS[kind];
+  };
   /** The list of what now starts at an index, where an earlier step changed it. */
   const heads = new Map<number, Listing | null>();
   const headAt = (index: number) =>
     heads.has(index) ? heads.get(index)! : listing(startingAt.get(index));
   /** Neighbouring paragraphs still to be bulleted. */
-  let run: { kind: ListKind; start: number; length: number } | null = null;
+  let run: { preset: string; start: number; length: number } | null = null;
 
   // `order` breaks ties: at one index an element is changed before anything is inserted before it.
   const steps: Array<{ at: number; order: number; run: () => Written }> = [];
   /** Emptied paragraphs to type into, with the list each is still in. */
   const emptied = new Map<number, Listing | null>();
   const tabled = new Set<number>();
+  /** Where a paragraph has been put, which a table added there goes ahead of. */
+  const typedAt = new Set<number>();
   const removed = new Set(deleted.map((range) => range.startIndex));
   for (const { startIndex, endIndex } of deleted) {
     // Docs keeps the last newline of the body and the one before a table.
@@ -458,7 +532,8 @@ export function docRequests(
       order: 0,
       run: () => {
         heads.set(target.startIndex, listed(element));
-        if (isText(from) && isText(element)) return updateText(target, from, element);
+        if (isText(from) && isText(element))
+          return updateText(target, from, element, presetAt(target.startIndex));
         return {
           requests:
             from.kind === "table" && element.kind === "table"
@@ -479,27 +554,52 @@ export function docRequests(
         const after = endingAt.get(index)?.paragraph !== undefined;
         if (element.kind === "table") {
           const split = after && atEnd && !emptied.has(index);
+          // Where text already follows, the line splitting leaves behind the table would stay; an
+          // emptied paragraph ends up there, and must not keep its bullet or heading.
+          // Only the table right before the text drops it: one before another table needs it.
+          const tail = split
+            ? typedAt.delete(index)
+              ? "drop"
+              : "plain"
+            : emptied.has(index)
+              ? "plain"
+              : "leave";
           // The empty line left ahead of the table is where a paragraph before it goes.
           if (split) tabled.add(index);
           else emptied.set(index, null);
-          return { requests: insertTable(split ? index - 1 : index, element, split) };
+          return { requests: insertTable(split ? index - 1 : index, element, split, tail) };
         }
         if (!isText(element)) return { requests: [] };
+        typedAt.add(index);
         // The first of several into an emptied paragraph is the last in the final order.
         const kept = emptied.get(index);
         const filled = emptied.delete(index);
         // Nothing can be typed at the body's end or at a table's start.
-        const split = !filled && after && (atEnd || tabled.has(index));
+        let split = !filled && after && (atEnd || tabled.has(index));
         // A paragraph still to be bulleted has no list to share yet.
-        const source = filled
+        let source = filled
           ? kept!
           : split
             ? listing(endingAt.get(index))
             : run?.start === index
               ? null
               : headAt(index);
+        // Split from the item before, a new one stays in that list however the list was made.
+        const list = listOf(element);
+        const before = endingAt.get(index);
+        if (
+          list &&
+          !filled &&
+          !split &&
+          !sameList(source, list) &&
+          sameList(listing(before), list) &&
+          untouched(before!.paragraph!)
+        ) {
+          split = true;
+          source = listing(before);
+        }
         heads.set(index, listed(element));
-        return insertParagraph(index, element, split, filled, source);
+        return insertParagraph(index, element, split, filled, source, presetAt(index));
       },
     });
   }
@@ -507,19 +607,25 @@ export function docRequests(
   // One request bullets each stretch of neighbours, or Docs would number every item from 1.
   const requests: Array<Request> = [];
   const flush = () => {
-    if (run) requests.push(bullet(run.start, run.start + run.length, run.kind));
+    if (run) requests.push(bullet(run.start, run.start + run.length, run.preset));
     run = null;
   };
   for (const step of steps.sort((a, b) => b.at - a.at || a.order - b.order)) {
     const written = step.run();
     const next = written.bullet;
-    if (next && run && run.kind === next.kind && run.start === next.end) {
-      run = { kind: run.kind, start: next.start, length: run.length + next.length };
+    if (
+      next &&
+      run &&
+      run.start === next.end &&
+      presetKind(run.preset) === presetKind(next.preset)
+    ) {
+      // The lowest paragraph has the list the whole stretch comes after.
+      run = { preset: next.preset, start: next.start, length: run.length + next.length };
     } else if (run && written.removed?.endIndex === run.start) {
       run.start = written.removed.startIndex;
     } else {
       flush();
-      if (next) run = { kind: next.kind, start: next.start, length: next.length };
+      if (next) run = { preset: next.preset, start: next.start, length: next.length };
     }
     requests.push(...written.requests);
   }

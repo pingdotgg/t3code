@@ -952,6 +952,34 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
         }).pipe(Effect.provide(production));
       }),
   );
+  it.effect("lets an edit move or remove a highlight, whose colour is a known field", () =>
+    fixture(() =>
+      Effect.gen(function* () {
+        const { service, request } = yield* boot();
+        const lit = { type: "highlight", version: 1, value: "yellow" } as const;
+        const withRuns = (...runs: C.SpaceRichText): C.SpaceBlock => ({
+          ...block("lit"),
+          content: { runs },
+        });
+        const edits = [
+          withRuns({ text: "Al", marks: [] }, { text: "pha", marks: [lit] }),
+          withRuns(
+            { text: "A", marks: [{ type: "bold", version: 1 }] },
+            { text: "l", marks: [] },
+            { text: "pha", marks: [lit] },
+          ),
+          withRuns({ text: "Alpha", marks: [] }),
+        ];
+        for (const [revision, value] of edits.entries()) {
+          const kind = revision === 0 ? "insert" : "replace";
+          const saved = yield* service.applyBlockBatch(
+            request(`lit-${revision}`, revision, [{ kind, block: value }]),
+          );
+          assert.equal(saved.status, "saved");
+        }
+      }),
+    ),
+  );
   it.effect.each(["envelope", "content", "run", "mark"] as const)(
     "preserves own opaque inherited-name fields at the %s boundary",
     (level) =>

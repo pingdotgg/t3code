@@ -22,6 +22,7 @@ import {
   GoogleApiError,
   type DriveBaseEntry,
   type DriveDocElement,
+  type DriveDocOp,
   type DriveElement,
   type DrivePageOp,
   type DriveStore,
@@ -37,13 +38,22 @@ export const DRIVE_ACTOR: C.SpaceActor = { kind: "agent", label: "Google Drive",
 const isGoogleError = Schema.is(GoogleApiError);
 const ROUNDS = 3;
 const WRITES_PER_MINUTE = 60;
+/** Docs lists have nine levels. */
+const MAX_DOC_LEVEL = 8;
+
+const depthOf = (element: DriveElement) => ("depth" in element ? element.depth : null);
+
+/** Follows `level` in the levels of the items the next one can nest under. */
+function nest(open: Array<number>, level: number) {
+  while (open.length > 0 && open.at(-1)! >= level) open.pop();
+  open.push(level);
+}
 
 /**
  * Docs allows a list item to skip a level; the page's tree cannot. An item's depth is how many
  * items it is nested under, so siblings in the Doc stay siblings on the page.
  */
 export function syncedDocElements(document: GoogleDocument): ReadonlyArray<DriveDocElement> {
-  /** The Doc levels of the items the next one can nest under. */
   const open: Array<number> = [];
   return docElements(document).map((item) => {
     const { element } = item;
@@ -51,11 +61,103 @@ export function syncedDocElements(document: GoogleDocument): ReadonlyArray<Drive
       open.length = 0;
       return item;
     }
-    while (open.length > 0 && open.at(-1)! >= element.depth) open.pop();
-    const depth = open.length;
-    open.push(element.depth);
+    nest(open, element.depth);
+    const depth = open.length - 1;
     return depth === element.depth ? item : { ...item, element: { ...element, depth } };
   });
+}
+
+/**
+ * `ops` with each list item's page depth turned into the Doc level that `syncedDocElements` reads
+ * back as it. An item keeps its level while that reads as its depth; an item with no op that the
+ * writes would move is given one.
+ */
+export function docLevelOps(
+  document: GoogleDocument,
+  ops: ReadonlyArray<DriveDocOp>,
+): ReadonlyArray<DriveDocOp> {
+  const read = docElements(document);
+  const synced = syncedDocElements(document);
+  const edits = new Map(
+    ops.flatMap((op) =>
+      op.kind !== "insert" && !op.target.locked ? [[op.target.startIndex, op] as const] : [],
+    ),
+  );
+  /** The list the Doc will have: `level` is what an item has now, `stays` whether its depth does. */
+  const slots: Array<{
+    readonly at: number;
+    readonly order: number;
+    readonly depth: number | null;
+    readonly level: number | null;
+    readonly stays?: boolean;
+    readonly op: DriveDocOp | undefined;
+  }> = read.flatMap((item, index) => {
+    const op = edits.get(item.startIndex);
+    if (op?.kind === "delete") return [];
+    const old = depthOf(synced[index]!.element);
+    const depth = op ? depthOf(op.element) : old;
+    const level = depthOf(item.element);
+    return [{ at: item.startIndex, order: 0, depth, level, stays: depth === old, op }];
+  });
+  ops.forEach((op, index) => {
+    // Inserts sharing an index come in reverse of the order they end up in.
+    if (op.kind === "insert")
+      slots.push({ at: op.index, order: -1 - index, depth: depthOf(op.element), level: null, op });
+  });
+  slots.sort((a, b) => a.at - b.at || a.order - b.order);
+
+  const open: Array<number> = [];
+  /** The level of a later item that stays at `depth`, which a new one there has to share. */
+  const siblingLevel = (from: number, depth: number) => {
+    for (let index = from + 1; index < slots.length; index++) {
+      const slot = slots[index]!;
+      if (slot.depth === null || slot.depth < depth) return undefined;
+      if (slot.depth === depth && slot.stays && slot.level! > (open.at(-1) ?? -1))
+        return slot.level;
+    }
+    return undefined;
+  };
+  const levels = new Map<DriveDocOp, number>();
+  /** Items with no op of their own whose level has to change. */
+  const displaced = new Map<number, number>();
+  slots.forEach((slot, index) => {
+    if (slot.depth === null) {
+      open.length = 0;
+      return;
+    }
+    const depth = Math.min(slot.depth, open.length);
+    const kept =
+      slot.level !== null && open.filter((above) => above < slot.level!).length === depth
+        ? slot.level
+        : null;
+    const level =
+      kept ??
+      open[depth] ??
+      siblingLevel(index, depth) ??
+      Math.min((open.at(-1) ?? -1) + 1, MAX_DOC_LEVEL);
+    nest(open, level);
+    if (slot.op) levels.set(slot.op, level);
+    else if (level !== slot.level) displaced.set(slot.at, level);
+  });
+
+  const raw = new Map(read.map((item) => [item.startIndex, item]));
+  const moved = [...displaced].flatMap(([at, level]): ReadonlyArray<DriveDocOp> => {
+    const target = raw.get(at)!;
+    return target.locked || !("depth" in target.element)
+      ? []
+      : [{ kind: "update", target, element: { ...target.element, depth: level } }];
+  });
+  const leveled = ops.map((op): DriveDocOp => {
+    if (op.kind === "delete") return op;
+    const level = levels.get(op);
+    const element =
+      level !== undefined && "depth" in op.element ? { ...op.element, depth: level } : op.element;
+    // Compared with what the Doc really holds, so only a change of level moves the item.
+    return op.kind === "insert"
+      ? { ...op, element }
+      : { ...op, element, target: raw.get(op.target.startIndex) ?? op.target };
+  });
+  return [...leveled, ...moved];
 }
 
 /**
@@ -205,6 +307,7 @@ export const makeSync = (deps: SyncDependencies) => {
           page: projected.elements,
           doc,
           heldImages,
+          heldBlocks: projected.heldBlockIds,
           newBlockId,
           allowMassDeletion,
         });
@@ -259,7 +362,9 @@ export const makeSync = (deps: SyncDependencies) => {
 
       let revisionId = document.revisionId;
       const requests: ReadonlyArray<Schema.Json> =
-        result.docOps.length === 0 ? [] : docRequests(document, result.docOps);
+        result.docOps.length === 0
+          ? []
+          : docRequests(document, docLevelOps(document, result.docOps));
       if (requests.length > 0) {
         // A viewer gets no revision id and may not write.
         if (revisionId === "") {
@@ -311,8 +416,18 @@ export const makeSync = (deps: SyncDependencies) => {
         body: (blockId, element: DriveElement, previous) =>
           elementBlockContent(element, previous, assets.get(blockId)),
       });
+      const commit = Effect.gen(function* () {
+        yield* store.commitCycle({
+          pageId: link.pageId,
+          base: withAssets(result.nextBase),
+          conflicts: result.conflicts,
+          revisionId,
+          syncedAt: DateTime.formatIso(yield* DateTime.now),
+        });
+      });
       let pageRevision = page.revision;
-      if (mutations.length > 0) {
+      if (mutations.length === 0) yield* commit;
+      else {
         if (!(yield* deps.enabled)) return done;
         // Recorded first: after a crash before the commit, these blocks are matched, not added twice.
         const adding = pageOps.flatMap((op) =>
@@ -324,23 +439,21 @@ export const makeSync = (deps: SyncDependencies) => {
           pendingImages = [...pendingImages.filter((image) => byId.has(image.blockId)), ...adding];
           yield* store.setPendingImages(link.pageId, pendingImages);
         }
-        const saved = yield* workspace.applyBlocks({
-          pageId: link.pageId,
-          baseRevision: page.revision,
-          batches: mutationBatches(mutations, blocks),
-        });
+        // Stopping the runner must not fall between the page write and the base that counts it.
+        const saved = yield* workspace
+          .applyBlocks({
+            pageId: link.pageId,
+            baseRevision: page.revision,
+            batches: mutationBatches(mutations, blocks),
+          })
+          .pipe(
+            Effect.tap((written) => (written.status === "saved" ? commit : Effect.void)),
+            Effect.uninterruptible,
+          );
         // Someone typed meanwhile: merge again with what they wrote.
         if (saved.status === "conflict") continue;
         pageRevision = saved.revision;
       }
-
-      yield* store.commitCycle({
-        pageId: link.pageId,
-        base: withAssets(result.nextBase),
-        conflicts: result.conflicts,
-        revisionId,
-        syncedAt: DateTime.formatIso(yield* DateTime.now),
-      });
       deps.confirmed.delete(link.pageId);
       return { kind: "done", pageRevision } as const;
     }

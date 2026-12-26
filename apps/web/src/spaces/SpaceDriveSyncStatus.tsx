@@ -178,10 +178,17 @@ function Chip({
                 {paused && link.pauseReason ? <p>{m(PAUSE_REASONS[link.pauseReason])}</p> : null}
                 {appRemoved ? (
                   <p>
-                    <T>
-                      The Google app was removed. Add it again in Settings, under Labs, to continue
-                      syncing.
-                    </T>
+                    {canManage ? (
+                      <T>
+                        The Google app was removed. Add it again in Settings, under Labs, to
+                        continue syncing.
+                      </T>
+                    ) : (
+                      <T>
+                        The Google app was removed. Someone with permission to manage providers has
+                        to add it again to continue syncing.
+                      </T>
+                    )}
                   </p>
                 ) : needsManager ? (
                   <p>
@@ -216,10 +223,12 @@ function Chip({
             </MenuItem>
           ) : null}
           {appRemoved ? (
-            <MenuItem onClick={() => void navigate({ to: "/settings/labs" })}>
-              <SettingsIcon />
-              <T>Open Labs settings</T>
-            </MenuItem>
+            canManage ? (
+              <MenuItem onClick={() => void navigate({ to: "/settings/labs" })}>
+                <SettingsIcon />
+                <T>Open Labs settings</T>
+              </MenuItem>
+            ) : null
           ) : needsSignIn ? (
             <MenuItem disabled={!canOperate || needsManager} onClick={() => setDialog("reconnect")}>
               <KeyRoundIcon />

@@ -99,6 +99,8 @@ export interface DriveMergeInput {
   readonly doc: ReadonlyArray<DriveDocElement>;
   /** Image objects anywhere in the Doc, also on a line that is not read as an image. */
   readonly heldImages?: ReadonlySet<string>;
+  /** Base blocks the page still shows but cannot send, so neither side is changed. */
+  readonly heldBlocks: ReadonlySet<SpaceBlockId>;
   /** Ids for blocks new from the Doc; injected so the merge stays pure. */
   readonly newBlockId: () => SpaceBlockId;
   /** Set once after the user confirmed what the guard stopped. */

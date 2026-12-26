@@ -64,6 +64,7 @@ function merge(state: State, allowMassDeletion = true) {
     base: state.base,
     page: state.page,
     doc,
+    heldBlocks: new Set(),
     newBlockId: () => id(`new${ids++}`),
     allowMassDeletion,
   });
@@ -334,6 +335,165 @@ describe("mergeDrive", () => {
     expect(writes(sync(next).result)).toEqual([]);
   });
 
+  it("takes a blank line typed beside a table without moving the table", () => {
+    const table = (text: string): DriveElement => ({
+      kind: "table",
+      headerRow: false,
+      rows: [[[{ text }]]],
+    });
+    const state = synced("intro", table("cell"));
+    // The empty line Docs keeps after a trailing table.
+    const doc = ranged([...state.doc, node(p(""))]).map((value, index) =>
+      index === 2 ? { ...value, filler: true as const } : value,
+    );
+    const blank = block("blank", p(""));
+    const [intro, cell] = [state.page[0]!, state.page[1]!];
+    const typed = block("b1", table("typed"));
+    const run = (page: ReadonlyArray<DrivePageElement>) =>
+      mergeDrive({
+        base: state.base,
+        page,
+        doc,
+        heldBlocks: new Set(),
+        newBlockId: () => id("new"),
+        allowMassDeletion: true,
+      });
+
+    for (const next of [cell, typed]) {
+      const above = run([intro, blank, next]);
+      expect(above.pageOps).toEqual([]);
+      expect(above.docOps.filter((op) => op.kind !== "update")).toEqual([
+        { kind: "insert", index: doc[1]!.startIndex, element: p("") },
+      ]);
+    }
+    // Typed below the table, it is the line already there.
+    expect(writes(run([intro, cell, blank]))).toEqual([]);
+  });
+
+  const table = (...cells: Array<string>): DriveElement => ({
+    kind: "table",
+    headerRow: false,
+    rows: [cells.map((text) => [{ text }])],
+  });
+  const item = (text: string, depth = 0): DriveElement => ({
+    kind: "bulleted_item",
+    depth,
+    runs: [{ text }],
+  });
+  /** The line Docs keeps before and after a table. */
+  const filled = (state: State, ...at: ReadonlyArray<number>) =>
+    ranged(state.doc).map((value, index) =>
+      at.includes(index) ? { ...value, filler: true as const } : value,
+    );
+  const run = (state: State, doc: ReadonlyArray<DriveDocElement>) =>
+    mergeDrive({
+      base: state.base,
+      page: state.page,
+      doc,
+      heldBlocks: new Set(),
+      newBlockId: () => id(`new${ids++}`),
+      allowMassDeletion: true,
+    });
+
+  it("merges a change of nesting with a change of text, and records only a level that fits", () => {
+    const state = synced(item("parent"), item("child", 1), "end");
+    const both = sync({
+      ...state,
+      page: [state.page[0]!, block("b1", item("child, edited", 1)), state.page[2]!],
+      doc: [state.doc[0]!, node(item("child")), state.doc[2]!],
+    });
+    expect(both.result.conflicts).toEqual([]);
+    expect(both.next.doc[1]!.element).toEqual(item("child, edited"));
+
+    // Nested on the page under an item the Doc dropped, so there is nothing to sit under.
+    const orphaned = sync({
+      ...state,
+      page: [...state.page.slice(0, 2), block("x", item("new", 1)), state.page[2]!],
+      doc: [state.doc[2]!],
+    });
+    expect(orphaned.result.nextBase.map((entry) => entry.element)).toEqual([item("new"), p("end")]);
+  });
+
+  it.each([
+    ["the line above is gone", []],
+    ["a new line replaced the one above", [node(p("Quarterly revenue"))]],
+  ])("keeps one table when the Doc rewrites it and %s", (_, above) => {
+    const state = synced("heading", table("a", "b"));
+    const { result, next } = sync({
+      ...state,
+      page: [state.page[0]!, block("b1", table("a"))],
+      doc: [...above, node(table("c", "d", "e"))],
+    });
+    expect(result.conflicts).toMatchObject([{ blockId: "b1", google: { kind: "table" } }]);
+    expect(next.page.filter((value) => value.element.kind === "table")).toHaveLength(1);
+  });
+
+  it("keeps one table when it is rewritten between the lines Docs keeps around it", () => {
+    const state = synced(table("a"), "");
+    const edited: State = {
+      ...state,
+      page: [block("b0", table("a", "ours")), state.page[1]!],
+      doc: [node(p("")), node(table("a", "theirs")), node(p(""))],
+    };
+    const result = run(edited, filled(edited, 0, 2));
+    expect(result.conflicts).toMatchObject([{ blockId: "b0", google: { kind: "table" } }]);
+    expect(result.pageOps).toEqual([]);
+  });
+
+  it("does not bring back a line the Doc deleted as the one a table needs", () => {
+    const state = synced("a", "", table("t"));
+    const edited: State = {
+      ...state,
+      page: [state.page[0]!, block("b1", p("ours")), state.page[2]!],
+      doc: [state.doc[0]!, state.doc[2]!],
+    };
+    const first = sync(edited);
+    expect(first.result.conflicts).toMatchObject([{ blockId: "b1", google: null }]);
+    const withBlank = [...first.next.doc];
+    withBlank.splice(1, 0, node(p("")));
+    const again = run(first.next, filled({ ...first.next, doc: withBlank }, 1));
+    expect(again.docOps).toEqual([]);
+    expect(again.conflicts).toEqual(first.result.conflicts);
+  });
+
+  it("records what a moved block holds when the Doc takes the page's edit of it", () => {
+    const state = synced("first", table("a", "b"), "last");
+    const [first, cells, last] = state.doc;
+    const edited: State = {
+      ...state,
+      page: [state.page[0]!, block("b1", table("a")), state.page[2]!],
+      doc: [cells!, first!, last!],
+    };
+    const { result, next } = sync(edited);
+    // The page never took the move, and the table is typed in again.
+    const page = [state.page[0]!, block("b1", table("z")), state.page[2]!];
+    const again = sync({ base: result.docBase, page, doc: next.doc });
+    expect(again.result.conflicts).toEqual([]);
+    expect(texts(again.next.doc)).toContain("z");
+  });
+
+  it("does not hold an unrelated new line against one deleted on the page", () => {
+    const state = synced("a", "buy milk and eggs", "c");
+    const { result, next } = sync({
+      ...state,
+      page: [state.page[0]!, state.page[2]!],
+      doc: [state.doc[0]!, node(p("Quarterly revenue")), state.doc[2]!],
+    });
+    expect(result.conflicts).toEqual([]);
+    expect(texts(next.page)).toEqual(["a", "Quarterly revenue", "c"]);
+  });
+
+  it("knows a short line that was typed on beside a new one", () => {
+    const state = synced("a", "Todo", "c");
+    const typed = p("Todo list for the whole team this week");
+    const { result } = sync({
+      ...state,
+      page: [state.page[0]!, block("b1", p("Todo, Sam")), state.page[2]!],
+      doc: [state.doc[0]!, node(p("Agenda")), node(typed), state.doc[2]!],
+    });
+    expect(result.conflicts).toMatchObject([{ blockId: "b1", google: typed }]);
+  });
+
   it("lets half be deleted without asking", () => {
     const state = synced("a", "b", "c", "d");
     const { result } = merge({ ...state, doc: state.doc.slice(2) }, false);
@@ -518,11 +678,33 @@ describe("an element the page cannot hold", () => {
         base: state.base,
         page,
         doc,
+        heldBlocks: new Set(),
         newBlockId: () => id("new"),
         allowMassDeletion: true,
       });
       expect([result.pageOps, result.docOps, result.conflicts]).toEqual([[], [], []]);
       expect(result.nextBase).toEqual(state.base);
+    }
+  });
+
+  it("keeps the Doc line of a block the page shows but cannot send", () => {
+    const state = synced("a", "nested since", "c");
+    const [first, second, third] = state.doc;
+    for (const doc of [state.doc, [first!, node(p("edited")), third!], [first!, third!]]) {
+      const result = mergeDrive({
+        base: state.base,
+        page: [state.page[0]!, state.page[2]!],
+        doc: ranged(doc),
+        heldBlocks: new Set([id("b1")]),
+        newBlockId: () => id("new"),
+        allowMassDeletion: true,
+      });
+      expect([result.pageOps, result.docOps, result.conflicts]).toEqual([[], [], []]);
+      expect(result.nextBase.map((entry) => entry.element)).toEqual([
+        first!.element,
+        second!.element,
+        third!.element,
+      ]);
     }
   });
 });

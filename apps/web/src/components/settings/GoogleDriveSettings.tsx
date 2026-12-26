@@ -343,7 +343,7 @@ function GoogleAccounts({
                 <ConfirmButton
                   label={gt`Disconnect`}
                   title={gt`Disconnect ${{ account: account.label }}?`}
-                  description={gt`T2 Code gives up its access to this account and stops syncing its pages. Your pages and Docs are kept.`}
+                  description={gt`T2 Code gives up its access to this account and stops syncing its pages. This also signs out every other environment that uses the same Google app and account. Your pages and Docs are kept.`}
                   confirmLabel={gt`Disconnect`}
                   disabled={pending}
                   onConfirm={() =>

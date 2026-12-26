@@ -1,10 +1,12 @@
 import type { SpaceBlockId } from "@t2code/contracts/spaces";
 
-import type { DriveBaseEntry, DriveDocElement, DrivePageElement } from "../types.ts";
+import type { DriveBaseEntry, DriveDocElement, DriveElement, DrivePageElement } from "../types.ts";
 import { heaviestChain, type ChainPair } from "./Chain.ts";
-import { driveElementFamily, driveElementSimilarity } from "./Element.ts";
+import { driveElementFamily, driveElementSimilarity, driveElementText } from "./Element.ts";
 
 const SIMILAR = 0.5;
+/** Below this, two texts have nothing to do with each other. */
+const RELATED = 0.25;
 /** Outside its gap, only a near copy is taken for the same paragraph moved and edited. */
 const MOVED_SIMILAR = 0.8;
 /** Caps the pairs that hundreds of identical lines would make. */
@@ -67,21 +69,39 @@ export function matchDoc(
   base: ReadonlyArray<DriveBaseEntry>,
   page: ReadonlyArray<Hashed<DrivePageElement>>,
   doc: ReadonlyArray<Hashed<DriveDocElement>>,
+  held: ReadonlySet<SpaceBlockId> = new Set(),
 ): DriveMatch {
   const byHash = indexByHash(doc);
   const inBase = new Set(base.map((entry) => entry.blockId));
-  const pageById = new Map(page.map((item, index) => [item.value.blockId, { ...item, index }]));
+  const pageById = new Map<SpaceBlockId, { readonly hash: string }>(
+    page.map((item) => [item.value.blockId, item]),
+  );
+  // A held block is still on the page, so it matches as an unchanged one.
+  for (const entry of base) if (held.has(entry.blockId)) pageById.set(entry.blockId, entry);
+  /** A new blank line equals every other, so its content says nothing about which one it is. */
+  const newBlank = page.map(
+    ({ value }) =>
+      !inBase.has(value.blockId) &&
+      driveElementFamily(value.element) === "text" &&
+      driveElementText(value.element) === "",
+  );
 
+  // Breaks a tie between blank lines: the one a table needs is the last to be a block's, and
+  // among those, one followed by what follows the block.
+  const spare = (j: number, after: DriveElement["kind"] | undefined) =>
+    !doc[j]!.value.filler ? 0.5 : doc[j + 1]?.value.element.kind === after ? 0.25 : 0;
   // Where page and Doc already agree, which is what a crash between the writes leaves behind.
   const agreed = new Map<number, SpaceBlockId>();
   const agreedPairs: Array<ChainPair> = [];
   const pageRanks = ranks(page.map((item) => item.hash));
   page.forEach((item, i) => {
+    if (newBlank[i]) return;
     const known = inBase.has(item.value.blockId);
     const weight = known ? 1000 : 1001;
     for (const j of near(byHash.get(item.hash) ?? [], pageRanks[i]!))
       // What the page cannot hold is never a new page block.
-      if (known || !doc[j]!.value.opaque) agreedPairs.push({ i, j, weight });
+      if (known || !doc[j]!.value.opaque)
+        agreedPairs.push({ i, j, weight: weight + spare(j, page[i + 1]?.value.element.kind) });
   });
   for (const { i, j } of heaviestChain(agreedPairs, doc.length))
     agreed.set(j, page[i]!.value.blockId);
@@ -107,13 +127,17 @@ export function matchDoc(
           1_000_000 +
           (owner === entry.blockId ? 1000 : 0) +
           (hash === entry.hash ? 10 : 0) +
-          presence;
+          presence +
+          spare(j, base[index + 1]?.element.kind);
         return { j, weight, presence, ofNew: owner !== undefined && !inBase.has(owner) };
       }),
     );
     // A copy that a new page block accounts for is left to it, unless this block has no other.
-    const own = found.filter((candidate) => !candidate.ofNew);
-    return current && own.length === 0 ? found : own;
+    // A blank line the Doc deleted does not come back as the one a table needs.
+    const own = found.filter(
+      (candidate) => !candidate.ofNew && !(entry.gone && doc[candidate.j]!.value.filler),
+    );
+    return current && own.length === 0 && !entry.gone ? found : own;
   });
 
   const baseToDoc = new Map<number, number>();
@@ -168,10 +192,22 @@ export function matchDoc(
     const only = olds.length === 1 && news.length === 1;
     let next = 0;
     for (const i of olds) {
-      // An edited block takes an unlike element only when there is no other candidate.
-      if (changed(i) && !only) continue;
-      while (next < news.length && !compatible(i, news[next]!)) next++;
-      if (next < news.length) take(i, news[next++]!);
+      // An edited block takes an unlike element only when there is no other candidate. Text beside
+      // a table is no candidate for it: unpaired, the table would be on the page twice.
+      const sole =
+        only ||
+        (base[i]!.element.kind === "table" &&
+          olds.filter((other) => base[other]!.element.kind === "table").length === 1 &&
+          news.filter((j) => compatible(i, j)).length === 1);
+      if (changed(i) && !sole) continue;
+      // A block that finds nothing to take leaves the rest for those after it.
+      let at = next;
+      while (at < news.length && !compatible(i, news[at]!)) at++;
+      // Deleted on the page: an unrelated new line in its place would only clash with that.
+      const gone = !pageById.has(base[i]!.blockId);
+      if (at === news.length || (gone && score(i, news[at]!) < RELATED)) continue;
+      take(i, news[at]!);
+      next = at + 1;
     }
   };
 
@@ -224,5 +260,31 @@ export function matchDoc(
     if (open(i) && !used.has(j)) take(i, j);
 
   for (const [olds, news] of gaps) pairByPosition(olds.filter(open), news.filter(unpaired));
+
+  // A new blank line takes a Doc line only between its neighbours. Any other would read as a
+  // reorder, and what lies between, a table too, would be deleted and inserted again.
+  const baseAt = new Map(base.map((entry, index) => [entry.blockId, index]));
+  const placed = page.map(({ value }, i) => {
+    if (newBlank[i]) return undefined;
+    const at = baseAt.get(value.blockId);
+    return at === undefined ? newToDoc.get(value.blockId) : baseToDoc.get(at);
+  });
+  const following: Array<number> = [];
+  for (let i = page.length - 1, next = doc.length; i >= 0; i--) {
+    following[i] = next;
+    next = placed[i] ?? next;
+  }
+  let previous = -1;
+  page.forEach((item, i) => {
+    if (!newBlank[i]) {
+      previous = placed[i] ?? previous;
+      return;
+    }
+    const j = byHash.get(item.hash)?.find((j) => j > previous && j < following[i]! && !used.has(j));
+    if (j === undefined) return;
+    newToDoc.set(item.value.blockId, j);
+    used.add(j);
+    previous = j;
+  });
   return { baseToDoc, newToDoc };
 }

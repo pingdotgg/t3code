@@ -526,6 +526,48 @@ it.effect("keeps the order when the Doc only changes how list items nest", () =>
   );
 });
 
+it.effect("keeps an indent made on the page to a Doc list that starts indented", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const spaces = yield* SpacesService.SpacesService;
+      yield* drive.configureApp({
+        ...env,
+        clientId: fake.app.clientId,
+        clientSecret: fake.app.clientSecret,
+      });
+      const item = (text: string) => ({
+        runs: [text],
+        bullet: { kind: "bulleted" as const, level: 1 },
+      });
+      fake.addDocument("doc", "Notes", [item("one"), item("two")]);
+      const pageId = (yield* runImport(fake, ["doc"])).results[0]!.pageId!;
+      const target = { ...env, pageId };
+      yield* drive.syncNow(target);
+
+      const { page, blocks } = yield* readBlocks(pageId);
+      const { mutationAdmission } = yield* spaces.getPage({ ...env, pageId });
+      const [one, two] = ["one", "two"].map((text) => blocks.find((b) => textOf(b) === text)!);
+      yield* spaces.applyBlockBatch({
+        ...env,
+        receiptEpoch: mutationAdmission.epoch,
+        mutationId: `indent-${page.revision}`,
+        pageId,
+        baseRevision: page.revision,
+        generation: 0,
+        mutations: [{ kind: "replace", block: { ...two!, parentId: one!.id } }],
+      });
+      yield* drive.syncNow(target);
+      // A second round is where the Doc's levels are read back.
+      yield* drive.syncNow(target);
+      const after = (yield* readBlocks(pageId)).blocks;
+      assert.strictEqual(after.find((b) => textOf(b) === "two")!.parentId, one!.id);
+    }),
+  );
+});
+
 it.effect("adds no blank lines around tables or where a trailing bullet was", () => {
   const fake = FakeGoogle.makeFakeGoogle();
   return harness(
@@ -591,6 +633,116 @@ it.effect("adds no blank lines around tables or where a trailing bullet was", ()
       yield* edit(["a", "b", "c"], true);
       assert.strictEqual((yield* settle).link?.state, "synced");
       assert.deepStrictEqual(yield* shape, ["Intro", "Outro", "3 rows"]);
+    }),
+  );
+});
+
+it.effect("adds no blank line or bullet around a table written with a line after it", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const spaces = yield* SpacesService.SpacesService;
+      yield* drive.configureApp({
+        ...env,
+        clientId: fake.app.clientId,
+        clientSecret: fake.app.clientSecret,
+      });
+      fake.addDocument("doc", "Notes", [{ runs: ["Only"], bullet: { kind: "bulleted" } }]);
+      const pageId = (yield* runImport(fake, ["doc"])).results[0]!.pageId!;
+      const target = { ...env, pageId };
+      yield* drive.syncNow(target);
+
+      /** Writes a table and a line in one cycle, keeping what is there or replacing all of it. */
+      const write = Effect.fnUntraced(function* (tableFirst: boolean, keep: boolean, tables = 1) {
+        const [tableAt, lineAt] = tableFirst ? ["d", "e"] : ["e", "d"];
+        const line = tableFirst ? "one" : "two";
+        const { page, blocks } = yield* readBlocks(pageId);
+        const { mutationAdmission } = yield* spaces.getPage({ ...env, pageId });
+        const block = (id: string, order: string, type: string, content: unknown) =>
+          ({
+            id: C.SpaceBlockId.make(`${id}-${page.revision}`),
+            parentId: null,
+            order: order.padEnd(32, order[0]),
+            version: 1,
+            type,
+            content,
+          }) as C.SpaceBlock;
+        yield* spaces.applyBlockBatch({
+          ...env,
+          receiptEpoch: mutationAdmission.epoch,
+          mutationId: `replace-${page.revision}`,
+          pageId,
+          baseRevision: page.revision,
+          generation: 0,
+          mutations: [
+            ...(keep ? [] : blocks.map((old) => ({ kind: "delete" as const, blockId: old.id }))),
+            ...Array.from({ length: tables }, (_, index) => ({
+              kind: "insert" as const,
+              block: block(`table${index}`, `${tableAt}${index}`, "table", {
+                headerRow: false,
+                rows: [[[{ text: `${line} ${index}`, marks: [] }]]],
+              }),
+            })),
+            {
+              kind: "insert",
+              block: block("line", lineAt!, "paragraph", { runs: [{ text: line, marks: [] }] }),
+            },
+          ],
+        });
+        // Replacing most of a page is held until the deletions are confirmed.
+        if ((yield* drive.syncNow(target)).link?.pauseReason === "mass_deletion")
+          yield* drive.resume({ ...target, confirmDeletions: true });
+        assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
+        return (yield* readBlocks(pageId)).blocks.map((b) => b.type);
+      });
+
+      // Two tables and a line written together at the end of the Doc.
+      assert.deepStrictEqual(yield* write(true, true, 2), [
+        "bulleted_item",
+        "table",
+        "table",
+        "paragraph",
+      ]);
+      // The line that replaces a bullet goes above the table, so the kept line lands under it.
+      assert.deepStrictEqual(yield* write(false, false), ["paragraph", "table"]);
+    }),
+  );
+});
+
+it.effect("keeps a list level when the line that restarted the list is deleted", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      yield* drive.configureApp({
+        ...env,
+        clientId: fake.app.clientId,
+        clientSecret: fake.app.clientSecret,
+      });
+      const item = (text: string, level: number) => ({
+        runs: [text],
+        bullet: { kind: "bulleted" as const, level },
+      });
+      // After a plain line an indented item reads as top level.
+      fake.addDocument("doc", "Notes", [item("one", 0), "between", item("two", 1)]);
+      const pageId = (yield* runImport(fake, ["doc"])).results[0]!.pageId!;
+      const target = { ...env, pageId };
+      yield* drive.syncNow(target);
+
+      yield* editPage(pageId, "between", null);
+      yield* drive.syncNow(target);
+      yield* drive.syncNow(target);
+      const { blocks } = yield* readBlocks(pageId);
+      assert.deepStrictEqual(
+        blocks.map((block) => [textOf(block), block.parentId]),
+        [
+          ["one", null],
+          ["two", null],
+        ],
+      );
     }),
   );
 });

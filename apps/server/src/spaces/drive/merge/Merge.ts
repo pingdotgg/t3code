@@ -45,6 +45,19 @@ const blanked = (before: DriveElement, after: DriveElement) =>
   driveElementText(before) !== "" &&
   driveElementText(after) === "";
 
+const depthOf = (element: DriveElement) => ("depth" in element ? element.depth : 0);
+
+/** What an element holds. How deep it nests is merged apart, like its position. */
+const contentHash = (element: DriveElement) =>
+  hashDriveElement("depth" in element ? { ...element, depth: 0 } : element);
+
+/** `element` at the depth of the side that moved it; where both did, Spaces wins. */
+function nested(element: DriveElement, base: DriveElement, page: DriveElement, doc: DriveElement) {
+  if (!("depth" in element)) return element;
+  const depth = depthOf(page) === depthOf(base) ? depthOf(doc) : depthOf(page);
+  return depth === element.depth ? element : { ...element, depth };
+}
+
 const pinned = (doc: DriveDocElement) =>
   doc.locked || doc.element.kind === "divider" || doc.element.kind === "image";
 
@@ -125,7 +138,7 @@ function targetOrder(
 export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
   const page = input.page.map((value) => ({ value, hash: hashDriveElement(value.element) }));
   const doc = input.doc.map((value) => ({ value, hash: hashDriveElement(value.element) }));
-  const match = matchDoc(input.base, page, doc);
+  const match = matchDoc(input.base, page, doc, input.heldBlocks);
   const pageIndex = new Map(page.map((item, index) => [item.value.blockId, index]));
 
   const items: Array<Item> = input.base.map((entry, index) => ({
@@ -179,20 +192,34 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
         canKeepSpaces: !d || (p ? !pinned(d.value) : !d.value.locked),
       });
     };
-    if (entry && d?.value.opaque) frozen.add(item);
+    if (entry && (d?.value.opaque || input.heldBlocks.has(item.blockId))) frozen.add(item);
     else if (p && d) {
       if (p.hash === d.hash) merged.set(item, p.value.element);
-      else if (p.hash === entry!.hash) {
-        if (blanked(entry!.element, d.value.element)) pageDeletes++;
-        merged.set(item, fromDoc(d.value.element, p.value.element));
-      } else if (d.hash !== entry!.hash || pinned(d.value)) conflict();
-      else if (writable(p.value.element)) {
-        if (blanked(entry!.element, p.value.element)) docDeletes++;
-        merged.set(item, p.value.element);
-      } else {
-        docDeletes++;
-        docRemoved.add(item);
-        localized.add(item);
+      else {
+        const before = entry!.element;
+        const was = contentHash(before);
+        const inPage = contentHash(p.value.element);
+        const inDoc = contentHash(d.value.element);
+        const at = (element: DriveElement) =>
+          nested(element, before, p.value.element, d.value.element);
+        // Nesting alone is never a conflict, but a locked element is never written.
+        const settle = (element: DriveElement) => {
+          if (pinned(d.value) && hashDriveElement(element) !== d.hash) conflict();
+          else merged.set(item, element);
+        };
+        if (inPage === inDoc) settle(at(p.value.element));
+        else if (inPage === was) {
+          if (blanked(before, d.value.element)) pageDeletes++;
+          settle(at(fromDoc(d.value.element, p.value.element)));
+        } else if (inDoc !== was || pinned(d.value)) conflict();
+        else if (writable(p.value.element)) {
+          if (blanked(before, p.value.element)) docDeletes++;
+          merged.set(item, at(p.value.element));
+        } else {
+          docDeletes++;
+          docRemoved.add(item);
+          localized.add(item);
+        }
       }
     } else if (p) {
       // A page-only block; a new divider or image stays local and never enters the base.
@@ -286,6 +313,32 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
   for (const item of added)
     place(sequence, byDoc, item, offDoc, (next) => newToDoc.has(next) || arriving(next));
 
+  // A list item nests only under what will be before it, and the base must record that depth: one
+  // the sides cannot hold would later read as a change on both.
+  const lifted = new Map<Item, DriveElement>();
+  let openDepth = 0;
+  for (const item of sequence) {
+    const own =
+      !item.entry && item.pageAt !== undefined && item.docAt === undefined
+        ? page[item.pageAt]!.value.element
+        : undefined;
+    const element = frozen.has(item)
+      ? item.docAt === undefined
+        ? undefined
+        : doc[item.docAt]!.value.element
+      : (merged.get(item) ?? (own && writable(own) ? own : undefined));
+    if (!element) continue;
+    if (!("depth" in element)) {
+      openDepth = 0;
+      continue;
+    }
+    const depth = Math.min(element.depth, openDepth);
+    openDepth = depth + 1;
+    if (depth === element.depth || frozen.has(item)) continue;
+    if (merged.has(item)) merged.set(item, { ...element, depth });
+    else lifted.set(item, { ...element, depth });
+  }
+
   const addedSet = new Set(added);
   const pageDeleteOps: Array<DrivePageOp> = [];
   const pageUpdateOps: Array<DrivePageOp> = [];
@@ -372,8 +425,11 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
     } else if (!item.entry) {
       // A divider or image added in Spaces.
       if (p && writable(p.value.element)) {
-        remember(p.value.element);
-        insertInDoc(p.value.element, docEnd);
+        const value = lifted.get(item) ?? p.value.element;
+        if (value !== p.value.element)
+          pageUpdateOps.push({ kind: "update", blockId: item.blockId, element: value });
+        remember(value);
+        insertInDoc(value, docEnd);
       }
       afterBlockId = item.blockId;
     } else if (p) {
@@ -418,7 +474,10 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
     place(docBaseOrder, sequence, item);
   }
   const docBase = docBaseOrder.flatMap((item) => {
-    const entry = pulled.has(item) ? item.entry : byBlock.get(item.blockId);
+    const next = byBlock.get(item.blockId);
+    // A block the page has yet to move already holds what the Doc now does.
+    const held = item.pageAt !== undefined && page[item.pageAt]!.hash === next?.hash;
+    const entry = pulled.has(item) && !held ? item.entry : next;
     return entry ? [entry] : [];
   });
 

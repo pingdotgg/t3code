@@ -137,7 +137,9 @@ const classify = (operation: string, status: number, body: string): Reason => {
   if (status === 404) return "not_found";
   if (status === 403) {
     const reasons = detail?.errors?.map((entry) => entry.reason) ?? [];
-    if (reasons.some((reason) => reason?.endsWith("ateLimitExceeded"))) return "rate_limited";
+    // Drive sends its quota refusals as 403s, which would otherwise read as lost access.
+    if (reasons.some((reason) => /(ateLimit|^dailyLimit)Exceeded$/.test(reason ?? "")))
+      return "rate_limited";
     if (detail?.status === "RESOURCE_EXHAUSTED") return "rate_limited";
     // The user's own Google project has not turned the Drive or Docs API on.
     if (

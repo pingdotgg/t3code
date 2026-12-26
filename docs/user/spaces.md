@@ -288,7 +288,9 @@ If the header shows **Reconnect**, or the account was disconnected, choose **Rec
 
 **Disconnect**, beside an account in Labs, revokes T2 Code's access and pauses that account's pages. To bring them back, choose **Reconnect…** in a linked page's sync menu, or **Import from Google Drive…**, and sign in to the same account again.
 
-**Remove Google app** stops sync until you add an app again; until then, the sync menu of a linked page offers **Open Labs settings**. Turning **Google Drive** off stops sync and hides it; your pages and links are kept, and sync resumes when you turn it on.
+Google revokes access for your whole Google app, so disconnecting also signs that account out of every other environment that uses the same app (or another app from the same Google Cloud project). Their linked pages ask you to **Reconnect**.
+
+**Remove Google app** stops sync until you add an app again; until then, the sync menu of a linked page offers **Open Labs settings** if your connection has permission to manage providers. Turning **Google Drive** off stops sync and hides it; your pages and links are kept, and sync resumes when you turn it on.
 
 ### Shared links and mobile
 

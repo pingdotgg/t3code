@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import type { DriveDocOp, DriveElement, GoogleDocument } from "../types.ts";
 import { elementBlockContent, pageElements } from "./blocks.ts";
-import { blockId, googleDoc, para, table } from "./doc.testkit.ts";
+import { blockId, googleDoc, para, table, type Part } from "./doc.testkit.ts";
 import { docElements } from "./fromGoogle.ts";
 import { docRequests } from "./requests.ts";
 import { pageMutations } from "../Pages.ts";
@@ -88,6 +88,133 @@ describe("docElements", () => {
       { startIndex: cells.startIndex + 3, endIndex: cells.startIndex + 5 },
       { startIndex: cells.startIndex + 6, endIndex: cells.startIndex + 8 },
     ]);
+  });
+});
+
+/** `part` as Suggest mode shows it, with its elements at `at` only proposed (-1 is its newline). */
+const proposing =
+  (part: Part, ...at: ReadonlyArray<number>): Part =>
+  (start) => {
+    const { paragraph, ...rest } = part(start);
+    const elements = paragraph!.elements!;
+    const marked = new Set(at.map((index) => elements.at(index)));
+    return {
+      ...rest,
+      paragraph: {
+        ...paragraph,
+        elements: elements.map((element) =>
+          marked.has(element)
+            ? { ...element, textRun: { ...element.textRun, suggestedInsertionIds: ["s1"] } }
+            : element,
+        ),
+      },
+    };
+  };
+
+describe("suggestions", () => {
+  const read = (...parts: ReadonlyArray<Part>) =>
+    docElements(googleDoc(...parts)).map((item) => [item.element, item.locked]);
+  const plain = (value: string) => [text(value), false];
+  const held = (value: string) => [text(value), true];
+  const bulleted = { bullet: { listId: "bullets" } };
+
+  it("does not end a line where only a suggestion does", () => {
+    // Enter and "World" suggested at the end of "Hello", then Enter suggested inside a line.
+    assert.deepStrictEqual(
+      read(proposing(para("Hello"), -1), proposing(para("World"), 0), para("Next")),
+      [held("Hello"), plain("Next")],
+    );
+    assert.deepStrictEqual(read(proposing(para("Hello "), -1), para("world")), [
+      held("Hello world"),
+    ]);
+    assert.deepStrictEqual(
+      read(proposing(para("item", bulleted), -1), para("", bulleted), para("Next")),
+      [[{ kind: "bulleted_item", depth: 0, runs: [{ text: "item" }] }, true], plain("Next")],
+    );
+    // A whole line suggested before another leaves that one as it was.
+    assert.deepStrictEqual(read(proposing(para("New"), 0, -1), para("Next")), [plain("Next")]);
+    const cell: Part = (start) => {
+      const first = proposing(para("Hello"), -1)(start + 3);
+      const second = proposing(para("World"), 0)(first.endIndex!);
+      return {
+        ...table([["x"]])(start),
+        table: {
+          tableRows: [{ tableCells: [{ startIndex: start + 2, content: [first, second] }] }],
+        },
+      };
+    };
+    assert.deepStrictEqual(read(cell)[0], [
+      { kind: "table", headerRow: false, rows: [[[{ text: "Hello" }]]] },
+      true,
+    ]);
+  });
+
+  it("writes after a suggested line without touching it", () => {
+    const document = googleDoc(proposing(para("Hello"), -1), proposing(para("World"), 0));
+    const [hello] = docElements(document);
+    const end = document.body.content.at(-1)!.endIndex!;
+    assert.strictEqual(hello!.endIndex, end);
+    const requests = docRequests(document, [
+      { kind: "delete", target: hello! },
+      { kind: "insert", index: hello!.endIndex, element: text("New") },
+    ]);
+    // Before the last newline, so behind everything suggested.
+    assert.deepStrictEqual(requests[0], {
+      insertText: { location: { index: end - 1 }, text: "\nNew" },
+    });
+    assert.isFalse(JSON.stringify(requests).includes("deleteContentRange"));
+  });
+
+  it("keeps a rule whose removal is only suggested", () => {
+    const gone = { suggestedDeletionIds: ["s1"] };
+    const rule: object = { horizontalRule: gone };
+    const struck: Part = (start) => {
+      const { paragraph, ...rest } = para([{ horizontalRule: {} }])(start);
+      const elements = paragraph!.elements!.map((element) =>
+        element.textRun
+          ? { ...element, textRun: { ...element.textRun, ...gone } }
+          : { ...element, ...rule },
+      );
+      return { ...rest, paragraph: { ...paragraph, elements } };
+    };
+    assert.deepStrictEqual(read(struck)[0], [{ kind: "divider" }, true]);
+  });
+});
+
+describe("lists made with another preset", () => {
+  const lettered: GoogleDocument["lists"] = {
+    letters: {
+      listProperties: {
+        nestingLevels: [{ glyphType: "UPPER_ALPHA" }, { glyphType: "ALPHA" }],
+      },
+    },
+  };
+  const document = {
+    ...googleDoc(para("first", { bullet: { listId: "letters" } }), para("after")),
+    lists: lettered,
+  };
+  const end = docElements(document)[0]!.endIndex;
+  const added = (depth: number): DriveDocOp => ({
+    kind: "insert",
+    index: end,
+    element: { kind: "numbered_item", depth, runs: [{ text: "new" }] },
+  });
+
+  it("splits an item added at the end from the one before, so it keeps the list", () => {
+    const requests = docRequests(document, [added(0)]);
+    assert.deepStrictEqual(requests[0], {
+      insertText: { location: { index: end - 1 }, text: "\nnew" },
+    });
+    assert.isFalse(JSON.stringify(requests).includes("ParagraphBullets"));
+  });
+
+  it("bullets a sub-item with the list's own preset, which is what joins it", () => {
+    assert.deepStrictEqual(docRequests(document, [added(1)]).at(-1), {
+      createParagraphBullets: {
+        range: { startIndex: end, endIndex: end + "\tnew\n".length },
+        bulletPreset: "NUMBERED_UPPERALPHA_ALPHA_ROMAN",
+      },
+    });
   });
 });
 
@@ -379,24 +506,29 @@ const runs = (value: string, ...marks: Array<string>) => ({
 
 describe("page projection", () => {
   it("keeps nested lists in order and leaves unsupported blocks and their children local", () => {
-    const page = pageElements(
-      [
-        block("p", "paragraph", runs("p"), "b"),
-        block("t", "toggle", runs("t"), "c"),
-        block("in-toggle", "paragraph", runs("x"), "a", "t"),
-        block("li", "bulleted_item", runs("one"), "a"),
-        block("sub", "todo_item", { ...runs("two"), checked: true }, "a", "li"),
-        block("note", "paragraph", runs("n"), "b", "li"),
-        block("hr", "divider", {}, "d"),
-      ],
-      [],
-    );
+    const blocks = [
+      block("p", "paragraph", runs("p"), "b"),
+      block("t", "toggle", runs("t"), "c"),
+      block("in-toggle", "paragraph", runs("x"), "a", "t"),
+      block("li", "bulleted_item", runs("one"), "a"),
+      block("sub", "todo_item", { ...runs("two"), checked: true }, "a", "li"),
+      block("note", "paragraph", runs("n"), "b", "li"),
+      block("hr", "divider", {}, "d"),
+    ];
+    const page = pageElements(blocks, []);
     assert.deepStrictEqual(
       page.elements.map((e) => e.blockId),
       ["li", "sub", "p"].map(blockId),
     );
     assert.strictEqual(page.elements[1]!.element.kind, "todo_item");
     assert.deepStrictEqual(page.localOnlyBlockIds, ["note", "t", "in-toggle", "hr"].map(blockId));
+    // What was synced before is held, so nesting or retyping it cannot delete it from the Doc.
+    const was = ["li", "note", "t"].map((id) => ({
+      blockId: blockId(id),
+      element: text(id),
+      hash: "",
+    }));
+    assert.deepStrictEqual([...pageElements(blocks, was).heldBlockIds], ["note", "t"].map(blockId));
   });
 
   it("keeps a cell's page-only marks when the Doc inserts a row above it", () => {
