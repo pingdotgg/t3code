@@ -7,6 +7,7 @@ import type { M } from "gt-i18n";
  * owns the edit's save, because a save outlives the view that started it.
  */
 import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -78,6 +79,25 @@ export function queuedRunEditBlockedReason(
   return input.openQuestionCount > 0
     ? resolve(msg("Answer the question to edit queued messages"))
     : null;
+}
+
+/** The records a save sends, where an annotation no longer names a screenshot the edit removed. */
+export function withoutRemovedScreenshots(
+  records: ReadonlyArray<ComposerContextRecord>,
+): ReadonlyArray<ComposerContextRecord> {
+  const contextIds = new Set(records.map((record) => record.contextId));
+  return records.map((record) => {
+    if (
+      record.kind !== "preview-annotation" ||
+      !("screenshotContextId" in record) ||
+      record.screenshotContextId === undefined ||
+      contextIds.has(record.screenshotContextId)
+    ) {
+      return record;
+    }
+    const { screenshotContextId: _removed, ...annotation } = record;
+    return annotation;
+  });
 }
 
 interface ExitWatch<E> {
