@@ -2751,6 +2751,632 @@ index 631d0b6..95cfd84 100644
            editable: isEditable(event.composedPath()[0] ?? target),
            ...selectionOf(target)
          };
+diff --git a/dist/ui/kit/Switch.d.ts b/dist/ui/kit/Switch.d.ts
+index 904e558..579bd8f 100644
+--- a/dist/ui/kit/Switch.d.ts
++++ b/dist/ui/kit/Switch.d.ts
+@@ -37,6 +37,7 @@
+  * On `root` and `thumb`, each present with an empty value or absent:
+  *
+  * - `data-checked` / `data-unchecked`
++ * - `data-mixed`
+  * - `data-disabled`
+  * - `data-readonly`
+  * - `data-required`
+@@ -103,6 +104,8 @@ import * as View from "../View.ts";
+  * **Details**
+  *
+  * - `checked`: whether the switch is on. Required: the consumer owns it.
++ * - `mixed`: the setting it stands for differs across what it covers, so
++ *   `aria-checked` is `"mixed"`. A click asks for the opposite of `checked`.
+  * - `disabled`: sets the native `disabled` attribute, so the switch is
+  *   skipped by Tab and ignores clicks.
+  * - `readOnly`: ignores clicks but stays focusable, and sets
+@@ -120,6 +123,7 @@ import * as View from "../View.ts";
+  */
+ export interface SwitchProps {
+     readonly checked: boolean;
++    readonly mixed?: boolean | undefined;
+     readonly disabled?: boolean | undefined;
+     readonly readOnly?: boolean | undefined;
+     readonly required?: boolean | undefined;
+@@ -165,6 +169,7 @@ export type SwitchSpan<Msg, R = never> = Html.Element<Msg, R, Html.EventsOf<"spa
+  */
+ export interface SwitchParts<Msg> {
+     readonly checked: boolean;
++    readonly mixed: boolean;
+     readonly disabled: boolean;
+     readonly readOnly: boolean;
+     readonly required: boolean;
+@@ -193,7 +198,8 @@ export interface SwitchParts<Msg> {
+  *
+  * The switch's own attributes win over the ones the consumer set on the
+  * builders, before the part or after it: `type`, `role`, the ARIA state
+- * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
++ * (`aria-checked`, `"mixed"` for a mixed switch, `aria-disabled`,
++ * `aria-readonly`, `aria-required`),
+  * the thumb's `aria-hidden="true"`, which keeps its content out of the
+  * switch's name, and the data attributes. That includes the ones a state
+  * leaves absent. The `disabled` prop replaces a `disabled` set before the
+diff --git a/dist/ui/kit/Switch.js b/dist/ui/kit/Switch.js
+index 5057034..e334610 100644
+--- a/dist/ui/kit/Switch.js
++++ b/dist/ui/kit/Switch.js
+@@ -7,6 +7,7 @@ import { field, validated, withoutField } from "./internal/field.js";
+ const state = (builder, props) => builder.attrs({
+   "data-checked": flag(props.checked),
+   "data-unchecked": flag(!props.checked),
++  "data-mixed": flag(props.mixed),
+   "data-disabled": flag(props.disabled),
+   "data-readonly": flag(props.readOnly),
+   "data-required": flag(props.required)
+@@ -28,7 +29,8 @@ const state = (builder, props) => builder.attrs({
+  *
+  * The switch's own attributes win over the ones the consumer set on the
+  * builders, before the part or after it: `type`, `role`, the ARIA state
+- * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
++ * (`aria-checked`, `"mixed"` for a mixed switch, `aria-disabled`,
++ * `aria-readonly`, `aria-required`),
+  * the thumb's `aria-hidden="true"`, which keeps its content out of the
+  * switch's name, and the data attributes. That includes the ones a state
+  * leaves absent. The `disabled` prop replaces a `disabled` set before the
+@@ -48,6 +50,7 @@ export const Switch = (_h, options) => {
+   const hidden = field(props);
+   return options.view({
+     checked: props.checked,
++    mixed: props.mixed === true,
+     disabled: props.disabled === true,
+     readOnly: props.readOnly === true,
+     required: props.required === true,
+@@ -67,7 +70,7 @@ export const Switch = (_h, options) => {
+         // Inside a form a button submits by default.
+         type: "button",
+         role: "switch",
+-        "aria-checked": `${props.checked}`,
++        "aria-checked": props.mixed === true ? "mixed" : `${props.checked}`,
+         "aria-readonly": props.readOnly === true ? "true" : undefined,
+         "aria-required": props.required === true ? "true" : undefined,
+         // Never set: the native `disabled` reports it.
+diff --git a/dist/ui/kit/Toast.d.ts b/dist/ui/kit/Toast.d.ts
+index f047a61..ab1ea7d 100644
+--- a/dist/ui/kit/Toast.d.ts
++++ b/dist/ui/kit/Toast.d.ts
+@@ -21,6 +21,9 @@ import * as View from "../View.ts";
+  * - `priority`: `"high"` announces the toast at once, in an assertive
+  *   live region, and makes the root an `alertdialog`. `"low"`, the
+  *   default, waits for the screen reader to be idle.
++ * - `data`: anything else the consumer draws the toast with, such as which
++ *   icon or layout it takes. The provider passes it through untouched; the
++ *   consumer reads it back from the toast, decoding it with its own Schema.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -34,6 +37,7 @@ export declare const ToastData: Schema.Struct<{
+     readonly timeout: Schema.optional<Schema.Number>;
+     readonly dismissible: Schema.optional<Schema.Boolean>;
+     readonly priority: Schema.optional<Schema.Literals<readonly ["low", "high"]>>;
++    readonly data: Schema.optional<Schema.Unknown>;
+ }>;
+ /**
+  * The content of a toast, as a sender posts it in `RequestedAdd`.
+@@ -84,6 +88,9 @@ export interface ToastItem extends ToastData {
+  * - `swipeResistance`: `{ stiffness, limit }` curve
+  *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
+  *   square-root damping.
++ * - `pauseWhenHidden`: `false` keeps the timers running while the page is
++ *   hidden and the window still has focus, so only window blur pauses
++ *   them, as in Base UI. `true` when left out.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -102,6 +109,7 @@ export declare const ToastProviderProps: Schema.Struct<{
+         readonly stiffness: Schema.Number;
+         readonly limit: Schema.Number;
+     }>>;
++    readonly pauseWhenHidden: Schema.optional<Schema.Boolean>;
+ }>;
+ /**
+  * The props of a `ToastProvider`.
+@@ -148,8 +156,11 @@ export type ToastProviderEvents = typeof ToastProviderEvents.Type;
+  * inside the closure.
+  *
+  * The parts also return `toasts`, newest first, closing toasts included,
+- * and `expanded`. Draw every toast in `toasts`, limited and closing
+- * ones too: a toast leaves the list once its root's exit transition ends.
++ * `expanded`, and `swiping`, `true` while a toast is being dragged. Both
++ * pause the timers, so an app that times toasts it doesn't draw right now
++ * pauses them on either. Draw every toast in `toasts`, limited and closing
++ * ones too: a toast leaves the list once its root's exit transition ends,
++ * or at once when it's closed with `instant`.
+  * A message an action button sends goes to the component whose closure
+  * draws it, and the toast's `id` says which toast it was.
+  *
+@@ -184,12 +195,14 @@ export declare const ToastProvider: Component.Headless<{
+         readonly stiffness: number;
+         readonly limit: number;
+     } | undefined;
++    readonly pauseWhenHidden?: boolean | undefined;
+ }, {
+     readonly _tag: "Dismissed";
+     readonly id: string;
+ }, {
+     toasts: readonly ToastItem[];
+     expanded: boolean;
++    swiping: boolean;
+     viewport: View.Part<"div", [], never>;
+     root: (<B extends View.PartTarget<"div"> & {
+         readonly key: (key: string) => View.PartTarget<"div">;
+@@ -227,10 +240,13 @@ export declare const ToastProvider: Component.Headless<{
+         readonly timeout?: number | undefined;
+         readonly dismissible?: boolean | undefined;
+         readonly priority?: "high" | "low" | undefined;
++        readonly data?: unknown;
+     };
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedClose";
+     readonly id: string;
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedUpdate";
+     readonly id: string;
+@@ -240,6 +256,7 @@ export declare const ToastProvider: Component.Headless<{
+     readonly timeout?: number | undefined;
+     readonly dismissible?: boolean | undefined;
+     readonly priority?: "high" | "low" | undefined;
++    readonly data?: unknown;
+ }, Component.Shared<"ToastProvider">, {}, never, never, {
+     readonly toasts: readonly {
+         readonly id: string;
+@@ -249,8 +266,11 @@ export declare const ToastProvider: Component.Headless<{
+         readonly timeout?: number | undefined;
+         readonly dismissible?: boolean | undefined;
+         readonly priority?: "high" | "low" | undefined;
++        readonly data?: unknown;
+         readonly transition: "ending" | "shown" | "starting";
+         readonly height: number;
++        readonly remaining: number;
++        readonly since: number | null;
+     }[];
+     readonly hovering: boolean;
+     readonly focused: boolean;
+@@ -294,6 +314,9 @@ export declare const ToastProvider: Component.Headless<{
+     readonly _tag: "MeasuredToast";
+     readonly id: string;
+     readonly height: number;
++} | {
++    readonly _tag: "PausedTimers";
++    readonly at: number;
+ } | {
+     readonly _tag: "PressedEscape";
+     readonly id: string;
+@@ -309,10 +332,13 @@ export declare const ToastProvider: Component.Headless<{
+         readonly timeout?: number | undefined;
+         readonly dismissible?: boolean | undefined;
+         readonly priority?: "high" | "low" | undefined;
++        readonly data?: unknown;
+     };
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedClose";
+     readonly id: string;
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedUpdate";
+     readonly id: string;
+@@ -322,9 +348,14 @@ export declare const ToastProvider: Component.Headless<{
+     readonly timeout?: number | undefined;
+     readonly dismissible?: boolean | undefined;
+     readonly priority?: "high" | "low" | undefined;
++    readonly data?: unknown;
+ } | {
+     readonly _tag: "StartedSwipe";
+     readonly id: string;
++} | {
++    readonly _tag: "StartedWaitBeforeDismissal";
++    readonly id: string;
++    readonly at: number;
+ } | {
+     readonly _tag: "TappedViewport";
+     readonly id: string | null;
+diff --git a/dist/ui/kit/Toast.js b/dist/ui/kit/Toast.js
+index e14f1c9..0ca3d47 100644
+--- a/dist/ui/kit/Toast.js
++++ b/dist/ui/kit/Toast.js
+@@ -18,6 +18,13 @@
+  *   on a toast that shows. A toast that has closed stays closed.
+  * - `{ _tag: "RequestedClose", id }` closes a toast.
+  *
++ * `instant: true` on `RequestedAdd` or `RequestedClose` skips the
++ * transition: the toast is drawn without `data-starting-style`, or leaves
++ * the list at once without `data-ending-style`. It's for a toast the app
++ * stops drawing for a while and draws again, such as one that belongs to a
++ * page the user left and came back to, where sliding in and out again would
++ * read as a new toast.
++ *
+  * When the user closes a toast, with the close part, Escape, a swipe or its
+  * timeout, the provider emits `Dismissed` with its `id`.
+  *
+@@ -90,7 +97,8 @@
+  * `swipeVelocityType`). Any other release, or a cancelled drag, puts it
+  * back. Buttons, links, form controls and anything with `data-swipe-ignore`,
+  * the root included, never start a drag. A drag pauses the timers, as
+- * hovering does.
++ * hovering does. The parts' `swiping` is `true` while one is under way, so
++ * the app can pause its own timers with them.
+  *
+  * While dragging, the root has `data-swiping`, inline `transition: none`,
+  * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
+@@ -118,9 +126,13 @@
+  *
+  * A toast closes after its `timeout`, or the provider's, 5000 ms by
+  * default. `0` and `type: "loading"` turn it off. Every timer pauses
+- * while the stack is expanded, the window doesn't have focus or the page is
+- * hidden, and starts again from the full timeout when it resumes. A toast
+- * added while paused waits for the resume.
++ * while the stack is expanded, a toast is being swiped, the window doesn't
++ * have focus or the page is hidden, and resumes with the time it had left.
++ * With `pauseWhenHidden: false` a hidden page alone doesn't pause them, as
++ * Base UI's toasts, which pause on window blur only.
++ * A toast added while paused waits for the resume with its full timeout.
++ * Adding a toast again, or an update that sets `timeout`, starts its timer
++ * over.
+  *
+  * **Layering**
+  *
+@@ -211,6 +223,7 @@
+  * @stability experimental
+  * @since 4.2.0
+  */
++import * as Clock from "../../Clock.js";
+ import * as Effect from "../../Effect.js";
+ import * as Queue from "../../Queue.js";
+ import * as Schema from "../../Schema.js";
+@@ -249,6 +262,9 @@ import { frameOf, whenFinished } from "./internal/transition.js";
+  * - `priority`: `"high"` announces the toast at once, in an assertive
+  *   live region, and makes the root an `alertdialog`. `"low"`, the
+  *   default, waits for the screen reader to be idle.
++ * - `data`: anything else the consumer draws the toast with, such as which
++ *   icon or layout it takes. The provider passes it through untouched; the
++ *   consumer reads it back from the toast, decoding it with its own Schema.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -261,7 +277,8 @@ export const ToastData = /*#__PURE__*/Schema.Struct({
+   type: /*#__PURE__*/Schema.optional(Schema.String),
+   timeout: /*#__PURE__*/Schema.optional(Schema.Number),
+   dismissible: /*#__PURE__*/Schema.optional(Schema.Boolean),
+-  priority: /*#__PURE__*/Schema.optional(/*#__PURE__*/Schema.Literals(["low", "high"]))
++  priority: /*#__PURE__*/Schema.optional(/*#__PURE__*/Schema.Literals(["low", "high"])),
++  data: /*#__PURE__*/Schema.optional(Schema.Unknown)
+ });
+ /**
+  * The props of a `ToastProvider`.
+@@ -280,6 +297,9 @@ export const ToastData = /*#__PURE__*/Schema.Struct({
+  * - `swipeDistance`: dismissal distance in px, 40 by default.
+  * - `swipeVelocity`: dismissal speed threshold in px/ms, 0.5 by default.
+  * - `swipeLock`: axis-lock distance in px, 6 by default.
++ * - `pauseWhenHidden`: `false` keeps the timers running while the page is
++ *   hidden and the window still has focus, so only window blur pauses
++ *   them, as in Base UI. `true` when left out.
+  * - `swipeVelocityType`: `"release"` (default, release speed after 10px) or
+  *   `"average"` (distance over drag duration, floored at 50ms, at any distance).
+  * - `swipeResistance`: `{ stiffness, limit }` curve
+@@ -299,7 +319,8 @@ export const ToastProviderProps = /*#__PURE__*/Schema.Struct({
+   swipeVelocity: /*#__PURE__*/Schema.optional(Schema.Number),
+   swipeLock: /*#__PURE__*/Schema.optional(Schema.Number),
+   swipeVelocityType: /*#__PURE__*/Schema.optional(SwipeVelocityType),
+-  swipeResistance: /*#__PURE__*/Schema.optional(SwipeResistance)
++  swipeResistance: /*#__PURE__*/Schema.optional(SwipeResistance),
++  pauseWhenHidden: /*#__PURE__*/Schema.optional(Schema.Boolean)
+ });
+ /**
+  * `Dismissed` reports that the user closed the toast `id`, with its close
+@@ -319,12 +340,14 @@ export const ToastProviderEvents = /*#__PURE__*/UiSchema.TaggedEnum({
+ // the viewport's and the toasts' mounts, and the timers.
+ const ToastProviderMessage = /*#__PURE__*/UiSchema.TaggedEnum({
+   RequestedAdd: {
+-    toast: ToastData
++    toast: ToastData,
++    instant: /*#__PURE__*/Schema.optional(Schema.Boolean)
+   },
+   // Every field but `id` is optional, so a toast's fields are also a change's.
+   RequestedUpdate: ToastData.fields,
+   RequestedClose: {
+-    id: Schema.String
++    id: Schema.String,
++    instant: /*#__PURE__*/Schema.optional(Schema.Boolean)
+   },
+   ClickedClose: {
+     id: Schema.String
+@@ -360,16 +383,26 @@ const ToastProviderMessage = /*#__PURE__*/UiSchema.TaggedEnum({
+     id: Schema.String,
+     dismissed: Schema.Boolean
+   },
++  StartedWaitBeforeDismissal: {
++    id: Schema.String,
++    at: Schema.Number
++  },
++  PausedTimers: {
++    at: Schema.Number
++  },
+   CompletedWaitBeforeDismissal: {
+     id: Schema.String
+   }
+ });
+-// A toast in the Model: its content, where it is in its life, and its
+-// natural height, 0 until measured and once it closes.
++// A toast in the Model: its content, where it is in its life, its natural
++// height, 0 until measured and once it closes, what its timer has left, and
++// when that last started running, null while it isn't.
+ const Entry = /*#__PURE__*/Schema.Struct({
+   ...ToastData.fields,
+   transition: /*#__PURE__*/Schema.Literals(["starting", "shown", "ending"]),
+-  height: Schema.Number
++  height: Schema.Number,
++  remaining: Schema.Number,
++  since: /*#__PURE__*/Schema.NullOr(Schema.Number)
+ });
+ // Toasts are newest first. `focused` tracks keyboard focus in the viewport;
+ // `tapped` holds tap expansion on a stack or a lone toast; `swiping` contains
+@@ -386,19 +419,28 @@ const ToastProviderModel = /*#__PURE__*/Schema.Struct({
+   swiping: /*#__PURE__*/Schema.Array(Schema.String)
+ });
+ // One run per toast: a new run for a toast replaces its running one, and a
+-// pause interrupts them all, so a cut wait sends nothing.
++// pause interrupts them all, so a cut wait sends nothing more. It first
++// reports when it started, so a pause can keep what is left.
+ const WaitBeforeDismissal = /*#__PURE__*/Command.make("WaitBeforeDismissal", {
+   args: {
+     id: Schema.String,
+     timeout: Schema.Number
+   },
++  stream: true,
+   mode: "switch",
+   group: ["id"]
+ }, ({
+   id,
+   timeout
+-}) => Effect.as(sleep(timeout), ToastProviderMessage.CompletedWaitBeforeDismissal({
++}) => Stream.concat(Stream.fromEffect(Effect.map(Clock.currentTimeMillis, at => ToastProviderMessage.StartedWaitBeforeDismissal({
++  id,
++  at
++}))), Stream.fromEffect(Effect.as(sleep(timeout), ToastProviderMessage.CompletedWaitBeforeDismissal({
+   id
++})))));
++// When the timers paused, so each keeps what it had left.
++const StampPause = /*#__PURE__*/Command.make("StampPause", {}, () => Effect.map(Clock.currentTimeMillis, at => ToastProviderMessage.PausedTimers({
++  at
+ })));
+ // A toast's natural height, again whenever its width or content changes.
+ const measure = (node, report) => {
+@@ -639,7 +681,8 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+       lone
+     };
+   };
+-  const onClick = () => {
++  const onClick = event => {
++    if (!event.composedPath().includes(node)) return;
+     if (press && !press.outside && !tapped) {
+       Queue.offerUnsafe(queue, ToastProviderMessage.TappedViewport({
+         id: press.lone
+@@ -726,8 +769,11 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+       capture: true,
+       signal
+     });
+-    // Count taps even when an action stops click propagation.
+-    node.addEventListener("click", onClick, {
++    // Delegated, as Chromium exposes an element with its own click
++    // listener as clickable, and NVDA reads the empty viewport as a
++    // blank line. Captured, so taps count even when an action stops
++    // the click's propagation.
++    listenTrees(node, "click", onClick, {
+       capture: true,
+       signal
+     });
+@@ -758,20 +804,26 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+     }
+   })).pipe(Effect.forkScoped);
+ })));
+-// Pause timers while blurred or hidden; iframe focus blurs the window with `within: true`.
++// Pause timers while blurred or, unless the provider's `pauseWhenHidden` is
++// false, hidden; iframe focus blurs the window with `within: true`.
+ const attention = [/*#__PURE__*/HtmlSubscription.onWindow("focus", /*#__PURE__*/ToastProviderMessage.FocusedWindow()), /*#__PURE__*/HtmlSubscription.onWindow("blur", ({
+   within
+ }) => within ? ToastProviderMessage.FocusedWindow() : ToastProviderMessage.BlurredWindow()), /*#__PURE__*/HtmlSubscription.onVisibility(visible => ToastProviderMessage.ChangedVisibility({
+   visible
+ }))];
+ const expandedBy = model => model.hovering || model.focused || model.tapped !== "none";
+-const pausedBy = model => expandedBy(model) || !model.windowFocused || !model.visible || model.swiping.length > 0;
++const pausedBy = (model, props) => expandedBy(model) || !model.windowFocused || !model.visible && props.pauseWhenHidden !== false || model.swiping.length > 0;
+ const timeoutOf = (toast, props) => toast.timeout ?? props.timeout ?? 5000;
+ // A toast that should be counting down, paused or not.
+ const timed = (entry, props) => entry.transition !== "ending" && entry.type !== "loading" && timeoutOf(entry, props) > 0;
+-const wait = (entry, props) => WaitBeforeDismissal.make({
++const wait = entry => WaitBeforeDismissal.make({
+   id: entry.id,
+-  timeout: timeoutOf(entry, props)
++  timeout: entry.remaining
++});
++// The toast with its timer at the start: its full timeout left, not running.
++const restarted = (entry, props) => UiStruct.evolve(entry, {
++  remaining: Math.max(0, timeoutOf(entry, props)),
++  since: null
+ });
+ const stop = id => Command.interrupt(WaitBeforeDismissal, {
+   id
+@@ -822,32 +874,39 @@ const changedLimit = /*#__PURE__*/Subscription.make("changedLimit", /*#__PURE__*
+ // The toast `id` while it shows. A closing one only waits for its exit.
+ const shown = (model, id) => model.toasts.find(toast => toast.id === id && toast.transition !== "ending");
+ const replace = (model, entry) => model.toasts.map(toast => toast.id === entry.id ? entry : toast);
+-// Start a toast's timer, unless the timers are paused, or stop it.
+-const timer = ($, entry) => timed(entry, $.props) ? pausedBy($.model) ? [] : [wait(entry, $.props)] : [stop(entry.id)];
+-// Reconcile tap expansion, then pause or restart the timers when the
+-// combined pause state changes.
++// Start a toast's timer with what it has left, unless the timers are
++// paused, or stop it.
++const timer = ($, entry) => timed(entry, $.props) ? pausedBy($.model, $.props) ? [] : [wait(entry)] : [stop(entry.id)];
++// Reconcile tap expansion, then pause or resume the timers when the combined
++// pause state changes. A pause stamps the time, so each timer keeps what it
++// had left for the resume.
+ const settle = ($, model) => {
+   const tapped = holdOf(model, $.props);
+   const next = tapped === model.tapped ? model : UiStruct.evolve(model, {
+     tapped
+   });
+   const step = $.set(next);
+-  const paused = pausedBy($.model);
+-  if (!paused && pausedBy(next)) {
+-    return step.run(Command.interrupt(WaitBeforeDismissal));
++  const paused = pausedBy($.model, $.props);
++  if (!paused && pausedBy(next, $.props)) {
++    return step.run(Command.interrupt(WaitBeforeDismissal), StampPause.make());
+   }
+-  if (paused && !pausedBy(next)) {
+-    return step.run(...next.toasts.filter(toast => timed(toast, $.props)).map(toast => wait(toast, $.props)));
++  if (paused && !pausedBy(next, $.props)) {
++    return step.run(...next.toasts.filter(toast => timed(toast, $.props)).map(wait));
+   }
+   return step;
+ };
+ // `settle` releases the tap hold when the close leaves one toast or none.
+ // A direct tap on the survivor can still pause it. An empty viewport sends
+-// no pointerleave.
+-const close = ($, id, user) => {
++// no pointerleave. An instant close takes the toast out of the list at once,
++// closing or not.
++const close = ($, id, user, instant = false) => {
+   const entry = shown($.model, id);
+-  if (entry === undefined) return $.model;
+-  const toasts = replace($.model, UiStruct.evolve(entry, {
++  if (entry === undefined) {
++    return instant && $.model.toasts.some(toast => toast.id === id) ? $.evolve({
++      toasts: $.model.toasts.filter(toast => toast.id !== id)
++    }) : $.model;
++  }
++  const toasts = instant ? $.model.toasts.filter(toast => toast.id !== id) : replace($.model, UiStruct.evolve(entry, {
+     transition: "ending",
+     height: 0
+   }));
+@@ -886,8 +945,11 @@ const withToast = part => View.wrapPart(part, ({
+  * inside the closure.
+  *
+  * The parts also return `toasts`, newest first, closing toasts included,
+- * and `expanded`. Draw every toast in `toasts`, limited and closing
+- * ones too: a toast leaves the list once its root's exit transition ends.
++ * `expanded`, and `swiping`, `true` while a toast is being dragged. Both
++ * pause the timers, so an app that times toasts it doesn't draw right now
++ * pauses them on either. Draw every toast in `toasts`, limited and closing
++ * ones too: a toast leaves the list once its root's exit transition ends,
++ * or at once when it's closed with `instant`.
+  * A message an action button sends goes to the component whose closure
+  * draws it, and the toast's `id` says which toast it was.
+  *
+@@ -933,24 +995,27 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+   }),
+   update: {
+     // A toast that shows is replaced in place. One that is closing is added
+-    // again, as new.
++    // again, as new, and an instant one skips its starting style.
+     RequestedAdd: ($, {
+-      toast
++      toast,
++      instant
+     }) => {
+       const existing = shown($.model, toast.id);
+-      const entry = {
++      const entry = restarted({
+         ...toast,
+-        transition: existing?.transition ?? "starting",
+-        height: existing?.height ?? 0
+-      };
++        transition: existing?.transition ?? (instant === true ? "shown" : "starting"),
++        height: existing?.height ?? 0,
++        remaining: 0,
++        since: null
++      }, $.props);
+       const toasts = existing === undefined ? [entry, ...$.model.toasts.filter(other => other.id !== toast.id)] : replace($.model, entry);
+       return settle($, UiStruct.evolve($.model, {
+         toasts
+       })).run(...timer($, entry));
+     },
+-    // A running timer goes on, unless the update sets a timeout. One starts
+-    // when the update makes the toast timed, as when a loading toast gets
+-    // its result.
++    // A running timer goes on with what it has left, unless the update sets
++    // a timeout. One starts when the update makes the toast timed, as when a
++    // loading toast gets its result.
+     RequestedUpdate: ($, {
+       _tag,
+       id,
+@@ -958,22 +1023,45 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+     }) => {
+       const entry = shown($.model, id);
+       if (entry === undefined) return $.model;
+-      const next = {
++      const updated = {
+         ...entry,
+         ...changes
+       };
++      const running = timed(entry, $.props) && timed(updated, $.props) && changes.timeout === undefined;
++      const next = running ? updated : restarted(updated, $.props);
+       const step = $.evolve({
+         toasts: replace($.model, next)
+       });
+-      const running = timed(entry, $.props) && timed(next, $.props) && changes.timeout === undefined;
+       return running ? step : step.run(...timer($, next));
+     },
+     RequestedClose: ($, {
+-      id
+-    }) => close($, id, false),
++      id,
++      instant
++    }) => close($, id, false, instant),
+     ClickedClose: dismiss,
+     PressedEscape: dismiss,
+-    CompletedWaitBeforeDismissal: ($, message) => pausedBy($.model) ? $.model : dismiss($, message),
++    StartedWaitBeforeDismissal: ($, {
++      id,
++      at
++    }) => {
++      const entry = shown($.model, id);
++      return entry === undefined ? $.model : $.evolve({
++        toasts: replace($.model, UiStruct.evolve(entry, {
++          since: at
++        }))
++      });
++    },
++    // Each timer that ran keeps what it had left. A timer that started again
++    // after this pause keeps running.
++    PausedTimers: ($, {
++      at
++    }) => $.evolve({
++      toasts: $.model.toasts.map(toast => toast.since === null || toast.since > at ? toast : UiStruct.evolve(toast, {
++        remaining: Math.max(0, toast.remaining - (at - toast.since)),
++        since: null
++      }))
++    }),
++    CompletedWaitBeforeDismissal: ($, message) => pausedBy($.model, $.props) ? $.model : dismiss($, message),
+     EnteredViewport: $ => settle($, UiStruct.evolve($.model, {
+       hovering: true
+     })),
+@@ -1054,6 +1142,8 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+     } = stackOf(model.toasts, p.props.limit ?? 3);
+     const toasts = model.toasts.map(({
+       height: _,
++      remaining: _remaining,
++      since: _since,
+       transition,
+       ...data
+     }) => ({
+@@ -1168,6 +1258,7 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+     return {
+       toasts,
+       expanded,
++      swiping: model.swiping.length > 0,
+       viewport,
+       root,
+       content: withToast(contentPart),
 diff --git a/dist/ui/kit/Toaster.d.ts b/dist/ui/kit/Toaster.d.ts
 index 7b9f2f1..3039ad3 100644
 --- a/dist/ui/kit/Toaster.d.ts
@@ -2858,6 +3484,48 @@ index 6d99238..78ee97b 100644
   *   Other layout changes, such as a stylesheet loading, take effect at the
   *   next scroll or resize.
   * - On the server, and on a host that doesn't run mounts, the first
+diff --git a/dist/ui/kit/VirtualList.js b/dist/ui/kit/VirtualList.js
+index dae68b1..25a5655 100644
+--- a/dist/ui/kit/VirtualList.js
++++ b/dist/ui/kit/VirtualList.js
+@@ -164,7 +164,8 @@
+  *   horizontal.
+  * - The mount watches content before the list for size changes and changes
+  *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+- *   Inside the list's `viewport` part, it also watches content after the list.
++ *   Inside the list's `viewport` part, it also watches content after the list,
++ *   and it measures again when a transition or animation around it ends.
+  *   Other layout changes, such as a stylesheet loading, take effect at the
+  *   next scroll or resize.
+  * - On the server, and on a host that doesn't run mounts, the first
+@@ -476,6 +477,7 @@ const TrackVirtualList = /*#__PURE__*/Mount.makeStream("TrackVirtualList", {
+     return user;
+   };
+   const interrupted = () => {
++    if (hidden()) return false;
+     const user = moved();
+     look();
+     if (user) {
+@@ -992,6 +994,19 @@ const TrackVirtualList = /*#__PURE__*/Mount.makeStream("TrackVirtualList", {
+   list.addEventListener("focusin", onFocus, {
+     signal: own.signal
+   });
++  // A transition on an ancestor, such as a popup scaling in, moves and
++  // resizes rows without a change the observers see, so measure and
++  // scroll again once it ends.
++  const settled = event => {
++    if (event.target instanceof Node && event.target.contains(list)) sync();
++  };
++  for (const type of ["transitionend", "animationend"]) {
++    document.addEventListener(type, settled, {
++      capture: true,
++      passive: true,
++      signal: own.signal
++    });
++  }
+   // The focus leaves one element before it reaches the next, so the item it goes to is known a moment later.
+   list.addEventListener("focusout", () => {
+     clearTimeout(focusTimer);
 diff --git a/src/Schema.ts b/src/Schema.ts
 index 9a87c71..e9a2d8a 100644
 --- a/src/Schema.ts
@@ -5580,6 +6248,482 @@ index 56602da..46ef096 100644
          editable: isEditable(event.composedPath()[0] ?? target),
          ...selectionOf(target)
        }
+diff --git a/src/ui/kit/Switch.ts b/src/ui/kit/Switch.ts
+index 980d1d0..669f6b4 100644
+--- a/src/ui/kit/Switch.ts
++++ b/src/ui/kit/Switch.ts
+@@ -37,6 +37,7 @@
+  * On `root` and `thumb`, each present with an empty value or absent:
+  *
+  * - `data-checked` / `data-unchecked`
++ * - `data-mixed`
+  * - `data-disabled`
+  * - `data-readonly`
+  * - `data-required`
+@@ -106,6 +107,8 @@ import { field, validated, withoutField } from "./internal/field.ts"
+  * **Details**
+  *
+  * - `checked`: whether the switch is on. Required: the consumer owns it.
++ * - `mixed`: the setting it stands for differs across what it covers, so
++ *   `aria-checked` is `"mixed"`. A click asks for the opposite of `checked`.
+  * - `disabled`: sets the native `disabled` attribute, so the switch is
+  *   skipped by Tab and ignores clicks.
+  * - `readOnly`: ignores clicks but stays focusable, and sets
+@@ -123,6 +126,7 @@ import { field, validated, withoutField } from "./internal/field.ts"
+  */
+ export interface SwitchProps {
+   readonly checked: boolean
++  readonly mixed?: boolean | undefined
+   readonly disabled?: boolean | undefined
+   readonly readOnly?: boolean | undefined
+   readonly required?: boolean | undefined
+@@ -183,6 +187,7 @@ export type SwitchSpan<Msg, R = never> = Html.Element<
+  */
+ export interface SwitchParts<Msg> {
+   readonly checked: boolean
++  readonly mixed: boolean
+   readonly disabled: boolean
+   readonly readOnly: boolean
+   readonly required: boolean
+@@ -208,6 +213,7 @@ const state = <B extends Attributed<B>>(
+     .attrs({
+       "data-checked": flag(props.checked),
+       "data-unchecked": flag(!props.checked),
++      "data-mixed": flag(props.mixed),
+       "data-disabled": flag(props.disabled),
+       "data-readonly": flag(props.readOnly),
+       "data-required": flag(props.required)
+@@ -230,7 +236,8 @@ const state = <B extends Attributed<B>>(
+  *
+  * The switch's own attributes win over the ones the consumer set on the
+  * builders, before the part or after it: `type`, `role`, the ARIA state
+- * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
++ * (`aria-checked`, `"mixed"` for a mixed switch, `aria-disabled`,
++ * `aria-readonly`, `aria-required`),
+  * the thumb's `aria-hidden="true"`, which keeps its content out of the
+  * switch's name, and the data attributes. That includes the ones a state
+  * leaves absent. The `disabled` prop replaces a `disabled` set before the
+@@ -258,6 +265,7 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
+   const hidden = field(props)
+   return options.view({
+     checked: props.checked,
++    mixed: props.mixed === true,
+     disabled: props.disabled === true,
+     readOnly: props.readOnly === true,
+     required: props.required === true,
+@@ -278,7 +286,7 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
+             // Inside a form a button submits by default.
+             type: "button",
+             role: "switch",
+-            "aria-checked": `${props.checked}`,
++            "aria-checked": props.mixed === true ? "mixed" : `${props.checked}`,
+             "aria-readonly": props.readOnly === true ? "true" : undefined,
+             "aria-required": props.required === true ? "true" : undefined,
+             // Never set: the native `disabled` reports it.
+diff --git a/src/ui/kit/Toast.ts b/src/ui/kit/Toast.ts
+index e4a6536..1a2a326 100644
+--- a/src/ui/kit/Toast.ts
++++ b/src/ui/kit/Toast.ts
+@@ -18,6 +18,13 @@
+  *   on a toast that shows. A toast that has closed stays closed.
+  * - `{ _tag: "RequestedClose", id }` closes a toast.
+  *
++ * `instant: true` on `RequestedAdd` or `RequestedClose` skips the
++ * transition: the toast is drawn without `data-starting-style`, or leaves
++ * the list at once without `data-ending-style`. It's for a toast the app
++ * stops drawing for a while and draws again, such as one that belongs to a
++ * page the user left and came back to, where sliding in and out again would
++ * read as a new toast.
++ *
+  * When the user closes a toast, with the close part, Escape, a swipe or its
+  * timeout, the provider emits `Dismissed` with its `id`.
+  *
+@@ -90,7 +97,8 @@
+  * `swipeVelocityType`). Any other release, or a cancelled drag, puts it
+  * back. Buttons, links, form controls and anything with `data-swipe-ignore`,
+  * the root included, never start a drag. A drag pauses the timers, as
+- * hovering does.
++ * hovering does. The parts' `swiping` is `true` while one is under way, so
++ * the app can pause its own timers with them.
+  *
+  * While dragging, the root has `data-swiping`, inline `transition: none`,
+  * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
+@@ -118,9 +126,13 @@
+  *
+  * A toast closes after its `timeout`, or the provider's, 5000 ms by
+  * default. `0` and `type: "loading"` turn it off. Every timer pauses
+- * while the stack is expanded, the window doesn't have focus or the page is
+- * hidden, and starts again from the full timeout when it resumes. A toast
+- * added while paused waits for the resume.
++ * while the stack is expanded, a toast is being swiped, the window doesn't
++ * have focus or the page is hidden, and resumes with the time it had left.
++ * With `pauseWhenHidden: false` a hidden page alone doesn't pause them, as
++ * Base UI's toasts, which pause on window blur only.
++ * A toast added while paused waits for the resume with its full timeout.
++ * Adding a toast again, or an update that sets `timeout`, starts its timer
++ * over.
+  *
+  * **Layering**
+  *
+@@ -211,6 +223,7 @@
+  * @stability experimental
+  * @since 4.2.0
+  */
++import * as Clock from "../../Clock.ts"
+ import * as Effect from "../../Effect.ts"
+ import * as Queue from "../../Queue.ts"
+ import * as Schema from "../../Schema.ts"
+@@ -259,6 +272,9 @@ import { frameOf, whenFinished } from "./internal/transition.ts"
+  * - `priority`: `"high"` announces the toast at once, in an assertive
+  *   live region, and makes the root an `alertdialog`. `"low"`, the
+  *   default, waits for the screen reader to be idle.
++ * - `data`: anything else the consumer draws the toast with, such as which
++ *   icon or layout it takes. The provider passes it through untouched; the
++ *   consumer reads it back from the toast, decoding it with its own Schema.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -271,7 +287,8 @@ export const ToastData = Schema.Struct({
+   type: Schema.optional(Schema.String),
+   timeout: Schema.optional(Schema.Number),
+   dismissible: Schema.optional(Schema.Boolean),
+-  priority: Schema.optional(Schema.Literals(["low", "high"]))
++  priority: Schema.optional(Schema.Literals(["low", "high"])),
++  data: Schema.optional(Schema.Unknown)
+ })
+ 
+ /**
+@@ -325,6 +342,9 @@ export interface ToastItem extends ToastData {
+  * - `swipeResistance`: `{ stiffness, limit }` curve
+  *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
+  *   square-root damping.
++ * - `pauseWhenHidden`: `false` keeps the timers running while the page is
++ *   hidden and the window still has focus, so only window blur pauses
++ *   them, as in Base UI. `true` when left out.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -339,7 +359,8 @@ export const ToastProviderProps = Schema.Struct({
+   swipeVelocity: Schema.optional(Schema.Number),
+   swipeLock: Schema.optional(Schema.Number),
+   swipeVelocityType: Schema.optional(SwipeVelocityType),
+-  swipeResistance: Schema.optional(SwipeResistance)
++  swipeResistance: Schema.optional(SwipeResistance),
++  pauseWhenHidden: Schema.optional(Schema.Boolean)
+ })
+ 
+ /**
+@@ -376,10 +397,10 @@ export type ToastProviderEvents = typeof ToastProviderEvents.Type
+ // The first three are what senders post. The rest are facts from the parts,
+ // the viewport's and the toasts' mounts, and the timers.
+ const ToastProviderMessage = UiSchema.TaggedEnum({
+-  RequestedAdd: { toast: ToastData },
++  RequestedAdd: { toast: ToastData, instant: Schema.optional(Schema.Boolean) },
+   // Every field but `id` is optional, so a toast's fields are also a change's.
+   RequestedUpdate: ToastData.fields,
+-  RequestedClose: { id: Schema.String },
++  RequestedClose: { id: Schema.String, instant: Schema.optional(Schema.Boolean) },
+   ClickedClose: { id: Schema.String },
+   PressedEscape: { id: Schema.String },
+   EnteredViewport: {},
+@@ -396,17 +417,22 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
+   FinishedExit: { id: Schema.String },
+   StartedSwipe: { id: Schema.String },
+   EndedSwipe: { id: Schema.String, dismissed: Schema.Boolean },
++  StartedWaitBeforeDismissal: { id: Schema.String, at: Schema.Number },
++  PausedTimers: { at: Schema.Number },
+   CompletedWaitBeforeDismissal: { id: Schema.String }
+ })
+ 
+ type ToastProviderMessage = typeof ToastProviderMessage.Type
+ 
+-// A toast in the Model: its content, where it is in its life, and its
+-// natural height, 0 until measured and once it closes.
++// A toast in the Model: its content, where it is in its life, its natural
++// height, 0 until measured and once it closes, what its timer has left, and
++// when that last started running, null while it isn't.
+ const Entry = Schema.Struct({
+   ...ToastData.fields,
+   transition: Schema.Literals(["starting", "shown", "ending"]),
+-  height: Schema.Number
++  height: Schema.Number,
++  remaining: Schema.Number,
++  since: Schema.NullOr(Schema.Number)
+ })
+ 
+ type Entry = typeof Entry.Type
+@@ -427,21 +453,37 @@ const ToastProviderModel = Schema.Struct({
+ type ToastProviderModel = typeof ToastProviderModel.Type
+ 
+ // One run per toast: a new run for a toast replaces its running one, and a
+-// pause interrupts them all, so a cut wait sends nothing.
++// pause interrupts them all, so a cut wait sends nothing more. It first
++// reports when it started, so a pause can keep what is left.
+ const WaitBeforeDismissal = Command.make(
+   "WaitBeforeDismissal",
+   {
+     args: { id: Schema.String, timeout: Schema.Number },
++    stream: true,
+     mode: "switch",
+     group: ["id"]
+   },
+   ({ id, timeout }) =>
+-    Effect.as(
+-      sleep(timeout),
+-      ToastProviderMessage.CompletedWaitBeforeDismissal({ id })
++    Stream.concat(
++      Stream.fromEffect(
++        Effect.map(Clock.currentTimeMillis, (at) => ToastProviderMessage.StartedWaitBeforeDismissal({ id, at }))
++      ),
++      Stream.fromEffect(
++        Effect.as(
++          sleep(timeout),
++          ToastProviderMessage.CompletedWaitBeforeDismissal({ id })
++        )
++      )
+     )
+ )
+ 
++// When the timers paused, so each keeps what it had left.
++const StampPause = Command.make(
++  "StampPause",
++  {},
++  () => Effect.map(Clock.currentTimeMillis, (at) => ToastProviderMessage.PausedTimers({ at }))
++)
++
+ // What a toast's mount reports, as the message it becomes without its `id`.
+ type Tracked =
+   | { readonly _tag: "MeasuredToast"; readonly height: number }
+@@ -704,7 +746,8 @@ const TrackViewport = Mount.makeStream(
+           }
+           press = outside && !tapped ? undefined : { down: event, outside, lone }
+         }
+-        const onClick = () => {
++        const onClick = (event: MouseEvent) => {
++          if (!event.composedPath().includes(node)) return
+           if (press && !press.outside && !tapped) {
+             Queue.offerUnsafe(queue, ToastProviderMessage.TappedViewport({ id: press.lone }))
+           }
+@@ -782,8 +825,11 @@ const TrackViewport = Mount.makeStream(
+             document.addEventListener("pointermove", checkMovement, { capture: true, signal })
+             document.addEventListener("pointercancel", onPointerCancel, { capture: true, signal })
+             document.addEventListener("pointerup", onPointerUp, { capture: true, signal })
+-            // Count taps even when an action stops click propagation.
+-            node.addEventListener("click", onClick, { capture: true, signal })
++            // Delegated, as Chromium exposes an element with its own click
++            // listener as clickable, and NVDA reads the empty viewport as a
++            // blank line. Captured, so taps count even when an action stops
++            // the click's propagation.
++            listenTrees(node, "click", onClick, { capture: true, signal })
+             node.addEventListener("focusin", onFocusIn, { signal })
+             node.addEventListener("focusout", onFocusOut, { signal })
+             document.addEventListener("visibilitychange", onVisibilityChange, { signal })
+@@ -811,7 +857,8 @@ const TrackViewport = Mount.makeStream(
+     )
+ )
+ 
+-// Pause timers while blurred or hidden; iframe focus blurs the window with `within: true`.
++// Pause timers while blurred or, unless the provider's `pauseWhenHidden` is
++// false, hidden; iframe focus blurs the window with `within: true`.
+ const attention = [
+   HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
+   HtmlSubscription.onWindow(
+@@ -823,8 +870,9 @@ const attention = [
+ 
+ const expandedBy = (model: ToastProviderModel): boolean => model.hovering || model.focused || model.tapped !== "none"
+ 
+-const pausedBy = (model: ToastProviderModel): boolean =>
+-  expandedBy(model) || !model.windowFocused || !model.visible ||
++const pausedBy = (model: ToastProviderModel, props: ToastProviderProps): boolean =>
++  expandedBy(model) || !model.windowFocused ||
++  (!model.visible && props.pauseWhenHidden !== false) ||
+   model.swiping.length > 0
+ 
+ const timeoutOf = (toast: ToastData, props: ToastProviderProps): number => toast.timeout ?? props.timeout ?? 5000
+@@ -834,8 +882,11 @@ const timed = (entry: Entry, props: ToastProviderProps): boolean =>
+   entry.transition !== "ending" && entry.type !== "loading" &&
+   timeoutOf(entry, props) > 0
+ 
+-const wait = (entry: Entry, props: ToastProviderProps) =>
+-  WaitBeforeDismissal.make({ id: entry.id, timeout: timeoutOf(entry, props) })
++const wait = (entry: Entry) => WaitBeforeDismissal.make({ id: entry.id, timeout: entry.remaining })
++
++// The toast with its timer at the start: its full timeout left, not running.
++const restarted = (entry: Entry, props: ToastProviderProps): Entry =>
++  UiStruct.evolve(entry, { remaining: Math.max(0, timeoutOf(entry, props)), since: null })
+ 
+ const stop = (id: string) => Command.interrupt(WaitBeforeDismissal, { id })
+ 
+@@ -903,25 +954,27 @@ const shown = (model: ToastProviderModel, id: string) =>
+ const replace = (model: ToastProviderModel, entry: Entry) =>
+   model.toasts.map((toast) => (toast.id === entry.id ? entry : toast))
+ 
+-// Start a toast's timer, unless the timers are paused, or stop it.
++// Start a toast's timer with what it has left, unless the timers are
++// paused, or stop it.
+ const timer = ($: ProviderUpdate, entry: Entry) =>
+   timed(entry, $.props)
+-    ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
++    ? (pausedBy($.model, $.props) ? [] : [wait(entry)])
+     : [stop(entry.id)]
+ 
+-// Reconcile tap expansion, then pause or restart the timers when the
+-// combined pause state changes.
++// Reconcile tap expansion, then pause or resume the timers when the combined
++// pause state changes. A pause stamps the time, so each timer keeps what it
++// had left for the resume.
+ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
+   const tapped = holdOf(model, $.props)
+   const next = tapped === model.tapped ? model : UiStruct.evolve(model, { tapped })
+   const step = $.set(next)
+-  const paused = pausedBy($.model)
+-  if (!paused && pausedBy(next)) {
+-    return step.run(Command.interrupt(WaitBeforeDismissal))
++  const paused = pausedBy($.model, $.props)
++  if (!paused && pausedBy(next, $.props)) {
++    return step.run(Command.interrupt(WaitBeforeDismissal), StampPause.make())
+   }
+-  if (paused && !pausedBy(next)) {
++  if (paused && !pausedBy(next, $.props)) {
+     return step.run(
+-      ...next.toasts.filter((toast) => timed(toast, $.props)).map((toast) => wait(toast, $.props))
++      ...next.toasts.filter((toast) => timed(toast, $.props)).map(wait)
+     )
+   }
+   return step
+@@ -929,14 +982,21 @@ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
+ 
+ // `settle` releases the tap hold when the close leaves one toast or none.
+ // A direct tap on the survivor can still pause it. An empty viewport sends
+-// no pointerleave.
+-const close = ($: ProviderUpdate, id: string, user: boolean) => {
++// no pointerleave. An instant close takes the toast out of the list at once,
++// closing or not.
++const close = ($: ProviderUpdate, id: string, user: boolean, instant = false) => {
+   const entry = shown($.model, id)
+-  if (entry === undefined) return $.model
+-  const toasts = replace(
+-    $.model,
+-    UiStruct.evolve(entry, { transition: "ending", height: 0 })
+-  )
++  if (entry === undefined) {
++    return instant && $.model.toasts.some((toast) => toast.id === id)
++      ? $.evolve({ toasts: $.model.toasts.filter((toast) => toast.id !== id) })
++      : $.model
++  }
++  const toasts = instant
++    ? $.model.toasts.filter((toast) => toast.id !== id)
++    : replace(
++      $.model,
++      UiStruct.evolve(entry, { transition: "ending", height: 0 })
++    )
+   const showing = toasts.some((toast) => toast.transition !== "ending")
+   const step = settle(
+     $,
+@@ -979,8 +1039,11 @@ const withToast = <Tag extends string, R>(
+  * inside the closure.
+  *
+  * The parts also return `toasts`, newest first, closing toasts included,
+- * and `expanded`. Draw every toast in `toasts`, limited and closing
+- * ones too: a toast leaves the list once its root's exit transition ends.
++ * `expanded`, and `swiping`, `true` while a toast is being dragged. Both
++ * pause the timers, so an app that times toasts it doesn't draw right now
++ * pauses them on either. Draw every toast in `toasts`, limited and closing
++ * ones too: a toast leaves the list once its root's exit transition ends,
++ * or at once when it's closed with `instant`.
+  * A message an action button sends goes to the component whose closure
+  * draws it, and the toast's `id` says which toast it was.
+  *
+@@ -1026,38 +1089,58 @@ export const ToastProvider = Html.component({
+   }),
+   update: {
+     // A toast that shows is replaced in place. One that is closing is added
+-    // again, as new.
+-    RequestedAdd: ($, { toast }) => {
++    // again, as new, and an instant one skips its starting style.
++    RequestedAdd: ($, { toast, instant }) => {
+       const existing = shown($.model, toast.id)
+-      const entry: Entry = {
++      const entry = restarted({
+         ...toast,
+-        transition: existing?.transition ?? "starting",
+-        height: existing?.height ?? 0
+-      }
++        transition: existing?.transition ?? (instant === true ? "shown" : "starting"),
++        height: existing?.height ?? 0,
++        remaining: 0,
++        since: null
++      }, $.props)
+       const toasts = existing === undefined
+         ? [entry, ...$.model.toasts.filter((other) => other.id !== toast.id)]
+         : replace($.model, entry)
+       return settle($, UiStruct.evolve($.model, { toasts })).run(...timer($, entry))
+     },
+-    // A running timer goes on, unless the update sets a timeout. One starts
+-    // when the update makes the toast timed, as when a loading toast gets
+-    // its result.
++    // A running timer goes on with what it has left, unless the update sets
++    // a timeout. One starts when the update makes the toast timed, as when a
++    // loading toast gets its result.
+     RequestedUpdate: ($, { _tag, id, ...changes }) => {
+       const entry = shown($.model, id)
+       if (entry === undefined) return $.model
+-      const next: Entry = { ...entry, ...changes }
+-      const step = $.evolve({ toasts: replace($.model, next) })
+-      const running = timed(entry, $.props) && timed(next, $.props) &&
++      const updated: Entry = { ...entry, ...changes }
++      const running = timed(entry, $.props) && timed(updated, $.props) &&
+         changes.timeout === undefined
++      const next = running ? updated : restarted(updated, $.props)
++      const step = $.evolve({ toasts: replace($.model, next) })
+       return running ? step : step.run(...timer($, next))
+     },
+-    RequestedClose: ($, { id }) => close($, id, false),
++    RequestedClose: ($, { id, instant }) => close($, id, false, instant),
+     ClickedClose: dismiss,
+     PressedEscape: dismiss,
++    StartedWaitBeforeDismissal: ($, { id, at }) => {
++      const entry = shown($.model, id)
++      return entry === undefined ? $.model : $.evolve({
++        toasts: replace($.model, UiStruct.evolve(entry, { since: at }))
++      })
++    },
++    // Each timer that ran keeps what it had left. A timer that started again
++    // after this pause keeps running.
++    PausedTimers: ($, { at }) =>
++      $.evolve({
++        toasts: $.model.toasts.map((toast) =>
++          toast.since === null || toast.since > at ? toast : UiStruct.evolve(toast, {
++            remaining: Math.max(0, toast.remaining - (at - toast.since)),
++            since: null
++          })
++        )
++      }),
+     CompletedWaitBeforeDismissal: (
+       $,
+       message
+-    ) => (pausedBy($.model) ? $.model : dismiss($, message)),
++    ) => (pausedBy($.model, $.props) ? $.model : dismiss($, message)),
+     EnteredViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: true })),
+     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
+     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
+@@ -1109,7 +1192,7 @@ export const ToastProvider = Html.component({
+     const expanded = expandedBy(model)
+     const { stack, count, lone } = stackOf(model.toasts, p.props.limit ?? 3)
+     const toasts: ReadonlyArray<ToastItem> = model.toasts.map((
+-      { height: _, transition, ...data }
++      { height: _, remaining: _remaining, since: _since, transition, ...data }
+     ) => ({
+       ...data,
+       transitionStatus: transition === "shown" ? undefined : transition,
+@@ -1292,6 +1375,7 @@ export const ToastProvider = Html.component({
+     return {
+       toasts,
+       expanded,
++      swiping: model.swiping.length > 0,
+       viewport,
+       root,
+       content: withToast(contentPart),
 diff --git a/src/ui/kit/Toaster.ts b/src/ui/kit/Toaster.ts
 index 49622fb..d5455f3 100644
 --- a/src/ui/kit/Toaster.ts
@@ -5636,3 +6780,45 @@ index 49622fb..d5455f3 100644
          requests: Stream.fromQueue(queue)
        })
      })
+diff --git a/src/ui/kit/VirtualList.ts b/src/ui/kit/VirtualList.ts
+index 5f67b61..0ec14e5 100644
+--- a/src/ui/kit/VirtualList.ts
++++ b/src/ui/kit/VirtualList.ts
+@@ -164,7 +164,8 @@
+  *   horizontal.
+  * - The mount watches content before the list for size changes and changes
+  *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+- *   Inside the list's `viewport` part, it also watches content after the list.
++ *   Inside the list's `viewport` part, it also watches content after the list,
++ *   and it measures again when a transition or animation around it ends.
+  *   Other layout changes, such as a stylesheet loading, take effect at the
+  *   next scroll or resize.
+  * - On the server, and on a host that doesn't run mounts, the first
+@@ -594,6 +595,7 @@ const TrackVirtualList = Mount.makeStream(
+           return user
+         }
+         const interrupted = () => {
++          if (hidden()) return false
+           const user = moved()
+           look()
+           if (user) {
+@@ -1204,6 +1206,19 @@ const TrackVirtualList = Mount.makeStream(
+ 
+         const own = new AbortController()
+         list.addEventListener("focusin", onFocus, { signal: own.signal })
++        // A transition on an ancestor, such as a popup scaling in, moves and
++        // resizes rows without a change the observers see, so measure and
++        // scroll again once it ends.
++        const settled = (event: Event) => {
++          if (event.target instanceof Node && event.target.contains(list)) sync()
++        }
++        for (const type of ["transitionend", "animationend"]) {
++          document.addEventListener(type, settled, {
++            capture: true,
++            passive: true,
++            signal: own.signal
++          })
++        }
+         // The focus leaves one element before it reaches the next, so the item it goes to is known a moment later.
+         list.addEventListener("focusout", () => {
+           clearTimeout(focusTimer)

@@ -342,9 +342,12 @@ patchedDependencies:
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
-  # The MCP Events extension (SEP-3415) on effect/ai, and on effect/ui/kit's toasts: `instant` add/close,
-  # a free `data` field, swipe state in the parts, timers that resume with what they had left, and
-  # `pauseWhenHidden: false` to pause on window blur only, as Base UI. Until Effect ships them.
+  # Until Effect ships them: the MCP Events extension (SEP-3415) on effect/ai; ML-DSA (`AKP`) JWKs
+  # on effect/jose. On effect/ui: toasts get `instant` add/close, a free `data` field, swipe state
+  # in the parts, timers that resume with what they had left, and `pauseWhenHidden: false` to pause
+  # on window blur only, as Base UI; the switch gets a `mixed` state; VirtualList re-measures after
+  # an ancestor's transition and ignores scrolls while hidden; Virtualizer renders a first window
+  # at its `scrollTo` target; events carry `altGraph`; HtmlScheduler drains work queued mid-flush.
   effect@4.2.2: patches/effect@4.2.2.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
