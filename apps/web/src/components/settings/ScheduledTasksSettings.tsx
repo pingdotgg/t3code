@@ -95,6 +95,7 @@ import {
 } from "gt-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
+import { formatTimeOfDay } from "../../timestampFormat";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
@@ -878,6 +879,7 @@ function ScheduledTaskTemplates({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   return (
     <PageEmptyTiles title={gt`Start from an example`} wide>
       {SCHEDULED_TASK_TEMPLATES.map((template) => (
@@ -886,7 +888,11 @@ function ScheduledTaskTemplates({
           icon={TASK_TEMPLATE_ICONS[template.id]}
           title={messages(template.title)}
           description={messages(template.description)}
-          aside={<Badge variant="secondary">{messages(template.badge)}</Badge>}
+          aside={
+            <Badge variant="secondary">
+              {messages(template.badge((time) => formatTimeOfDay(time, timestampFormat)))}
+            </Badge>
+          }
         >
           <Button
             size="xs"
