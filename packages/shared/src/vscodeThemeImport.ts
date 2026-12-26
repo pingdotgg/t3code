@@ -416,6 +416,28 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
   const searchMatchActiveBackground =
     solidOver(canvas, "editor.findMatchBackground") ?? derived.searchMatchActiveBackground;
 
+  const sidebarForegroundHex = readableOn(
+    sidebarHex,
+    derived.sidebarForeground,
+    "sideBar.foreground",
+  );
+  // VS Code recolors the text of a selected row. Rows here keep their text color, so a background
+  // that hides it, such as Nord's light blue, gives way to a tint of that text.
+  const rowBackground = (
+    base: VsCodeRgb,
+    textHex: string,
+    tint: number,
+    fallback: string,
+    ...keys: ReadonlyArray<string>
+  ): string => {
+    const specified = solidOver(base, ...keys);
+    if (!specified) return fallback;
+    const text = hexToRgb(textHex);
+    return contrastRatio(text, hexToRgb(specified)) >= 3
+      ? specified
+      : themeRgbToHexColor(mixThemeRgbColors(base, text, tint));
+  };
+
   const overrides: Partial<Record<ThemeColorRole, string>> = {
     canvas: canvasHex,
     text: readableOn(canvasHex, derived.text, "editor.foreground", "foreground"),
@@ -436,9 +458,14 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
     placeholder: readableOn(surfaceRaisedHex, derived.placeholder, "input.placeholderForeground"),
     error: readableStatusColor(derived.error, "editorError.foreground", "errorForeground"),
     warning: readableStatusColor(derived.warning, "editorWarning.foreground"),
-    accentSurface:
-      solidOver(canvas, "list.activeSelectionBackground", "list.hoverBackground") ??
+    accentSurface: rowBackground(
+      canvas,
+      derived.accentSurfaceForeground,
+      0.14,
       derived.accentSurface,
+      "list.activeSelectionBackground",
+      "list.hoverBackground",
+    ),
     codeBackground: solidOver(canvas, "textCodeBlock.background") ?? derived.codeBackground,
     searchMatchBackground,
     searchMatchForeground: readableOn(
@@ -457,14 +484,30 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
       "foreground",
     ),
     sidebar: sidebarHex,
-    sidebarForeground: readableOn(sidebarHex, derived.sidebarForeground, "sideBar.foreground"),
+    sidebarForeground: sidebarForegroundHex,
     sidebarBorder: solidOver(sidebar, "sideBar.border") ?? derived.sidebarBorder,
-    sidebarRowHover: solidOver(sidebar, "list.hoverBackground") ?? derived.sidebarRowHover,
-    sidebarRowActive:
-      solidOver(sidebar, "list.inactiveSelectionBackground", "list.hoverBackground") ??
+    sidebarRowHover: rowBackground(
+      sidebar,
+      sidebarForegroundHex,
+      0.08,
+      derived.sidebarRowHover,
+      "list.hoverBackground",
+    ),
+    sidebarRowActive: rowBackground(
+      sidebar,
+      sidebarForegroundHex,
+      0.14,
       derived.sidebarRowActive,
-    sidebarRowSelected:
-      solidOver(sidebar, "list.activeSelectionBackground") ?? derived.sidebarRowSelected,
+      "list.inactiveSelectionBackground",
+      "list.hoverBackground",
+    ),
+    sidebarRowSelected: rowBackground(
+      sidebar,
+      sidebarForegroundHex,
+      0.14,
+      derived.sidebarRowSelected,
+      "list.activeSelectionBackground",
+    ),
     terminalBackground: terminalHex,
     terminalForeground: readableOn(terminalHex, derived.terminalForeground, "terminal.foreground"),
     terminalCursor:
