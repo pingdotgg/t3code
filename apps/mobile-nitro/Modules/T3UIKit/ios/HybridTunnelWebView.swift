@@ -281,6 +281,12 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
     withError error: Error
   ) {
     let nsError = error as NSError
+    // `decidePolicyFor` cancels an address to load its replacement, which is not a failure.
+    if let cancelled = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+      T3Loopback.standIn(cancelled) != cancelled
+    {
+      return
+    }
     if !(nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled) {
       let failing = nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String
       failedUrl = failing.flatMap(URL.init(string:)) ?? requestedUrl
@@ -288,7 +294,8 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
     reportError(error)
   }
 
-  /// Links and redirects to loopback go to a stand-in host, which is what the proxy carries.
+  /// Links and redirects to loopback go to a stand-in host, which is what the proxy carries, and
+  /// those to another site name the real one.
   func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
@@ -444,12 +451,11 @@ private struct WeakTunnelView {
 
 /// Real iPhones never send loopback addresses to a webview's proxy (the simulator does), so the
 /// view loads them under a stand-in host the proxy does carry, and shows the real one instead.
-/// `127.0.0.1` has its own, since a server can accept one name and refuse the other. Each is as
-/// long as the host it stands for, so the proxy can swap the two in plain HTTP without changing a
-/// message's length.
+/// Each is as long as its host, so the proxy can swap them in plain HTTP. `127.0.0.1` has its own,
+/// as a server can refuse the other name, with the same dots so patterns for it swap too.
 enum T3Loopback {
   private static let standInHost = "t3lo.test"
-  static let hostsByStandIn = [standInHost: "localhost", "t3ip.test": "127.0.0.1"]
+  static let hostsByStandIn = [standInHost: "localhost", "t3c.o.d.e": "127.0.0.1"]
 
   static func isLoopbackHost(_ host: String) -> Bool {
     let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
@@ -459,17 +465,22 @@ enum T3Loopback {
     return false
   }
 
+  /// The address to load for `url`. Another site gets the real names, since a sign-in page only
+  /// returns to an address it knows.
   static func standIn(_ url: URL) -> URL {
-    guard let host = url.host(percentEncoded: false), isLoopbackHost(host) else { return url }
-    let standIn = hostsByStandIn.first { $0.value == host.lowercased() }?.key
+    guard let host = url.host(percentEncoded: false)?.lowercased(), hostsByStandIn[host] == nil
+    else { return url }
+    guard isLoopbackHost(host) else { return shown(url) }
+    let standIn = hostsByStandIn.first { $0.value == host }?.key
     return replacingHost(url, with: standIn ?? standInHost)
   }
 
   static func shown(_ url: URL) -> URL {
-    guard let standIn = url.host(percentEncoded: false)?.lowercased(),
-      let host = hostsByStandIn[standIn]
-    else { return url }
-    return replacingHost(url, with: host)
+    let address = url.absoluteString
+    let real = hostsByStandIn.reduce(address) {
+      $0.replacingOccurrences(of: $1.key, with: $1.value)
+    }
+    return real == address ? url : URL(string: real) ?? url
   }
 
   private static func replacingHost(_ url: URL, with host: String) -> URL {

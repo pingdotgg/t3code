@@ -150,6 +150,7 @@ private final class T3SocksConnection {
   private var toServer = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) })
   private var toPage = T3HostSwap([])
   private var replyStart: [UInt8] = []
+  private var framesToServer: T3FrameSwap?
 
   init(
     connection: NWConnection,
@@ -274,6 +275,7 @@ private final class T3SocksConnection {
 
   /// The page's first bytes decide: a TLS handshake is left alone, anything else is plain HTTP.
   private func swapToServer(_ data: Data) -> Data {
+    if let swapped = framesToServer?.apply(data, toServer) { return swapped }
     if !toServer.isDecided {
       let plain = data.first != 0x16
       toServer.decide(plain)
@@ -289,7 +291,10 @@ private final class T3SocksConnection {
     let upgrade = Array("HTTP/1.1 101".utf8)
     if replyStart.count < upgrade.count {
       replyStart += data.prefix(upgrade.count - replyStart.count)
-      if replyStart == upgrade { toPage.keepNamesOnly() }
+      if replyStart == upgrade {
+        toPage.keepNamesOnly()
+        framesToServer = T3FrameSwap()
+      }
     }
     return toPage.apply(data)
   }
@@ -377,21 +382,87 @@ struct T3HostSwap {
     var bytes = [UInt8](data)
     var index = 0
     scan: while index < bytes.count {
-      for (from, to) in swaps where bytes[index] == from[0] && index + from.count <= bytes.count {
-        let end = index + from.count
-        if bytes[index..<end].elementsEqual(from) {
-          // 127.0.0.1 is also part of 127.0.0.10, another address.
-          let before = index > 0 ? bytes[index - 1] : nil
-          let after = end < bytes.count ? bytes[end] : nil
-          if isDigit(from.last), isDigit(before) || isDigit(after) { continue }
-          bytes.replaceSubrange(index..<end, with: to)
-          index = end
-          continue scan
+      for (from, to) in swaps where bytes[index] == from[0] {
+        guard let end = matchEnd(of: from, to: to, in: bytes, at: index) else { continue }
+        // 127.0.0.1 is also part of 127.0.0.10, another address.
+        let before = index > 0 ? bytes[index - 1] : nil
+        let after = end < bytes.count ? bytes[end] : nil
+        if isDigit(from.last), isDigit(before) || isDigit(after) { continue }
+        for (old, new) in zip(from, to) {
+          // Only the escapes matched above lie between.
+          while bytes[index] != old { index += 1 }
+          bytes[index] = new
+          index += 1
         }
+        continue scan
       }
       index += 1
     }
     return Data(bytes)
+  }
+
+  /// Dots both names share can be escaped, as in the pattern `127\.0\.0\.1`, and again by JSON or
+  /// a form. A page's check of its own host must match, and what it sends back must be unchanged.
+  private func matchEnd(of from: [UInt8], to: [UInt8], in bytes: [UInt8], at start: Int) -> Int? {
+    var place = start
+    for index in from.indices {
+      if from[index] == UInt8(ascii: "."), to[index] == from[index] {
+        while let length = escapeLength(in: bytes, at: place) { place += length }
+      }
+      guard place < bytes.count, bytes[place] == from[index] else { return nil }
+      place += 1
+    }
+    return place
+  }
+
+  private func escapeLength(in bytes: [UInt8], at place: Int) -> Int? {
+    if place < bytes.count, bytes[place] == UInt8(ascii: "\\") { return 1 }
+    return bytes[place...].starts(with: "%5C".utf8) ? 3 : nil
+  }
+}
+
+/// A page masks the WebSocket frames it sends, so each payload is unmasked to swap the names in it.
+struct T3FrameSwap {
+  private var header: [UInt8] = []
+  private var key: [UInt8] = []
+  private var position = 0
+  private var remaining = 0
+
+  mutating func apply(_ data: Data, _ swap: T3HostSwap) -> Data {
+    var bytes = [UInt8](data)
+    var index = 0
+    while index < bytes.count {
+      if remaining == 0 {
+        header.append(bytes[index])
+        index += 1
+        readHeader()
+        continue
+      }
+      let count = min(bytes.count - index, remaining)
+      for offset in 0..<count { bytes[index + offset] ^= key[(position + offset) % 4] }
+      let swapped = swap.apply(Data(bytes[index..<(index + count)]))
+      for (offset, byte) in swapped.enumerated() {
+        bytes[index + offset] = byte ^ key[(position + offset) % 4]
+      }
+      index += count
+      position += count
+      remaining -= count
+    }
+    return Data(bytes)
+  }
+
+  private mutating func readHeader() {
+    guard header.count >= 2 else { return }
+    let shortLength = Int(header[1] & 0x7f)
+    let lengthBytes = shortLength == 126 ? 2 : shortLength == 127 ? 8 : 0
+    let isMasked = header[1] & 0x80 != 0
+    guard header.count == 2 + lengthBytes + (isMasked ? 4 : 0) else { return }
+    remaining =
+      lengthBytes == 0
+      ? shortLength : header[2..<(2 + lengthBytes)].reduce(0) { $0 << 8 | Int($1) }
+    key = isMasked ? Array(header.suffix(4)) : [0, 0, 0, 0]
+    position = 0
+    header = []
   }
 }
 
