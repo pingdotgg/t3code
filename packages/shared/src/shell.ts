@@ -1206,15 +1206,15 @@ const currentPathListing = Effect.fnUntraced(function* (
 });
 
 // Called within the traced command resolvers.
-const findOnPath = Effect.fnUntraced(function* (
+const findOnPath = Effect.fnUntraced(function* <E = never, R = never>(
   pathValue: string,
   commandCandidates: ReadonlyArray<string>,
   platform: NodeJS.Platform,
   windowsPathExtensions: ReadonlyArray<string>,
-  isLast: (match: string) => boolean,
+  isLast: (match: string) => boolean | Effect.Effect<boolean, E, R>,
   // The caller's snapshot, so a cache key and the search it stores agree on the directory.
   cwd: string | null | undefined,
-): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<ReadonlyArray<string>, E, FileSystem.FileSystem | Path.Path | R> {
   const path = yield* Path.Path;
   const pathEntries = pathEntriesForPlatform(pathValue, platform);
 
@@ -1249,7 +1249,8 @@ const findOnPath = Effect.fnUntraced(function* (
               ? path.join(cwd, cased)
               : path.join(pathEntry, cased);
         matches.push(returned);
-        if (isLast(returned)) return matches;
+        const last = isLast(returned);
+        if (typeof last === "boolean" ? last : yield* last) return matches;
         break;
       }
     }
@@ -1345,9 +1346,11 @@ export const resolveCommandPath = Effect.fn("shell.resolveCommandPath", {
 // Matches for a bare command in PATH order, up to the first one `until` accepts; not cached.
 export const resolveCommandPaths = Effect.fn("shell.resolveCommandPaths", {
   attributes: routineSpan,
-})(function* (
+})(function* <E = never, R = never>(
   command: string,
-  options: CommandAvailabilityOptions & { readonly until: (match: string) => boolean },
+  options: CommandAvailabilityOptions & {
+    readonly until: (match: string) => boolean | Effect.Effect<boolean, E, R>;
+  },
 ) {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;

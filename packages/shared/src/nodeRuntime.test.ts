@@ -106,4 +106,48 @@ describe("Node runtime selection", () => {
         Effect.provide(NodeServices.layer),
       ),
   );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "skips links to the standalone app and stops at the first real Node",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const platform = yield* HostProcess.Platform;
+        const nodeIn = (directory: string) =>
+          path.join(root, directory, platform === "win32" ? "node.exe" : "node");
+        for (const directory of ["symlink", "hardlink", "first", "later"]) {
+          yield* fs.makeDirectory(path.join(root, directory));
+        }
+        const standaloneApp = path.join(root, "t3");
+        yield* fs.writeFileString(standaloneApp, "", { mode: 0o755 });
+        yield* fs.symlink(standaloneApp, nodeIn("symlink"));
+        yield* fs.link(standaloneApp, nodeIn("hardlink"));
+        yield* fs.writeFileString(nodeIn("first"), "", { mode: 0o755 });
+        yield* fs.writeFileString(nodeIn("later"), "", { mode: 0o755 });
+
+        const statPaths = new Set<string>();
+        const node = yield* resolveNodeExecutable("Local device support", {
+          PATH: ["symlink", "hardlink", "first", "later"]
+            .map((directory) => path.join(root, directory))
+            .join(platform === "win32" ? ";" : ":"),
+        }).pipe(
+          Effect.provideService(HostProcess.ExecutablePath, standaloneApp),
+          Effect.provideService(HostProcess.IsExecutable, true),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (target) => {
+              statPaths.add(target);
+              return fs.stat(target);
+            },
+          }),
+        );
+
+        expect(node).toBe(nodeIn("first"));
+        expect(statPaths).toContain(nodeIn("hardlink"));
+        // On WSL, later entries can be slow Windows mounts.
+        expect(statPaths).not.toContain(nodeIn("later"));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
