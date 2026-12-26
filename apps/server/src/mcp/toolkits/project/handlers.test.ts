@@ -37,6 +37,8 @@ const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly pullRequests?: boolean;
   readonly linked?: boolean;
+  /** The linked environment's thread the call is made for. */
+  readonly senderThread?: McpInvocationContext.McpClientCaller["senderThread"];
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
@@ -257,6 +259,7 @@ const clientLaunchHarness = (input: {
               label: "Claude Code",
               access: input.runtimeModeCeiling,
               ...(input.linked ? { linked: true } : {}),
+              senderThread: input.senderThread,
               hostedAppUrl: input.hostedAppUrl,
             }
           : undefined,
@@ -744,6 +747,11 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       launched,
       workspaceRoot: repo,
       linked: true,
+      senderThread: {
+        environmentId: EnvironmentId.make("elsewhere"),
+        threadId: ThreadId.make("thread-there"),
+        title: "Agent there",
+      },
       importThread: (input) => {
         expect(input.worktreePath).toBe(worktree);
         return Effect.succeed({
