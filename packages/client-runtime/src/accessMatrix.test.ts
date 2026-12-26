@@ -25,9 +25,13 @@ import {
   revokeDevice,
   withUnansweredPlaces,
 } from "./accessMatrix.ts";
+import { BearerConnectionProfile } from "./connection/catalog.ts";
+import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { environmentAccessLists } from "./environmentAccess.ts";
+import { matrixColumnLabels } from "./environmentMatrix.ts";
 import { RemoteEnvironmentAuthTimeoutError } from "./rpc/http.ts";
+import { scopedSwitch } from "./scopedSwitch.ts";
 
 const OWN = "own-key";
 const at = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
@@ -296,5 +300,105 @@ describe("access clients", () => {
     expect(deviceRevocation(ipad, environments, OWN)?.targets.map(({ label }) => label)).toEqual([
       "mac",
     ]);
+  });
+
+  it("tells apart environments with the same name in access settings switches and permissions", () => {
+    const firstId = EnvironmentId.make("first");
+    const secondId = EnvironmentId.make("second");
+    const relayOneId = EnvironmentId.make("r1");
+    const relayTwoId = EnvironmentId.make("r2");
+    const uniqueId = EnvironmentId.make("mac");
+    const bearerPresentation = (
+      environmentId: EnvironmentId,
+      label: string,
+      httpBaseUrl: string,
+    ): EnvironmentPresentation => ({
+      entry: {
+        enabled: true,
+        target: new BearerConnectionTarget({
+          environmentId,
+          label,
+          connectionId: `conn-${environmentId}`,
+        }),
+        profile: Option.some(
+          new BearerConnectionProfile({
+            connectionId: `conn-${environmentId}`,
+            environmentId,
+            label,
+            httpBaseUrl,
+            wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+          }),
+        ),
+        alternateRoutes: [],
+      },
+      connection: { phase: "connected", error: null, traceId: null },
+      serverConfig: null,
+      refusedRouteIds: [],
+    });
+    const relayPresentation = (
+      environmentId: EnvironmentId,
+      label: string,
+    ): EnvironmentPresentation => ({
+      entry: {
+        enabled: true,
+        target: new RelayConnectionTarget({ environmentId, label }),
+        profile: Option.none(),
+        alternateRoutes: [],
+      },
+      connection: { phase: "connected", error: null, traceId: null },
+      serverConfig: null,
+      refusedRouteIds: [],
+    });
+    const presentations = new Map<EnvironmentId, EnvironmentPresentation>([
+      [firstId, bearerPresentation(firstId, "devbox", "https://first.test")],
+      [secondId, bearerPresentation(secondId, "devbox", "https://second.test")],
+      [relayOneId, relayPresentation(relayOneId, "relaybox")],
+      [relayTwoId, relayPresentation(relayTwoId, "relaybox")],
+      [uniqueId, relayPresentation(uniqueId, "mac")],
+    ]);
+    const grant = { authenticated: true, scopes: ["access:read"] } as unknown as AuthSessionState;
+    const emptySnapshot = AsyncResult.success<AuthAccessStreamEvent, Error>({
+      version: 1,
+      revision: 1,
+      type: "snapshot",
+      payload: { pairingLinks: [], clientSessions: [] },
+    });
+    const atom = createAccessEnvironmentsAtom({
+      presentationsAtom: Atom.make(presentations),
+      sessionStateAtom: () => Atom.make(AsyncResult.success(grant)),
+      accessChanges: () => Atom.make(emptySnapshot),
+    });
+    const registry = AtomRegistry.make();
+    const environments = registry.get(atom);
+
+    expect(environments.map(({ label }) => label)).toEqual([
+      "devbox · first.test",
+      "devbox · second.test",
+      "relaybox · r1",
+      "relaybox · r2",
+      "mac",
+    ]);
+
+    const devboxes = environments.slice(0, 2);
+    const noneBlocked = { on: null, off: null };
+    expect(matrixColumnLabels(devboxes)).toEqual(["devbox · first.test", "devbox · second.test"]);
+    expect(
+      scopedSwitch(
+        [
+          { environment: devboxes[0]!, on: true, blocked: noneBlocked },
+          { environment: devboxes[1]!, on: false, blocked: noneBlocked },
+        ],
+        mSource,
+      ).note,
+    ).toBe("Mixed · off on devbox · second.test");
+    expect(
+      scopedSwitch(
+        [
+          { environment: devboxes[0]!, on: false, blocked: noneBlocked },
+          { environment: devboxes[1]!, on: true, blocked: noneBlocked },
+        ],
+        mSource,
+      ).note,
+    ).toBe("Mixed · off on devbox · first.test");
   });
 });

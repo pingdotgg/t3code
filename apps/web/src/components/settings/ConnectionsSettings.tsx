@@ -154,6 +154,7 @@ import {
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -1156,8 +1157,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={
-              accessEnvironment?.label ??
-              (desktopBridge ? gt`This machine` : gt`Primary environment`)
+              accessEnvironment
+                ? settingsScopeEnvironmentLabel(accessEnvironment, environments)
+                : desktopBridge
+                  ? gt`This machine`
+                  : gt`Primary environment`
             }
             icon={
               <EnvironmentMachineIcon

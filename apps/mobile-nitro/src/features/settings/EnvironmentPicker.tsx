@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentConnectionPhase,
-  EnvironmentServerConfig,
+import {
+  environmentPresentationLabels,
+  type EnvironmentConnectionPhase,
+  type EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -31,14 +32,16 @@ export interface SettingsTarget {
 
 /** Connected environments whose server config has arrived, the ones server settings can show. */
 export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget> => {
+  const presentations = get(environmentPresentations.presentationsAtom);
+  const labels = environmentPresentationLabels(presentations);
   const targets: SettingsTarget[] = [];
-  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+  for (const [environmentId, presentation] of presentations) {
     if (presentation.connection.phase !== "connected" || presentation.serverConfig === null) {
       continue;
     }
     targets.push({
       environmentId,
-      label: presentation.entry.target.label,
+      label: labels.get(environmentId) ?? presentation.entry.target.label,
       connection: presentation.connection,
       serverConfig: presentation.serverConfig,
     });

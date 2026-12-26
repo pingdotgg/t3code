@@ -20,7 +20,10 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import { toServerClock } from "./clock.ts";
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import {
+  environmentPresentationLabels,
+  type EnvironmentPresentation,
+} from "./connection/presentation.ts";
 import { managedCapabilityDenial } from "./contractLabels.ts";
 import {
   type AccessClientSession,
@@ -93,6 +96,10 @@ export function createAccessEnvironmentsAtom(
     readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
   },
 ): Atom.Atom<ReadonlyArray<AccessEnvironment>> {
+  // Two machines can share a name; distinguish them once here for clients, switches and permissions.
+  const labelsAtom = Atom.make((get) =>
+    environmentPresentationLabels(get(input.presentationsAtom)),
+  ).pipe(Atom.withLabel("access-environment-labels"));
   const listsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       // Lost connections are retried within the stream, so a failure is final and the snapshot it
@@ -127,7 +134,7 @@ export function createAccessEnvironmentsAtom(
               : null;
       return {
         environmentId,
-        label: presentation.entry.target.label,
+        label: get(labelsAtom).get(environmentId) ?? presentation.entry.target.label,
         machine: resolveEnvironmentMachineKind(config),
         online,
         read:

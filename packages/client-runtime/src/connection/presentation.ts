@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
@@ -219,4 +220,63 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
         ? `${entry.profile.value.target.username}@${entry.profile.value.target.hostname}`
         : null;
   }
+}
+
+export interface EnvironmentLabelTarget {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly displayUrl: string | null;
+}
+
+export function environmentDisplayAddress(environment: EnvironmentLabelTarget): string {
+  if (!environment.displayUrl) return environment.environmentId;
+  try {
+    return new URL(environment.displayUrl).host || environment.displayUrl;
+  } catch {
+    return environment.displayUrl;
+  }
+}
+
+export function environmentDisplayLabels(
+  environment: EnvironmentLabelTarget,
+  environments: ReadonlyArray<EnvironmentLabelTarget>,
+): { readonly primary: string; readonly secondary: string } {
+  const duplicates = environments.filter(
+    (other) =>
+      other.environmentId !== environment.environmentId && other.label === environment.label,
+  );
+  if (duplicates.length === 0) return { primary: environment.label, secondary: "" };
+  const address = environmentDisplayAddress(environment);
+  const secondary = duplicates.some((other) => other.displayUrl === environment.displayUrl)
+    ? environment.environmentId
+    : duplicates.some((other) => environmentDisplayAddress(other) === address)
+      ? environment.displayUrl || environment.environmentId
+      : address;
+  return { primary: environment.label, secondary };
+}
+
+export function environmentDisplayLabel(
+  environment: EnvironmentLabelTarget,
+  environments: ReadonlyArray<EnvironmentLabelTarget>,
+): string {
+  const { primary, secondary } = environmentDisplayLabels(environment, environments);
+  return secondary ? `${primary} · ${secondary}` : primary;
+}
+
+export function environmentPresentationLabels(
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+): ReadonlyMap<EnvironmentId, string> {
+  const named: EnvironmentLabelTarget[] = [...presentations.entries()].map(
+    ([environmentId, presentation]) => ({
+      environmentId,
+      label: presentation.entry.target.label,
+      displayUrl: connectionCatalogDisplayUrl(presentation.entry) ?? null,
+    }),
+  );
+  return new Map(
+    named.map((environment) => [
+      environment.environmentId,
+      environmentDisplayLabel(environment, named),
+    ]),
+  );
 }

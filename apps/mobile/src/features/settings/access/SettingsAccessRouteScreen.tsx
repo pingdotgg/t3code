@@ -81,7 +81,9 @@ export function SettingsAccessRouteScreen({
       title={gt`Sharing & access`}
       subtitle={
         selectedTargets.length === 1 && availableTargets.length > 1
-          ? selectedTargets[0]!.label
+          ? (environments.find(
+              ({ environmentId }) => environmentId === selectedTargets[0]!.environmentId,
+            )?.label ?? selectedTargets[0]!.label)
           : null
       }
       menus={[menu]}

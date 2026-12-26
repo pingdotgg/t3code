@@ -1,8 +1,10 @@
+import { environmentDisplayLabels } from "@t3tools/client-runtime/connection";
 import { useGT, plural, part } from "gt-react-native";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 
 import type { AppBarMenu } from "../../../components/ui/AppBar.types";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
+import { useEnvironments } from "../../../state/environments";
 import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 
 /**
@@ -13,6 +15,7 @@ export function useSettingsEnvironmentMenu({
   projects = true,
 }: { readonly projects?: boolean } = {}): AppBarMenu {
   const gt = useGT();
+  const { environments: knownEnvironments } = useEnvironments();
   const {
     availableTargets,
     selectedTargets,
@@ -30,14 +33,17 @@ export function useSettingsEnvironmentMenu({
       selected: selectedIds === null,
       onPress: selectAll,
     },
-    ...availableTargets.map((entry) => ({
-      id: `environment:${entry.environmentId}`,
-      title: entry.label,
-      icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)],
-      subtitle: entry.displayUrl ?? undefined,
-      selected: selectedIds === null || selectedIds.has(entry.environmentId),
-      onPress: () => toggleEnvironment(entry.environmentId),
-    })),
+    ...availableTargets.map((entry) => {
+      const { primary, secondary } = environmentDisplayLabels(entry, knownEnvironments);
+      return {
+        id: `environment:${entry.environmentId}`,
+        title: primary,
+        icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)],
+        subtitle: secondary || entry.displayUrl || undefined,
+        selected: selectedIds === null || selectedIds.has(entry.environmentId),
+        onPress: () => toggleEnvironment(entry.environmentId),
+      };
+    }),
   ];
   return {
     title: projects
