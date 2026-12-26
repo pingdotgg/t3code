@@ -497,8 +497,8 @@ const WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS = 500;
 // one that never appears is given up after the attempts.
 const CLAUDE_SUBAGENT_TRANSCRIPT_POLL = "1 second";
 const CLAUDE_SUBAGENT_TRANSCRIPT_LOCATE_ATTEMPTS = 10;
-// Claude Code can take about three seconds to register a shell as a movable task.
-const STEER_TOOL_GRACE_MS = 3_000;
+// Automated steers wait before backgrounding foreground tools so short commands finish in place.
+const STEER_TOOL_GRACE_MS = 45_000;
 const STEER_MOVE_RETRY_WINDOW = "15 seconds";
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
@@ -12055,6 +12055,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
               : requested;
           input.context.steersClosed = true;
+          for (const wake of input.context.steerBackgroundMoves.values()) {
+            yield* Deferred.succeed(wake, undefined);
+          }
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
             yield* reportStartupPhase(undefined);
           }
@@ -18131,6 +18134,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               next.add(turnInput.providerTurnId);
               return next;
             });
+            for (const wake of currentTurn.steerBackgroundMoves.values()) {
+              yield* Deferred.succeed(wake, undefined);
+            }
             const isClosed = Deferred.isDone(existing.closed).pipe(
               Effect.map((closed) => closed || existing.streamEnded),
             );

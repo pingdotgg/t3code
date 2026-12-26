@@ -381,6 +381,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly attachments?: ProviderAdapter.ProviderAdapterTurnMessage["attachments"];
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
+      readonly createdBy?: ProviderAdapter.ProviderAdapterTurnMessage["createdBy"];
       readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
       readonly scheduledTaskId?: ScheduledTaskId;
       readonly requeuedIfUnread?: boolean;
@@ -396,7 +397,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       }),
       ...(opts.requeuedIfUnread === undefined ? {} : { requeuedIfUnread: opts.requeuedIfUnread }),
       message: {
-        createdBy: "user",
+        createdBy: opts.createdBy ?? "user",
         creationSource: opts.creationSource ?? "web",
         ...(opts.scheduledTaskId === undefined ? {} : { scheduledTaskId: opts.scheduledTaskId }),
         messageId:
@@ -4721,7 +4722,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.deepEqual(moves, []);
         yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
       }
-      yield* TestClock.adjust(requeued ? "3 seconds" : 0);
+      yield* TestClock.adjust(requeued ? "45 seconds" : 0);
       assert.deepEqual(moves, [toolUseId]);
       if (readBy === "started") {
         yield* h.claude.emitAndWait(F.commandLifecycle(steerUuid, "started"));
@@ -4794,13 +4795,67 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         ),
       );
       yield* h.steerTurn(turn, "The docs build is green.", { creationSource: "server" });
-      yield* TestClock.adjust("3 seconds");
+      yield* TestClock.adjust("45 seconds");
       assert.deepEqual(moves, ["toolu-build"]);
 
       const systemPrompt = h.claude.latestOptions()?.systemPrompt as { readonly append?: string };
       const told = [systemPrompt.append, encodeJsonString(h.claude.offers())].join("\n");
       assert.match(told, /backgrounded by (the )?user/i);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "waits 45 seconds before an agent steer backgrounds a foreground command and cancels on Stop",
+    () =>
+      Effect.gen(function* () {
+        // Several agent steers in a row share one 45 s grace period.
+        const agentMoves: Array<string> = [];
+        const h1 = yield* makeClaudeHarness({
+          query: { onBackgroundTasks: (id) => Effect.sync(() => (agentMoves.push(id), true)) },
+        });
+        const turn1 = yield* h1.startTurn("Run tests in the foreground.");
+        yield* h1.claude.emitAndWait(
+          F.assistantToolUse(
+            { id: "toolu-agent-wait", name: "Bash", input: { command: "sleep 60" } },
+            { userMessageUuids: [h1.claude.promptUuid(0)] },
+          ),
+        );
+        yield* h1.steerTurn(turn1, "Agent update 1", {
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* TestClock.adjust("10 seconds");
+        yield* h1.steerTurn(turn1, "Agent update 2", {
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* TestClock.adjust("34 seconds");
+        assert.deepEqual(agentMoves, []);
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(agentMoves, ["toolu-agent-wait"]);
+
+        // Stop during the agent grace wait cancels it without backgrounding.
+        const stoppedMoves: Array<string> = [];
+        const h2 = yield* makeClaudeHarness({
+          query: { onBackgroundTasks: (id) => Effect.sync(() => (stoppedMoves.push(id), true)) },
+        });
+        const turn2 = yield* h2.startTurn("Run deploy in the foreground.");
+        yield* h2.claude.emitAndWait(
+          F.assistantToolUse(
+            { id: "toolu-stop-wait", name: "Bash", input: { command: "sleep 60" } },
+            { userMessageUuids: [h2.claude.promptUuid(0)] },
+          ),
+        );
+        yield* h2.steerTurn(turn2, "Agent note", { createdBy: "agent", creationSource: "mcp" });
+        yield* TestClock.adjust("10 seconds");
+        yield* h2.runtime.interruptTurn({
+          providerThread: h2.providerThread,
+          providerTurnId: h2.lastProviderTurn().id,
+        });
+        assert.equal((yield* h2.awaitTerminal(1)).status, "interrupted");
+        yield* TestClock.adjust("60 seconds");
+        assert.deepEqual(stoppedMoves, []);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #60307 Claude Code starts the next call of a batch as soon as one moves to the background
