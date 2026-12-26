@@ -1360,6 +1360,16 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     taskId: NodeId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /**
+   * Idle threads with a waiting message whose reported usage limit reset after their last run
+   * ended, and the next such reset. A run that ends after the reset starts the queue itself.
+   */
+  readonly getLimitedQueues: (
+    now: DateTime.Utc,
+  ) => Effect.Effect<
+    { readonly threadIds: ReadonlyArray<ThreadId>; readonly wakeAt: number | null },
+    ProjectionStoreV2Error
+  >;
   readonly canStartQueuedRun: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -7849,6 +7859,55 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         INDEXED BY orchestration_v2_projection_runs_recovery_idx
       WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
     `;
+
+    const getLimitedQueues = Effect.fn("ProjectionStore.getLimitedQueues")(
+      function* (now: DateTime.Utc) {
+        const resetAt = sql`CASE WHEN json_valid(failure.payload_json) THEN
+          json_extract(failure.payload_json, '$.failure.resetAt') END`;
+        const rows = yield* sql<{ readonly thread_id: string; readonly reset_at: string }>`
+          SELECT DISTINCT failure.thread_id, ${resetAt} AS reset_at
+          FROM orchestration_v2_projection_turn_items failure
+          INNER JOIN orchestration_v2_projection_threads thread
+            ON thread.thread_id = failure.thread_id
+            AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
+          WHERE failure.thread_id IN (
+              SELECT queued.thread_id FROM (${recoveryRuns}) AS queued
+              WHERE queued.status = 'queued'
+                AND json_extract(queued.payload_json, '$.queueHeld') IS NOT 1
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs AS active
+                  WHERE active.thread_id = queued.thread_id
+                    AND active.status IN ('preparing', 'starting', 'running', 'waiting')
+                )
+            )
+            -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
+            AND failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+              ELSE 0 END
+            AND julianday(${resetAt}) > (
+              SELECT julianday(ended.completed_at)
+              FROM orchestration_v2_projection_runs ended
+              WHERE ended.thread_id = failure.thread_id AND ended.status <> 'queued'
+                AND NOT (
+                  ended.status = 'cancelled'
+                  AND json_extract(ended.payload_json, '$.startedAt') IS NULL
+                )
+              ORDER BY ended.completed_at DESC, ended.ordinal DESC, ended.run_id DESC LIMIT 1
+            )
+        `;
+        const nowMs = DateTime.toEpochMillis(now);
+        const threadIds = new Set<ThreadId>();
+        let wakeAt: number | null = null;
+        for (const row of rows) {
+          const resetMs = Date.parse(row.reset_at);
+          if (resetMs <= nowMs) threadIds.add(ThreadId.make(row.thread_id));
+          else if (resetMs > nowMs) wakeAt = Math.min(wakeAt ?? Infinity, resetMs);
+        }
+        return { threadIds: [...threadIds], wakeAt };
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
 
     // An OR here parses every idle thread's payload. Collect rowids from the two
     // indexes so SQLite reads each matching provider thread once, in table order.
@@ -15328,6 +15387,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      getLimitedQueues: readOnReader(getLimitedQueues),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       endDeletedThreadProviderWork,
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
