@@ -37,13 +37,46 @@ let dockSession: Electron.Session | undefined;
 const activeGuests = new Set<Electron.WebContents>();
 let clearing: Promise<void> | undefined;
 
+const oauthPopupHosts = new Set(["accounts.google.com", "appleid.apple.com", "login.live.com"]);
+const HIDE_SCROLLBAR_CSS = `
+  ::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+  html, body { scrollbar-width: none !important; }
+`;
+
+function buildChromeUserAgent(): string {
+  const major = process.versions.chrome?.split(".")[0] ?? "131";
+  if (process.platform === "darwin") {
+    return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+  }
+  if (process.platform === "linux") {
+    return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+  }
+  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+}
+
+function isOAuthPopupUrl(rawUrl: string): boolean {
+  if (!isAllowedSocialDockNavigationUrl(rawUrl)) return false;
+  try {
+    return oauthPopupHosts.has(new URL(rawUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function ensureSocialDockSession(): Electron.Session {
   if (dockSession) return dockSession;
   const isolated = session.fromPartition(SOCIAL_DOCK_PARTITION);
   const major = process.versions.chrome?.split(".")[0] ?? "131";
-  isolated.setUserAgent(
-    `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`,
-  );
+  isolated.setUserAgent(buildChromeUserAgent());
+  isolated.webRequest.onBeforeSendHeaders((details, callback) => {
+    const headers = { ...details.requestHeaders };
+    if ("sec-ch-ua" in headers || "Sec-CH-UA" in headers) {
+      const cleanBrand = `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not_A Brand";v="24"`;
+      headers["sec-ch-ua"] = cleanBrand;
+      delete headers["Sec-CH-UA"];
+    }
+    callback({ requestHeaders: headers });
+  });
   isolated.setPermissionCheckHandler(() => false);
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   isolated.setDevicePermissionHandler(() => false);
@@ -68,6 +101,11 @@ export function attachSocialDockGuest(contents: Electron.WebContents): void {
   }
   activeGuests.add(contents);
   contents.once("destroyed", () => activeGuests.delete(contents));
+  contents.on("dom-ready", () => {
+    if (!contents.isDestroyed()) {
+      void contents.insertCSS(HIDE_SCROLLBAR_CSS).catch(() => {});
+    }
+  });
   contents.on("will-navigate", (event) => {
     if (!isAllowedSocialDockNavigationUrl(event.url)) event.preventDefault();
   });
@@ -75,7 +113,31 @@ export function attachSocialDockGuest(contents: Electron.WebContents): void {
     if (event.isMainFrame && !isAllowedSocialDockNavigationUrl(event.url)) event.preventDefault();
   });
   contents.setWindowOpenHandler(({ url }) => {
-    if (!isClearingSocialDockSession() && isAllowedSocialDockNavigationUrl(url)) {
+    if (isClearingSocialDockSession()) {
+      return { action: "deny" };
+    }
+    if (isOAuthPopupUrl(url)) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: 460,
+          height: 640,
+          autoHideMenuBar: true,
+          webPreferences: {
+            session: ensureSocialDockSession(),
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+            nodeIntegrationInSubFrames: false,
+            nodeIntegrationInWorker: false,
+            webviewTag: false,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+          },
+        },
+      };
+    }
+    if (isAllowedSocialDockNavigationUrl(url)) {
       void contents.loadURL(url).catch(() => {});
     }
     return { action: "deny" };

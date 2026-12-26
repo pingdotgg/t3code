@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { createElement, useCallback, useEffect, useRef } from "react";
+import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import type { SocialDockApp } from "./socialDockApps";
 
 interface ElectronWebviewElement extends HTMLElement {
@@ -14,10 +14,15 @@ export interface SocialDockPanelProps {
 }
 
 const PAUSE_MEDIA_SCRIPT = "document.querySelectorAll('video,audio').forEach(e=>e.pause())";
+const DEFAULT_PANEL_WIDTH = 400;
+const MIN_PANEL_WIDTH = 360;
+const MAX_PANEL_WIDTH = 640;
 
 export function SocialDockPanel({ app, pauseTrigger, onClose }: SocialDockPanelProps) {
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const lastPauseTriggerRef = useRef(pauseTrigger);
+  const [panelWidth, setPanelWidth] = useState(DEFAULT_PANEL_WIDTH);
+  const [isResizing, setIsResizing] = useState(false);
   const isElectron = typeof window !== "undefined" && Boolean(window.desktopBridge);
 
   const unmute = useCallback(() => {
@@ -53,30 +58,71 @@ export function SocialDockPanel({ app, pauseTrigger, onClose }: SocialDockPanelP
     }
   }, [pauseTrigger]);
 
+  const handleResizeStart = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = panelWidth;
+      setIsResizing(true);
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        const delta = startX - moveEvent.clientX;
+        const maxAllowed = Math.min(MAX_PANEL_WIDTH, Math.floor(window.innerWidth * 0.65));
+        const nextWidth = Math.max(MIN_PANEL_WIDTH, Math.min(maxAllowed, startWidth + delta));
+        setPanelWidth(nextWidth);
+      };
+
+      const handlePointerUp = () => {
+        setIsResizing(false);
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", handlePointerUp);
+      };
+
+      window.addEventListener("pointermove", handlePointerMove);
+      window.addEventListener("pointerup", handlePointerUp);
+    },
+    [panelWidth],
+  );
+
   const AppIcon = app.Icon;
 
   return (
     <aside
       aria-label={`${app.label} side dock`}
-      className="glass-backdrop fixed top-12 right-3 bottom-3 z-[45] flex w-[390px] max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl transition-transform duration-300 ease-[var(--ease-drawer)]"
+      style={{ width: `${panelWidth}px` }}
+      className="glass-backdrop fixed top-1/2 right-3 z-[45] flex h-[min(78vh,740px)] max-w-[92vw] -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/95 shadow-2xl ring-1 ring-black/10 transition-[opacity,transform] duration-300 ease-[var(--ease-drawer)] dark:ring-white/10"
       onPointerDown={unmute}
     >
-      <header className="flex shrink-0 items-center justify-between border-b border-border px-3.5 py-2.5">
+      {/* Left-edge sideways resize handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize side dock"
+        onPointerDown={handleResizeStart}
+        className="group absolute top-0 bottom-0 left-0 z-10 flex w-2 cursor-ew-resize items-center justify-center"
+      >
+        <div className="h-10 w-[3px] rounded-full bg-border/0 transition-colors group-hover:bg-foreground/30" />
+      </div>
+
+      <header className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 bg-card/95 px-3.5">
         <div className="flex min-w-0 items-center gap-2">
-          <AppIcon className="h-4 w-4 shrink-0 text-foreground" />
-          <span className="truncate text-sm font-medium text-foreground">{app.label}</span>
+          <AppIcon className="h-3.5 w-3.5 shrink-0 text-foreground/90" />
+          <span className="truncate text-xs font-medium tracking-tight text-foreground">
+            {app.label}
+          </span>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label={`Close ${app.label}`}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" />
         </button>
       </header>
 
       <div className="relative min-h-0 flex-1 bg-background">
+        {isResizing ? <div className="absolute inset-0 z-20 cursor-ew-resize" /> : null}
         {isElectron ? (
           createElement("webview", {
             key: app.id,
@@ -87,6 +133,7 @@ export function SocialDockPanel({ app, pauseTrigger, onClose }: SocialDockPanelP
             },
             src: app.url,
             partition: "persist:social-dock",
+            allowpopups: "true",
             className: "h-full w-full",
           })
         ) : (

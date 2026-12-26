@@ -104,18 +104,24 @@ export function SocialDockRoot() {
 
   return (
     <>
-      {/* Right-edge invisible hover zone */}
+      {/* Right-edge hover zone with subtle thin white indicator bar */}
       <div
         aria-hidden="true"
-        className="fixed top-1/2 right-0 z-[44] h-48 w-3 -translate-y-1/2"
+        className="group fixed top-1/2 right-0 z-[44] flex h-44 w-4 -translate-y-1/2 items-center justify-end pr-1"
         onMouseEnter={() => setIsDockVisible(true)}
-      />
+      >
+        <div
+          className={`h-14 w-[3px] rounded-full bg-white/45 shadow-sm transition-all duration-300 ease-[var(--ease-drawer)] group-hover:h-16 group-hover:bg-white/80 ${
+            dockShown ? "pointer-events-none opacity-0" : "opacity-100"
+          }`}
+        />
+      </div>
 
       {/* Floating compact macOS-style mini-dock */}
       <nav
         aria-label="Social side dock"
         onMouseEnter={() => setIsDockVisible(true)}
-        className={`glass-backdrop fixed top-1/2 right-2.5 z-[44] flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-2xl border border-border bg-card/85 p-1.5 shadow-xl transition-transform duration-300 ease-[var(--ease-drawer)] ${
+        className={`glass-backdrop fixed top-1/2 right-2.5 z-[44] flex -translate-y-1/2 flex-col items-center gap-1 rounded-2xl border border-border/70 bg-card/90 p-1.5 shadow-xl ring-1 ring-black/5 transition-transform duration-300 ease-[var(--ease-drawer)] dark:ring-white/5 ${
           dockShown ? "translate-x-0" : "translate-x-[calc(100%+16px)]"
         }`}
       >
