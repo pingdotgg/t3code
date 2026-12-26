@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Editor } from "@tiptap/core";
+import { Slice } from "@tiptap/pm/model";
 import { assert, it } from "@effect/vitest";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -238,6 +239,37 @@ it("Select All and an opening bracket wraps the message instead of replacing it,
       : "{Control>}a{/Control}";
     await userEvent.keyboard(`${selectAll}(`);
     assert.strictEqual(controller.current().value, "(word)");
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+});
+
+it("an image pasted mid-composition waits for the input method to finish the word, as apps/web (#64909)", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const events: Array<PromptEditorEvent> = [];
+  const controller = createPromptEditor(
+    host,
+    { ...stateFor("see "), draftKey: "ime-image-paste" },
+    (event) => void events.push(event),
+  );
+  try {
+    controller.focusAt(null);
+    const dom = host.querySelector<HTMLElement & { editor?: Editor }>("[contenteditable]");
+    const view = dom?.editor?.view;
+    if (!dom || !view) throw new Error("prompt editor without its Tiptap editor");
+    dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(["png"], "shot.png", { type: "image/png" }));
+    // Only on Android does ProseMirror hand a paste during a composition to the editor.
+    const paste = new ClipboardEvent("paste", { clipboardData, cancelable: true });
+    view.someProp("handlePaste", (handle) => handle(view, paste, Slice.empty));
+    const pasted = () => events.filter((event) => event._tag === "PastedFiles").length;
+    assert.strictEqual(pasted(), 0);
+    dom.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    assert.strictEqual(pasted(), 1);
   } finally {
     controller.destroy();
     host.remove();

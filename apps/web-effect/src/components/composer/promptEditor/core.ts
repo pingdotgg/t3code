@@ -1018,6 +1018,29 @@ export function createPromptEditor(
   const richText = initial.richText;
   let pasteAsTextUntil = 0;
   let destroyed = false;
+  const compositionWaits = new Set<() => void>();
+  /**
+   * Runs `run` once an open composition ends, as inserting a chip into it duplicates its text.
+   * The limit is for Android, which can keep a word composing while idle. A switched draft or a
+   * closed editor ends the wait at once, so the files still reach the draft they were pasted in.
+   */
+  const afterComposition = (run: () => void) => {
+    if (!editor.view.composing) return run();
+    const { dom } = editor.view;
+    const finish = () => {
+      dom.removeEventListener("compositionend", ended);
+      clearTimeout(timer);
+      if (compositionWaits.delete(finish)) run();
+    };
+    // ProseMirror flushes the composed text in a microtask from its own compositionend listener.
+    const ended = () => queueMicrotask(finish);
+    const timer = setTimeout(finish, 10_000);
+    compositionWaits.add(finish);
+    dom.addEventListener("compositionend", ended);
+  };
+  const finishCompositionWaits = () => {
+    for (const finish of compositionWaits) finish();
+  };
 
   let lastReportedTransaction: Transaction | null = null;
 
@@ -1395,7 +1418,17 @@ export function createPromptEditor(
         };
         if (attachFiles) {
           event.preventDefault();
-          emit({ _tag: "PastedFiles", files, selection });
+          afterComposition(() => {
+            const now = serializeEditorDoc(view.state.doc);
+            emit({
+              _tag: "PastedFiles",
+              files,
+              selection: {
+                start: flatToMarkdown(now, pmToFlat(now, view.state.selection.from)),
+                end: flatToMarkdown(now, pmToFlat(now, view.state.selection.to)),
+              },
+            });
+          });
           return true;
         }
         if (!asText && takePastedSecrets(view, paste, pastedText(data, true), selection)) {
@@ -1802,6 +1835,7 @@ export function createPromptEditor(
     }
     const cursor = Math.max(0, Math.min(next.value.length, next.cursor ?? next.value.length));
     if (next.draftKey !== draftKey) {
+      finishCompositionWaits();
       // Each draft keeps its own undo, so it neither reaches into nor loses another's.
       saveHistory();
       draftKey = next.draftKey;
@@ -1852,6 +1886,7 @@ export function createPromptEditor(
       editor.view.dispatch(editor.state.tr.scrollIntoView());
     },
     destroy: () => {
+      finishCompositionWaits();
       destroyed = true;
       host.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
       saveHistory();
