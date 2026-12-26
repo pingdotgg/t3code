@@ -262,7 +262,7 @@ export function AddEnvironmentDialog({
       ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
     });
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
+      if (session === savedBackendSessionRef.current && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         const message =
           error instanceof Error
@@ -713,26 +713,21 @@ export function AddEnvironmentDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <div
-              className={cn(
-                "grid gap-3",
-                desktopBridge?.discoverTailscalePeers ? "sm:grid-cols-3" : "sm:grid-cols-2",
-              )}
-            >
+            <div className={cn("grid gap-3", desktopBridge ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
               {renderConnectionModeCard({
                 mode: "remote",
                 title: gt`Remote link`,
                 description: gt`Paste a pairing link or enter a host and code.`,
                 icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
               })}
-              {desktopBridge?.discoverTailscalePeers
-                ? renderConnectionModeCard({
-                    mode: "tailscale",
-                    title: TAILSCALE_NAME,
-                    description: gt`Find online devices on your tailnet.`,
-                    icon: <NetworkIcon aria-hidden className="size-4" />,
-                  })
-                : null}
+              {renderConnectionModeCard({
+                mode: "tailscale",
+                title: TAILSCALE_NAME,
+                description: desktopBridge?.discoverTailscalePeers
+                  ? gt`Find online devices on your tailnet.`
+                  : gt`Enter the Tailscale name of another computer.`,
+                icon: <NetworkIcon aria-hidden className="size-4" />,
+              })}
               {desktopBridge
                 ? renderConnectionModeCard({
                     mode: "ssh",

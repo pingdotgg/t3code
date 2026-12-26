@@ -115,12 +115,16 @@ const withDescriptorServer = <A, E, R>(
     (server) => Effect.sync(() => server.close()),
   );
 
-function tailscaleStatusSpawner(status: unknown, calls: Array<ReadonlyArray<string>>) {
+function tailscaleStatusSpawner(
+  status: unknown,
+  calls: Array<ReadonlyArray<string>>,
+  serve: unknown = {},
+) {
   return ChildProcessSpawner.make((command) => {
     if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected command pipeline");
     const args = command.args;
     calls.push(args.map(String));
-    const output = args[0] === "status" ? status : {};
+    const output = args[0] === "status" ? status : serve;
     if (args[0] !== "status" && !(args[0] === "serve" && args[1] === "status")) {
       return Effect.die("A readiness check must never change Serve");
     }
@@ -243,6 +247,53 @@ describe("t3 pair", () => {
         [["serve", "status", "--json"]],
       );
       assert.deepEqual(NodeFS.readdirSync(dir), ["server-runtime.json"]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("opens, inspects and closes a same-account window without printing a code", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-own-"));
+      yield* persistServerRuntimeState({
+        path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3773,
+        }),
+      });
+      const run = (...args: string[]) =>
+        captureStdout(
+          runCli(["pair", "--base-dir", baseDir, "--json", ...args]).pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              tailscaleStatusSpawner(
+                {
+                  BackendState: "Running",
+                  Self: { ID: "self", UserID: 42, DNSName: "host.tail.ts.net." },
+                  User: { "42": { LoginName: "self@example.com" } },
+                },
+                [],
+                {
+                  Web: {
+                    "host.tail.ts.net:443": {
+                      Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                    },
+                  },
+                },
+              ),
+            ),
+            Effect.provideService(FetchHttpClient.Fetch, async () => Response.json(testDescriptor)),
+          ),
+        );
+      const out = yield* run("--tailscale", "--auto-pair", "3");
+      expect(JSON.parse(out)).toEqual({
+        host: "https://host.tail.ts.net",
+        remaining: 3,
+        expiresAt: expect.any(String),
+        notes: [],
+      });
+      expect(JSON.parse(yield* run("--auto-pair-status"))).toMatchObject({ remaining: 3 });
+      expect(JSON.parse(yield* run("--stop-auto-pair"))).toEqual({ remaining: 0 });
+      expect(JSON.parse(yield* run("--auto-pair-status"))).toEqual({ remaining: 0 });
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

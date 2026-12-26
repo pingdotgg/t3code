@@ -45,6 +45,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    a valid credential, or a pairing credential accepted beyond its use limit.
    The limit is one unless the host user explicitly creates a bounded client
    invitation with `--devices`.
+   QR-free Tailscale enrollment is separately opt-in. It trusts local processes
+   on the loopback-only host and Tailscale Serve to supply the caller identity.
+   An active window only accepts a distinct, untagged device of the same Tailscale
+   owner, after checking the live peer map and Serve route. Discovery grants no access.
 2. **Scope escalation.** An RPC, HTTP route, or MCP tool running without its
    declared scope; pairing or token exchange widening a grant; an
    `mcp-client` session reaching a non-`/mcp` route; a read-only MCP grant

@@ -17,6 +17,7 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 | Stop and remove from startup            | `t3 service uninstall`                                    |
 | Remove service, launcher, and downloads | `t3 uninstall` (keeps `~/.t3/userdata` and `service.env`) |
 
+- To [pair your own devices without a QR code](./remote-access.md#pair-your-own-devices-without-a-qr-code), run `t3 service install --tailscale --auto-pair 3 --discover` on a trusted, loopback-only host. Adjust the count to match your devices.
 - To [pair several devices over Tailscale](./remote-access.md#pair-several-devices-with-one-invitation) during setup, run `t3 service install --tailscale --devices 3` in a private terminal. The invitation appears once in that terminal and stays out of service logs. Run `t3 pair --tailscale --devices 3` for a fresh one.
 - `t3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `t3 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 

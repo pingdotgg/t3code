@@ -271,6 +271,10 @@ const serviceInstallCommand = Command.make("install", {
   ),
   Command.withExamples([
     {
+      command: "t3 service install --tailscale --auto-pair 3 --discover",
+      description: "Let three of your Tailscale devices find this service and confirm pairing.",
+    },
+    {
       command: "t3 service install --tailscale --devices 3",
       description: "Start the service and print one expiring QR code for three pairings.",
     },
@@ -279,6 +283,12 @@ const serviceInstallCommand = Command.make("install", {
     runServiceCommand(
       flags,
       Effect.gen(function* () {
+        if (Option.isSome(flags.autoPair) && (!flags.tailscale || Option.isSome(flags.devices))) {
+          return yield* new CliError.UserError({
+            cause: "auto-pair",
+            userMessage: "Use --auto-pair with --tailscale and omit --devices.",
+          });
+        }
         if (flags.discover && !flags.tailscale) {
           return yield* new CliError.UserError({
             cause: "discover",

@@ -1,4 +1,10 @@
-// oxlint-disable effecttsgo/global-timers -- The native discovery callback owns its timeout outside the Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- Native discovery and confirmation callbacks run outside the Effect runtime and cancel on navigation.
+import {
+  PAIRING_CODE_ALPHABET,
+  PAIRING_CODE_LENGTH,
+  TAILSCALE_PAIRING_CONFIRMATION,
+  TAILSCALE_PAIRING_PATH,
+} from "@t3tools/contracts/auth";
 import { isSharedAddressSpaceHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import { getPairingTokenFromUrl, readHostedPairingRequest } from "@t3tools/shared/remote";
 
@@ -20,6 +26,52 @@ export function nearbyPairingOrigin(host: string, port: number) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
   const name = host.toLowerCase().replace(/\.$/, "");
   return `https://${name}${port === 443 ? "" : `:${port}`}`;
+}
+
+export function tailscalePairingOrigin(input: string) {
+  const match = /^(?:https:\/\/)?([a-z0-9.-]+)(?::([0-9]{1,5}))?\/?$/i.exec(input.trim());
+  return match?.[1] ? nearbyPairingOrigin(match[1], Number(match[2] ?? 443)) : null;
+}
+
+/** Only call after the user confirms this exact host. A successful request spends one slot. */
+export async function requestTailscalePairing(
+  host: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const origin = tailscalePairingOrigin(host);
+  if (!origin || signal?.aborted) return null;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal?.addEventListener("abort", cancel, { once: true });
+  const timeout = setTimeout(cancel, 12_000);
+  try {
+    const response = await fetch(origin + TAILSCALE_PAIRING_PATH, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "omit",
+      redirect: "error",
+      body: TAILSCALE_PAIRING_CONFIRMATION,
+      signal: controller.signal,
+    });
+    if (
+      !response.ok ||
+      response.redirected ||
+      (response.url && response.url !== origin + TAILSCALE_PAIRING_PATH)
+    ) {
+      return null;
+    }
+    const code = await response.text();
+    return !controller.signal.aborted &&
+      code.length === PAIRING_CODE_LENGTH &&
+      Array.from(code).every((character) => PAIRING_CODE_ALPHABET.includes(character))
+      ? code
+      : null;
+  } catch {
+    return null;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    clearTimeout(timeout);
+  }
 }
 
 type DiscoverPairingServices = (

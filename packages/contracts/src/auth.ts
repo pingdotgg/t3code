@@ -292,6 +292,8 @@ export const mcpClientScopes = (access: AuthMcpClientAccess): ReadonlyArray<Auth
 /** The random part of a one-time pairing code: this many characters from this alphabet. */
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const PAIRING_CODE_LENGTH = 12;
+export const TAILSCALE_PAIRING_PATH = "/api/auth/tailscale-pair";
+export const TAILSCALE_PAIRING_CONFIRMATION = '{"confirm":true}';
 export const PairingDeviceLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 
 const MCP_APPROVAL_CODE_PREFIXES = {

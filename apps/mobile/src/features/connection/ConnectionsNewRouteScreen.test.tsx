@@ -23,6 +23,8 @@ const { Children, harness } = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
   ActivityIndicator: () => null,
+  AppState: { currentState: "active", addEventListener: () => ({ remove: vi.fn() }) },
+  Platform: { OS: "android" },
   View: Children,
   Pressable: Children,
   Linking: { openSettings: vi.fn() },
@@ -44,6 +46,10 @@ vi.mock("@react-navigation/native", () => ({
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
+vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
+vi.mock("expo-network", () => ({ useNetworkState: () => ({}) }));
+vi.mock("../../connection/onboarding", () => ({ connectPairingUrl: {}, reachesEnvironment: {} }));
+vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: {} }));
 vi.mock("expo-camera", () => ({
   CameraView: () => null,
   useCameraPermissions: () => [null, vi.fn()],

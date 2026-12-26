@@ -2,6 +2,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   browseNearbyPairingHosts,
   mobilePairingAddress,
+  requestTailscalePairing,
+  tailscalePairingOrigin,
 } from "@t3tools/client-runtime/mobile-pairing";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useMessages, T, useGT } from "gt-react-native";
@@ -22,19 +24,19 @@ import {
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
-import { useAppForeground } from "../../lib/appState";
+import { isAppActive, useAppForeground } from "../../lib/appState";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
-import { reachesEnvironment } from "../../connection/onboarding";
+import { connectPairingUrl, reachesEnvironment } from "../../connection/onboarding";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -112,6 +114,7 @@ function PairingForm({
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
   const [tailscaleChoice, setTailscaleChoice] = useState<boolean | null>(null);
+  const [confirmedOrigin, setConfirmedOrigin] = useState<string | null>(null);
   const address = mobilePairingAddress(hostInput);
   const tailscale = tailscaleChoice ?? address?.suggestTailscale ?? false;
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -127,6 +130,7 @@ function PairingForm({
   const pairingConnectionError = submitError ?? autoConnect.error;
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
+  const foreground = useAppForeground();
   const mountedRef = useRef(true);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records unmount so a pairing that settles after this form is gone does not update or navigate
   useEffect(() => {
@@ -141,6 +145,10 @@ function PairingForm({
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
   const cameraActive = cameraPermission?.granted === true && screenFocused && !scannerPaused;
+  const accountOrigin =
+    tailscale && screenFocused && foreground && !cameraActive && !codeInput.trim()
+      ? tailscalePairingOrigin(hostInput)
+      : null;
 
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
@@ -153,6 +161,7 @@ function PairingForm({
   };
 
   const handleHostChange = (value: string) => {
+    setConfirmedOrigin(null);
     const pairing = parsePairingUrl(value);
     if (pairing.code) {
       setHostInput(pairing.host);
@@ -161,11 +170,13 @@ function PairingForm({
       setScannerPaused(true);
     } else {
       setHostInput(value);
+      if (tailscalePairingOrigin(value)) setScannerPaused(true);
     }
     clearError();
   };
 
   const handleCodeChange = (value: string) => {
+    setConfirmedOrigin(null);
     setCodeInput(value);
     clearError();
   };
@@ -197,6 +208,7 @@ function PairingForm({
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
       const { host, code } = parsePairingUrl(pairingUrl);
+      setConfirmedOrigin(null);
       setHostInput(host);
       setCodeInput(code);
       setTailscaleChoice((choice) => (choice === true ? true : null));
@@ -218,6 +230,22 @@ function PairingForm({
     }
   };
 
+  const finishPairing = (ok: boolean) => {
+    if (!navigation.isFocused()) return;
+    void Haptics.notificationAsync(
+      ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error,
+    );
+    if (ok) {
+      // Replacing with Home would nest it inside any sheet below; return to the opener.
+      if (!navigation.canGoBack()) {
+        navigation.dispatch(StackActions.replace("Home"));
+      } else {
+        // Added from the Settings list, the new environment shows on Environments.
+        leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
+      }
+    }
+  };
+
   const handleSubmit = async () => {
     const pairingUrl = buildPairingUrl(hostInput, codeInput);
     setOwnAttempt(true);
@@ -228,21 +256,7 @@ function PairingForm({
     if (!mountedRef.current) return;
     setIsSubmitting(false);
     setSubmitError(outcome.error);
-    if (!navigation.isFocused()) return;
-    void Haptics.notificationAsync(
-      outcome.ok
-        ? Haptics.NotificationFeedbackType.Success
-        : Haptics.NotificationFeedbackType.Error,
-    );
-    if (outcome.ok) {
-      // Replacing with Home would nest it inside any sheet below; return to the opener.
-      if (!navigation.canGoBack()) {
-        navigation.dispatch(StackActions.replace("Home"));
-      } else {
-        // Added from the Settings list, the new environment shows on Environments.
-        leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
-      }
-    }
+    finishPairing(outcome.ok);
   };
 
   const signIn = showSignIn ? (
@@ -299,11 +313,13 @@ function PairingForm({
               discover={
                 tailscaleChoice === true &&
                 screenFocused &&
+                foreground &&
                 !cameraActive &&
                 !hostInput.trim() &&
                 !codeInput.trim()
               }
               onChoose={(origin) => {
+                setConfirmedOrigin(origin);
                 setHostInput(origin);
                 setCodeInput("");
                 clearError();
@@ -331,7 +347,7 @@ function PairingForm({
           <View collapsable={false} className="gap-2">
             <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
               {tailscale
-                ? gt`Paste a pairing link or enter the address and code`
+                ? gt`Enter your computer’s ${{ product: "Tailscale" }} address or paste a pairing link`
                 : gt`Or enter the address and code`}
             </Text>
             <View
@@ -376,8 +392,14 @@ function PairingForm({
             ) : null}
             {tailscale && address ? (
               <TailscaleActions
-                key={address.origin}
+                key={JSON.stringify([address.origin, routeFor, accountOrigin])}
                 origin={address.origin}
+                accountOrigin={accountOrigin}
+                confirmed={confirmedOrigin === accountOrigin}
+                onPaired={() => {
+                  onChangeConnectionPairingUrl("");
+                  finishPairing(true);
+                }}
                 routeFor={routeFor}
                 disabled={connecting}
                 hasCode={codeInput.trim() !== ""}
@@ -401,7 +423,6 @@ function TailscaleSetup(props: {
 }) {
   const [search, setSearch] = useState(0);
   const gt = useGT();
-  const foreground = useAppForeground();
   const state: Network.NetworkState & { readonly pathId?: string } = Network.useNetworkState();
   const hint =
     Platform.OS !== "android" || state.isConnected !== true
@@ -426,13 +447,42 @@ function TailscaleSetup(props: {
       >
         {hint}
       </Text>
-      {foreground && props.discover ? <NearbyComputers key={search} onChoose={props.onChoose} onRetry={() => setSearch(search + 1)} /> : null}
+      {props.discover ? (
+        <NearbyComputers
+          key={search}
+          onChoose={props.onChoose}
+          onRetry={() => setSearch(search + 1)}
+        />
+      ) : null}
     </View>
   );
 }
 
-function NearbyComputers({ onChoose, onRetry }: { readonly onChoose: (origin: string) => void; readonly onRetry: () => void }) {
+function useConfirmPairingAddress() {
   const gt = useGT();
+  return (origin: string) =>
+    new Promise<boolean>((resolve) => {
+      Dialog.alert(
+        gt`Use this address?`,
+        gt`Only continue if ${{ address: origin }} matches the address shown on your computer.`,
+        [
+          { text: gt`Cancel`, style: "cancel", onPress: () => resolve(false) },
+          { text: gt`Continue`, onPress: () => resolve(true) },
+        ],
+        { onDismiss: () => resolve(false) },
+      );
+    });
+}
+
+function NearbyComputers({
+  onChoose,
+  onRetry,
+}: {
+  readonly onChoose: (origin: string) => void;
+  readonly onRetry: () => void;
+}) {
+  const gt = useGT();
+  const confirmAddress = useConfirmPairingAddress();
   const [hosts, setHosts] = useState<readonly string[] | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listen to native DNS-SD only while this setup is visible
   useEffect(
@@ -452,15 +502,9 @@ function NearbyComputers({ onChoose, onRetry }: { readonly onChoose: (origin: st
     [],
   );
 
-  const choose = (origin: string) =>
-    Dialog.alert(
-      gt`Use this address?`,
-      gt`Only continue if ${{ address: origin }} matches the address shown on your computer.`,
-      [
-        { text: gt`Cancel`, style: "cancel" },
-        { text: gt`Continue`, onPress: () => onChoose(origin) },
-      ],
-    );
+  const choose = async (origin: string) => {
+    if (await confirmAddress(origin)) onChoose(origin);
+  };
   return (
     <View className="mt-2 gap-1 border-t border-border-subtle pt-3">
       <Text
@@ -478,7 +522,7 @@ function NearbyComputers({ onChoose, onRetry }: { readonly onChoose: (origin: st
           key={origin}
           accessibilityRole="button"
           accessibilityLabel={origin}
-          onPress={() => choose(origin)}
+          onPress={() => void choose(origin)}
           className="min-h-12 flex-row items-center gap-3 active:opacity-70"
         >
           <Text className="flex-1 text-base text-primary-text">{origin}</Text>
@@ -486,12 +530,7 @@ function NearbyComputers({ onChoose, onRetry }: { readonly onChoose: (origin: st
         </Pressable>
       ))}
       {hosts?.length === 0 ? (
-        <Button
-          tone="text"
-          size="compact"
-          label={gt`Try again`}
-          onPress={onRetry}
-        />
+        <Button tone="text" size="compact" label={gt`Try again`} onPress={onRetry} />
       ) : null}
     </View>
   );
@@ -499,13 +538,57 @@ function NearbyComputers({ onChoose, onRetry }: { readonly onChoose: (origin: st
 
 function TailscaleActions(props: {
   readonly origin: string;
+  readonly accountOrigin: string | null;
+  readonly confirmed: boolean;
+  readonly onPaired: () => void;
   readonly routeFor: EnvironmentId | undefined;
   readonly disabled: boolean;
   readonly hasCode: boolean;
   readonly onConnect: () => void;
 }) {
   const gt = useGT();
-  const [check, setCheck] = useState<"checking" | "reachable" | "unreachable" | null>(null);
+  const navigation = useNavigation();
+  const confirmAddress = useConfirmPairingAddress();
+  const [check, setCheck] = useState<
+    "checking" | "reachable" | "unreachable" | "pairing" | "failed" | null
+  >(null);
+  const request = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an edited address, scanner, or hidden form invalidates the outstanding approval and its code
+  useLayoutEffect(() => () => request.current?.abort(), []);
+  const pairWithAccount = async () => {
+    const origin = props.accountOrigin;
+    if (!origin || request.current || props.disabled || check === "checking") return;
+    const controller = new AbortController();
+    request.current = controller;
+    const active = () => !controller.signal.aborted && navigation.isFocused() && isAppActive();
+    const submit = async () => {
+      if (!props.confirmed && !(await confirmAddress(origin))) return;
+      if (!active()) return;
+      setCheck("pairing");
+      const code = await requestTailscalePairing(origin, controller.signal);
+      const result =
+        code && active()
+          ? await runAtomCommand(
+              appAtomRegistry,
+              connectPairingUrl,
+              {
+                pairingUrl: buildPairingUrl(origin, code),
+                ...(props.routeFor === undefined ? {} : { expectedEnvironmentId: props.routeFor }),
+              },
+              { signal: controller.signal, reportFailure: false, reportDefect: false },
+            )
+          : null;
+      if (!active()) return;
+      if (result?._tag === "Success") props.onPaired();
+      else setCheck("failed");
+    };
+    try {
+      await submit();
+    } catch {
+      if (active()) setCheck("failed");
+    }
+    request.current = null;
+  };
   const checkAddress = async () => {
     setCheck("checking");
     const result = await runAtomCommand(appAtomRegistry, reachesEnvironment, {
@@ -516,7 +599,14 @@ function TailscaleActions(props: {
   };
   return (
     <View className="gap-2">
-      {check === "reachable" || check === "unreachable" ? (
+      {check === "failed" ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          className="px-4 text-sm leading-normal text-danger-foreground"
+        >
+          {gt`Couldn’t pair. Check that both devices use the same ${{ product: "Tailscale" }} account or use a pairing link.`}
+        </Text>
+      ) : check === "reachable" || check === "unreachable" ? (
         <Text
           accessibilityLiveRegion="polite"
           className="px-4 text-sm leading-normal text-foreground-muted"
@@ -526,11 +616,21 @@ function TailscaleActions(props: {
             : gt`Couldn’t verify this computer. Check the address and ${{ product: "Tailscale" }} on both devices.`}
         </Text>
       ) : null}
+      {props.accountOrigin ? (
+        <Button
+          fullWidth
+          tone="primary"
+          disabled={props.disabled || check === "checking"}
+          loading={check === "pairing"}
+          label={gt`Pair with my ${{ product: "Tailscale" }} account`}
+          onPress={() => void pairWithAccount()}
+        />
+      ) : null}
       <View className="flex-row gap-2">
         <View className="flex-1">
           <Button
             fullWidth
-            disabled={props.disabled}
+            disabled={props.disabled || check === "pairing"}
             loading={check === "checking"}
             label={
               check === null

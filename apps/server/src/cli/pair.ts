@@ -16,6 +16,7 @@ import {
   isTailscaleOffError,
   readTailscaleServeRootHolder,
   readTailscaleStatus,
+  readTailscaleStatusJson,
 } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -36,6 +37,9 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { pairingOwner } from "../auth/tailscalePairing.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as TailscalePairing from "../persistence/TailscalePairing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -596,6 +600,7 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
 
 interface PairRouteFlags {
   readonly discover?: boolean;
+  readonly autoPair: Option.Option<number>;
   readonly baseDir: Option.Option<string>;
   readonly tailscale: boolean;
   readonly tailscaleServePort: number;
@@ -605,13 +610,22 @@ interface PairRouteFlags {
 }
 
 const preparePairing = Effect.fn("pair.preparePairing")(function* (flags: PairRouteFlags) {
+  if (Option.isSome(flags.autoPair) && (!flags.tailscale || Option.isSome(flags.devices))) {
+    return yield* new CliError.UserError({
+      cause: "auto-pair",
+      userMessage: "Use --auto-pair with --tailscale and omit --devices.",
+    });
+  }
   if (flags.discover && !flags.tailscale) {
     return yield* new CliError.UserError({
       cause: "discover",
       userMessage: "Use --tailscale with --discover to advertise a verified HTTPS host.",
     });
   }
-  if (Option.getOrElse(flags.devices, () => 1) > 1 && Option.isSome(flags.ttl)) {
+  if (
+    (Option.isSome(flags.autoPair) || Option.getOrElse(flags.devices, () => 1) > 1) &&
+    Option.isSome(flags.ttl)
+  ) {
     const ttlMs = Duration.toMillis(flags.ttl.value);
     if (ttlMs <= 0 || ttlMs > Duration.toMillis(Duration.hours(1))) {
       return yield* new CliError.UserError({
@@ -662,6 +676,28 @@ const preparePairing = Effect.fn("pair.preparePairing")(function* (flags: PairRo
       target,
       servePort: flags.tailscaleServePort,
     });
+    if (Option.isSome(flags.autoPair)) {
+      if (target.state.devUrl || !isLoopbackHost(target.state.host ?? "127.0.0.1")) {
+        return yield* new CliError.UserError({
+          cause: "auto-pair",
+          userMessage:
+            "QR-free pairing needs a loopback-only host. Set T3CODE_HOST=127.0.0.1 in service.env and restart the service, or pair with a QR code.",
+        });
+      }
+      const owner = pairingOwner(
+        yield* readTailscaleStatusJson.pipe(
+          Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
+        ),
+        new URL(route.baseUrl).origin,
+      );
+      if (!owner) {
+        return yield* new CliError.UserError({
+          cause: "auto-pair",
+          userMessage: "QR-free pairing needs a personal Tailscale login on an untagged device.",
+        });
+      }
+      return { target, baseUrl: route.baseUrl, route, notes, ownerId: owner.ownerId };
+    }
     return { target, baseUrl: route.baseUrl, route, notes };
   }
   const pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
@@ -701,12 +737,15 @@ const checkPairing = Effect.fn("pair.checkPairing")(function* (
   const result = yield* preparePairing(flags).pipe(
     Effect.map(({ route, notes }) => {
       const willConfigureServe = route !== null && route.localTarget !== null;
-      const next = willConfigureServe
-        ? "In a private terminal, omit --check and --json to configure persistent Tailscale Serve and show the pairing QR code."
-        : "In a private terminal, omit --check and --json to show the pairing QR code.";
+      const next = Option.isSome(flags.autoPair)
+        ? "Omit --check to open a limited pairing window for your own Tailscale devices."
+        : willConfigureServe
+          ? "In a private terminal, omit --check and --json to configure persistent Tailscale Serve and show the pairing QR code."
+          : "In a private terminal, omit --check and --json to show the pairing QR code.";
       return {
         ready: true,
         reason: "ready",
+        ...(Option.isSome(flags.autoPair) ? { autoPair: flags.autoPair.value } : {}),
         ...(Option.isSome(flags.devices) ? { devices: flags.devices.value } : {}),
         ...(route ? { tailscaleRunning: route.running, willConfigureServe } : {}),
         next: [route?.running ? "Tailscale is on." : null, ...notes, next]
@@ -760,8 +799,20 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (
   },
 ) {
   const devices = Option.getOrElse(flags.devices, () => 1);
+  if (
+    Option.isSome(flags.autoPair) &&
+    (flags.scopes.length !== AuthStandardClientScopes.length ||
+      AuthStandardClientScopes.some((scope) => !flags.scopes.includes(scope)))
+  ) {
+    return yield* new CliError.UserError({
+      cause: "scope",
+      userMessage:
+        "QR-free pairing grants standard device access. Use a pairing link for custom scopes.",
+    });
+  }
   const logLevel = Option.getOrElse(yield* GlobalFlag.LogLevel, () => "Warn" as const);
-  const { target, baseUrl, route, notes } = yield* preparePairing(flags);
+  const prepared = yield* preparePairing(flags);
+  const { target, baseUrl, route, notes } = prepared;
   let verified = route !== null;
   if (route?.localTarget) {
     const result = yield* publishTailscalePairingRoute({
@@ -774,6 +825,49 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (
     verified = result.verified;
   }
   const config = yield* makePairServerConfig({ target, logLevel });
+  if (Option.isSome(flags.autoPair)) {
+    const host = new URL(baseUrl).origin;
+    if (
+      !verified ||
+      !("ownerId" in prepared) ||
+      !prepared.ownerId ||
+      (yield* readTailscaleServeRootHolder(flags.tailscaleServePort, {
+        host: target.state.host ?? "127.0.0.1",
+        port: target.state.port,
+      }).pipe(Effect.orElseSucceed(() => "unknown" as const))) !== "ours"
+    ) {
+      return yield* new CliError.UserError({
+        cause: "auto-pair",
+        userMessage:
+          "Could not verify Tailscale Serve for this host. Check the HTTPS route and run t3 pair --tailscale --auto-pair again with a device count.",
+      });
+    }
+    const ttl = Option.getOrElse(flags.ttl, () => Duration.minutes(5));
+    const expiresAt = DateTime.addDuration(yield* DateTime.now, ttl);
+    const window = yield* TailscalePairing.openWindow({
+      ownerId: prepared.ownerId,
+      host,
+      deviceLimit: flags.autoPair.value,
+      expiresAt,
+    }).pipe(
+      Effect.provide(
+        SqlitePersistence.layerCliConfig.pipe(Layer.provide(ServerConfig.layer(config))),
+      ),
+    );
+    const expires = DateTime.formatIso(expiresAt);
+    yield* Console.log(
+      flags.json
+        ? encodePairingJson({ host, remaining: window.remaining, expiresAt: expires, notes })
+        : [
+            ...notes,
+            `Your Tailscale devices can pair with ${host} until ${expires} (${window.remaining} devices).`,
+            "On each device, open Add environment → Tailscale and confirm this computer.",
+            "Run t3 pair --auto-pair-status to see remaining places or t3 pair --stop-auto-pair to close pairing.",
+          ].join("\n"),
+    );
+    if (flags.discover) yield* announcePairing(baseUrl, route?.address, expiresAt);
+    return { baseUrl, verified, expiresAt, id: window.id };
+  }
   const issued = yield* mintPairingLink({
     config,
     scopes: flags.scopes,
@@ -812,6 +906,14 @@ export const pairCommand = Command.make("pair", {
   scopes: authScopesFlag(AuthStandardClientScopes),
   ttl: ttlFlag,
   label: labelFlag,
+  autoPairStatus: Flag.Boolean("auto-pair-status").pipe(
+    Flag.withDescription("Show how many Tailscale devices can still pair."),
+    Flag.withDefault(false),
+  ),
+  stopAutoPair: Flag.Boolean("stop-auto-pair").pipe(
+    Flag.withDescription("Close QR-free pairing. Already paired devices stay signed in."),
+    Flag.withDefault(false),
+  ),
   check: Flag.Boolean("check").pipe(
     Flag.withDescription("Check pairing readiness without changing Serve or issuing a link."),
     Flag.withDefault(false),
@@ -837,6 +939,44 @@ export const pairCommand = Command.make("pair", {
   ]),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (flags.stopAutoPair || flags.autoPairStatus) {
+        if (
+          flags.check ||
+          (flags.stopAutoPair && flags.autoPairStatus) ||
+          flags.discover ||
+          Option.isSome(flags.autoPair) ||
+          Option.isSome(flags.devices)
+        ) {
+          return yield* new CliError.UserError({
+            cause: "auto-pair",
+            userMessage: "Choose one pairing operation at a time.",
+          });
+        }
+        const { target } = yield* preparePairing({ ...flags, tailscale: false });
+        const config = yield* makePairServerConfig({ target, logLevel: "Warn" });
+        const database = SqlitePersistence.layerCliConfig.pipe(
+          Layer.provide(ServerConfig.layer(config)),
+        );
+        if (flags.stopAutoPair)
+          yield* TailscalePairing.closeWindow().pipe(Effect.provide(database));
+        const window = Option.getOrNull(
+          yield* TailscalePairing.readWindow().pipe(Effect.provide(database)),
+        );
+        const result = window
+          ? {
+              remaining: window.remaining,
+              host: window.host,
+              expiresAt: DateTime.formatIso(window.expiresAt),
+            }
+          : { remaining: 0 };
+        return yield* Console.log(
+          flags.json
+            ? encodePairingJson(result)
+            : window
+              ? `${window.host} can pair ${window.remaining} more devices until ${DateTime.formatIso(window.expiresAt)}.`
+              : "QR-free pairing is closed.",
+        );
+      }
       if (flags.check) return yield* checkPairing(flags);
       yield* printPairing(flags);
     }),

@@ -31,6 +31,7 @@ import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
+import { confirmedPeer, isServeRequest } from "./tailscalePairing.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const DEV_TOKEN = "reusable-dev-auth-token-that-is-long-enough";
@@ -77,6 +78,61 @@ const postJson = (path: string, body: unknown, headers?: Readonly<Record<string,
     headers: { "content-type": "application/json", ...headers },
     body: encodeJson(body),
   });
+
+it("requires a confirmed Tailscale Serve request from a different untagged device of the same owner", () => {
+  const window = { host: "https://host.tail.ts.net", ownerId: "42" };
+  const peer = {
+    ID: "phone",
+    DNSName: "phone.tail.ts.net.",
+    UserID: 42,
+    TailscaleIPs: ["100.100.1.2"],
+  };
+  const status = {
+    BackendState: "Running",
+    Self: { ID: "computer", UserID: 42, DNSName: "host.tail.ts.net." },
+    User: { "42": { LoginName: "self@example.com" } },
+    Peer: { phone: peer },
+  };
+  const headers = {
+    "x-forwarded-host": "host.tail.ts.net",
+    "x-forwarded-for": "100.100.1.2",
+    "x-forwarded-proto": "https",
+    "tailscale-user-login": "self@example.com",
+    "content-type": "application/json",
+    "content-length": "16",
+  };
+  expect(isServeRequest(headers, window.host)).toBe(true);
+  for (const invalid of [
+    { origin: "https://evil.example" },
+    { "x-forwarded-host": "other.tail.ts.net" },
+    { "x-forwarded-proto": "http" },
+    { "tailscale-funnel-request": "?1" },
+    { "content-type": "text/plain" },
+    { "cf-connecting-ip": "100.100.1.2" },
+  ])
+    expect(isServeRequest({ ...headers, ...invalid }, window.host)).toBe(false);
+  const raw = encodeJson(status);
+  expect(confirmedPeer(raw, window, headers)).toBe("phone");
+  expect(confirmedPeer(raw, { ...window, ownerId: "43" }, headers)).toBeNull();
+  expect(
+    confirmedPeer(raw, window, { ...headers, "tailscale-user-login": "friend@example.com" }),
+  ).toBeNull();
+  expect(confirmedPeer(raw, window, { ...headers, "x-forwarded-for": "100.100.1.22" })).toBeNull();
+  for (const patch of [
+    { ID: "computer" },
+    { UserID: 43 },
+    { Tags: ["tag:server"] },
+    { Expired: true },
+  ]) {
+    expect(
+      confirmedPeer(
+        encodeJson({ ...status, Peer: { phone: { ...peer, ...patch } } }),
+        window,
+        headers,
+      ),
+    ).toBeNull();
+  }
+});
 
 it.effect("sets the selected browser session cookies through the HTTP route", () =>
   Effect.gen(function* () {

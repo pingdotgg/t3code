@@ -2,7 +2,10 @@ import {
   browseNearbyPairingHosts,
   mobilePairingAddress,
   nearbyPairingOrigin,
+  requestTailscalePairing,
+  tailscalePairingOrigin,
 } from "@t3tools/client-runtime/mobile-pairing";
+import { TAILSCALE_PAIRING_PATH } from "@t3tools/contracts/auth";
 import { buildPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -94,6 +97,61 @@ describe("mobilePairingAddress", () => {
         suggestTailscale: true,
       },
     );
+  });
+});
+
+describe("Tailscale account pairing", () => {
+  it("accepts typed MagicDNS names and HTTPS origins without paths or credentials", () => {
+    expect(tailscalePairingOrigin(" Work-PC.tail42.ts.net ")).toBe("https://work-pc.tail42.ts.net");
+    expect(tailscalePairingOrigin("https://pc.tail.ts.net:8443/")).toBe(
+      "https://pc.tail.ts.net:8443",
+    );
+    for (const host of [
+      "http://pc.tail.ts.net",
+      "https://user:secret@pc.tail.ts.net",
+      "pc.tail.ts.net/pair",
+      "pc.tail.ts.net?host=other",
+      "pc.tail.ts.net#token=test",
+      "pc.tail.ts.net.example.org",
+      "100.64.0.1",
+    ]) {
+      expect(tailscalePairingOrigin(host)).toBeNull();
+    }
+  });
+
+  it("accepts a code from the confirmed origin only and drops late responses on cancellation", async () => {
+    const origin = "https://pc.tail.ts.net:8443";
+    const url = origin + TAILSCALE_PAIRING_PATH;
+    const response = { ok: true, url, redirected: false, text: async () => "23456789ABCD" };
+    const send = vi.fn(async (_url: string, _init: RequestInit) => response);
+    vi.stubGlobal("fetch", send);
+    try {
+      await expect(requestTailscalePairing(origin)).resolves.toBe("23456789ABCD");
+      expect(send).toHaveBeenCalledWith(
+        url,
+        expect.objectContaining({ method: "POST", credentials: "omit", redirect: "error" }),
+      );
+      send.mockResolvedValueOnce({
+        ...response,
+        url: "https://other.tail.ts.net" + TAILSCALE_PAIRING_PATH,
+      });
+      await expect(requestTailscalePairing(origin)).resolves.toBeNull();
+      send.mockResolvedValueOnce({ ...response, redirected: true });
+      await expect(requestTailscalePairing(origin)).resolves.toBeNull();
+      send.mockResolvedValueOnce({ ...response, text: async () => "invalid code" });
+      await expect(requestTailscalePairing(origin)).resolves.toBeNull();
+
+      const controller = new AbortController();
+      const pending = requestTailscalePairing(origin, controller.signal);
+      controller.abort();
+      expect(send.mock.lastCall?.[1].signal?.aborted).toBe(true);
+      await expect(pending).resolves.toBeNull();
+      send.mockClear();
+      await expect(requestTailscalePairing(origin, controller.signal)).resolves.toBeNull();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

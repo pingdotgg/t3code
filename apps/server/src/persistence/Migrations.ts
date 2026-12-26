@@ -542,6 +542,7 @@ const migrationEntries = [
     () => import("./Migrations/188_RefreshMultilineInlineCodeSearchText.ts"),
   ],
   [189, "PairingLinkRemainingUses", () => import("./Migrations/189_PairingLinkRemainingUses.ts")],
+  [190, "TailscalePairingWindow", () => import("./Migrations/190_TailscalePairingWindow.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

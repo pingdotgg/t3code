@@ -66,6 +66,20 @@ Ask a coding agent on the host to run `t3 pair --tailscale --check --json` first
 
 For a private script, `t3 pair --tailscale --json` creates a one-time link and returns its expiration time. Both `pairingUrl` and `appLink` contain a secret. Keep the output out of agent transcripts and logs.
 
+#### Pair your own devices without a QR code
+
+Use this on a computer where you trust local users and software. The service must listen only on loopback, with Tailscale Serve as its HTTPS proxy. If a service also listens on your LAN, keep using QR pairing or set `T3CODE_HOST=127.0.0.1` in `service.env` and restart it. Changing that setting disables direct LAN access. Use the same personal Tailscale account on every device. Tagged machines and other users on your tailnet cannot claim a place.
+
+```sh
+t3 service install --tailscale --auto-pair 3 --discover
+```
+
+On each device, open **Add environment → Tailscale**. Select the computer or enter its full Tailscale HTTPS address. Check the address against your terminal and confirm pairing. This grants standard device access, including the ability to run commands. Keep the host terminal open for nearby discovery. You can omit `--discover` when you know the address or use the desktop peer list.
+
+The example allows three distinct devices in five minutes. Choose 1–100. Each Tailscale device can claim once. If setup is interrupted after confirmation, that place may already be used. To open a fresh window on a running service, use `t3 pair --tailscale --auto-pair 3` (optionally `--ttl 10m`, up to one hour). This replaces any previous window.
+
+Run `t3 pair --auto-pair-status` to see remaining places or `t3 pair --stop-auto-pair` to close pairing early. Both accept `--json`. Already paired devices stay connected. To revoke a session, go to **Settings → Sharing & access**.
+
 #### Find a nearby host
 
 Add `--discover` to `t3 pair --tailscale` or `t3 service install --tailscale` on a trusted network. In **Add environment**, select **Tailscale**. On mobile, allow local network access and confirm the computer’s full address. Desktop can also list online peers from your tailnet. Enter the HTTPS address manually if a network blocks discovery.

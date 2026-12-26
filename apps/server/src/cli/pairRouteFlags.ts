@@ -25,6 +25,13 @@ export const pairRouteFlags = {
     ),
     Flag.withDefault(false),
   ),
+  autoPair: Flag.Int("auto-pair").pipe(
+    Flag.withSchema(PairingDeviceLimit),
+    Flag.withDescription(
+      "Allow 1–100 of your own Tailscale devices to confirm pairing without a QR code for five minutes.",
+    ),
+    Flag.optional,
+  ),
   devices: Flag.Int("devices").pipe(
     Flag.withSchema(PairingDeviceLimit),
     Flag.withDescription(
