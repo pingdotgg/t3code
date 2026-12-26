@@ -907,6 +907,8 @@ export const layer: Layer.Layer<
         readonly openRunOwnedSubagentsTerminal?: ProviderTerminalEvent;
         // Root turn snapshot written with the run when T3 ends the run itself.
         readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
+        // No row holds that turn yet, so a refused write must still record it if it may be live.
+        readonly abandonedProviderTurnUnstored?: boolean;
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly handoffTool?: WorktreeHandoffTool;
@@ -1041,6 +1043,21 @@ export const layer: Layer.Layer<
           updatedAt: completedAt,
         };
         const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
+        const abandonedTurnEvents: Array<OrchestrationV2DomainEvent> =
+          input.abandonedProviderTurn === undefined
+            ? []
+            : [
+                {
+                  id: yield* allocateEventId(),
+                  type: "provider-turn.updated",
+                  threadId: input.run.threadId,
+                  runId: input.run.id,
+                  nodeId: input.rootNode.id,
+                  providerInstanceId: input.run.providerInstanceId,
+                  occurredAt: completedAt,
+                  payload: input.abandonedProviderTurn,
+                },
+              ];
         // Detaching can interrupt the tool before it can report success. Commit its outcome
         // with the handoff run so a racing Stop rejects both updates together.
         const handoffEvents: Array<OrchestrationV2DomainEvent> = [];
@@ -1101,20 +1118,7 @@ export const layer: Layer.Layer<
               completedAt,
               allocateEventId,
             })),
-            ...(input.abandonedProviderTurn === undefined
-              ? []
-              : [
-                  {
-                    id: yield* allocateEventId(),
-                    type: "provider-turn.updated" as const,
-                    threadId: input.run.threadId,
-                    runId: input.run.id,
-                    nodeId: input.rootNode.id,
-                    providerInstanceId: input.run.providerInstanceId,
-                    occurredAt: completedAt,
-                    payload: input.abandonedProviderTurn,
-                  },
-                ]),
+            ...abandonedTurnEvents,
             {
               id: yield* allocateEventId(),
               type: "run-attempt.updated" as const,
@@ -1274,11 +1278,16 @@ export const layer: Layer.Layer<
             keepStoredContextUsage: true,
           });
           if (!result.committed) {
-            if (restoredHandoffEvents.length > 0) {
-              yield* eventSink.writeWithEffects({
-                effects: [],
-                events: restoredHandoffEvents,
-              });
+            // The next turn start finds a turn T3 failed to stop only by its stored row.
+            const events = [
+              ...(input.abandonedProviderTurnUnstored === true &&
+              input.abandonedProviderTurn?.status === "running"
+                ? abandonedTurnEvents
+                : []),
+              ...restoredHandoffEvents,
+            ];
+            if (events.length > 0) {
+              yield* eventSink.writeWithEffects({ effects: [], events });
               yield* input.refreshAfterTurn;
             }
             return false;
@@ -1528,6 +1537,8 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        // Set while the first root turn's write has not committed.
+        let rootTurnUnstored = false;
         const promptAccepted = yield* Deferred.make<boolean>();
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
@@ -2377,20 +2388,24 @@ export const layer: Layer.Layer<
             const { onPromptAccepted } = input;
             // Some providers report the turn before a send that can still be refused.
             if (onPromptAccepted && !(yield* Deferred.await(promptAccepted))) return;
-            // Stop plans under this lock from stored turns. Storing the first turn and rechecking
-            // the attempt under it means Stop either saw the turn or already settled the run.
+            rootTurnUnstored = true;
+            // Stop plans under this lock from stored turns, so checking the attempt and storing the
+            // first turn here means Stop either saw the turn or already settled the run. If the read
+            // keeps failing, fail ingestion: it interrupts the turn and settles the run, where
+            // guessing would outrun Stop or interrupt a live run without settling it.
             const storeTurn = Effect.all([
+              shouldStartProviderTurn().pipe(Effect.retry({ times: 2 })),
               ingestDelivered(event, deliveredEvent),
-              shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
             ]);
-            const [stored, owned] = yield* threadCommands.withLock(
+            const [owned, stored] = yield* threadCommands.withLock(
               input.run.threadId,
               onPromptAccepted === undefined
                 ? storeTurn
                 : eventSink.withProviderBatch(
-                    Effect.tap(storeTurn, ([, owned]) => (owned ? onPromptAccepted : Effect.void)),
+                    Effect.tap(storeTurn, ([owned]) => (owned ? onPromptAccepted : Effect.void)),
                   ),
             );
+            rootTurnUnstored = false;
             storedEventCount = stored;
             if (!owned) {
               // Steering also supersedes an attempt. Only a recorded Stop should end its children.
@@ -2703,6 +2718,7 @@ export const layer: Layer.Layer<
                       },
                       openRunOwnedSubagents: openSubagents,
                       ...(snapshot === null ? {} : { abandonedProviderTurn: snapshot }),
+                      abandonedProviderTurnUnstored: rootTurnUnstored,
                       ...(recoveredHandoffs === undefined
                         ? {}
                         : { restoredHandoffs: recoveredHandoffs }),
