@@ -104,6 +104,9 @@ const decodePnpmModulesManifest = Schema.decodeUnknownEffect(
     virtualStoreDir: Schema.optional(Schema.String),
   }),
 );
+const decodeGitCommitSha = Schema.decodeUnknownOption(
+  Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i)),
+);
 
 class PnpmModulesManifestParseError extends Schema.TaggedError<PnpmModulesManifestParseError>()(
   "PnpmModulesManifestParseError",
@@ -363,14 +366,16 @@ export function storageCleanupPullRequestMerged(
     readonly integrated: boolean;
     /** T3 checked this pull request out onto the branch, under a fork-safe name. */
     readonly checkedOut?: boolean;
+    readonly mergeCommitIntegrated?: boolean;
   },
 ): boolean {
   return (
     pullRequest?.state === "merged" &&
     (worktree.integrated ||
       ((pullRequest.headRef === worktree.branch || worktree.checkedOut === true) &&
-        pullRequest.baseRef === worktree.defaultBranch &&
-        pullRequest.headSha === worktree.headSha))
+        pullRequest.headSha === worktree.headSha &&
+        (pullRequest.baseRef === worktree.defaultBranch ||
+          worktree.mergeCommitIntegrated === true)))
   );
 }
 
@@ -404,6 +409,21 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const mergeCommitOnDefault = Effect.fn("StorageCleanup.mergeCommitOnDefault")(function* (
+    cwd: string,
+    mergeCommitSha: string | undefined,
+    defaultCommitSha: string,
+  ) {
+    const commitSha = decodeGitCommitSha(mergeCommitSha);
+    if (Option.isNone(commitSha)) return false;
+    const ancestry = yield* git.execute({
+      operation: "StorageCleanup.mergeCommitOnDefault",
+      cwd,
+      args: ["merge-base", "--is-ancestor", commitSha.value, defaultCommitSha],
+      allowNonZeroExit: true,
+    });
+    return ancestry.exitCode === 0;
+  });
   const orphanSizes = new Map<string, number | null>();
 
   const platform = yield* HostProcess.Platform;
@@ -2674,11 +2694,20 @@ const make = Effect.gen(function* () {
               cwd: worktreePath,
               commit: head.commitSha,
             });
+            const mergeCommitIntegrated =
+              pullRequest?.state === "merged" &&
+              pullRequest.baseRef !== branch &&
+              (yield* mergeCommitOnDefault(
+                worktreePath,
+                pullRequest.mergeCommitSha,
+                base.commitSha,
+              ));
             eligible = storageCleanupPullRequestMerged(pullRequest, {
               branch: pullRequest?.headRef ?? "",
               defaultBranch: branch,
               headSha: head.commitSha,
               integrated: false,
+              mergeCommitIntegrated,
             });
             if (eligible) removalReason = "pull request was merged";
           } else if (
@@ -2699,12 +2728,22 @@ const make = Effect.gen(function* () {
                 branch: thread.branch,
                 url: pullRequest.url,
               }));
+            const mergeCommitIntegrated =
+              !integrated &&
+              pullRequest?.state === "merged" &&
+              pullRequest.baseRef !== branch &&
+              (yield* mergeCommitOnDefault(
+                worktreePath,
+                pullRequest.mergeCommitSha,
+                base.commitSha,
+              ));
             eligible = storageCleanupPullRequestMerged(pullRequest, {
               branch: thread.branch,
               defaultBranch: branch,
               headSha: head.commitSha,
               integrated,
               checkedOut,
+              mergeCommitIntegrated,
             });
             if (eligible) removalReason = "pull request was merged";
             trackedPullRequests = !eligible && pullRequest === null && integrated;
@@ -2776,9 +2815,17 @@ const make = Effect.gen(function* () {
               const headSha = pullRequest?.headSha;
               if (
                 pullRequest?.state !== "merged" ||
-                pullRequest.baseRef !== branch ||
                 typeof headSha !== "string" ||
                 !/^[0-9a-f]{40,64}$/i.test(headSha)
+              )
+                continue;
+              if (
+                pullRequest.baseRef !== branch &&
+                !(yield* mergeCommitOnDefault(
+                  worktreePath,
+                  pullRequest.mergeCommitSha,
+                  base.commitSha,
+                ))
               )
                 continue;
               const shipped = yield* git.execute({
