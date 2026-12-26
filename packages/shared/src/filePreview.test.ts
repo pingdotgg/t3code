@@ -279,6 +279,7 @@ describe("attachment preview classification", () => {
     ["Fastfile", "", "text"],
     ["Appfile", "application/octet-stream", "text"],
     ["go.mod", "audio/x-mod", "text"],
+    ["go.mod", "video/mpeg", "text"],
     ["go.sum", "", "text"],
     ["tracker.mod", "audio/x-mod", "audio"],
     ["radio.pls", "audio/x-scpls", "text"],

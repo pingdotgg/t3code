@@ -549,6 +549,8 @@ function SecretInput(props: {
 
 /** How something is doing, with a value at the end and one line under it. Tapping it shows more. */
 export function StatusRow(props: {
+  /** Right before the title, such as a status dot. */
+  readonly mark?: ReactNode;
   readonly title: string;
   readonly tone?: "danger";
   readonly value?: string | undefined;
@@ -571,13 +573,17 @@ export function StatusRow(props: {
       }}
     >
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text
-          fontSize={17}
-          color={props.tone === "danger" ? theme.danger : theme.foreground}
-          numberOfLines={1}
-        >
-          {props.title}
-        </Text>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
+          {props.mark}
+          <Text
+            fontSize={17}
+            color={props.tone === "danger" ? theme.danger : theme.foreground}
+            numberOfLines={1}
+            layout={{ flexShrink: 1 }}
+          >
+            {props.title}
+          </Text>
+        </View>
         {props.line === undefined ? null : (
           <Text
             fontSize={14}

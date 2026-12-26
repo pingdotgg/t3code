@@ -238,13 +238,13 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
     openContextMenu(findTreeRow("~/notes.txt")!);
     await vi.waitFor(() =>
-      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "./~/notes.txt"),
+      expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", ["./~/notes.txt"]),
     );
 
     await userEvent.fill(search, "README");
     await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
     openContextMenu(findTreeRow("README.md")!);
-    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "README.md"));
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", ["README.md"]));
   });
 
   it("search keeps typed spaces and casing while filtering", async () => {
@@ -304,5 +304,56 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
     expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
     await expect.element(search).toHaveValue("generated-");
+  });
+
+  it("reports and downloads all selected files while skipping directories", async () => {
+    using _listing = withDirectoryListing([
+      { path: "src", kind: "directory" },
+      { path: "a.txt", kind: "file" },
+      { path: "b.txt", kind: "file" },
+      { path: "c.txt", kind: "file" },
+    ]);
+    using _choice = chooseContextMenuItem("download");
+    downloadFile.mockClear();
+    const onSelectedFilesChange = vi.fn();
+    await using screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-multi")}
+        cwd="/repo-multi"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        onSelectedFilesChange={onSelectedFilesChange}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("c.txt")).not.toBeNull());
+    const isMac = isMacPlatform(navigator.platform);
+    const mod = isMac ? { metaKey: true } : { ctrlKey: true };
+    const rowA = findTreeRow("a.txt")!;
+    const rowB = findTreeRow("b.txt")!;
+    const rowC = findTreeRow("c.txt")!;
+    const rowSrc = findTreeRow("src/")!;
+
+    rowA.click();
+    rowB.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, ...mod }));
+    rowSrc.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, ...mod }));
+    await vi.waitFor(() =>
+      expect(onSelectedFilesChange).toHaveBeenLastCalledWith(["a.txt", "b.txt"]),
+    );
+
+    openContextMenu(rowA);
+    await vi.waitFor(() =>
+      expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["a.txt", "b.txt"]),
+    );
+
+    // Right-clicking an unselected row downloads only that row.
+    downloadFile.mockClear();
+    openContextMenu(rowC);
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["c.txt"]));
+
+    await screen.unmount();
+    expect(onSelectedFilesChange).toHaveBeenLastCalledWith([]);
   });
 });

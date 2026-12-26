@@ -159,7 +159,7 @@ function ModelForm({ form, page }: FormProps) {
       const text = error ?? mNow(msg("The connection dropped before this finished."));
       if (readCustomModelForm(id) === null) {
         // The sheet that would say so was closed meanwhile.
-        alert(mNow(msg("Could not update provider instance")), text);
+        alert(mNow(msg("Could not save provider settings")), text);
         return false;
       }
       patchCustomModelForm(id, { saving: false });
