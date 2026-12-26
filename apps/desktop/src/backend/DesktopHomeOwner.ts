@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import type * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -265,3 +266,19 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: strin
     },
   });
 };
+
+export const TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE = 0;
+
+/** Offers to open without a local server while the background service owns this T3 home. */
+export const serviceOwnedHomePrompt = (): Electron.MessageBoxOptions => ({
+  type: "warning",
+  message: m(msg("Turn off local environment?")),
+  detail: m(
+    msg(
+      "The background service is already running, so T3 Code can't start its own server. The service keeps running, and you can connect to it in Settings → Environments.",
+    ),
+  ),
+  buttons: [m(msg("Turn off and open")), m(msg({ context: "button, quits the app" })`Quit`)],
+  defaultId: TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE,
+  cancelId: 1,
+});

@@ -1,16 +1,14 @@
+import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
-  isListedThreadLineage,
-  type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
-  ProjectId,
   type Project,
   type ProjectCreatePayload,
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
@@ -63,6 +61,8 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
   readonly expectedMissingWorkspaceRoot?: string;
+  /** Threads working in a folder under the old root continue in the same folder under the new one. */
+  readonly moveThreadFolders?: boolean;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   /** Added to, and removed by path from, the list the project has when the update commits. */
@@ -682,6 +682,52 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const moveThreadFolders = Effect.fn("ProjectService.moveThreadFolders")(
+    function* (projectId: ProjectId, previousRoot: string, workspaceRoot: string) {
+      const snapshot = yield* threadProjections.getShellSnapshot({ projectId });
+      yield* Effect.forEach(
+        [...snapshot.threads, ...snapshot.archivedThreads],
+        ({ id: threadId }) =>
+          threadCommands.withLock(
+            threadId,
+            Effect.gen(function* () {
+              const thread = yield* threadProjections.getThread(threadId);
+              if (
+                thread.projectId !== projectId ||
+                thread.worktreePath === null ||
+                !isWithinRoot(path, thread.worktreePath, previousRoot)
+              )
+                return;
+              yield* eventSink.write({
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId }),
+                    type: "thread.metadata-updated",
+                    threadId,
+                    occurredAt: yield* DateTime.now,
+                    payload: {
+                      ...thread,
+                      worktreePath: path.join(
+                        workspaceRoot,
+                        path.relative(previousRoot, thread.worktreePath),
+                      ),
+                    },
+                  },
+                ],
+              });
+            }),
+          ),
+        { discard: true },
+      );
+    },
+    (effect, projectId) =>
+      Effect.mapError(
+        effect,
+        (cause) =>
+          new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause }),
+      ),
+  );
+
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
       const existing = yield* readRow(input.projectId);
@@ -701,6 +747,10 @@ export const make = Effect.gen(function* () {
             });
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+        // Before the root: a move that stops halfway is still recognised by its old root and finished.
+        if (input.moveThreadFolders === true) {
+          yield* moveThreadFolders(input.projectId, previousRoot, workspaceRoot);
+        }
       }
       const command = {
         type: "project.meta.update",
@@ -840,6 +890,7 @@ export const make = Effect.gen(function* () {
         "runtimeRequests",
         "subagents",
         "providerSessions",
+        "providerThreads",
       ],
       // The plan cancels only active runs' work, so finished runs' history stays unread.
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
