@@ -32,7 +32,7 @@ const COMMIT_PATH =
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 // A repository is exactly two segments here, so its bare URL matches too and loses a `?tab=` suffix.
 const REPOSITORY_PAGE_PATH =
-  /^\/(?!(?:orgs|enterprises|settings|marketplace|sponsors|apps|topics|collections|users|pulls|issues)\/)([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|blame|raw|pulls?|issues|commits?|compare|releases|tags|branches|actions|discussions|wiki)(?:\/|$))/u;
+  /^\/(?!(?:orgs|enterprises|settings|marketplace|sponsors|apps|topics|collections|users|pulls|issues)\/)([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|blame|raw|pulls?|issues|commits?|compare|releases|tags|branches|actions|discussions|wiki|labels|milestones?|projects|packages|security|pulse|graphs|network|activity|forks|edit)(?:\/|$))/u;
 
 const KIND = SourceControlProviderKind.make("github");
 
