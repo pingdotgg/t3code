@@ -18009,8 +18009,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const waiting = projection.runs.filter(
         (run) => run.status === "queued" && run.queueHeld !== true,
       );
-      // A rewind requested while another is pending takes over that one's holds, at the time they
-      // were made, so whichever fails last still releases them.
+      // A rewind requested while another is pending takes over that one's holds, so whichever
+      // fails last still releases them.
       const replaced =
         projection.thread.rollbackRequestId !== undefined &&
         projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
@@ -18018,20 +18018,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? projection.thread.rollbackRequestId
           : undefined;
       if (replaced !== undefined) {
-        const heldAt = new Map<RunId, DateTime.Utc>();
+        const heldByReplaced = new Set<RunId>();
         yield* eventSink.readByCommandId({ commandId: replaced }).pipe(
           Stream.runForEach(({ event }) =>
             Effect.sync(() => {
               if (event.type === "run.updated" && event.payload.queueHeld === true) {
-                heldAt.set(event.payload.id, event.occurredAt);
+                heldByReplaced.add(event.payload.id);
               }
             }),
           ),
           mapDispatchError(command),
         );
         for (const run of projection.runs) {
-          const occurredAt = heldAt.get(run.id);
-          if (run.status !== "queued" || run.queueHeld !== true || occurredAt === undefined) {
+          if (run.status !== "queued" || run.queueHeld !== true || !heldByReplaced.has(run.id)) {
             continue;
           }
           yield* emit(
@@ -18042,7 +18041,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: command.threadId,
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
-            occurredAt,
+            occurredAt: now,
             payload: run,
           });
         }
@@ -18144,38 +18143,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(mapDispatchError(command));
       if (held.length === 0) return;
       const heldByRequest = new Set<RunId>();
-      let heldAt: DateTime.Utc | undefined;
       yield* eventSink.readByCommandId({ commandId: command.requestId }).pipe(
         Stream.runForEach(({ event }) =>
           Effect.sync(() => {
             if (event.type === "run.updated" && event.payload.queueHeld === true) {
               heldByRequest.add(event.payload.id);
-              if (heldAt === undefined || DateTime.isLessThan(event.occurredAt, heldAt)) {
-                heldAt = event.occurredAt;
-              }
             }
           }),
         ),
         mapDispatchError(command),
       );
-      if (heldAt === undefined) return;
-      // Stop skips runs that are already held, so its hold on these is known only from the
-      // record it left on the limited run.
+      if (heldByRequest.size === 0) return;
+      // Stop skips runs that are already held and records itself on the limited run only once,
+      // so any Stop of that run may have been meant for these: they stay paused.
       const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
         runStatuses: [],
         includeLatestExecutedRun: true,
       });
       const limited = latestExecutedRun(runs);
-      const stops =
-        limited === null
-          ? []
-          : (yield* loadProjectionForCommand(command, ["turnItems"], {
-              turnItemTypes: ["run_interrupt_request"],
-              turnItemStatuses: ["completed"],
-              turnItemRunIds: [limited.id],
-            })).turnItems;
-      const requestedAt = heldAt;
-      if (stops.some((stop) => DateTime.isGreaterThanOrEqualTo(stop.updatedAt, requestedAt))) {
+      if (limited !== null && (yield* stopReachedRun(command, command.threadId, limited.id))) {
         return;
       }
       for (const run of held) {
