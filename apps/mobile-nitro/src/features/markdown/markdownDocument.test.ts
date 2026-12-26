@@ -1,9 +1,11 @@
 import {
+  absoluteFilePathMatches,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -367,6 +369,35 @@ describe("markdownLinksJson", () => {
       "notes.md · L10",
     ]);
   });
+
+  it("links bare file paths and file URLs in prose, as apps/mobile does", () => {
+    const markdown = [
+      "Saved to file:///home/user/a%20b.md and /home/user/c%20d.md, not /api/users.json.",
+      "Kept: `/home/user/code.md`, [named](/home/user/named.md) and C:\\src\\app.ts",
+      "```",
+      "/home/user/fenced.md",
+      "```",
+    ].join("\n");
+    const prepared = preparedMarkdown(markdown, false, false);
+    expect(prepared).toBe(
+      markdown
+        .replace("file:///home/user/a%20b.md", "[$&](<$&>)")
+        .replace("/home/user/c%20d.md", "[$&](</home/user/c%2520d.md>)"),
+    );
+    expect(preparedMarkdown(markdown, false)).toContain(
+      "[C:\\\\src\\\\app.ts](<C:\\\\src\\\\app.ts>)",
+    );
+    const labels = (text: string) =>
+      JSON.parse(markdownLinksJson(text, "#0096af")).map(
+        (entry: { pill: { label: string } }) => entry.pill.label,
+      );
+    expect(labels(prepared)).toContain("a b.md");
+    expect(labels(prepared)).toContain("c%20d.md");
+    // The link menus read the message as written.
+    expect([...markdownLinkUrls(markdown)]).toEqual(
+      expect.arrayContaining(["file:///home/user/a%20b.md", "/home/user/c%2520d.md"]),
+    );
+  });
 });
 
 describe("a streaming reply", () => {
@@ -398,6 +429,11 @@ describe("a streaming reply", () => {
       'href="https://example.com/a">this</a> and https://example.com/b.',
     ].join("\n\n"),
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
+    "bare file paths": [
+      "Saved /home/user/report.md and *file:///home/user/notes.md*.",
+      "- then /tmp/out.json:3\n- and `/tmp/code.ts`",
+      "Done with [a link](/tmp/linked.ts) and /tmp/last.md",
+    ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -409,8 +445,10 @@ describe("a streaming reply", () => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
         const images = markdownWithHtmlImages(text);
-        const whole = markdownWithMultilineFileLinks(
-          nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+        const whole = markdownWithProseFileLinks(
+          markdownWithMultilineFileLinks(
+            nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+          ),
         );
         expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
         expect([...markdownLinkUrls(whole)]).toEqual([
@@ -419,6 +457,7 @@ describe("a streaming reply", () => {
             ...extractInlineCodeSpans(whole).filter((span) =>
               isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX),
             ),
+            ...absoluteFilePathMatches(whole).map((match) => match.href),
           ]),
         ]);
       }
