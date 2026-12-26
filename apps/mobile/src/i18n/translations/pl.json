@@ -3311,6 +3311,8 @@
   "42ea98e35c9634c1": ["Każdy host ", ["provider"], " jest wyłączony."],
   "b614bcadc63db44f": ["Brak uwierzytelnienia na tym serwerze. Zaloguj się narzędziem ", ["tool"], " na hoście serwera albo zapisz tutaj token."],
   "98ab3de98919a4ea": ["Nie udało się zweryfikować ", ["provider"], ". ", ["detail"]],
+  "89070b90c828c15d": [["changeRequest"], " #", ["number"], " – już scalono"],
+  "2241e48a05295b69": [["changeRequest"], " #", ["number"], " – już zamknięto"],
   "449bdf8b5897d197": [["count", "plural", { "few": ["Oddelegowano ", ["count"], " zadania"], "many": ["Oddelegowano ", ["count"], " zadań"], "one": ["Oddelegowano ", ["count"], " zadanie"], "other": ["Oddelegowano ", ["count"], " zadań"] }]],
   "a0ab6f156dfbd7cf": [["count", "plural", { "few": ["Próbowano oddelegować ", ["count"], " zadania"], "many": ["Próbowano oddelegować ", ["count"], " zadań"], "one": ["Próbowano oddelegować ", ["count"], " zadanie"], "other": ["Próbowano oddelegować ", ["count"], " zadań"] }]],
   "0e1af1cb6d4044af": [["count", "plural", { "few": ["Zażądano przerwań dla ", ["count"], " wątków"], "many": ["Zażądano przerwań dla ", ["count"], " wątków"], "one": ["Zażądano przerwań dla ", ["count"], " wątku"], "other": ["Zażądano przerwań dla ", ["count"], " wątków"] }]],
@@ -3458,6 +3460,19 @@
   ],
   "d5bd9f385954e282": [["count", "plural", { "few": ["Obserwowano ", ["count"], " pull requesty"], "many": ["Obserwowano ", ["count"], " pull requestów"], "one": ["Obserwowano ", ["count"], " pull request"], "other": ["Obserwowano ", ["count"], " pull requestów"] }]],
   "48a25443db00cfd3": [["count", "plural", { "few": ["Próbowano obserwować ", ["count"], " pull requesty"], "many": ["Próbowano obserwować ", ["count"], " pull requestów"], "one": ["Próbowano obserwować ", ["count"], " pull request"], "other": ["Próbowano obserwować ", ["count"], " pull requestów"] }]],
+  "47941cb21442b684": [["count", "plural", { "one": ["Nie obserwowano ", ["count"], " pull requesta"], "few": ["Nie obserwowano ", ["count"], " pull requestów"], "many": ["Nie obserwowano ", ["count"], " pull requestów"], "other": ["Nie obserwowano ", ["count"], " pull requestów"] }]],
+  "c0d96bfefa386713": [
+    [
+      "watching",
+      "plural",
+      {
+        "one": ["Obserwowano ", ["watching"], " pull request, nie obserwowano ", ["unwatched"]],
+        "few": ["Obserwowano ", ["watching"], " pull requesty, nie obserwowano ", ["unwatched"]],
+        "many": ["Obserwowano ", ["watching"], " pull requestów, nie obserwowano ", ["unwatched"]],
+        "other": ["Obserwowano ", ["watching"], " pull requestów, nie obserwowano ", ["unwatched"]]
+      }
+    ]
+  ],
   "ad84e1d9c7551773": [["count", "plural", { "few": ["Zakończono obserwację ", ["count"], " pull requestów"], "many": ["Zakończono obserwację ", ["count"], " pull requestów"], "one": ["Zakończono obserwację ", ["count"], " pull requesta"], "other": ["Zakończono obserwację ", ["count"], " pull requestów"] }]],
   "b0207a2c1cec365b": [
     [

@@ -306,6 +306,20 @@ const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
 
+/** Option values are exact, so a blank or padded one is still an answer when it names an option. */
+function isQuestionAnswered(
+  question: { readonly options: ReadonlyArray<{ readonly value?: string | undefined }> },
+  answer: unknown,
+  hasAttachments: boolean,
+): answer is string | ReadonlyArray<string> {
+  // Clients send "" for an attachment-only answer.
+  if (answer === "" && hasAttachments) return false;
+  return (
+    isMessageQuestionAnswer(answer) ||
+    (typeof answer === "string" && question.options.some((option) => option.value === answer))
+  );
+}
+
 function formatQuestionReplyText(
   question: {
     readonly options: ReadonlyArray<{
@@ -2658,6 +2672,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return { thread, parentRun, runs, messages, subagents };
     });
 
+  // Per thread and parent run: tasks out of retries because the provider would not cancel its
+  // background work, and whether that work was seen running. Not stored: startup recovery offers
+  // reserved wakes again.
+  const heldDelegatedWakes = new Map<
+    ThreadId,
+    ReadonlyMap<
+      RunId,
+      { readonly taskIds: ReadonlySet<OrchestrationV2Subagent["id"]>; readonly workSeen: boolean }
+    >
+  >();
+
   const offerDelegatedCompletionDelivery =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
     Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId, delayMs?: number) {
@@ -2676,6 +2701,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         controls.thread.deletedAt !== null
       )
         return;
+      // Only a repeat waits: a result that joined since is tried now and carries the held ones.
+      const held = heldDelegatedWakes.get(threadId)?.get(parentRunId);
+      if (held !== undefined && delivery.taskIds.every((id) => held.taskIds.has(id))) return;
       const messages = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
         messageIds: [delivery.messageId],
       });
@@ -8061,6 +8089,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
+    readonly stopRuledOut?: boolean;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
     if (targetRun === undefined) {
@@ -8110,7 +8139,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // The run reads as running until its provider stops, but a steer accepted
     // after Stop never reaches the agent.
-    if (yield* stopReachedRun(input.command, input.command.threadId, targetRun.id)) {
+    if (
+      input.stopRuledOut !== true &&
+      (yield* stopReachedRun(input.command, input.command.threadId, targetRun.id))
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: input.command.commandId,
         commandType: input.command.type,
@@ -9411,15 +9443,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // Stop leaves the run reading as running until its provider stops. A plain
-    // send in that window queues behind the stopped queue instead of steering
-    // text the agent never receives, and like any user send it releases the
-    // hold; an explicit steer still fails below.
+    // send or user composer steer in that window queues behind the stopped
+    // queue instead of steering text the agent never receives, and like any
+    // user send it releases the hold; target-run and agent steers still fail below.
+    const sentByUserFromClient =
+      command.steerFollowUpOfRunId === undefined &&
+      command.createdBy === "user" &&
+      (command.creationSource === "web" || command.creationSource === "mobile") &&
+      command.scheduledTaskId === undefined;
+    // The thread lock keeps this answer true for the whole dispatch, so a steer reads it once.
+    let runWithoutStop: RunId | undefined;
     if (
-      command.deliveryIntent === "auto" &&
-      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
-      (yield* stopReachedRun(command, command.threadId, dispatchMode.targetRunId))
+      (command.deliveryIntent === "auto" ||
+        (command.deliveryIntent === "steer" &&
+          command.dispatchMode.type !== "steer_active" &&
+          sentByUserFromClient)) &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
-      dispatchMode = { type: "queue_after_active" };
+      if (yield* stopReachedRun(command, command.threadId, dispatchMode.targetRunId)) {
+        dispatchMode = { type: "queue_after_active" };
+      } else {
+        runWithoutStop = dispatchMode.targetRunId;
+      }
     }
     // An agent's automatic send must not overtake its own earlier message still queued
     // (e.g. behind /compact), or the agent receives them out of send order. A message it
@@ -9629,7 +9674,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         target !== undefined &&
         isActiveRun(target) &&
         target.providerInstanceId !== command.modelSelection.instanceId &&
-        !(yield* stopReachedRun(command, command.threadId, target.id))
+        (target.id === runWithoutStop ||
+          !(yield* stopReachedRun(command, command.threadId, target.id)))
       ) {
         // Before the provider session starts, the adapter's capabilities stand in for its own.
         const turns =
@@ -9808,7 +9854,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             !projection.providerTurns.some(
               (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
             ))) &&
-        !(yield* stopReachedRun(command, command.threadId, target.id))
+        (target.id === runWithoutStop ||
+          !(yield* stopReachedRun(command, command.threadId, target.id)))
       ) {
         // Such a caller's message waits for its own turn instead.
         if (yield* limitForbidsParkedSteer) {
@@ -9861,6 +9908,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         forceRestart: dispatchMode.type === "restart_active",
+        stopRuledOut: dispatchMode.targetRunId === runWithoutStop,
       });
       return;
     }
@@ -9946,11 +9994,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A client send resumes a held queue. Answering a question leaves it paused.
     // Provider failure or usage limits re-hold the queue.
     const worktreeSetupUnresolved = worktreeSetupPending(projection);
-    const sentByUserFromClient =
-      command.steerFollowUpOfRunId === undefined &&
-      command.createdBy === "user" &&
-      (command.creationSource === "web" || command.creationSource === "mobile") &&
-      command.scheduledTaskId === undefined;
     const heldRunsToRelease =
       sentByUserFromClient &&
       !options?.preserveQueueHold &&
@@ -14197,9 +14240,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             replies.push(`${question.question}\nNone selected`);
             continue;
           }
-          const answered = isMessageQuestionAnswer(answer);
-          // Clients send "" for a skipped optional question or an attachment-only answer.
-          if (!answered && !command.attachmentsByQuestionId?.[question.id]?.length) {
+          const hasAttachments = !!command.attachmentsByQuestionId?.[question.id]?.length;
+          const answered = isQuestionAnswered(question, answer, hasAttachments);
+          // Clients send "" for a skipped optional question.
+          if (!answered && !hasAttachments) {
             if (question.required === false) continue;
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
@@ -14229,7 +14273,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         for (const question of approvalTurnItem.questions) {
           const answer = answers?.[question.id];
-          if (!isMessageQuestionAnswer(answer)) continue;
+          const hasAttachments = !!command.attachmentsByQuestionId?.[question.id]?.length;
+          if (!isQuestionAnswered(question, answer, hasAttachments)) continue;
           replies.push(`${question.question}\n${formatQuestionReplyText(question, answer)}`);
         }
       }
@@ -14755,6 +14800,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // A steered command replaces the turn's task, so promoting one only moves it first.
     const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
+    // Only the session that asked knows what the answer is about, so on another session it waits
+    // for its own turn, like a command.
+    const askingSession = askingScheduledSession(projection, queuedMessage.askingProviderThreadId);
+    const answerForAnotherSession =
+      askingSession !== undefined &&
+      target !== undefined &&
+      target.providerThreadId !== askingSession.id;
     // The agent would decline this steer and queue it again, so it runs next like a command.
     const needsOwnTurn =
       !isCommand && target !== undefined && isLiveRun(target)
@@ -14771,7 +14823,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.orElseSucceed(() => false),
           )
         : false;
-    if (isCommand || needsOwnTurn) {
+    if (isCommand || needsOwnTurn || answerForAnotherSession) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
@@ -14796,7 +14848,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: isCommand
             ? "Commands can't be sent into a running turn; it will run next."
-            : "Skills can't join a running turn; this message will run when the turn ends.",
+            : answerForAnotherSession
+              ? "An answer to a scheduled task's question can't join the running turn; it will run next."
+              : "Skills can't join a running turn; this message will run when the turn ends.",
         });
       }
       yield* emitEvent({
@@ -14929,6 +14983,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedMessage.idleCompaction === undefined
         ? {}
         : { idleCompaction: queuedMessage.idleCompaction }),
+      ...(askingSession === undefined ? {} : { askingProviderThreadId: askingSession.id }),
       forceRestart: false,
     });
   });
@@ -19023,6 +19078,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const threadHasBackgroundWork = Effect.fn("Orchestrator.threadHasBackgroundWork")(function* (
+    threadId: ThreadId,
+  ) {
+    const { providerSessions: sessions, providerThreads } = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["providerSessions", "providerThreads"],
+    );
+    for (const session of sessions) {
+      if (yield* sessionHasBackgroundWork(session, providerThreads)) return true;
+    }
+    return false;
+  });
+
+  /** Offers held wakes once a turn can take them as steers, or the work that blocked them ended. */
+  const releaseHeldDelegatedWakes = Effect.fn("Orchestrator.releaseHeldDelegatedWakes")(function* (
+    threadId: ThreadId,
+    turnRunning: boolean,
+  ) {
+    const held = heldDelegatedWakes.get(threadId);
+    if (held === undefined) return;
+    if (!turnRunning) {
+      const workSeen = [...held.values()].some((wake) => wake.workSeen);
+      if (!workSeen || (yield* threadHasBackgroundWork(threadId))) return;
+    }
+    heldDelegatedWakes.delete(threadId);
+    yield* Effect.forEach(
+      held.keys(),
+      (parentRunId) => offerDelegatedCompletionDelivery(threadId, parentRunId),
+      { discard: true },
+    ).pipe(Effect.tapCause(() => Effect.sync(() => heldDelegatedWakes.set(threadId, held))));
+  });
+
   const finalizeDelegatedCompletionDelivery = Effect.fn(
     "Orchestrator.finalizeDelegatedCompletionDelivery",
   )(function* (threadId: ThreadId, runId: RunId) {
@@ -19090,6 +19177,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       OrchestrationV2Subagent["id"],
       OrchestrationV2Subagent["completionDelivery"]
     >();
+    const heldTaskIds = heldDelegatedWakes.get(threadId)?.get(parentRun.id)?.taskIds;
     let reopenedForRetry = false;
     for (const task of projection.subagents) {
       if (
@@ -19100,12 +19188,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      const retryTask = retryPlan?.retryTaskIds.has(task.id) === true;
+      // A held task stays with the retries of the result that joined it, whatever failed them.
+      const retryTask =
+        retryPlan !== undefined &&
+        (retryPlan.retryTaskIds.has(task.id) || heldTaskIds?.has(task.id) === true);
       if (retryTask) reopenedForRetry = true;
       nextTaskStates.set(task.id, {
         state: deliveryRun.status === "cancelled" || retryTask ? "pending" : "delivered",
         observedByRunId: null,
       });
+    }
+    // The timed retries come first: the refusal can clear, such as by a restored setting, while the
+    // work still runs.
+    if (reopenedForRetry && retryPlan !== undefined && retryPlan.delayMs === undefined) {
+      const hold = (workSeen: boolean) =>
+        heldDelegatedWakes.set(
+          threadId,
+          new Map(heldDelegatedWakes.get(threadId)).set(parentRun.id, {
+            taskIds: retryPlan.retryTaskIds,
+            workSeen,
+          }),
+        );
+      // Held before the probe, so work that ends in between still releases the wake.
+      hold(true);
+      if (!(yield* threadHasBackgroundWork(threadId))) hold(false);
     }
     yield* settleDelegatedCompletionTasks({
       projection,
@@ -19113,7 +19219,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       cohort: { ...cohort, delivery: null },
       nextTaskStates,
       now,
-      ...(reopenedForRetry && retryPlan !== undefined ? { retryDelayMs: retryPlan.delayMs } : {}),
+      ...(reopenedForRetry && retryPlan?.delayMs !== undefined
+        ? { retryDelayMs: retryPlan.delayMs }
+        : {}),
     });
   });
 
@@ -21010,9 +21118,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.forkScoped,
     );
 
+  // Shares the subscriptions below; without a held wake it is one map lookup per update.
+  const releaseHeldWakesOnUpdate =
+    /* This runs for every provider update; `releaseHeldDelegatedWakes` owns the span. */
+    Effect.fnUntraced(function* ({ event }: OrchestrationV2StoredEvent) {
+      const { threadId } = event;
+      if (!heldDelegatedWakes.has(threadId)) return;
+      const turnRunning =
+        event.type === "provider-turn.updated" && event.payload.status === "running";
+      const rosterEmpty =
+        event.type === "provider-thread.updated" &&
+        (event.payload.pendingBackgroundTasks?.length ?? 0) === 0;
+      if (!turnRunning && !rosterEmpty) return;
+      yield* threadReactions.run(
+        threadId,
+        threadDispatch
+          .withLock(threadId, releaseHeldDelegatedWakes(threadId, turnRunning))
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to offer a held delegated completion", { threadId, cause }),
+            ),
+          ),
+      );
+    });
+
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })
     .pipe(
+      Stream.tap(releaseHeldWakesOnUpdate),
       Stream.filter(
         (stored) =>
           stored.event.type === "provider-turn.updated" &&
@@ -21122,6 +21255,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         eventType: "runtime-request.updated",
       }),
     ),
+    Stream.tap(releaseHeldWakesOnUpdate),
     Stream.filter(settlesChildWork),
     Stream.runForEach(({ event: { threadId } }) =>
       // Let the child's terminal reaction requeue unread steers before reporting its result.
