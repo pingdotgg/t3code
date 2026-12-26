@@ -12,6 +12,8 @@ export * from "#nitro/SwipeActionsView";
  */
 export interface SwipeAction {
   readonly id: string;
+  /** Android keeps the right swipe available even when the left action is absent. */
+  readonly swipeRight: boolean;
   readonly title: string;
   readonly accessibilityLabel: string;
   readonly systemImage: string;
@@ -26,7 +28,7 @@ export interface SwipeAction {
 /**
  * A row swipe. iOS: dragging the children left reveals `actions` (the first action determines full
  * swipe behavior), one row open at a time. Android, like Gmail: a swipe past the threshold runs the
- * first action (left) or the second (right). An empty `actions` disables swiping.
+ * action assigned to that direction. An empty `actions` disables swiping.
  */
 @iOS({ language: "swift", implementation: { className: "HybridSwipeActionsView" } })
 @Android({ language: "kotlin", implementation: { className: "HybridSwipeActionsView" } })
@@ -41,6 +43,6 @@ export declare class SwipeActionsView extends View {
   /** A change snaps the row closed without animation, e.g. a recycled cell showing another item. */
   resetKey: string;
   close(): void;
-  setActionProvider(provider: (() => SwipeAction[]) | undefined): void;
+  setActionProvider(provider: ((includeMenus: boolean) => SwipeAction[]) | undefined): void;
   setOnAction(listener: ((id: string) => void) | undefined): void;
 }

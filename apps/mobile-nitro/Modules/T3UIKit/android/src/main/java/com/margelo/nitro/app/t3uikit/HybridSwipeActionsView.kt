@@ -96,7 +96,7 @@ private constructor(
     hostView.closeAnimated()
   }
 
-  override fun setActionProvider(provider: Callback<() -> Array<SwipeAction>>?) {
+  override fun setActionProvider(provider: Callback<(Boolean) -> Array<SwipeAction>>?) {
     hostView.actionProvider = provider
   }
 
@@ -117,7 +117,7 @@ private constructor(
 }
 
 // Android's list swipe, like Gmail: the row rounds into a card and follows the finger, and a pill
-// in the action's color stretches into the space it leaves, its icon centered. Left runs the first action, right the second. Past the threshold
+// in the action's color stretches into the space it leaves, its icon centered. Past the threshold
 // (or flung) the row flies off and the action runs; short of it, the row springs back. An action
 // with a menu springs back and opens its menu instead, like Gmail's snooze.
 private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
@@ -138,14 +138,14 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   var compact: Boolean = false
   var actionsBackgroundColor: Int? = null
   var labelTextColor: Int = 0xFF71717A.toInt()
-  var actionProvider: Callback<() -> Array<SwipeAction>>? = null
+  var actionProvider: Callback<(Boolean) -> Array<SwipeAction>>? = null
     set(value) {
       field = value
       actionsLoaded = false
     }
   var onAction: Callback<(id: String) -> Unit>? = null
 
-  /** The children's horizontal shift: negative reveals the right edge (first action). */
+  /** The children's horizontal shift: negative reveals the right edge. */
   private var offsetPx = 0f
   private var armed = false
   private var dragging = false
@@ -185,14 +185,15 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private fun ensureActionsLoaded() {
     if (actionsLoaded && resolvedActions.isNotEmpty()) return
     val provider = actionProvider ?: return
-    val provided = runCatching { provider.callSync() }.getOrNull() ?: return
+    val provided = runCatching { provider.callSync(true) }.getOrNull() ?: return
     resolvedActions = provided
     actionsLoaded = true
   }
 
-  /** The action a swipe in this direction runs: left the first, right the second. */
-  private fun actionFor(offset: Float): SwipeAction? =
-    if (offset < 0f) resolvedActions.getOrNull(0) else if (offset > 0f) resolvedActions.getOrNull(1) else null
+  private fun actionFor(offset: Float): SwipeAction? {
+    if (offset == 0f) return null
+    return resolvedActions.firstOrNull { it.swipeRight == (offset > 0f) }
+  }
 
   fun resetSnap() {
     gone = false
@@ -566,22 +567,29 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     ) { id -> onAction?.callAndForget(id) }
   }
 
+  private val SwipeAction.accessibilityId: Int
+    get() = accessibilityActionIds[if (swipeRight) 1 else 0]
+
+  private fun accessibilityActions(): Array<SwipeAction> {
+    val provider = actionProvider ?: return resolvedActions
+    // TalkBack reads must not replace the presets saved for an open swipe menu.
+    return runCatching { provider.callSync(false) }.getOrNull() ?: emptyArray()
+  }
+
   // Swiping is the shortcut; TalkBack reaches the same actions from the row's action list. It reads
   // that list from the view it focuses, the tappable row inside this one, not from this view.
   private val rowAccessibility = object : AccessibilityDelegateCompat() {
     override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
       super.onInitializeAccessibilityNodeInfo(host, info)
       if (!swipeEnabled) return
-      refreshLazyActions()
-      ensureActionsLoaded()
-      for ((id, action) in accessibilityActionIds.zip(resolvedActions)) {
-        info.addAction(AccessibilityActionCompat(id, action.accessibilityLabel.ifEmpty { action.title }))
+      for (action in accessibilityActions()) {
+        info.addAction(AccessibilityActionCompat(action.accessibilityId, action.accessibilityLabel.ifEmpty { action.title }))
       }
     }
 
     override fun performAccessibilityAction(host: View, id: Int, args: Bundle?): Boolean {
-      val action = resolvedActions.getOrNull(accessibilityActionIds.indexOf(id))
-      if (action == null || !swipeEnabled) return super.performAccessibilityAction(host, id, args)
+      if (!swipeEnabled || id !in accessibilityActionIds) return super.performAccessibilityAction(host, id, args)
+      val action = accessibilityActions().firstOrNull { it.accessibilityId == id } ?: return false
       if (action.menu.isNotEmpty()) showMenu(action, Gravity.END) else onAction?.callAndForget(action.id)
       return true
     }

@@ -8,6 +8,7 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
+  threadRuntimeIsActive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -1520,7 +1521,9 @@ function ThreadListRowView(props: ThreadRowData) {
     return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
   };
 
-  const customButtons = hasDefaultThreadSwipes(context.threadSwipes)
+  const useDefaults =
+    hasDefaultThreadSwipes(context.threadSwipes) && !threadRuntimeIsActive(thread.runtime);
+  const resolvedButtons = useDefaults
     ? null
     : resolveThreadSwipeButtons(
         resolveSwipeActions(),
@@ -1530,12 +1533,14 @@ function ThreadListRowView(props: ThreadRowData) {
         context.pinningSupported,
       );
   const canSwipe =
-    (customButtons?.primary !== null || customButtons.secondary !== null) &&
+    (resolvedButtons === null ||
+      resolvedButtons.primary !== null ||
+      resolvedButtons.secondary !== null) &&
     (canOperate || (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().primary)));
-  const swipeActionSpecs = (): SwipeActionSpec[] => {
+  const swipeActionSpecs = (includeMenus: boolean): SwipeActionSpec[] => {
     if (!canSwipe) return [];
     const defaults = resolveSwipeActions();
-    const buttons = customButtons ?? defaults;
+    const buttons = resolvedButtons ?? defaults;
     const action = (
       id: keyof typeof SWIPE_BUTTONS,
       tone: SwipeActionSpec["tone"],
@@ -1546,8 +1551,9 @@ function ThreadListRowView(props: ThreadRowData) {
         id,
         title: "shortLabel" in spec ? m(spec.shortLabel) : title,
         tone,
+        swipeRight: id === buttons.secondary,
         fullSwipe: tone === "secondary" ? "none" : id === "snooze" ? "close" : "dismiss",
-        ...(id === "snooze" && tone === "secondary"
+        ...(includeMenus && id === "snooze" && tone === "secondary"
           ? {
               menu: {
                 title: m(msg("Snooze until")),
@@ -1927,7 +1933,7 @@ function ThreadListRowView(props: ThreadRowData) {
       actions={swipeActionSpecs}
       hasActions={canSwipe}
       compact={variant !== "card"}
-      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${customButtons?.primary}:${customButtons?.secondary}`}
+      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${resolvedButtons?.primary}:${resolvedButtons?.secondary}:${Platform.OS === "android" ? thread.title : ""}`}
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }
