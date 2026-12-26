@@ -1,6 +1,7 @@
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -133,8 +134,9 @@ function layerPool(
     readonly onReady?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
+    readonly settings?: DesktopAppSettings.DesktopSettings;
   } = {},
-): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
+): Layer.Layer<DesktopBackendPool.DesktopBackendPool | DesktopAppSettings.DesktopAppSettings> {
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -206,7 +208,7 @@ function layerPool(
           resolveWsl: () => Effect.die("unexpected WSL config resolve"),
           currentBootstrapToken: Effect.die("unexpected bootstrap token read"),
         } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"]),
-        DesktopAppSettings.layerTest(),
+        DesktopAppSettings.layerTest(options.settings),
         DesktopState.layer,
         DesktopWslEnvironment.layerTest(),
         Layer.succeed(ElectronDialog.ElectronDialog, {
@@ -245,6 +247,39 @@ function layerPool(
   );
 }
 
+// Each backend runs until its run is stopped, after the first `crashes` ones exit at once.
+const makeRunningSpawner = (crashes = 0) => {
+  let nextPid = 123;
+  return ChildProcessSpawner.make(() =>
+    Effect.gen(function* () {
+      const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(Effect.asVoid);
+      // Like the real spawner, closing the run's scope ends the process.
+      yield* Effect.addFinalizer(() => exit);
+      if (nextPid < 123 + crashes) {
+        yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1));
+      }
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(nextPid++),
+        stdout: Stream.empty,
+        stderr: Stream.empty,
+        all: Stream.empty,
+        exitCode: Deferred.await(exited),
+        exitStatus: Effect.map(Deferred.await(exited), (code) => ({
+          _tag: "Exited",
+          code,
+        })),
+        isRunning: Effect.succeed(true),
+        kill: () => exit,
+        stdin: Sink.drain,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      });
+    }),
+  );
+};
+
 const markerPath = "/test-home/runtime/desktop-update-in-progress";
 const runtimePath = "/test-home/userdata/server-runtime.json";
 
@@ -254,7 +289,6 @@ const makeUpdateMarkerFixture = () =>
     const runtimeChecked = yield* Deferred.make<void>();
     const markerRemoved = yield* Deferred.make<void>();
     const readyRuns = yield* Queue.unbounded<void>();
-    let nextPid = 123;
     const files = new Map([[markerPath, JSON.stringify({ startedAt: 0, expiresAt: 60_000 })]]);
     const removed: string[] = [];
     const config: DesktopBackendStartConfig = {
@@ -298,33 +332,7 @@ const makeUpdateMarkerFixture = () =>
             Effect.asVoid,
           ),
       },
-      spawner: ChildProcessSpawner.make(() =>
-        Effect.gen(function* () {
-          const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-          const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
-            Effect.asVoid,
-          );
-          // Like the real spawner, closing the run's scope ends the process.
-          yield* Effect.addFinalizer(() => exit);
-          return ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(nextPid++),
-            stdout: Stream.empty,
-            stderr: Stream.empty,
-            all: Stream.empty,
-            exitCode: Deferred.await(exited),
-            exitStatus: Effect.map(Deferred.await(exited), (code) => ({
-              _tag: "Exited",
-              code,
-            })),
-            isRunning: Effect.succeed(true),
-            kill: () => exit,
-            stdin: Sink.drain,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-            unref: Effect.succeed(Effect.void),
-          });
-        }),
-      ),
+      spawner: makeRunningSpawner(),
       httpClient: HttpClient.make((request) =>
         Deferred.await(allowReady).pipe(
           Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }))),
@@ -427,6 +435,172 @@ describe("DesktopBackendPool", () => {
                 }),
               ),
             ),
+            onErrorBox: (_title, content) =>
+              Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("a WSL-only backend that keeps crashing falls back to Windows for this launch", () =>
+    Effect.gen(function* () {
+      const crashes = yield* Queue.unbounded<void>();
+      yield* Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary).start;
+        yield* Queue.take(crashes);
+        for (let restart = 0; restart < 3; restart += 1) {
+          yield* TestClock.adjust(Duration.seconds(10));
+          yield* Queue.take(crashes);
+        }
+        assert.isTrue((yield* settings.getPreferences).wslOnly);
+        assert.isFalse((yield* settings.get).wslOnly);
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("WSL (Ubuntu)"), {
+            settings: {
+              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+              wslBackendEnabled: true,
+              wslDistro: "Ubuntu",
+              wslOnly: true,
+            },
+            config: { ...runningConfig, runningDistro: "Ubuntu" },
+            httpClient: HttpClient.make(() => Effect.never),
+            spawner: ChildProcessSpawner.make(() =>
+              Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(123),
+                  stdout: Stream.empty,
+                  stderr: Stream.empty,
+                  all: Stream.empty,
+                  exitCode: Queue.offer(crashes, undefined).pipe(
+                    Effect.as(ChildProcessSpawner.ExitCode(1)),
+                  ),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(1),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  stdin: Sink.drain,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                  unref: Effect.succeed(Effect.void),
+                }),
+              ),
+            ),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("a WSL-only backend that crashes once after slow preflights stays on WSL", () =>
+    Effect.gen(function* () {
+      let launches = 0;
+      const launched = yield* Queue.unbounded<void>();
+      const ready = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary).start;
+        yield* Queue.take(launched);
+        for (let restart = 0; restart < 3; restart += 1) {
+          yield* TestClock.adjust(Duration.seconds(10));
+          yield* Queue.take(launched);
+        }
+        yield* Deferred.await(ready);
+        assert.isTrue((yield* settings.get).wslOnly);
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("WSL (Ubuntu)"), {
+            settings: {
+              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+              wslBackendEnabled: true,
+              wslDistro: "Ubuntu",
+              wslOnly: true,
+            },
+            resolvePrimary: Effect.gen(function* () {
+              launches += 1;
+              yield* Queue.offer(launched, undefined);
+              return launches <= 2
+                ? {
+                    ...runningConfig,
+                    preflightFailure: Option.some({
+                      reason: "wslpath timed out",
+                      fatal: false,
+                      retryLimit: 12,
+                    }),
+                  }
+                : { ...runningConfig, runningDistro: "Ubuntu" };
+            }),
+            httpClient: HttpClient.make((request) =>
+              launches < 4
+                ? Effect.never
+                : Effect.succeed(
+                    HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+                  ),
+            ),
+            spawner: makeRunningSpawner(1),
+            onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect.each([
+    { name: "stays on WSL when it answers in the second readiness window", answersAfter: 190 },
+    { name: "is replaced by Windows when it never answers", answersAfter: Infinity },
+  ])("a live WSL-only backend $name", ({ answersAfter }) =>
+    Effect.gen(function* () {
+      const launches = yield* Queue.unbounded<void>();
+      const ready = yield* Deferred.make<void>();
+      const errorBox = yield* Deferred.make<string>();
+      const startedAt = yield* Clock.currentTimeMillis;
+      yield* Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+        yield* primary.start;
+        yield* Queue.take(launches);
+        yield* TestClock.adjust(Duration.minutes(3));
+        yield* TestClock.adjust(Duration.minutes(3));
+        const answers = Number.isFinite(answersAfter);
+        if (answers) {
+          yield* Deferred.await(ready);
+          assert.isFalse(yield* Deferred.isDone(errorBox));
+          assert.isTrue(Option.isNone(yield* Queue.poll(launches)));
+        } else {
+          assert.include(yield* Deferred.await(errorBox), "did not become ready in time");
+          yield* Queue.take(launches);
+        }
+        assert.isTrue((yield* settings.getPreferences).wslOnly);
+        assert.equal((yield* settings.get).wslOnly, answers);
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("WSL (Ubuntu)"), {
+            settings: {
+              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+              wslBackendEnabled: true,
+              wslDistro: "Ubuntu",
+              wslOnly: true,
+            },
+            resolvePrimary: Queue.offer(launches, undefined).pipe(
+              Effect.as({ ...runningConfig, runningDistro: "Ubuntu" }),
+            ),
+            httpClient: HttpClient.make((request) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) =>
+                  now - startedAt < answersAfter * 1000
+                    ? Effect.never
+                    : Effect.succeed(
+                        HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
+                      ),
+                ),
+              ),
+            ),
+            spawner: makeRunningSpawner(),
+            onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
             onErrorBox: (_title, content) =>
               Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
           }),
