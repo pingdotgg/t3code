@@ -2163,10 +2163,50 @@ const make = Effect.gen(function* () {
         repositories.map((repository) => repository.repositoryPath),
       ).pipe(Effect.ignoreCause({ log: true }));
     }
+    // Prune can drop a live worktree's admin dir while the checkout and its gitfile remain.
+    const relinkOrphanedWorktree = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
+      const pointer = yield* gitDirPointer(checkout.worktreePath);
+      if (pointer === null) return false;
+      const common = yield* commonGitDir(checkout.repositoryPath);
+      const worktreesRoot = path.join(yield* comparable(common), "worktrees");
+      if (
+        !isWithinRoot(path, yield* comparable(pointer), worktreesRoot) &&
+        !isWithinRoot(path, unicodeForm(pointer), worktreesRoot)
+      )
+        return false;
+
+      // A live registration that points elsewhere is a copy, not a pruned worktree.
+      if (yield* exists(pointer)) return false;
+      const adminDir = pointer;
+      yield* fileSystem
+        .makeDirectory(adminDir, { recursive: true })
+        .pipe(Effect.mapError(restoreFailed));
+
+      const gitDirFile = path.join(checkout.worktreePath, ".git");
+      yield* fileSystem
+        .writeFileString(path.join(adminDir, "gitdir"), `${gitDirFile}\n`)
+        .pipe(Effect.mapError(restoreFailed));
+      const commondir = path.relative(adminDir, yield* real(common)) || ".";
+      yield* fileSystem
+        .writeFileString(path.join(adminDir, "commondir"), `${commondir}\n`)
+        .pipe(Effect.mapError(restoreFailed));
+      yield* fileSystem
+        .writeFileString(path.join(adminDir, "HEAD"), `ref: refs/heads/${branch}\n`)
+        .pipe(Effect.mapError(restoreFailed));
+      yield* gitDriver
+        .execute({
+          operation: "task-folders-restore",
+          cwd: checkout.worktreePath,
+          args: ["read-tree", "HEAD"],
+        })
+        .pipe(Effect.mapError(restoreFailed));
+      return (yield* linkedGitDir(checkout)) !== null;
+    });
     const recreateMissing = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
         if ((yield* linkedGitDir(checkout)) !== null) return;
+        if (yield* relinkOrphanedWorktree(checkout)) return;
         return yield* new TaskFolderCheckoutBlockedError({
           worktreePath: checkout.worktreePath,
           folder: isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)

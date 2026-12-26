@@ -1982,3 +1982,30 @@ it.live.each([
     }),
   ),
 );
+
+it.live("restores a worktree whose Git registration was pruned", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const subrepo = yield* repository("shop/subrepo");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(subrepo);
+      const { taskFolder } = yield* create("feature");
+      const checkout = path.join(taskFolder.root, "subrepo");
+      yield* fileSystem.writeFileString(path.join(checkout, "draft.md"), "keep me\n");
+      const adminDir = yield* run(checkout, "rev-parse", "--absolute-git-dir");
+      yield* fileSystem.remove(adminDir, { recursive: true });
+
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      yield* taskFolders.restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("an existing checkout is never recreated"),
+      });
+      assert.equal(yield* fileSystem.readFileString(path.join(checkout, "draft.md")), "keep me\n");
+      assert.equal(yield* run(checkout, "symbolic-ref", "--short", "HEAD"), "feature");
+    }),
+  ),
+);
