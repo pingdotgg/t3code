@@ -179,6 +179,7 @@ export function resolveDraftProjectSelection(
     readonly pickerClosed: boolean;
     readonly useLastProject?: boolean | undefined;
     readonly lastProject?: ProjectRef | undefined;
+    readonly shownProject?: EnvironmentProject | null | undefined;
   },
 ): DraftProjectSelectionResolution {
   const hasExplicitProjectSelection =
@@ -210,7 +211,8 @@ export function resolveDraftProjectSelection(
     return { kind: "select", project: last };
   }
   const onlyScope = projectScopes.length === 1 ? projectScopes[0] : null;
-  return onlyScope ? { kind: "select", project: onlyScope.representative } : { kind: "pick" };
+  const fallback = onlyScope?.representative ?? (draft.pickerClosed ? draft.shownProject : null);
+  return fallback ? { kind: "select", project: fallback } : { kind: "pick" };
 }
 
 /** The live copy of the thread list's filtered project a new thread starts in: the remembered one if it is a copy. */

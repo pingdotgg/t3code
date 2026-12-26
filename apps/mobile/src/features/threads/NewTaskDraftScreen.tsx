@@ -510,6 +510,7 @@ export function NewTaskDraftScreen(props: {
         pickerClosed: initialPickerRef.current === "open" && isFocused,
         useLastProject: saved?.useLastProjectForNewThreads,
         lastProject: saved?.lastThreadProject,
+        shownProject: selectedProject,
       },
     );
     if (selection.kind === "preserve") {

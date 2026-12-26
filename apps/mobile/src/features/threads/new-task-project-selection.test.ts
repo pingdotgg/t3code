@@ -140,6 +140,21 @@ describe("resolveDraftProjectSelection", () => {
     ).toEqual({ kind: "dismiss" });
   });
 
+  it("puts shared content in the shown project when the first picker closes without a choice", () => {
+    expect(
+      resolveDraftProjectSelection(
+        null,
+        projects,
+        projects.map((project) => makeScope([project])),
+        {
+          incomingShareId: "share",
+          pickerClosed: true,
+          shownProject: projects[1],
+        },
+      ),
+    ).toEqual({ kind: "select", project: projects[1] });
+  });
+
   it("keeps the draft when the picker closes after a choice", () => {
     expect(
       resolveDraftProjectSelection("environment:t3code-2", projects, [makeScope(projects)], {
