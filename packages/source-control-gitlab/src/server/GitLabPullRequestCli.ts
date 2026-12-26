@@ -259,6 +259,8 @@ export class GitLabMutationRefusedError extends Schema.TaggedError<GitLabMutatio
     cwd: Schema.String,
     operation: Schema.String,
     reasons: Schema.Array(Schema.String),
+    /** Absent when GitLab answered with the reasons itself, or nothing was sent. */
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   get detail(): string {
@@ -1455,7 +1457,7 @@ export const make = Effect.gen(function* () {
     );
 
   /** GitLab answers a merge its rules block with a bare 405, so the merge request says which rule. */
-  const explainMergeRefusal = Effect.fnUntraced(function* (
+  const explainMergeRefusal = Effect.fn("GitLabPullRequestCli.explainMergeRefusal")(function* (
     input: {
       readonly cwd: string;
       readonly host?: string | undefined;
@@ -1482,6 +1484,7 @@ export const make = Effect.gen(function* () {
       cwd: input.cwd,
       operation: "runMergeRequestAction",
       reasons: [blocker],
+      cause: error,
     });
   });
 
