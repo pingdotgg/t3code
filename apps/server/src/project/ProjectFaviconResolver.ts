@@ -71,13 +71,18 @@ const FAVICON_CANDIDATES = [
 ] as const;
 
 // Flutter's default favicon ranks below icons a project declares in its source. SvelteKit's
-// `static/` and template `src/lib/assets/` icons come last so no earlier winner changes.
+// `static/` and template `src/lib/assets/` icons, and the template icons of Rails, Docusaurus and
+// Expo, come last so no earlier winner changes.
 const FALLBACK_FAVICON_CANDIDATES = [
   "web/favicon.png",
   "static/favicon.svg",
   "static/favicon.ico",
   "static/favicon.png",
   "src/lib/assets/favicon.svg",
+  "public/icon.svg",
+  "public/icon.png",
+  "static/img/favicon.ico",
+  "assets/images/icon.png",
 ] as const;
 
 const ICON_SOURCE_FILES = [
