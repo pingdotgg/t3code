@@ -16,7 +16,7 @@ import {
   type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
-import { mcpStartupChoice } from "@t3tools/client-runtime/tools-settings";
+import { canSetMcpStartup } from "@t3tools/client-runtime/tools-settings";
 import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
@@ -43,9 +43,9 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
+import { ArgumentRows } from "./ArgumentRows";
 
 /** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
 export function useMcpServerDialog(options: {
@@ -109,7 +109,7 @@ function McpServerForm({
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const names = new Set(Object.keys(siblingServers(settings, mode)));
   const [draft, setDraft] = useState(() => initialDraft(mode, settings));
-  const startup = mcpStartupChoice(useManagedPolicy(environmentId));
+  const canSetStartup = canSetMcpStartup(useManagedPolicy(environmentId));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -145,7 +145,7 @@ function McpServerForm({
           ),
           server,
         ),
-      canSetStartup: startup === "editable",
+      canSetStartup,
     });
     setSaving(false);
     if (result === null) {
@@ -248,15 +248,20 @@ function McpServerForm({
                   onChange={(event) => update({ command: event.target.value })}
                 />
               </Field>
-              <Field label={<T>Arguments, one per line</T>}>
-                <Textarea
-                  dir="ltr"
-                  value={draft.args}
-                  rows={3}
-                  spellCheck={false}
-                  onChange={(event) => update({ args: event.target.value })}
-                />
-              </Field>
+              <ArgumentRows rows={draft.args} onChange={(args) => update({ args })}>
+                {({ title, description, addButton, list }) => (
+                  <div className="grid gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label render={<span />} className="grow basis-0">
+                        {title}
+                      </Label>
+                      {addButton}
+                    </div>
+                    {list}
+                    <p className="text-xs text-muted-foreground">{description}</p>
+                  </div>
+                )}
+              </ArgumentRows>
             </>
           )}
           <div className="grid gap-2">
@@ -295,7 +300,7 @@ function McpServerForm({
               </T>
             </p>
           </div>
-          {http || startup === null ? null : (
+          {http ? null : (
             <label className="flex items-start justify-between gap-6 text-sm">
               <span className="grid gap-0.5">
                 <span className="font-medium">{m(STARTUP_LABEL)}</span>
@@ -303,7 +308,7 @@ function McpServerForm({
               </span>
               <Switch
                 checked={draft.eager}
-                disabled={saving || startup === "locked"}
+                disabled={saving || !canSetStartup}
                 onCheckedChange={(eager) => update({ eager })}
               />
             </label>

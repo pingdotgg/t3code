@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  type SourceControlDiscoveryResult,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
+import * as Option from "effect/Option";
 
 import {
   findExistingAddProject,
@@ -8,6 +13,7 @@ import {
   getCloneDirectoryLeafName,
   getCloneDirectoryName,
   getCloneDirectoryPath,
+  type KnownSourceControlHosts,
   normalizePastedCloneUrl,
   resolveAddProjectEnvironment,
 } from "./projects.ts";
@@ -75,6 +81,12 @@ describe("add project shared logic", () => {
         "https://bitbucket.org/workspace/pull-requests",
         "https://bitbucket.org/workspace/pull-requests",
       ],
+      ["https://gitlab.com/gitlab-org/cli#installation", "https://gitlab.com/gitlab-org/cli"],
+      [
+        "https://gitlab.example.test:8443/group/sub/repo/?ref_type=heads#usage",
+        "https://gitlab.example.test:8443/group/sub/repo",
+      ],
+      ["https://git.example.test/group/repo#usage", "https://git.example.test/group/repo#usage"],
       ["https://git.cafe/pingdotgg/t3code/pull/3", "https://git.cafe/pingdotgg/t3code"],
       [
         "https://git.cafe/pingdotgg/t3code/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -116,6 +128,70 @@ describe("add project shared logic", () => {
     }
   });
 
+  it("clones the repository from a page on a host only the environment knows is GitHub", () => {
+    const github = SourceControlProviderKind.make("github");
+    const unknown: KnownSourceControlHosts = { discovery: null, settings: null, projects: [] };
+    const ghLogin: SourceControlDiscoveryResult = {
+      versionControlSystems: [],
+      sourceControlProviders: [
+        {
+          kind: github,
+          label: "GitHub",
+          status: "available",
+          version: Option.none(),
+          installHint: "Install gh.",
+          detail: Option.none(),
+          auth: {
+            status: "authenticated",
+            account: Option.some("octocat"),
+            host: Option.some("github.com"),
+            detail: Option.none(),
+            accounts: ["github.com", "code.example.com"].map((host) => ({
+              host,
+              account: "octocat",
+              active: true,
+              authenticated: true,
+            })),
+          },
+        },
+      ],
+    };
+    const savedToken = (token: string) => ({
+      sourceControlHosts: { github: { tokens: { "code.example.com": token } } },
+    });
+    const project = (provider: SourceControlProviderKind) => ({
+      repositoryIdentity: {
+        canonicalKey: "code.example.com/acme/api",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "git@code.example.com:acme/api.git",
+        },
+        provider,
+      },
+    });
+    const unidentified = project(SourceControlProviderKind.make("unknown"));
+    const page = "https://code.example.com/acme/web/tree/main";
+    for (const [source, known] of Object.entries({
+      "gh login": { ...unknown, discovery: ghLogin },
+      "saved token": { ...unknown, settings: savedToken("••••••") },
+      project: { ...unknown, projects: [unidentified, project(github)] },
+    })) {
+      expect
+        .soft(normalizePastedCloneUrl(page, known), source)
+        .toBe("https://code.example.com/acme/web");
+      const otherHost = "https://other.example.com/acme/web/tree/main";
+      expect.soft(normalizePastedCloneUrl(otherHost, known), source).toBe(otherHost);
+    }
+    expect(
+      normalizePastedCloneUrl(page, {
+        ...unknown,
+        settings: savedToken(""),
+        projects: [unidentified],
+      }),
+    ).toBe(page);
+  });
+
   it("clones the repository from any page of a Bitbucket repository", () => {
     for (const page of [
       "src",
@@ -137,6 +213,30 @@ describe("add project shared logic", () => {
     ]) {
       expect.soft(normalizePastedCloneUrl(repositoryUrl)).toBe(repositoryUrl);
     }
+  });
+
+  it("clones the repository from any page of an Azure DevOps repository", () => {
+    for (const repositoryUrl of [
+      "https://dev.azure.com/org/My%20Project/_git/repo",
+      "https://org.visualstudio.com/_git/repo",
+    ]) {
+      for (const page of ["?path=/README.md&version=GBmain", "/commits", "/pullrequest/12"]) {
+        const cloneUrl = normalizePastedCloneUrl(`${repositoryUrl}${page}`);
+        expect.soft(cloneUrl, page).toBe(repositoryUrl);
+        expect.soft(getCloneDirectoryName(cloneUrl), page).toBe("repo");
+      }
+    }
+    for (const cloneUrl of [
+      "https://dev.azure.com/org/project/_git/_full/repo",
+      "https://dev.azure.com/org/project/_git/_optimized/repo",
+      // On an unrecognized host `_git` can be a plain folder.
+      "https://code.example.test/team/_git/subgroup/pullrequest/12",
+    ]) {
+      expect.soft(normalizePastedCloneUrl(cloneUrl)).toBe(cloneUrl);
+    }
+    expect(
+      normalizePastedCloneUrl("https://code.example.test/team/app/-/blob/main/_git/config"),
+    ).toBe("https://code.example.test/team/app");
   });
 
   it("derives the clone folder name from any pasted clone URL", () => {

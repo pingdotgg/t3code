@@ -2,6 +2,7 @@ import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
+import { ModelOptionMemory } from "@t3tools/client-runtime/model-option-memory";
 import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
@@ -12,6 +13,7 @@ import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -260,6 +262,7 @@ const Preferences = Schema.Struct({
   threadSearchHistory: Schema.Array(Schema.String),
   pullRequestListFilters: PullRequestListPreferences,
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod),
+  pullRequestNewestFirst: Schema.Boolean,
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
   sidebarThreadGroupTint: Schema.Boolean,
@@ -269,6 +272,9 @@ const Preferences = Schema.Struct({
   labsWarningAccepted: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
+  /** The model and options last picked for a new chat, which the next one starts on. */
+  lastModelSelection: Schema.NullOr(ModelSelection),
+  modelOptionMemory: ModelOptionMemory,
   navigationTabOrder: Schema.Array(NavigationTabSchema),
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
   threadSwipes: ThreadSwipePreferences,
@@ -290,6 +296,7 @@ const Preferences = Schema.Struct({
   hostPressureDismissals: Schema.Array(HostPressureDismissal),
   /** The store release whose update notice was closed. */
   dismissedStoreUpdate: Schema.NullOr(Schema.String),
+  openedWrapped2026: Schema.Boolean,
   reviewPrompt: Schema.NullOr(ReviewPromptHistory),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
@@ -333,6 +340,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
   pullRequestMergeMethod: null,
+  pullRequestNewestFirst: true,
   pullRequestSavedViews: [],
   issueSavedViews: [],
   sidebarThreadGroupTint: false,
@@ -341,6 +349,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
+  lastModelSelection: null,
+  modelOptionMemory: {},
   navigationTabOrder: [],
   hiddenNavigationTabs: [],
   threadSwipes: DEFAULT_THREAD_SWIPES,
@@ -356,6 +366,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   workflowQuestionKind: null,
   hostPressureDismissals: [],
   dismissedStoreUpdate: null,
+  openedWrapped2026: false,
   reviewPrompt: null,
   connectDevicesSeenThrough: {},
   microphones: [],
@@ -499,6 +510,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.pullRequestMergeMethod,
       DEFAULT_PREFERENCES.pullRequestMergeMethod,
     ),
+    pullRequestNewestFirst: boolOr(
+      record.pullRequestNewestFirst,
+      DEFAULT_PREFERENCES.pullRequestNewestFirst,
+    ),
     // One unreadable view drops only itself, as apps/mobile's decoder does.
     pullRequestSavedViews:
       Array.isArray(record.pullRequestSavedViews) && record.pullRequestSavedViews.length > 0
@@ -532,6 +547,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ThreadProjectRef,
       record.lastThreadProject,
       DEFAULT_PREFERENCES.lastThreadProject,
+    ),
+    lastModelSelection: nullableFieldOr(
+      ModelSelection,
+      record.lastModelSelection,
+      DEFAULT_PREFERENCES.lastModelSelection,
+    ),
+    modelOptionMemory: fieldOr(
+      ModelOptionMemory,
+      record.modelOptionMemory,
+      DEFAULT_PREFERENCES.modelOptionMemory,
     ),
     navigationTabOrder: decodeNavigationTabs(record.navigationTabOrder),
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
@@ -582,6 +607,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.dismissedStoreUpdate,
       DEFAULT_PREFERENCES.dismissedStoreUpdate,
     ),
+    openedWrapped2026: boolOr(record.openedWrapped2026, DEFAULT_PREFERENCES.openedWrapped2026),
     reviewPrompt: nullableFieldOr(
       ReviewPromptHistory,
       record.reviewPrompt,

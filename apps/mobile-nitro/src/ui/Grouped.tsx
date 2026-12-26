@@ -145,6 +145,8 @@ export const GroupedRow = memo(function GroupedRow(props: {
   readonly iconColor?: ColorValue;
   readonly title: string;
   readonly subtitle?: string;
+  /** Lines the subtitle may take, 2 by default; 0 shows all of it. */
+  readonly subtitleLines?: number;
   readonly detail?: string;
   readonly chevron?: boolean;
   readonly tint?: ColorValue;
@@ -191,7 +193,11 @@ export const GroupedRow = memo(function GroupedRow(props: {
           >
             {props.title}
           </Text>
-          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={2}>
+          <Text
+            fontSize={size("footnote")}
+            color={theme.muted}
+            numberOfLines={props.subtitleLines ?? 2}
+          >
             {props.subtitle}
           </Text>
         </View>

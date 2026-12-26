@@ -976,6 +976,42 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it("does not keep showing the full provider retry delay while the wait runs down", async () => {
+    setup();
+    using _timers = fakeTimers();
+    vi.setSystemTime(CREATED_AT);
+    const at = DateTime.makeUnsafe(CREATED_AT);
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("error", {
+            runId: null,
+            status: "running",
+            startedAt: at,
+            updatedAt: at,
+            failure: {
+              class: "transport_error",
+              message: "Provider unreachable.",
+              code: null,
+              retryable: true,
+            },
+            retry: { attempt: 6, maxAttempts: 10, retryDelayMs: 30_000 },
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+    );
+    await click(screen.button(/Retrying provider/));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    await click(screen.buttons(/Retrying provider/).at(-1)!);
+    expect(screen.text()).toContain("Provider unreachable.");
+
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+
+    expect(screen.text()).toContain("Provider unreachable.");
+    expect(screen.text()).not.toContain("Retrying in 30s");
+  });
+
   it("toggles an answered feedback report from the keyboard", async () => {
     setup();
     using consoleError = vi.spyOn(console, "error");
@@ -1246,10 +1282,13 @@ describe("MessagesTimeline messages", () => {
     await expect.element(actions).toHaveStyle({ opacity: "1" });
 
     await userEvent.hover(button);
+    await expect.element(button).toHaveAttribute("aria-describedby");
     const popup = await vi.waitFor(() => {
-      const id = button.getAttribute("aria-describedby");
-      const element = id ? document.getElementById(id) : null;
+      const element = document.getElementById(button.getAttribute("aria-describedby")!);
       expect(element).not.toBeNull();
+      // Before its opening transition starts, the popup has no animations either. Hovering it while
+      // it scales makes Playwright scroll the page, which moves the button away and closes it.
+      expect(element!.hasAttribute("data-starting-style")).toBe(false);
       expect(element!.getAnimations({ subtree: true })).toHaveLength(0);
       return element!;
     });

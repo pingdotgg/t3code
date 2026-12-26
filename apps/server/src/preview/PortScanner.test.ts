@@ -977,6 +977,9 @@ effectIt.effect.each(
       [4600, { parent: 4500, group: 4600, command: "node vite", marked: true }],
       // Default spawn options leave a dev server in the MCP server's group.
       [4700, { parent: 4500, group: 4500, command: "node server.js", marked: true }],
+      // T3 Code starts an MCP server itself where it relays the agent's calls.
+      [4800, { parent: process.pid, group: 4800, command: "node relayed mcp", marked: true }],
+      [4900, { parent: 4800, group: 4800, command: "node server.js", marked: true }],
     ]);
     const environment = (pid: number) =>
       processes.get(pid)?.marked
@@ -1092,6 +1095,11 @@ effectIt.effect.each(
       if (platform !== "win32") {
         expect(yield* scanner.scan()).toMatchObject([{ pid: 4700, agent: { threadId: thread } }]);
       }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      listeners = [4800];
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      listeners = [4800, 4900];
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
 
       // The MCP server exits. Unix reparents its dev server, here to a user service manager.

@@ -940,9 +940,66 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
 
-  it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {
+  it("reports a CodeRabbit limit notice only when its failed checks are news", () => {
+    const limit =
+      "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n\n> [!WARNING]\n> ## Review limit reached\n";
+    const checks = "<!-- pre_merge_checks_walkthrough_start -->\n";
+    const docs = `${checks}Failed checks (1 warning)\n| Docstring Coverage |`;
+    const title = `${checks}Failed checks: 1 warning\n| Title check |`;
+    let watching = watch();
+    const wakes = [
+      docs,
+      limit + docs,
+      limit + title,
+      limit + title,
+      "All passed",
+      limit + title,
+    ].map((body, minute) => {
+      const report = evaluatePullRequestWatch(watching, detail(), [
+        {
+          ...remark("coderabbitai[bot]", "2026-10-02T12:05:00Z", body),
+          id: "summary",
+          kind: "issue-comment",
+          editedAt: `2026-10-02T12:1${minute}:00Z`,
+        },
+      ]);
+      watching = report.next;
+      return report.changes.length;
+    });
+    assert.deepEqual(wakes, [1, 0, 1, 0, 1, 1]);
+  });
+
+  it("skips a CodeRabbit limit notice when only its walkthrough mentions failed checks", () => {
+    const notice = {
+      ...remark(
+        "coderabbitai[bot]",
+        "2026-10-02T12:05:00Z",
+        `<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->
+
+> [!WARNING]
+> ## Review limit reached
+>
+
+<!-- walkthrough_start -->
+The guide gains a section called Failed checks.
+<!-- walkthrough_end -->
+<!-- pre_merge_checks_walkthrough_start -->
+| Title check | Passed | The title names the Failed checks section. |
+<!-- pre_merge_checks_walkthrough_end -->`,
+      ),
+      kind: "issue-comment" as const,
+    };
+    assert.deepEqual(evaluatePullRequestWatch(watch(), detail(), [notice]).changes, []);
+  });
+
+  it("keeps other replies and outcomes actionable beside CodeRabbit progress and limit notices", () => {
+    const limitMarker = "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->";
+    const limitNotice = `${limitMarker}\n\n> [!WARNING]\n> ## Review limit reached\n> \n> Wait.`;
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
+      limitNotice,
+      `${limitNotice.padEnd(2_500)}\n<!-- pre_merge_checks_walkthrough_start -->\n<summary>❌ Failed checks (1 warning)</summary>`,
+      `${limitMarker}\n\n> [!IMPORTANT]\n> ## Review skipped\n> \n> Too many files!`,
       codeRabbitReply("Unable to review.", "Action not completed"),
       codeRabbitReply("Here is the answer to your question."),
       "Review triggered.",
@@ -960,7 +1017,7 @@ describe("evaluatePullRequestWatch", () => {
       remark("reviewer", "2026-10-02T12:06:00Z", bodies[0]),
     ];
     const report = evaluatePullRequestWatch(watch(), detail(), comments);
-    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: comments.slice(1) }]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: comments.slice(2) }]);
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
@@ -1109,6 +1166,14 @@ describe("evaluatePullRequestWatch", () => {
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
       ["no-checks"],
     );
+  });
+
+  it("tells of a new head without checks on any host when checks ran on the previous one", () => {
+    const host = { capabilities: capabilities(false) };
+    const running = evaluatePullRequestWatch(watch(), detail(host), noRemarks).next;
+    const withoutChecks = detail({ ...host, headSha: "bbbbbbbbbb", checks: [] });
+    assert.deepEqual(anHourLater(running, withoutChecks).flat(), ["no-checks"]);
+    assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
   });
 });
 
