@@ -8480,6 +8480,7 @@
   "d239ed7c6e542da6": "WSL のみ",
   "b9afdfa7a2a0bdc8": "WSL バックエンドのみを実行します。変更すると T3 Code が再起動します。",
   "ba3bf51fa2a6ae22": "WSL のみを実行",
+  "069f333e182f9f6c": ["一時停止中。Tailscale が ", ["tailnet"], " に接続されると再びオンになります。"],
   "6a8d63ab52d247dd": "Tailscale Serve を使用して、このバックエンドを MagicDNS の HTTPS URL で公開します。",
   "98d6a6eacdf5ff2b": "Tailscale HTTPS を有効にする",
   "8eb707d9834e4ba3": ["接続先: ", ["url"]],

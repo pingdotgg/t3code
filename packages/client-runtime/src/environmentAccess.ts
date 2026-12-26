@@ -410,6 +410,11 @@ export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean 
   return endpoint.id.startsWith("tailscale-magicdns:");
 }
 
+/** The tailnet Tailscale HTTPS was turned on for, while Tailscale is on another one. */
+export function pausedTailscaleHttpsTailnet(endpoint: AdvertisedEndpoint | null): string | null {
+  return endpoint?.id.match(/^tailscale-magicdns:paused:(.+)$/u)?.[1] ?? null;
+}
+
 export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): string {
   if (endpoint.id.startsWith("desktop-loopback:")) {
     return "desktop-core:loopback:http";

@@ -3,6 +3,7 @@ import {
   endpointDefaultPreferenceKey,
   environmentAccessLists,
   isTailscaleHttpsEndpoint,
+  pausedTailscaleHttpsTailnet,
   selectPairingEndpoint,
 } from "@t3tools/client-runtime/environment-access";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1002,6 +1003,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const tailscaleEnabled = desktopServerExposureState?.tailscaleServeEnabled === true;
   const canSetUpTailscaleServe =
     tailscaleHttpsEndpoint !== null || isTailscaleDetectionSkipped(desktopServerExposureState);
+  const tailscalePausedFor = pausedTailscaleHttpsTailnet(tailscaleHttpsEndpoint);
   const renderTailscaleRow = () => (
     <SettingsRow
       title={searchableSetting("tailscale-https").title}
@@ -1009,7 +1011,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         tailscaleHttpsEndpoint?.status === "available"
           ? tailscaleHttpsEndpoint.httpBaseUrl
           : tailscaleEnabled
-            ? gt`Not connected`
+            ? tailscalePausedFor
+              ? gt`Paused. Turns back on when Tailscale is on ${{ tailnet: tailscalePausedFor }}.`
+              : gt`Not connected`
             : canSetUpTailscaleServe
               ? gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
               : gt`Start Tailscale to set up HTTPS access through MagicDNS.`

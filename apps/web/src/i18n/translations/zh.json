@@ -7441,6 +7441,7 @@
   "d239ed7c6e542da6": "仅 WSL",
   "b9afdfa7a2a0bdc8": "仅运行 WSL 后端。更改后 T3 Code 会重启。",
   "ba3bf51fa2a6ae22": "仅运行 WSL",
+  "069f333e182f9f6c": ["已暂停。Tailscale 切换回 ", ["tailnet"], " 后会重新开启。"],
   "6a8d63ab52d247dd": "通过 Tailscale Serve，让其他设备使用 MagicDNS HTTPS URL 访问此后端。",
   "98d6a6eacdf5ff2b": "启用 Tailscale HTTPS",
   "8eb707d9834e4ba3": ["访问地址：", ["url"]],

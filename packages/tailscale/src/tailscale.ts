@@ -1,10 +1,14 @@
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as NetService from "@t3tools/shared/Net";
 import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -468,10 +472,48 @@ export class TailscaleServeHttpsDisabledError extends Schema.TaggedError<Tailsca
   }
 }
 
+/** The tailnet's DNS name: a machine's MagicDNS name without the machine. */
+export const tailnetOfMagicDnsName = (magicDnsName: string | null): string | null =>
+  magicDnsName?.toLowerCase().split(".").slice(1).join(".") || null;
+
+/** Where the tailnet Serve was turned on for is remembered. */
+export interface TailscaleServeTailnetStore {
+  readonly read: Effect.Effect<string | null, PlatformError.PlatformError>;
+  readonly write: (tailnet: string) => Effect.Effect<void, PlatformError.PlatformError>;
+  /** Turning Serve on again is for whichever tailnet is active then. */
+  readonly forget: Effect.Effect<void, PlatformError.PlatformError>;
+}
+
+/** The desktop app and the server it starts share this file through their state directory. */
+export const makeTailscaleServeTailnetStore = Effect.fn("tailscale.makeServeTailnetStore")(
+  function* (stateDir: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(stateDir, "tailscale-serve-tailnet");
+    return {
+      read: fileSystem.readFileString(file).pipe(
+        Effect.map((tailnet) => tailnet.trim() || null),
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeed(null),
+        ),
+      ),
+      write: (tailnet) =>
+        writeFileStringAtomically({ filePath: file, contents: `${tailnet}\n` }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ),
+      forget: fileSystem.remove(file, { force: true }),
+    } satisfies TailscaleServeTailnetStore;
+  },
+);
+
 export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(function* (input: {
   readonly localPort: number;
   readonly servePort?: number;
   readonly localHost?: string;
+  /** What the caller already read. */
+  readonly status?: TailscaleStatus | undefined;
 }): Effect.fn.Return<
   void,
   TailscaleCommandError | TailscaleServeHttpsDisabledError,
@@ -479,8 +521,9 @@ export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(
 > {
   // Without the capability `tailscale serve` prints an enablement notice and exits 0, or blocks on
   // it, having configured nothing either way.
-  const status = yield* Effect.option(readTailscaleStatus);
-  if (Option.isSome(status) && status.value.httpsServeEnabled === false) {
+  const status =
+    input.status ?? (yield* readTailscaleStatus.pipe(Effect.orElseSucceed(() => null)));
+  if (status?.httpsServeEnabled === false) {
     return yield* new TailscaleServeHttpsDisabledError();
   }
   const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
@@ -776,6 +819,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   readonly localPort: number;
   readonly servePort: number;
   readonly localHost?: string;
+  readonly tailnetStore?: TailscaleServeTailnetStore;
 }): Effect.fn.Return<
   boolean,
   never,
@@ -794,37 +838,112 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const platform = yield* HostProcess.Platform;
   // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
   let mayOwnRoute = false;
-  const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
-    Effect.tap((holder) =>
-      Effect.sync(() => {
-        if (holder !== "other") mayOwnRoute = true;
-      }),
+  // Routes belong to the active Tailscale account, so after a switch the port looks empty. With
+  // nothing remembered, the first tailnet seen counts, also while saving it still fails.
+  let firstSeen: string | undefined;
+  let tailnet: string | undefined;
+  // `serve` acts on whichever account is active when it runs, so a switch can misplace a publish.
+  let mayHaveStrayed = false;
+  // Another service may hold the root by now, or ours may sit under a former name, where `off`
+  // would act on the current one.
+  const readOwnRoute = Effect.all([readTailscaleServeRoutesTo(target), readTailscaleStatus], {
+    concurrency: 2,
+  }).pipe(
+    Effect.map(([routes, status]) => ({
+      status,
+      active: tailnetOfMagicDnsName(status.magicDnsName),
+      ours: routes.some(
+        (entry) =>
+          entry.servePort === route.servePort &&
+          entry.mount === "/" &&
+          entry.owner === undefined &&
+          entry.ambiguous === undefined &&
+          entry.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
+      ),
+    })),
+  );
+  const removeStray = readOwnRoute.pipe(
+    Effect.tap(({ active, ours }) =>
+      ours && active !== tailnet
+        ? disableTailscaleServe({ servePort: route.servePort }).pipe(
+            Effect.andThen(readOwnRoute),
+            Effect.tap((after) =>
+              Effect.sync(() => {
+                // Gone, so a route that shows up there later is someone else's choice. After another
+                // switch `off` may have missed it.
+                if (!after.ours && after.active === active) mayHaveStrayed = false;
+              }),
+            ),
+          )
+        : Effect.void,
     ),
   );
-  const configured = yield* Effect.acquireRelease(
-    Effect.gen(function* () {
-      const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
-      if (holder === "other" || holder === "unreadable") {
-        yield* Effect.logWarning(
-          holder === "other"
-            ? "Tailscale Serve left off; its port already serves another server or app"
-            : "Tailscale Serve left off; its current routes could not be read",
-          { localPort: route.localPort, servePort: route.servePort },
-        );
-        return { route, published: false };
-      }
-      return yield* ensureTailscaleServe({
+  const readHolder = Effect.gen(function* () {
+    const status = yield* readTailscaleStatus;
+    const active = status.running === false ? null : tailnetOfMagicDnsName(status.magicDnsName);
+    if (active === null) return "unreadable" as const;
+    firstSeen ??= active;
+    if (tailnet === undefined) {
+      const remembered = yield* input.tailnetStore?.read ?? Effect.succeed(null);
+      if (remembered === null) yield* input.tailnetStore?.write(firstSeen) ?? Effect.void;
+      tailnet = remembered ?? firstSeen;
+    }
+    if (tailnet !== active) {
+      if (mayHaveStrayed) yield* removeStray;
+      return "paused" as const;
+    }
+    const holder = yield* readTailscaleServeRootHolder(route.servePort, target);
+    if (holder !== "other") mayOwnRoute = true;
+    return holder;
+  });
+  const publish = Effect.fnUntraced(function* (done: "configured" | "repaired") {
+    // Finding our route afterwards only proves where this publish went if it was not there before.
+    const before = yield* readOwnRoute;
+    let published = before.ours && before.active === tailnet;
+    if (!published && before.active === tailnet) {
+      const strayedBefore = mayHaveStrayed;
+      mayHaveStrayed = true;
+      yield* ensureTailscaleServe({
         localPort: route.localPort,
         servePort: route.servePort,
         localHost: route.urlHost,
+        status: before.status,
       }).pipe(
-        Effect.as({ route, published: true }),
-        Effect.tap(() =>
-          Effect.logInfo("Tailscale Serve configured", {
-            localPort: route.localPort,
-            servePort: route.servePort,
+        Effect.tapError((cause) =>
+          Effect.sync(() => {
+            // Only a command that was cut short may still have published.
+            if (cause._tag !== "TailscaleCommandTimeoutError") mayHaveStrayed = strayedBefore;
           }),
         ),
+      );
+      published = yield* removeStray.pipe(
+        Effect.map(({ active, ours }) => ours && active === tailnet),
+        Effect.orElseSucceed(() => false),
+      );
+      if (published) mayHaveStrayed = strayedBefore;
+    }
+    const details = { localPort: route.localPort, servePort: route.servePort, tailnet };
+    yield* published
+      ? Effect.logInfo(`Tailscale Serve ${done}`, details)
+      : Effect.logWarning("Tailscale Serve not confirmed on its tailnet; checking again", details);
+    return published;
+  });
+  const configured = yield* Effect.acquireRelease(
+    Effect.gen(function* () {
+      const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
+      if (holder === "other" || holder === "unreadable" || holder === "paused") {
+        yield* Effect.logWarning(
+          holder === "other"
+            ? "Tailscale Serve left off; its port already serves another server or app"
+            : holder === "paused"
+              ? "Tailscale Serve paused; it was turned on for another tailnet"
+              : "Tailscale Serve left off; its current routes or tailnet could not be read",
+          { localPort: route.localPort, servePort: route.servePort, tailnet },
+        );
+        return { route, published: false };
+      }
+      return yield* publish("configured").pipe(
+        Effect.map((published) => ({ route, published })),
         Effect.catch((cause) => {
           // A route an earlier run left on this port already reaches this server. Setting it
           // again can fail, e.g. without a Tailscale operator, while the route still serves.
@@ -846,21 +965,8 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
     }),
     (active) =>
       active && mayOwnRoute
-        ? Effect.all([readTailscaleServeRoutesTo(target), readTailscaleStatus], {
-            concurrency: 2,
-          }).pipe(
-            // Another service may hold the root route by now, or it may sit under a
-            // former name, where `off` would act on the current one; only ours goes.
-            Effect.map(([routes, status]) =>
-              routes.some(
-                (entry) =>
-                  entry.servePort === active.route.servePort &&
-                  entry.mount === "/" &&
-                  entry.owner === undefined &&
-                  entry.ambiguous === undefined &&
-                  entry.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
-              ),
-            ),
+        ? readOwnRoute.pipe(
+            Effect.map((found) => found.ours && (found.active === tailnet || mayHaveStrayed)),
             Effect.orElseSucceed(() => false),
             Effect.flatMap((ours) =>
               ours
@@ -899,20 +1005,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
     Effect.andThen(readHolder),
     Effect.flatMap((holder) =>
-      holder === "none" || holder === "dead"
-        ? ensureTailscaleServe({
-            localPort: configured.route.localPort,
-            servePort: configured.route.servePort,
-            localHost: configured.route.urlHost,
-          }).pipe(
-            Effect.andThen(
-              Effect.logInfo("Tailscale Serve repaired", {
-                localPort: configured.route.localPort,
-                servePort: configured.route.servePort,
-              }),
-            ),
-          )
-        : Effect.void,
+      holder === "none" || holder === "dead" ? publish("repaired") : Effect.void,
     ),
     Effect.ignore,
     Effect.forever,

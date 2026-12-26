@@ -420,7 +420,7 @@ describe("tailscale", () => {
                           },
                         }),
                 });
-            if (state.serveStatusCalls > 1 && input.stallOnShutdown === "status")
+            if (state.serveStatusCalls > 3 && input.stallOnShutdown === "status")
               return Effect.never;
             return state.serveStatusCalls === 1 && input.serveStatusDelay !== undefined
               ? Effect.succeed(handle).pipe(Effect.delay(input.serveStatusDelay))
@@ -477,9 +477,77 @@ describe("tailscale", () => {
         yield* TestClock.adjust("1 second");
         assert.isDefined(closing.pollUnsafe());
         yield* Fiber.join(closing);
-        assert.equal(state.serveStatusCalls, 2);
+        assert.equal(state.serveStatusCalls, 4);
         assert.equal(state.currentRoot, "http://127.0.0.1:3773");
       }),
+  );
+
+  // regression: #64479 - another Tailscale account has no routes, which looked like an empty port.
+  it.effect("manageTailscaleServe publishes only on the tailnet it was turned on for", () =>
+    Effect.gen(function* () {
+      let active = "home";
+      let switchTo: string | null = null;
+      let remembered: string | null = null;
+      const served = new Set<string>();
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          if (args[0] === "status") {
+            return { stdout: JSON.stringify({ Self: { DNSName: `desktop.${active}.ts.net.` } }) };
+          }
+          if (args[1] === "status") {
+            const web = {
+              [`desktop.${active}.ts.net:8443`]: {
+                Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+              },
+            };
+            return { stdout: JSON.stringify(served.has(active) ? { Web: web } : {}) };
+          }
+          active = switchTo ?? active;
+          switchTo = null;
+          if (args.at(-1) === "off") served.delete(active);
+          else served.add(active);
+          return {};
+        }),
+        Layer.mock(NetService.NetService, {}),
+      );
+      const start = manageTailscaleServe({
+        localPort: 3773,
+        servePort: 8443,
+        tailnetStore: {
+          read: Effect.sync(() => remembered),
+          write: (tailnet) => Effect.sync(() => void (remembered = tailnet)),
+          forget: Effect.sync(() => void (remembered = null)),
+        },
+      }).pipe(Effect.provide(layer));
+
+      yield* Effect.gen(function* () {
+        assert.isTrue(yield* start);
+        active = "work";
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual([...served], ["home"]);
+        active = "home";
+        served.clear();
+        yield* TestClock.adjust("30 seconds");
+        assert.deepEqual([...served], ["home"]);
+        served.clear();
+        switchTo = "work";
+        yield* TestClock.adjust("30 seconds");
+        assert.equal(active, "work");
+        assert.deepEqual([...served], []);
+        // Published there by hand, so not ours to remove.
+        served.add("work");
+        yield* TestClock.adjust("30 seconds");
+        assert.deepEqual([...served], ["work"]);
+        served.clear();
+        active = "home";
+        yield* TestClock.adjust("30 seconds");
+        active = "work";
+      }).pipe(Effect.scoped);
+
+      assert.isFalse(yield* start.pipe(Effect.scoped));
+      assert.deepEqual([...served], ["home"]);
+      assert.equal(remembered, "home.ts.net");
+    }),
   );
 
   it.effect("manageTailscaleServe claims an empty Serve port after a failed startup read", () =>

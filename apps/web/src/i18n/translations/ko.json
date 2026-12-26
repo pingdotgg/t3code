@@ -7644,6 +7644,7 @@
   "d239ed7c6e542da6": "WSL만",
   "b9afdfa7a2a0bdc8": "WSL 백엔드만 실행합니다. 이 설정을 바꾸면 T3 Code가 다시 시작됩니다.",
   "ba3bf51fa2a6ae22": "WSL만 실행",
+  "069f333e182f9f6c": ["일시 중지됨. Tailscale이 ", ["tailnet"], "에 연결되면 다시 켜집니다."],
   "6a8d63ab52d247dd": "Tailscale Serve를 사용해 MagicDNS HTTPS URL로 이 백엔드를 노출합니다.",
   "98d6a6eacdf5ff2b": "Tailscale HTTPS 켜기",
   "8eb707d9834e4ba3": [["url"], "에서 접근 가능"],

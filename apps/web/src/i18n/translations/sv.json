@@ -8142,6 +8142,7 @@
   "d239ed7c6e542da6": "Endast WSL",
   "b9afdfa7a2a0bdc8": "Kör bara WSL-backenden. T3 Code startar om när detta ändras.",
   "ba3bf51fa2a6ae22": "Kör endast WSL",
+  "069f333e182f9f6c": ["Pausad. Slås på igen när Tailscale är anslutet till ", ["tailnet"], "."],
   "6a8d63ab52d247dd": "Använd Tailscale Serve för att exponera den här backenden via en HTTPS-URL i MagicDNS.",
   "98d6a6eacdf5ff2b": "Aktivera Tailscale HTTPS",
   "8eb707d9834e4ba3": ["Nås på ", ["url"]],
