@@ -879,7 +879,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             ? yield* pruneEventsOffline(throughSequence, head)
             : yield* pruneEvents(throughSequence, head, betweenPages);
         }
-        // After a clock correction, start a fresh retention window before pruning.
+        // A mark from the future was left by a clock that ran ahead and would block pruning until then.
+        // If the clock is behind now instead, the next prune may come early: clients then resume
+        // from a snapshot.
         if (mark === undefined || markAgeMs < 0 || markIsDue) {
           yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
         }

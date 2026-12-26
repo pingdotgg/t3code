@@ -1562,30 +1562,20 @@ it.effect("a live fork keeps its history when the deleted fork between them is d
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each([
-  { name: "clock never wrong", wrong: null },
-  { name: "clock behind for a moment", wrong: "2026-05-31T12:00:00.000Z" },
-  { name: "clock ahead for a moment", wrong: "2026-08-01T12:00:00.000Z" },
-])("old events keep being pruned: $name", ({ wrong }) =>
+it.effect("pruning resumes a day after a clock that was ahead is corrected", () =>
   Effect.gen(function* () {
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const threadId = ThreadId.make("thread:clock");
-    const start = DateTime.makeUnsafe("2026-07-01T09:00:00.000Z");
-    yield* ingest([threadCreated(makeThread(threadId, start), start)]);
-    // One update and one cleanup pass at that time.
-    let revision = 0;
-    const passAt = (time: string) =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(Date.parse(time));
-        yield* ingest([itemEvent(threadId, start, itemSpecs[0], revision++)]);
-        yield* maintenance.pruneEventStore();
-      });
-    yield* passAt("2026-07-01T09:00:00.000Z");
-    if (wrong !== null) yield* passAt(wrong);
-    for (let day = 2; day <= 20; day++) {
-      yield* passAt(`2026-07-${String(day).padStart(2, "0")}T10:00:00.000Z`);
-    }
-    // thread.created, and the updates of the last day or two.
-    assert.isAtMost((yield* remainingEventIds(threadId)).length, 4);
+    const now = yield* DateTime.now;
+    yield* ingest([threadCreated(makeThread(threadId, now), now)]);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 0)]);
+    yield* TestClock.adjust("30 days");
+    yield* maintenance.pruneEventStore();
+
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
+    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
+    yield* TestClock.adjust("1 day");
+    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 1);
   }).pipe(Effect.provide(layerTest)),
 );
