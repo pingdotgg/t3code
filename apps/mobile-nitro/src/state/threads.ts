@@ -127,6 +127,17 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
 
+/** apps/mobile's: whether a project has any thread, loaded or only counted as older settled. */
+export const projectHasThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.family((projectId: ProjectId) =>
+    Atom.make((get) => {
+      const older = get(olderSettledThreads.olderSettledAtom(environmentId))?.counts;
+      const loaded = get(environmentThreadShells.environmentThreadRefsByProjectAtom(environmentId));
+      return (older?.get(projectId) ?? 0) + (loaded.get(projectId)?.length ?? 0) > 0;
+    }).pipe(Atom.withLabel(`nitro:project-has-threads:${environmentId}:${projectId}`)),
+  ),
+);
+
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.
 let foregroundReturns = 0;
 const foregroundReturnsAtom = Atom.make((get) => {
