@@ -1310,7 +1310,13 @@ describe("pull request watch fingerprints", () => {
 
 describe("head workflow runs", () => {
   const url = "https://github.com/acme/web/actions/runs/51531903326";
-  const run = { __typename: "WorkflowRun", id: "WFR_1", url, workflow: { name: "CI" } };
+  const run = {
+    __typename: "WorkflowRun",
+    event: "push",
+    id: "WFR_1",
+    url,
+    workflow: { name: "CI" },
+  };
   const suite = { status: "COMPLETED", conclusion: "SUCCESS", workflowRun: run };
   const read = (suites: ReadonlyArray<Record<string, unknown>>, totalCount = suites.length) =>
     toHeadWorkflowRuns({
@@ -1324,6 +1330,10 @@ describe("head workflow runs", () => {
   // Undefined sends the caller to the runs API, which alone can tell these apart.
   it.each([
     { name: "a run the credential may not see", runs: read([{ ...suite, workflowRun: null }]) },
+    {
+      name: "a dispatch missing its branch",
+      runs: read([{ ...suite, branch: null, workflowRun: { ...run, event: "workflow_dispatch" } }]),
+    },
     { name: "more suites than one page", runs: read([suite], 101) },
   ])("does not vouch for $name", ({ runs }) => {
     expect(runs).toBeUndefined();
@@ -1333,11 +1343,11 @@ describe("head workflow runs", () => {
     const queued = { ...suite, status: "QUEUED", conclusion: null };
     expect(read([suite, queued])).toEqual({
       awaitingApproval: false,
-      unfinished: [{ pullRequestNumbers: [], id: 51531903326, name: "CI", url, status: "pending" }],
+      checks: [{ pullRequestNumbers: [], id: 51531903326, name: "CI", url, status: "pending" }],
     });
     expect(read([{ ...suite, conclusion: "ACTION_REQUIRED" }])).toEqual({
       awaitingApproval: true,
-      unfinished: [],
+      checks: [],
     });
   });
 });

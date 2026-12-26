@@ -1247,14 +1247,14 @@ export declare namespace PullRequestCore {
 }
 
 /** Represents a Git reference. */
-export const RepositoryDefaultBranchRefRef = Schema.Struct({
+export const DefaultBranchRefRef = Schema.Struct({
   /** The ref name. */
   name: Schema.String,
   /** A list of rules from active Repository and Organization rulesets that apply to this ref. */
   rules: Schema.NullOr(PullRequestMergeRules),
   ...PullRequestLinearHistory.fields
 })
-export interface RepositoryDefaultBranchRefRef extends Schema.Struct.Type<typeof RepositoryDefaultBranchRefRef.fields> {}
+export interface DefaultBranchRefRef extends Schema.Struct.Type<typeof DefaultBranchRefRef.fields> {}
 
 /** Represents a Git reference. */
 export const PullRequestOverviewRepositoryPullRequestBaseRefRef = Schema.Struct({
@@ -1284,7 +1284,7 @@ export const PullRequestOverviewRepositoryRepository = Schema.Struct({
   /** The users permission level on the repository. Will return null if authenticated as an GitHub App. */
   viewerPermission: Schema.NullOr(GraphQL.enumLiterals(Shared.RepositoryPermission.literals)),
   /** The Ref associated with the repository's default branch. */
-  defaultBranchRef: Schema.NullOr(RepositoryDefaultBranchRefRef),
+  defaultBranchRef: Schema.NullOr(DefaultBranchRefRef),
   /** Returns a single pull request from the current repository by number. */
   pullRequest: Schema.NullOr(PullRequestOverviewRepositoryPullRequestPullRequest)
 })
@@ -1614,6 +1614,13 @@ export declare namespace PullRequestBaseMergeRules {
   export type Result = typeof PullRequestBaseMergeRules.result.Type
 }
 
+/** Represents a Git reference. */
+export const BranchRef = Schema.Struct({
+  /** The ref name. */
+  name: Schema.String
+})
+export interface BranchRef extends Schema.Struct.Type<typeof BranchRef.fields> {}
+
 /** A workflow contains meta information about an Actions workflow file. */
 export const NodesWorkflowRunWorkflowWorkflow = Schema.Struct({
   /** The name of the workflow. */
@@ -1623,6 +1630,8 @@ export interface NodesWorkflowRunWorkflowWorkflow extends Schema.Struct.Type<typ
 
 /** A workflow run. */
 export const NodesWorkflowRunWorkflowRun = Schema.Struct({
+  /** The event that triggered the workflow run */
+  event: Schema.String,
   /** The Node ID of the WorkflowRun object */
   id: Shared.ID,
   /** The HTTP URL for this workflow run */
@@ -1638,6 +1647,8 @@ export const NodesCheckSuite = Schema.Struct({
   status: GraphQL.enumLiterals(Shared.CheckStatusState.literals),
   /** The conclusion of this check suite. */
   conclusion: Schema.NullOr(GraphQL.enumLiterals(Shared.CheckConclusionState.literals)),
+  /** The name of the branch for this check suite. */
+  branch: Schema.NullOr(BranchRef),
   /** The workflow run associated with this check suite. */
   workflowRun: Schema.NullOr(NodesWorkflowRunWorkflowRun)
 })
@@ -1690,6 +1701,10 @@ export const PullRequestCheckContextsRepositoryPullRequestPullRequest = Schema.S
   state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
   headRefOid: Shared.GitObjectID,
+  /** Identifies the name of the head Ref associated with the pull request, even if the ref has been deleted. */
+  headRefName: Schema.String,
+  /** The head and base repositories are different. */
+  isCrossRepository: Schema.Boolean,
   /** A list of commits present in this pull request's head branch not present in the base branch. */
   commits: PullRequestCheckContextsRepositoryPullRequestCommitsPullRequestCommitConnection
 })
@@ -1714,7 +1729,7 @@ export const PullRequestCheckContexts = GraphQL.query("PullRequestCheckContexts"
       { name: "workflowRuns", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){state headRefOid commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){state headRefOid headRefName isCrossRepository commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion branch{name}workflowRun{event id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
     ],
     fragments: [
       { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...CheckContextBase...on StatusContext{isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}}"] },
@@ -3127,18 +3142,11 @@ export declare namespace PullRequestBranchToDelete {
   export type Result = typeof PullRequestBranchToDelete.result.Type
 }
 
-/** Represents a Git reference. */
-export const NodeDefaultBranchRefRef = Schema.Struct({
-  /** The ref name. */
-  name: Schema.String
-})
-export interface NodeDefaultBranchRefRef extends Schema.Struct.Type<typeof NodeDefaultBranchRefRef.fields> {}
-
 /** A repository contains the content for a project. */
 export const NodeRepository = Schema.Struct({
   __typename: Schema.Literal("Repository"),
   /** The Ref associated with the repository's default branch. */
-  defaultBranchRef: Schema.NullOr(NodeDefaultBranchRefRef),
+  defaultBranchRef: Schema.NullOr(BranchRef),
   /** Fetch a given ref from the repository */
   ref: Schema.NullOr(PullRequestCoreLegacyRepositoryPullRequestBaseRefRef)
 })
