@@ -147,11 +147,7 @@ private final class T3SocksConnection {
   private var closed = false
   // Plain HTTP only: the page names the stand-in hosts, the environment's servers the real ones.
   // Both swap on every connection, since a page under one name can load from the other.
-  // Renaming the page's offer to compress WebSocket messages keeps the names in them readable.
-  private var toServer = T3HostSwap(
-    T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) } + [
-      (from: "\r\nSec-WebSocket-Extensions:", to: "\r\nOff-WebSocket-Extensions:")
-    ])
+  private var toServer = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) })
   private var toPage = T3HostSwap([])
   private var replyStart: [UInt8] = []
   private var framesToServer: T3FrameSwap?
@@ -280,10 +276,17 @@ private final class T3SocksConnection {
   /// The page's first bytes decide: a TLS handshake is left alone, anything else is plain HTTP.
   private func swapToServer(_ data: Data) -> Data {
     if let swapped = framesToServer?.apply(data, toServer) { return swapped }
+    var data = data
     if !toServer.isDecided {
       let plain = data.first != 0x16
       toServer.decide(plain)
       toPage.decide(plain)
+      // A WebSocket opens its own connection with a GET. Renaming its offer to compress messages
+      // keeps the names in them readable.
+      let offer = data.range(of: Data("\r\nSec-WebSocket-Extensions:".utf8))
+      if let offer, data.starts(with: "GET ".utf8) {
+        data.replaceSubrange(offer, with: "\r\nOff-WebSocket-Extensions:".utf8)
+      }
     }
     return toServer.isEnabled ? toServer.apply(data) : data
   }
@@ -364,6 +367,10 @@ private func isDigit(_ byte: UInt8?) -> Bool { byte.map { (0x30...0x39).contains
 /// the Host header always arrives whole.
 struct T3HostSwap {
   private var swaps: [(from: [UInt8], to: [UInt8])]
+  // The swaps a byte comes first in, and second in, as one bit each. Checking both at once skips
+  // nearly every byte with a single branch that the CPU predicts well.
+  private var firsts = [UInt8](repeating: 0, count: 256)
+  private var seconds = [UInt8](repeating: 0, count: 256)
   private(set) var isDecided = false
   private(set) var isEnabled = false
 
@@ -371,6 +378,10 @@ struct T3HostSwap {
     self.swaps = swaps.map { (from: Array($0.from.utf8), to: Array($0.to.utf8)) }
     precondition(
       self.swaps.allSatisfy { $0.from.count == $0.to.count }, "a swap must keep message lengths")
+    for (bit, swap) in self.swaps.enumerated() {
+      firsts[Int(swap.from[0])] |= 1 << bit
+      seconds[Int(swap.from[1])] |= 1 << bit
+    }
   }
 
   mutating func decide(_ enabled: Bool) {
@@ -385,7 +396,11 @@ struct T3HostSwap {
   func apply(_ data: Data) -> Data {
     var bytes = [UInt8](data)
     var index = 0
-    scan: while index < bytes.count {
+    scan: while index + 1 < bytes.count {
+      guard firsts[Int(bytes[index])] & seconds[Int(bytes[index + 1])] != 0 else {
+        index += 1
+        continue
+      }
       for (from, to) in swaps where bytes[index] == from[0] {
         guard let end = matchEnd(of: from, to: to, in: bytes, at: index) else { continue }
         // 127.0.0.1 is also part of 127.0.0.10, another address.
@@ -433,25 +448,28 @@ struct T3FrameSwap {
   private var remaining = 0
 
   mutating func apply(_ data: Data, _ swap: T3HostSwap) -> Data {
-    var bytes = [UInt8](data)
-    var index = 0
-    while index < bytes.count {
+    var data = data
+    var index = data.startIndex
+    while index < data.endIndex {
       if remaining == 0 {
-        header.append(bytes[index])
+        header.append(data[index])
         index += 1
         readHeader()
         continue
       }
-      let count = min(bytes.count - index, remaining)
-      for offset in 0..<count { bytes[index + offset] ^= key[(position + offset) % 4] }
-      let swapped = swap.apply(Data(bytes[index..<(index + count)]))
-      for (offset, byte) in swapped.enumerated() {
-        bytes[index + offset] = byte ^ key[(position + offset) % 4]
-      }
-      index += count
-      position += count
-      remaining -= count
+      let part = index..<min(index + remaining, data.endIndex)
+      data.replaceSubrange(part, with: masked(swap.apply(masked(data[part]))))
+      index = part.upperBound
+      position += part.count
+      remaining -= part.count
     }
+    return data
+  }
+
+  /// Masking twice gives the payload back.
+  private func masked(_ payload: Data) -> Data {
+    var bytes = [UInt8](payload)
+    for index in bytes.indices { bytes[index] ^= key[(position + index) % 4] }
     return Data(bytes)
   }
 
