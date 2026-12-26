@@ -276,6 +276,12 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    (left.pendingEdits?.length ?? 0) === (right.pendingEdits?.length ?? 0) &&
+    (left.pendingEdits ?? []).every(
+      (edit, i) =>
+        edit.id === right.pendingEdits?.[i]?.id &&
+        edit.editedAt === right.pendingEdits?.[i]?.editedAt,
+    ) &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
     left.conflicting === right.conflicting &&
@@ -706,12 +712,16 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   ) {
     const now = yield* Clock.currentTimeMillis;
     const last = lastReads.get(group.key);
-    const plan = planRead(group, last, fingerprint, now);
+    // Confirm an edit against a fresh conversation, even when the fingerprint is unchanged.
+    const settling = group.targets.some(({ watch }) => watch.pendingEdits?.length);
+    const plan = settling
+      ? { detail: true, activity: true }
+      : planRead(group, last, fingerprint, now);
     if (!plan.detail) return;
     const newWatch =
       last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)));
     let pending = newWatch ? undefined : last.pending;
-    const restart = last?.remarksComplete === false && !pending;
+    const restart = (settling || last?.remarksComplete === false) && !pending;
     if (newWatch || restart || (fingerprint !== null && last.remarks !== fingerprint.remarks)) {
       // A new watch or changed host remarks needs a fresh view of every tail.
       threadTails.delete(group.key);
@@ -818,7 +828,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         pending = undefined;
       } else if (pending) {
         const since = Math.min(
-          ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
+          ...group.targets.map(({ watch }) =>
+            Math.min(
+              Date.parse(watch.remarksThrough),
+              ...(watch.pendingEdits ?? []).map((e) => Date.parse(e.editedAt)),
+            ),
+          ),
         );
         for (const comment of page.comments) {
           if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
@@ -894,7 +909,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget({ ...group, targets }, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now, !reread);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({

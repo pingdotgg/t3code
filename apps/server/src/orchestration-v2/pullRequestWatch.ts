@@ -38,7 +38,11 @@ export type PullRequestWatchChange =
       readonly failing: ReadonlyArray<PullRequestCheck>;
     }
   | { readonly kind: "checks-awaiting-approval"; readonly checks: ReadonlyArray<PullRequestCheck> }
-  | { readonly kind: "remarks"; readonly remarks: ReadonlyArray<PullRequestComment> }
+  | {
+      readonly kind: "remarks";
+      readonly edited?: true;
+      readonly remarks: ReadonlyArray<PullRequestComment>;
+    }
   | { readonly kind: "no-checks"; readonly minutes: number }
   | { readonly kind: "conflicting" }
   | { readonly kind: "needs-rebase" }
@@ -157,6 +161,7 @@ export function evaluatePullRequestWatch(
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
+  complete = true,
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -355,24 +360,55 @@ export function evaluatePullRequestWatch(
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
-  const fresh = (remarks ?? []).filter((remark) => {
-    const at = Date.parse(activeAt(remark));
-    return (
-      (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
-    );
-  });
+  const afterCursor = (id: string, timestamp: string) => {
+    const at = Date.parse(timestamp);
+    return at > through || (at === through && !watch.remarkIds.includes(id));
+  };
+  // An edit must survive a second complete read. A newer, unrelated remark can move the
+  // cursor while it settles, so remember each pending revision separately, never its body.
+  const pending = new Map(watch.pendingEdits?.map(({ id, editedAt }) => [id, editedAt] as const));
+  const settling = new Map(remarks === null || !complete ? pending : undefined);
+  const fresh: PullRequestComment[] = [];
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
-  const actionable = fresh.filter(
-    (remark) => !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures),
-  );
-  for (const remark of actionable) {
-    if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
-    const digest = preMergeFailuresDigest(remark.body);
+  const added: PullRequestComment[] = [];
+  const edited: PullRequestComment[] = [];
+  for (const remark of remarks ?? []) {
+    if (remark.author?.login.toLowerCase() === own) continue;
+    const prior = pending.get(remark.id);
+    if (afterCursor(remark.id, activeAt(remark))) fresh.push(remark);
+    else if (!prior) continue;
+    if (prior && Date.parse(activeAt(remark)) < Date.parse(prior)) {
+      settling.set(remark.id, prior);
+      continue;
+    }
+    if (isReviewAcknowledgement(remark, watch.reportedPreMergeFailures)) continue;
+    const edit =
+      remark.editedAt &&
+      Date.parse(remark.editedAt) > Date.parse(remark.createdAt) &&
+      !afterCursor(remark.id, remark.createdAt)
+        ? remark.editedAt
+        : undefined;
+    const reviewBot = remark.kind === "issue-comment" ? botLogin(remark) : undefined;
+    const digest = reviewBot === "coderabbitai" ? preMergeFailuresDigest(remark.body) : null;
+    const reported =
+      reportedPreMergeFailures?.remarkId === remark.id ? reportedPreMergeFailures.digest : null;
+    // Submitted reviews and a known review outcome are already actionable.
+    const outcome =
+      remark.kind === "review" ||
+      digest !== reported ||
+      (reviewBot === "chatgpt-codex-connector" &&
+        remark.body.startsWith("<!-- codex-pull-request-review-summary -->"));
+    if (edit && !outcome && (!complete || prior !== edit)) {
+      settling.set(remark.id, edit);
+      continue;
+    }
+    settling.delete(remark.id);
+    (edit ? edited : added).push(remark);
     if (digest !== null) reportedPreMergeFailures = { remarkId: remark.id, digest };
-    else if (reportedPreMergeFailures?.remarkId === remark.id) reportedPreMergeFailures = undefined;
+    else if (reported !== null) reportedPreMergeFailures = undefined;
   }
-  if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
+  if (added.length > 0) changes.push({ kind: "remarks", remarks: added });
+  if (edited.length > 0) changes.push({ kind: "remarks", edited: true, remarks: edited });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
   const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
@@ -427,6 +463,9 @@ export function evaluatePullRequestWatch(
       awaitingApproval,
       remarksThrough,
       remarkIds,
+      ...(settling.size > 0 && {
+        pendingEdits: Array.from(settling, ([id, editedAt]) => ({ id, editedAt })),
+      }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
@@ -598,7 +637,7 @@ function changeLines(
       ];
     case "remarks":
       return [
-        `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
+        `- ${change.remarks.length} ${change.edited ? "edited" : "new"} ${change.remarks.length === 1 ? "comment" : "comments"}:`,
         ...listed(change.remarks, (remark) => {
           const where = remark.path === null ? "" : ` on ${remark.path}`;
           const body = snippet(remark.body);
@@ -793,7 +832,9 @@ export function pullRequestWatchMessage(input: {
       change.kind === "needs-rebase" ||
       change.kind === "merge-queue-removed",
   );
-  const summary = changes.map((change) => SUMMARY[change.kind]);
+  const summary = changes.map((change) =>
+    change.kind === "remarks" && change.edited ? "edited comments" : SUMMARY[change.kind],
+  );
   if (exhausted) summary.push("stopped watching");
   return {
     text: watchText(input.number, input.url, lines, exhausted),

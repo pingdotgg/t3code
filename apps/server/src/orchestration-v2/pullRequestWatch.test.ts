@@ -12,8 +12,10 @@ import {
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (
-  ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
-) => evaluate(...args, 0);
+  watch: ThreadPullRequestWatch,
+  detail: Parameters<typeof evaluate>[1],
+  remarks: ReadonlyArray<PullRequestComment> | null,
+) => evaluate(watch, detail, remarks, 0);
 
 const STARTED = "2026-10-02T12:00:00.000Z";
 
@@ -854,7 +856,7 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
-  it("reports edits after the watermark once and counts them toward the wake limit", () => {
+  it("counts only the final edit after a burst toward the wake limit", () => {
     const old = remark("greptile[bot]", "2026-10-02T11:00:00Z");
     const watching = watch({
       headSha: "aaaaaaaaaa",
@@ -863,13 +865,29 @@ describe("evaluatePullRequestWatch", () => {
     });
     assert.deepEqual(evaluatePullRequestWatch(watching, detail(), [old]).changes, []);
     const edited = { ...old, editedAt: "2026-10-02T12:06:00Z" };
-    const report = evaluatePullRequestWatch(watching, detail(), [edited]);
-    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [edited] }]);
+    const first = evaluatePullRequestWatch(watching, detail(), [
+      { ...edited, body: "reviewing", editedAt: "2026-10-02T12:04:00Z" },
+    ]);
+    const last = evaluatePullRequestWatch(first.next, detail(), [edited]);
+    assert.deepEqual(first.changes, []);
+    assert.deepEqual(last.changes, []);
+    const unread = evaluatePullRequestWatch(last.next, detail(), null);
+    const report = evaluatePullRequestWatch(unread.next, detail(), [edited]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", edited: true, remarks: [edited] }]);
+    const notice = pullRequestWatchMessage({
+      number: 1,
+      url: "https://github.com/o/r/pull/1",
+      baseBranch: "main",
+      headSha: report.next.headSha,
+      report,
+    });
+    assert.include(notice.text, "1 edited comment");
+    assert.equal(notice.notification.summary, "#1: edited comments, stopped watching");
     assert.equal(report.next.remarksThrough, edited.editedAt);
     assert.deepEqual(report.next.remarkIds, [old.id]);
     assert.isTrue(report.exhausted);
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [edited]).changes, []);
-    const late = { ...edited, id: "late" };
+    const late = { ...old, id: "late", createdAt: edited.editedAt };
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [edited, late]).changes, [
       { kind: "remarks", remarks: [late] },
     ]);
@@ -945,7 +963,7 @@ describe("evaluatePullRequestWatch", () => {
       editedAt: "2026-10-02T12:06:00Z",
     };
     const result = evaluatePullRequestWatch(first.next, detail(), [completed]);
-    assert.deepEqual(result.changes, [{ kind: "remarks", remarks: [completed] }]);
+    assert.deepEqual(result.changes, [{ kind: "remarks", edited: true, remarks: [completed] }]);
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
 
