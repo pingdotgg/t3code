@@ -147,11 +147,7 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
-    input.previousState.toolExposure === input.state.toolExposure &&
-    // Sent bare, a pasted envelope would be unwrapped as T3's own when the agent replays it.
-    !(
-      T3_PROMPT_START.test(input.prompt) && stripT3PromptInstructions(input.prompt) !== input.prompt
-    )
+    input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
   }
@@ -159,9 +155,14 @@ export function t3AcpPromptWithInstructions(input: {
 }
 
 const T3_PROMPT_START = /^<(?:user_request|t3_code(?:_orchestration)?_instructions)>/;
-// Matches the heading T3's instructions open with, so a user's own tags stay.
-const T3_REQUEST_FIRST_ENVELOPE =
-  /^<user_request>\r?\n([\s\S]*)\r?\n<\/user_request>\r?\n\r?\n<t3_code_instructions>\r?\n## T3 Code interaction mode: [\s\S]*?<\/t3_code_instructions>/d;
+const T3_REQUEST_OPEN = "<user_request>\n";
+const T3_INSTRUCTIONS_CLOSE = "</t3_code_instructions>";
+// The whole mode text identifies T3's envelope, so a user's own tags stay. Agents replay old
+// prompts: when a mode text changes, keep the previous wording here.
+const T3_REQUEST_CLOSES = [
+  T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+  T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS,
+].map((mode) => `\n</user_request>\n\n<t3_code_instructions>\n${mode}\n`);
 // Instructions-first: Cursor's envelope, and ACP conversations from before the request went first.
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
   /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/d;
@@ -196,6 +197,23 @@ function isT3RuntimeBlock(text: string): boolean {
   );
 }
 
+/** The request in T3's request-first envelope; the last close wins because a request can quote an envelope. */
+function requestFirstRange(text: string): readonly [start: number, end: number] | undefined {
+  if (!text.startsWith(T3_REQUEST_OPEN)) return undefined;
+  const [end, close] = T3_REQUEST_CLOSES.map(
+    (close) => [text.lastIndexOf(close), close] as const,
+  ).reduce((last, next) => (next[0] > last[0] ? next : last));
+  if (end < T3_REQUEST_OPEN.length) return undefined;
+  const afterMode = text.slice(end + close.length);
+  if (!afterMode.startsWith(T3_INSTRUCTIONS_CLOSE) && !afterMode.startsWith("\n## T3 Code ")) {
+    return undefined;
+  }
+  const instructionsEnd = afterMode.indexOf(T3_INSTRUCTIONS_CLOSE);
+  if (instructionsEnd === -1) return undefined;
+  const rest = afterMode.slice(instructionsEnd + T3_INSTRUCTIONS_CLOSE.length).trimStart();
+  return rest === "" || isT3RuntimeBlock(rest) ? [T3_REQUEST_OPEN.length, end] : undefined;
+}
+
 /** The display cut can split the envelope or a trailing runtime block. */
 export function mayContainT3PromptInstructions(text: string): boolean {
   return T3_PROMPT_START.test(text) || text.includes(T3_RUNTIME_START);
@@ -203,11 +221,8 @@ export function mayContainT3PromptInstructions(text: string): boolean {
 
 /** Where the user's own text sits in an echoed or replayed prompt; all of `text` when T3 added nothing. */
 export function t3UserTextRange(text: string): readonly [start: number, end: number] {
-  const [envelope, request] = T3_REQUEST_FIRST_ENVELOPE.exec(text)?.indices ?? [];
-  if (envelope !== undefined && request !== undefined) {
-    const rest = text.slice(envelope[1]).trimStart();
-    if (rest === "" || isT3RuntimeBlock(rest)) return request;
-  }
+  const requestFirst = requestFirstRange(text);
+  if (requestFirst !== undefined) return requestFirst;
   const instructionsFirst = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text)?.indices;
   const instructionsFirstRequest = instructionsFirst?.[1] ?? instructionsFirst?.[2];
   if (instructionsFirstRequest !== undefined) return instructionsFirstRequest;
