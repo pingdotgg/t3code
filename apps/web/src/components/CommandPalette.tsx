@@ -103,6 +103,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 import { useStore } from "zustand";
@@ -470,7 +471,10 @@ function OpenCommandPaletteDialog(props: {
   const { query, views: viewStack } = searchState;
   const viewGeneration = useRef(0);
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
-  const deferredQuery = useDeferredValue(query);
+  const lazyQuery = useDeferredValue(query);
+  // Enter applies the typed text at once, so it never runs a row that older text left on screen.
+  const [enteredSearch, setEnteredSearch] = useState<typeof searchState | null>(null);
+  const deferredQuery = enteredSearch === searchState ? query : lazyQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
   const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
@@ -3040,6 +3044,13 @@ function OpenCommandPaletteDialog(props: {
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
+  const findActiveItem = useStableCallback(
+    (highlightedItemValue: string | null) =>
+      findHighlightedCommandPaletteItem(displayedGroups, highlightedItemValue) ??
+      (autoHighlightsFirstRow
+        ? findHighlightedCommandPaletteItem(displayedGroups, resultRows.itemValues[0] ?? null)
+        : null),
+  );
 
   const inputPlaceholder =
     workspaceFolder !== null
@@ -3174,11 +3185,7 @@ function OpenCommandPaletteDialog(props: {
       context: { modelPickerOpen: false, editableFocus: true },
     });
     if (command === "thread.pin") {
-      const highlightedItem = findHighlightedCommandPaletteItem(
-        displayedGroups,
-        highlightedItemValue ??
-          (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
-      );
+      const highlightedItem = findActiveItem(highlightedItemValue);
       if (highlightedItem?.kind === "action" && highlightedItem.pin) {
         event.preventDefault();
         event.stopPropagation();
@@ -3321,19 +3328,18 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    const firstItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-      const highlightedItem = findHighlightedCommandPaletteItem(
-        displayedGroups,
-        highlightedItemValue ?? firstItemValue ?? null,
-      );
-      if (highlightedItem) {
+      const rowsAreStale = deferredQuery !== query;
+      if (rowsAreStale) flushSync(() => setEnteredSearch(searchState));
+      // The new rows move the highlight to whatever took its position, so look up the row chosen before.
+      const highlightedItem = findActiveItem(highlightedItemValue);
+      if (highlightedItem || rowsAreStale) {
         (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
         event.preventDefault();
         event.stopPropagation();
-        executeItem(highlightedItem);
       }
+      if (highlightedItem) executeItem(highlightedItem);
     }
   }
 

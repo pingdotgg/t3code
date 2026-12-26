@@ -305,4 +305,44 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-17"));
   });
+
+  it.each([
+    { name: "opens the typed thread", text: "alpha 7", opens: "/local/alpha-7" },
+    { name: "runs nothing without a match", text: "zzz", opens: "/" },
+    {
+      name: "drops an ArrowDown choice that no longer matches",
+      text: "alpha 7",
+      arrow: true,
+      opens: "/local/alpha-7",
+    },
+    {
+      name: "keeps a mouse choice that still matches",
+      settled: "alpha",
+      text: "alpha 1",
+      hover: /alpha 12/,
+      opens: "/local/alpha-12",
+    },
+  ])("Enter before the rows follow the text $name", async (row) => {
+    const { settled = "", text, arrow, hover, opens } = row;
+    setup({ projects: [makeProject("server")], threads: makeSearchableThreads(20) });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: settled });
+    const oldRow = page.getByRole("option", { name: hover ?? /New thread in server/ });
+    await expect.element(oldRow).toBeVisible();
+    const oldRowElement = oldRow.element();
+
+    // One task: the browser gets no chance to render the deferred rows between the events.
+    const input = page.getByRole("combobox").element() as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setValue.call(input, text);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    if (hover) oldRowElement.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    for (const key of arrow ? ["ArrowDown", "Enter"] : ["Enter"]) {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    }
+
+    await expect.element(oldRow).not.toBeInTheDocument();
+    expect(entities.handleNewThread).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(opens));
+  });
 });
