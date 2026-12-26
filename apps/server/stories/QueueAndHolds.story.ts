@@ -47,6 +47,41 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect("queues automatic wakes behind a usage limit instead of failing each one", () => {
+    const story = Story.make({ name: "queue-wake-behind-limit" });
+    const t1 = Thread.ref("queue-wake-behind-limit");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Usage limit reached",
+          class: "usage_limit",
+          code: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      Story.runs(t1, ["failed"]),
+
+      // Automatic wakes to the stopped thread queue instead of starting and failing.
+      Story.when(
+        Thread.queue(t1, "first wake", { createdBy: "agent", creationSource: "server" }),
+        Thread.queue(t1, "second wake", { createdBy: "agent", creationSource: "server" }),
+      ),
+      Story.runs(t1, ["failed", "queued", "queued"]),
+
+      // A user send after the reset runs first; completing it releases the queued wakes in order.
+      Story.advance("61 minutes"),
+      Story.when(Thread.send(t1, "continue")),
+      Story.turnStarts(t1, "continue"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "first wake"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "second wake"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed", "completed", "completed"]),
+    );
+  });
+
   it.effect("releases held agent messages once a later run completes, not the user's", () => {
     const story = Story.make({ name: "queue-release-held-agent" });
     const t1 = Thread.ref("held-agent");

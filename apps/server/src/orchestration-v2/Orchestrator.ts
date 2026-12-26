@@ -9959,7 +9959,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    // An automatic wake to a thread stopped on its provider's usage limit queues behind
+    // that run, where the queue starter holds it until the reset, instead of starting a
+    // turn that only fails the same way. User sends and continuations start as before.
+    const limitHeldRun =
+      activeRun === undefined &&
+      latestRun?.status === "failed" &&
+      !sentByUserFromClient &&
+      command.createdBy === "agent" &&
+      command.scheduledTaskId === undefined &&
+      command.idleCompaction === undefined &&
+      goalCommand === null &&
+      !freshContext &&
+      command.manualContinuationOfRunId === undefined &&
+      command.usageLimitContinuationOfRunId === undefined &&
+      command.restartContinuationOfRunId === undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
+      usageLimitHoldsQueue(projection, modelSelection.instanceId, yield* DateTime.now)
+        ? latestRun
+        : undefined;
+    const queueBehindRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitHeldRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
