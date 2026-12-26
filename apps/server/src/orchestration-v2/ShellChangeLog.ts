@@ -7,10 +7,8 @@ import {
   type ShellApplicationEvent,
 } from "./ShellStream.ts";
 
-// A changed row costs what a snapshot row does, about 1.6 KB decoded. A busy host's trimmed
-// snapshot (the 25 newest settled threads plus every open one) is about 50 rows, so a cursor with
-// more changes after it takes the snapshot. One replay batch reads all of them.
-const MAX_CHANGED_AGGREGATES = 50;
+// Far above what a resume sends, so subagent transcripts do not evict the threads a client lists.
+const MAX_RETAINED_AGGREGATES = 2_048;
 
 type ProjectChange = Extract<ShellApplicationEvent, { readonly aggregateKind: "project" }>;
 
@@ -39,7 +37,7 @@ export interface ShellChanges {
  * when it holds every change after it: commits publish here in sequence order and AUTOINCREMENT
  * leaves no gaps, so a gap, a repeat or an eviction moves its lower bound past that point.
  */
-export function makeShellChangeLog(maxChanges = MAX_CHANGED_AGGREGATES) {
+export function makeShellChangeLog(maxChanges = MAX_RETAINED_AGGREGATES) {
   // Ordered by each key's last change, oldest first.
   const changes = new Map<string, ShellChange>();
   let head: number | undefined;
