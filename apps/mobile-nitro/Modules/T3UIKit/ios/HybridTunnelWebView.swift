@@ -288,7 +288,8 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
     reportError(error)
   }
 
-  /// Links and redirects to loopback go to the stand-in host, which is the one the proxy carries.
+  /// Links and redirects to loopback go to a stand-in host, which the proxy carries; ones to
+  /// another site get the real host back in their address.
   func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
@@ -296,12 +297,12 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
   ) {
     let url = navigationAction.request.url
     guard let url, navigationAction.targetFrame?.isMainFrame ?? true,
-      T3Loopback.standIn(url) != url
+      T3Loopback.destination(url) != url
     else { return decisionHandler(.allow) }
     decisionHandler(.cancel)
-    // The same request at the stand-in host, so a form keeps its method, headers and body.
+    // The same request at its new address, so a form keeps its method, headers and body.
     var request = navigationAction.request
-    let target = T3Loopback.standIn(url)
+    let target = T3Loopback.destination(url)
     request.url = target
     requestedUrl = target
     webView.load(request)
