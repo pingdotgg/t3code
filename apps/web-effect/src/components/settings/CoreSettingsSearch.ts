@@ -228,7 +228,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<string, Marked>> = {
   labs: msg("Labs"),
   about: msg("About"),
   voice: msg("Voice"),
-  archived: msg("Archive"),
+  archived: msg({ context: "noun, settings page of archived threads" })`Archive`,
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
