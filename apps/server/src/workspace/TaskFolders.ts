@@ -286,7 +286,10 @@ export class TaskFolders extends Context.Service<
       /** The thread's branch, for a project that lays its folder out with its own command. */
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
-    }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
+    }) => Effect.Effect<
+      void,
+      TaskFolderError | TaskFolderCheckoutBlockedError | TaskFolderWorktreeUnregisteredError | E
+    >;
     /** The project's layout commands as its `t3.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
@@ -295,6 +298,9 @@ export class TaskFolders extends Context.Service<
 >()("t3/workspace/TaskFolders") {}
 
 const isTaskFolderError = Schema.is(TaskFolderError);
+
+const threadFolderName = (folder: string) =>
+  folder === "" ? "The thread's folder" : `The ${folder} folder`;
 
 /** A checkout that is not the thread's worktree sits where one of its worktrees belongs. */
 export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolderCheckoutBlockedError>()(
@@ -306,8 +312,21 @@ export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolde
   },
 ) {
   override get message(): string {
-    const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
-    return `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
+    return `${threadFolderName(this.folder)} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
+  }
+}
+
+/** The thread's own worktree is in place, but its repository no longer has it registered. */
+export class TaskFolderWorktreeUnregisteredError extends Schema.TaggedError<TaskFolderWorktreeUnregisteredError>()(
+  "TaskFolderWorktreeUnregisteredError",
+  {
+    worktreePath: Schema.String,
+    /** As in `TaskFolderCheckoutBlockedError`. */
+    folder: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `${threadFolderName(this.folder)} is no longer registered as a Git worktree. Its files are still there, including uncommitted changes. To continue from the last commit, move the folder somewhere safe and try again.`;
   }
 }
 
@@ -699,6 +718,29 @@ const make = Effect.gen(function* () {
         (yield* comparable(checkout.worktreePath))
       ? resolved
       : null;
+  });
+  /** For a checkout that is not linked: whether it was, until Git dropped its registration. */
+  const lostRegistration = Effect.fnUntraced(function* (
+    checkout: TaskFolderCheckout,
+    branch: string,
+  ) {
+    const gitDir = yield* gitDirPointer(checkout.worktreePath);
+    if (gitDir === null) return false;
+    // Git deletes `worktrees` with its last entry, so only the folder above it can be resolved.
+    const registrations = path.dirname(gitDir);
+    if (
+      path.basename(registrations) !== "worktrees" ||
+      (yield* comparable(path.dirname(registrations))) !==
+        (yield* comparable(yield* commonGitDir(checkout.repositoryPath)))
+    )
+      return false;
+    if (!(yield* exists(path.join(gitDir, "gitdir")))) return true;
+    // Another worktree took the name. One on the thread's branch is the thread's own, moved, and
+    // this folder a copy of it.
+    const head = yield* git
+      .currentBranch(checkout.worktreePath)
+      .pipe(Effect.orElseSucceed(() => null));
+    return head !== branch;
   });
   const unadoptable = Effect.fnUntraced(function* (checkout: TaskFolderCheckout, branch: string) {
     const resolved = yield* linkedGitDir(checkout);
@@ -2167,12 +2209,15 @@ const make = Effect.gen(function* () {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
         if ((yield* linkedGitDir(checkout)) !== null) return;
-        return yield* new TaskFolderCheckoutBlockedError({
+        const blocked = {
           worktreePath: checkout.worktreePath,
           folder: isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)
             ? path.relative(taskFolder.projectPath, checkout.worktreePath)
             : checkout.worktreePath,
-        });
+        };
+        return yield* (yield* lostRegistration(checkout, branch))
+          ? new TaskFolderWorktreeUnregisteredError(blocked)
+          : new TaskFolderCheckoutBlockedError(blocked);
       }
       // A parent it cannot make fails `recreate` too, which reports the checkout it was for.
       yield* fileSystem

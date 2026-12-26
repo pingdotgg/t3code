@@ -1607,6 +1607,7 @@ it.live.each([
             Effect.catch((error) => Effect.succeed(error.message)),
           );
         assert.notInclude(message, "separate checkout");
+        assert.include(message, "The web folder is no longer registered as a Git worktree.");
         assert.equal(yield* fileSystem.readFileString(draft), "uncommitted\n");
       }),
     ),
