@@ -521,6 +521,26 @@ describe("AgentScope service", () => {
     ),
   );
 
+  it.effect("stops agents still running when the server shuts down cleanly", () =>
+    Effect.gen(function* () {
+      const { unit, calls } = yield* withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+        Effect.gen(function* () {
+          const unit = unitOf(
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
+          );
+          exitedAgent(units, cgroupRoot, unit, {
+            populated: true,
+            oomPolicy: "continue",
+            oomKills: 0,
+            procs: [200],
+          });
+          return { unit, calls };
+        }),
+      );
+      expect(stopsOf(calls).flat(), "units stopped once the layer has closed").toContain(unit);
+    }),
+  );
+
   it.effect("startup waits only for the cleanup of leftover agents", () =>
     withFakeSystemd(
       ({ completed }) =>
