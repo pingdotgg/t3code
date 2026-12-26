@@ -40,10 +40,7 @@ import {
   mergeWithDefaultKeybindings,
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
-import {
-  neutralWhenCondition,
-  type BooleanOperator,
-} from "@t3tools/client-runtime/keybinding-when";
+import { settleUnsetConditions, unsetWhenCondition } from "@t3tools/client-runtime/keybinding-when";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -163,6 +160,8 @@ function KeybindingsSearchInput({
   );
 }
 
+type BooleanOperator = "and" | "or";
+
 function flattenWhenChildren(
   node: KeybindingWhenNode,
   operator: BooleanOperator,
@@ -206,10 +205,9 @@ function setConditionIdentifier(node: KeybindingWhenNode, identifier: string): K
 }
 
 function setConditionNegated(node: KeybindingWhenNode, negated: boolean): KeybindingWhenNode {
-  const parts = conditionParts(node);
-  if (!parts) return negated ? { type: "not", node } : node;
-  const identifier: KeybindingWhenNode = { type: "identifier", name: parts.identifier };
-  return negated ? { type: "not", node: identifier } : identifier;
+  // Keeps the inner node itself, so a row with no variable picked yet stays recognizable.
+  const inner = node.type === "not" ? node.node : node;
+  return negated ? { type: "not", node: inner } : inner;
 }
 
 function defaultWhenCondition(): KeybindingWhenNode {
@@ -499,10 +497,7 @@ function WhenExpressionNodeEditor({
   };
 
   const addCondition = () => {
-    const nextNode = buildWhenExpressionGroup(
-      [...children, neutralWhenCondition(operator)],
-      operator,
-    );
+    const nextNode = buildWhenExpressionGroup([...children, unsetWhenCondition()], operator);
     if (nextNode) onChange(nextNode);
   };
 
@@ -614,7 +609,8 @@ function WhenExpressionBuilder({
     }
   };
 
-  const updateExpressionValue = (nextValue: KeybindingWhenNode | undefined) => {
+  const updateExpressionValue = (edited: KeybindingWhenNode | undefined) => {
+    const nextValue = edited && settleUnsetConditions(edited);
     setExpressionDraft(whenAstToExpression(nextValue));
     onValidityChange?.(true);
     onChange(nextValue);
@@ -622,10 +618,10 @@ function WhenExpressionBuilder({
 
   const addRootCondition = () => {
     if (!value) {
-      updateExpressionValue(neutralWhenCondition("and"));
+      updateExpressionValue(unsetWhenCondition());
       return;
     }
-    updateExpressionValue({ type: "and", left: value, right: neutralWhenCondition("and") });
+    updateExpressionValue({ type: "and", left: value, right: unsetWhenCondition() });
   };
 
   const addRootGroup = () => {
