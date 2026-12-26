@@ -47,6 +47,14 @@ const AddDraft = Schema.Struct({
 export const SecretTarget = Schema.Literals(["config", "environment"]);
 export const ProjectOverrideValue = Schema.Literals(["inherit", "on", "off"]);
 
+/** apps/web's SaveFeedback: a field's latest save, shown next to its title. */
+export const SaveMarkState = Schema.Struct({
+  status: Schema.Literals(["saving", "saved", "failed"]),
+  /** Only the latest save of a field moves its mark. */
+  attempt: Schema.Number,
+});
+export type SaveMarkState = typeof SaveMarkState.Type;
+
 export const ManualRefreshStamp = Schema.Struct({
   refreshedAt: Schema.String,
   serverCheckedAt: Schema.NullOr(Schema.String),
@@ -58,8 +66,10 @@ export const ProvidersSettingsModel = Schema.Struct({
   updating: Schema.Array(ProviderInstanceId),
   /** "Update all" is running across the connected machines. */
   updatingAll: Schema.Boolean,
-  /** The version advisory popover that is open, as `${instanceId}:list` or `:editor`. */
-  advisoryOpen: Schema.NullOr(Schema.String),
+  /** Fields' latest saves, by `${instanceId}:${field}`. */
+  saveMarks: Schema.Record(Schema.String, SaveMarkState),
+  /** The provider whose More actions menu is open. */
+  actionsOpen: Schema.NullOr(ProviderInstanceId),
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
   auth: Schema.Record(ProviderInstanceId, AgentsAuthState),
@@ -94,10 +104,12 @@ export const ProvidersSettingsModel = Schema.Struct({
   /** The registry agent picked and prepared in the Provider step. */
   addAcpAgent: Schema.NullOr(AgentsAcpAgent),
   addSaving: Schema.Boolean,
+  /** The Details step's Advanced fold: instance ID and launch settings. */
+  addAdvancedOpen: Schema.Boolean,
+  /** How a new Codex runs: the Codex CLI, or T3 Code's own copy signed in to ChatGPT. */
+  addCodexAccount: Schema.Literals(["cli", "chatgpt"]),
   /** The registry instance just created; the wizard's Sign in step runs its sign-in. */
   addCreatedInstanceId: Schema.NullOr(ProviderInstanceId),
-  /** Sign in to Codex: the new instance's sign-in follows its save instead of closing. */
-  addSignIn: Schema.Boolean,
   /** A local ACP command's launch arguments, one per row. */
   addCommandArgs: Schema.Array(Schema.String),
   /** A local ACP command's environment; `restore` blanks sensitive values. */
@@ -167,10 +179,18 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
       }),
     ),
   },
-  ToggledAdvisory: { key: Schema.String, open: Schema.Boolean },
-  PressedCopyUpdateCommand: { provider: Schema.String, command: Schema.String },
-  CopiedUpdateCommand: { provider: Schema.String },
-  FailedCopyUpdateCommand: { provider: Schema.String, message: Schema.String },
+  ToggledActionsMenu: { instanceId: Schema.NullOr(ProviderInstanceId) },
+  PressedCopyUpdateCommand: {
+    provider: Schema.String,
+    command: Schema.String,
+    installs: Schema.Boolean,
+  },
+  CopiedUpdateCommand: { provider: Schema.String, installs: Schema.Boolean },
+  FailedCopyUpdateCommand: {
+    provider: Schema.String,
+    message: Schema.String,
+    installs: Schema.Boolean,
+  },
   ChangedDisplayName: { ...Instance, value: Schema.String },
   ChangedAccentColor: { ...Instance, value: Schema.String },
   PressedClearAccentColor: Instance,
@@ -201,10 +221,17 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedSaveNewVariable: {},
   PressedCancelNewVariable: {},
   CompletedMutation: NullableError,
+  CompletedFieldSave: { key: Schema.String, attempt: Schema.Number, ...NullableError },
+  ExpiredSaveMark: { key: Schema.String, attempt: Schema.Number },
   PressedDelete: Instance,
   PressedReset: Instance,
   PressedConfirmRemoval: {},
   PressedCancelRemoval: {},
+  CompletedRemoval: {
+    name: Schema.String,
+    kind: Schema.Literals(["delete", "reset"]),
+    ...NullableError,
+  },
   CompletedUninstallAcp: NullableError,
   ToggledModelHidden: { ...Instance, model: Schema.String, hidden: Schema.Boolean },
   PressedSetAllModelsHidden: { ...Instance, hidden: Schema.Boolean },
@@ -273,13 +300,14 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedAcpLocal: {},
   PressedAcpSearchRegistry: {},
   ToggledAddShowMore: {},
+  ToggledAddAdvanced: {},
+  ChangedAddCodexAccount: { value: Schema.Literals(["cli", "chatgpt"]) },
   PressedContinueWithChatGpt: {},
   ChangedChatGptAccountName: { value: Schema.String },
   RequestedCreateChatGptAccount: {},
   CreatedChatGptAccount: { instanceId: ProviderInstanceId, error: Schema.NullOr(Schema.String) },
   FailedCreateChatGptAccount: { error: Schema.String },
   PressedCreateProvider: {},
-  PressedSignInToCodex: {},
   PressedAddLocalArgument: {},
   ChangedLocalArgument: { index: Schema.Number, value: Schema.String },
   PressedRemoveLocalArgument: { index: Schema.Number },

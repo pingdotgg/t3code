@@ -20,7 +20,7 @@ const providersApp = Layer.mergeAll(
 const footerButton = (name: string) =>
   Locator.inside(Locator.attr("data-slot", "dialog-footer"), HtmlLocator.role("button", { name }));
 const addProvider = Locator.inside(
-  Locator.attr("data-provider-list"),
+  HtmlLocator.role("region", { name: "Providers" }),
   HtmlLocator.role("button", { name: "Add provider" }),
 );
 
@@ -41,7 +41,7 @@ it.effect(
 
       yield* play.click(HtmlLocator.role("radio", { name: "Claude" }));
       yield* play.click(footerButton("Next"));
-      const label = HtmlLocator.role("textbox", { name: "Label" });
+      const label = HtmlLocator.role("textbox", { name: "Name" });
       yield* play.type(label, "Work");
       yield* play.click(footerButton("Back"));
       yield* play.click(HtmlLocator.role("radio", { name: "Codex" }));
@@ -61,7 +61,7 @@ it.effect(
       yield* play.type(HtmlLocator.label("Environment variable name 1"), "API_KEY");
       yield* play.type(HtmlLocator.label("Environment variable value 1"), "fake-token-123");
       yield* play.click(footerButton("Next"));
-      yield* play.click(footerButton("Add instance"));
+      yield* play.click(footerButton("Add provider"));
       const instance = Object.values(host.serverConfig.settings.providerInstances).find(
         (entry) => entry.driver === "acpRegistry",
       );
@@ -75,7 +75,7 @@ it.effect(
 );
 
 it.effect(
-  "a registry agent goes through Identity to its Sign in step, and the flow needs one first",
+  "a registry agent goes through Details to its Sign in step, and the flow needs one first",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -88,12 +88,12 @@ it.effect(
       yield* play
         .expect(Locator.text("Select an ACP or configure one manually.", { exact: false }))
         .toExist();
-      yield* play.expect(HtmlLocator.role("textbox", { name: "Label" })).toHaveCount(0);
+      yield* play.expect(HtmlLocator.role("textbox", { name: "Name" })).toHaveCount(0);
 
       // The registry search waits out its debounce.
       yield* TestClock.adjust("300 millis");
       yield* play.click(HtmlLocator.role("button", { name: "Add Goose" }));
-      yield* play.expect(HtmlLocator.role("textbox", { name: "Label" })).toHaveValue("Goose");
+      yield* play.expect(HtmlLocator.role("textbox", { name: "Name" })).toHaveValue("Goose");
       yield* play.expect(Locator.text("v1.0.0 · npx", { exact: false })).toExist();
       yield* play.click(footerButton("Continue to sign-in"));
       assert.deepStrictEqual(

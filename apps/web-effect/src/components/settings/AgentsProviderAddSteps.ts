@@ -122,10 +122,10 @@ export function acpSelectionError(model: ProvidersSettingsModel, m: M): string |
 }
 
 const PROVIDER_STEP = msg({ context: "wizard step" })`Provider`;
-const IDENTITY_STEP = msg({ context: "wizard step" })`Identity`;
-export const ADD_STEPS = [PROVIDER_STEP, IDENTITY_STEP, msg({ context: "wizard step" })`Config`];
-const ACP_REGISTRY_STEPS = [PROVIDER_STEP, IDENTITY_STEP, msg({ context: "wizard step" })`Sign in`];
-const LOCAL_ACP_STEPS = [PROVIDER_STEP, IDENTITY_STEP];
+const DETAILS_STEP = msg({ context: "wizard step" })`Details`;
+export const ADD_STEPS = [PROVIDER_STEP, DETAILS_STEP];
+const ACP_REGISTRY_STEPS = [PROVIDER_STEP, DETAILS_STEP, msg({ context: "wizard step" })`Sign in`];
+const LOCAL_ACP_STEPS = [PROVIDER_STEP, DETAILS_STEP];
 
 /** apps/web's three wizards: a driver's Config, a registry agent's Sign in, or a local ACP's two steps. */
 export const addWizardSteps = (model: ProvidersSettingsModel) =>
@@ -167,8 +167,7 @@ export function addStepSummaries(
   driverLabel: string,
   m: M,
 ): ReadonlyArray<string | null> {
-  const label = model.addLabel.trim() || m(msg`${{ provider: driverLabel }} Workspace`);
-  if (model.addDriver !== ACP_REGISTRY_DRIVER) return [driverLabel, label, null];
+  if (model.addDriver !== ACP_REGISTRY_DRIVER) return [driverLabel, null];
   const agentId = textValue(model.addConfig, "agentId");
   return [
     model.addAcpMode === "local"
@@ -176,7 +175,7 @@ export function addStepSummaries(
       : model.addAcpMode === null
         ? (model.addAcpAgent?.name ?? null)
         : agentId || null,
-    label,
+    null,
     null,
   ];
 }
