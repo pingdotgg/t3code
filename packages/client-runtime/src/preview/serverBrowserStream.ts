@@ -103,6 +103,8 @@ export type PreviewStreamInput =
       readonly modifiers: number;
     }
   | { readonly type: "text"; readonly text: string }
+  /** The word a keyboard is composing, whole each time; `done` ends it with its final text. */
+  | { readonly type: "composition"; readonly text: string; readonly done: boolean }
   | { readonly type: "resize"; readonly width: number; readonly height: number }
   | { readonly type: "navigate"; readonly url: string }
   | { readonly type: "history"; readonly delta: -1 | 1 }
@@ -267,6 +269,7 @@ export function createPreviewStreamClient(
   let maxWidth = Math.max(1, Math.round(target.maxWidth));
   let maxHeight = Math.max(1, Math.round(target.maxHeight));
   let frameCapSupported = false;
+  let compositionSupported = false;
   const streamUrl = () => {
     const query = new URLSearchParams({
       threadId: target.threadId,
@@ -304,7 +307,7 @@ export function createPreviewStreamClient(
   const connect = () => {
     if (stopped) return;
     const connectedPaused = paused;
-    frameCapSupported = false;
+    frameCapSupported = compositionSupported = false;
     const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
@@ -362,6 +365,8 @@ export function createPreviewStreamClient(
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
         frameCapSupported = true;
+      } else if (type === "compositionSupported") {
+        compositionSupported = true;
       } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
       } else if (type === "unavailable" && typeof reason === "string") {
@@ -492,6 +497,11 @@ export function createPreviewStreamClient(
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
       if (input.type !== "takeControl" && control.controller !== "you") return false;
+      // Older servers only take the finished word.
+      if (input.type === "composition" && !compositionSupported) {
+        if (!input.done || !input.text) return true;
+        input = { type: "text", text: input.text };
+      }
       socket.send(JSON.stringify(input));
       return true;
     },

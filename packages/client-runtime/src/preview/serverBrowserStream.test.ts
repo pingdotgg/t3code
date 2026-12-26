@@ -65,6 +65,14 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
+  it("sends an older server only the finished word", () => {
+    const { client, socket } = connect();
+    socket.control({ ...agent, controller: "you" });
+    client.send({ type: "composition", text: "teh", done: false });
+    client.send({ type: "composition", text: "the", done: true });
+    expect(socket.sent).toEqual(['{"type":"text","text":"the"}']);
+  });
+
   it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
     vi.useFakeTimers();
     try {

@@ -4605,6 +4605,59 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     ).pipe(Effect.provide(layer)),
 );
 
+it.live("a composed word never deletes text the page already had", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { browser, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const compose = Effect.fnUntraced(function* (
+        field: string,
+        words: ReadonlyArray<string>,
+        caret = "ControlOrMeta+End",
+      ) {
+        yield* Effect.promise(() => page.setContent(field));
+        yield* Effect.promise(() => page.locator("#field").focus());
+        yield* Effect.promise(() => page.keyboard.press(caret));
+        for (const [index, text] of words.entries())
+          yield* viewer.input({ type: "composition", text, done: index === words.length - 1 });
+        return yield* Effect.promise(() => page.evaluate<string>("field.value ?? field.innerText"));
+      });
+      const hangul = ["ㅎ", "하", "한", "한"];
+      const corrected = ["t", "te", "teh", "the", "the"];
+      const input = (attributes: string) => `<input id="field" ${attributes}>`;
+      const digits = `oninput="this.value = this.value.replace(/[^0-9]/g, '')"`;
+      const upper = `oninput="this.value = this.value.toUpperCase()"`;
+      const completes = `oninput="const at = this.value.length; if ('tehran'.startsWith(this.value) && event.data) { this.value = 'tehran'; this.setSelectionRange(at, 6); }"`;
+      // Like CodeMirror and Slate, it drops its placeholder on the first letter.
+      const editor = `<div id="field" contenteditable oninput="this.querySelector('span')?.remove()"><p>\ufeff<span contenteditable="false">Type here</span></p></div>`;
+      for (const [field, words, expected, caret] of [
+        [input(`value="ab"`), corrected, "abthe"],
+        [input(`value="ab"`), ["👍🏻", ""], "ab"],
+        [input(`value="hello" maxlength="5"`), hangul, "hello"],
+        [input(`value="hello" maxlength="6"`), corrected, "hellot"],
+        [input(`value="123" ${digits}`), hangul, "123"],
+        [input(`value="ab" ${upper}`), corrected, "ABTHE"],
+        [input(`value="ab"`), ["i", "I"], "abI"],
+        [input(`value="ab"`), ["👍🏻", ""], "ab", "ControlOrMeta+A"],
+        [input(`type="email" value="a@b.c"`), corrected, "thea@b.c", "Home"],
+        [input(completes), corrected, "the"],
+        [editor, corrected, "the"],
+      ] as const)
+        expect
+          .soft([field, (yield* compose(field, words, caret)).replace("\ufeff", "")])
+          .toEqual([field, expected]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live(
   "a recording whose encoder crashes mid-take reports the crash instead of a raw Playwright error",
   () =>

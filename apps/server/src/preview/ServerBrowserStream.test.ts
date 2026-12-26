@@ -189,6 +189,7 @@ it.effect.each([
     expect(frames).toEqual([frame, frame]);
     expect(viewports).toEqual([
       { type: "frameCapSupported" },
+      { type: "compositionSupported" },
       { type: "viewport", width: 1280, height: 800 },
     ]);
     expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
@@ -270,6 +271,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     socket.addEventListener("message", (event) => {
       if (typeof event.data !== "string" && (event.data as ArrayBuffer).byteLength === 0) return;
       if (event.data === '{"type":"frameCapSupported"}') return;
+      if (event.data === '{"type":"compositionSupported"}') return;
       received.push(
         typeof event.data === "string"
           ? JSON.parse(event.data).type
@@ -620,6 +622,7 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
       if (typeof event.data === "string") {
         const { type } = JSON.parse(event.data);
         if (type === "frameCapSupported") return frameCapSupported.resolve();
+        if (type === "compositionSupported") return;
         receivedControl.push(type);
         nextMessage.resolve();
         return;

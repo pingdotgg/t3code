@@ -142,6 +142,13 @@ export function start(configuration: PreviewStreamConfiguration) {
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
+  let composing = false;
+  // A press can move the page's focus or caret, so the word must end before it.
+  const endComposition = () => {
+    if (!composing) return;
+    input.blur();
+    input.focus({ preventScroll: true });
+  };
   const clearInput = () => {
     if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
@@ -151,9 +158,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     Object.assign(mouseClicks, { left: 1, middle: 1, right: 1, none: 1 });
     probe = probeCache = touch = lastTap = null;
     keySent = false;
+    // Blur first: Chromium fires no compositionend once the value is replaced.
+    input.blur();
     input.value = SENTINEL;
     input.disabled = true;
-    input.blur();
   };
 
   const connect = () => {
@@ -384,6 +392,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       const point = pagePoint(event.clientX, event.clientY, false);
       if (!point) return;
       canvas.setPointerCapture(event.pointerId);
+      endComposition();
       input.focus({ preventScroll: true });
       flushMouse();
       flushWheel();
@@ -499,6 +508,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     }
     const point = pagePoint(event.clientX, event.clientY, false);
     if (!point) return;
+    endComposition();
     if (answered?.editable === true) input.focus({ preventScroll: true });
     else if (answered?.editable === false) input.blur();
     if (answered) answered.end = answered.editable === null ? "late" : "acted";
@@ -582,10 +592,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     }
     resetInput();
   };
-  const onCompositionEnd = (event: CompositionEvent) => {
+  const onComposition = (event: CompositionEvent) => {
+    composing = event.type !== "compositionend";
     const text = event.data.startsWith(SENTINEL) ? event.data.slice(SENTINEL.length) : event.data;
-    if (text) send({ type: "text", text });
-    resetInput();
+    send({ type: "composition", text, done: !composing });
+    if (!composing) resetInput();
   };
   const onBlur = () => {
     probe = null;
@@ -603,7 +614,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.addEventListener("keydown", (event) => onKey("down", event));
     input.addEventListener("keyup", (event) => onKey("up", event));
     input.addEventListener("input", onInput);
-    input.addEventListener("compositionend", onCompositionEnd);
+    input.addEventListener("compositionupdate", onComposition);
+    input.addEventListener("compositionend", onComposition);
     input.addEventListener("focus", resetInput);
     // Copying the input would put its sentinel on this device's clipboard.
     input.addEventListener("copy", preventDefault);
