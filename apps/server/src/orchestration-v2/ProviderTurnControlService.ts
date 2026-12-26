@@ -96,6 +96,8 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerThreadId: ProviderThreadId;
     readonly providerTurnId: ProviderTurnId;
     readonly interruptedAttemptId: RunAttemptId;
+    /** The restart moves the run to another provider, so the turn's background work goes on. */
+    readonly handoff?: boolean;
   }) => Effect.Effect<void, ProviderTurnControlError>;
 }
 
@@ -372,6 +374,7 @@ export const layer: Layer.Layer<
           yield* loaded.session.value.interruptTurn({
             providerThread: loaded.providerThread,
             providerTurnId: loaded.providerTurn.id,
+            ...(input.handoff === true ? { handoff: true } : {}),
           });
 
           const settled = yield* awaitSettled(input.threadId, {

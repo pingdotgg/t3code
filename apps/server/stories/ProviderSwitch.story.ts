@@ -2,10 +2,13 @@ import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as PortScanner from "../src/preview/PortScanner.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
   const codexModel = {
@@ -1225,6 +1228,156 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         claudeStatus("stopped"),
       );
     },
+  );
+
+  it.effect.each(["direct", "queued", "steer"] as const)(
+    "a %s handoff leaves the replaced session up while a command it forgot still runs",
+    (mode) => {
+      const commandStory = Story.make({
+        name: `handoff-detached-command-${mode}`,
+        defaultModel: claudeModel,
+        providers: {
+          claude: {
+            driver: "claudeAgent",
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+            // Past its hold the command is no longer pending work, only a running command.
+            hasPendingBackgroundWork: Effect.succeed(false),
+            hasRunningDetachedCommand: Effect.succeed(true),
+          },
+          codex: { driver: "codex" },
+        },
+      });
+      const t1 = Thread.ref(`handoff-detached-command-${mode}`);
+      const onCodex = { modelSelection: codexModel };
+      const handoff = {
+        direct: [
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.when(Thread.send(t1, "continue on codex", onCodex)),
+        ],
+        queued: [
+          Story.when(Thread.queue(t1, "continue on codex", onCodex)),
+          Story.emit(Provider.turnCompleted(t1)),
+        ],
+        steer: [
+          Story.when(Thread.restart(t1, "continue on codex", onCodex)),
+          Story.turnInterrupts(t1),
+        ],
+      }[mode];
+      return commandStory(
+        Story.runningTurn(t1, "run the long build"),
+        ...handoff,
+        Story.turnStarts(t1, /continue on codex/, { provider: commandStory.providers.codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, ({ providerSessions }) => {
+          const replaced = providerSessions.find(
+            (session) => session.providerInstanceId === claudeModel.instanceId,
+          );
+          assert.equal(replaced?.status, "ready");
+        }),
+      );
+    },
+  );
+
+  it.effect("a dev server keeps only the session that started it across later handoffs", () => {
+    const exclusive = { sessions: { supportsMultipleProviderThreadsPerSession: false } };
+    const chainStory = Story.make({
+      name: "handoff-dev-server-chain",
+      defaultModel: claudeModel,
+      portDiscoveryLayer: PortScanner.layerTestWith({
+        // One server, started at the epoch by the first session.
+        hasAgentServerForThreads: (_threads, startedAfter = 0) =>
+          Effect.succeed(startedAfter === 0),
+      }),
+      providers: {
+        claude: { driver: "claudeAgent", capabilities: exclusive },
+        codex: { driver: "codex", capabilities: exclusive },
+        opencode: { driver: "opencode", capabilities: exclusive },
+      },
+    });
+    const opencodeModel = { instanceId: ProviderInstanceId.make("opencode"), model: "big-pickle" };
+    const t1 = Thread.ref("handoff-dev-server-chain");
+    return chainStory(
+      Story.runningTurn(t1, "start dev server"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.advance("10 seconds"),
+      Story.when(Thread.send(t1, "continue on codex", { modelSelection: codexModel })),
+      Story.turnStarts(t1, /continue on codex/, { provider: chainStory.providers.codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "continue on opencode", { modelSelection: opencodeModel })),
+      Story.turnStarts(t1, /continue on opencode/, { provider: chainStory.providers.opencode }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, ({ providerSessions }) => {
+        assert.deepEqual(
+          providerSessions.flatMap(({ providerInstanceId, status }) =>
+            status === "stopped" ? [] : [providerInstanceId],
+          ),
+          [claudeModel.instanceId, opencodeModel.instanceId],
+        );
+      }),
+    );
+  });
+
+  it.effect.each(["adapter_buffered", "message_text"] as const)(
+    "after a handoff, a late %s wake from the replaced provider starts a run only for a result",
+    (delivery) =>
+      Effect.gen(function* () {
+        const wakes =
+          yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const wakeStory = Story.make({
+          name: `handoff-late-wake-${delivery}`,
+          defaultModel: claudeModel,
+          continuationRequests: Layer.succeed(
+            ProviderContinuationRequests.ProviderContinuationRequests,
+            {
+              offer: Effect.fn("Story.ignoreOffer")(() => Effect.void),
+              take: Queue.take(wakes).pipe(
+                Effect.map((request) => ({ request, release: () => {}, settle: () => {} })),
+              ),
+            },
+          ),
+          providers: {
+            claude: {
+              driver: "claudeAgent",
+              capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+              hasPendingBackgroundWork: Effect.succeed(true),
+            },
+            codex: { driver: "codex" },
+          },
+        });
+        const t1 = Thread.ref(`handoff-late-wake-${delivery}`);
+        const text = delivery === "message_text";
+        yield* wakeStory(
+          Story.runningTurn(t1, "wait for the build"),
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.when(Thread.send(t1, "continue on codex", { modelSelection: codexModel })),
+          Story.turnStarts(t1, /continue on codex/, { provider: wakeStory.providers.codex }),
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.projection(t1, (p) => {
+            const waker = p.providerThreads.find(
+              (thread) => thread.providerInstanceId === claudeModel.instanceId,
+            )!;
+            Queue.offerUnsafe(wakes, {
+              threadId: p.thread.id,
+              providerThreadId: waker.id,
+              driver: waker.driver,
+              detail: "late result",
+              delivery,
+            });
+          }),
+          // The wake arrives from outside the story's own bookkeeping.
+          Story.advance("1 second"),
+          ...(text
+            ? [
+                Story.turnStarts(t1, /late result/, { provider: wakeStory.providers.codex }),
+                Story.emit(Provider.turnCompleted(t1)),
+              ]
+            : []),
+          Story.runs(
+            t1,
+            text ? ["completed", "completed", "completed"] : ["completed", "completed"],
+          ),
+        );
+      }),
   );
 
   it.effect("an explicit switch closes an idle replaced session before any message", () => {

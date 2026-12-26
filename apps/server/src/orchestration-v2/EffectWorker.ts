@@ -523,6 +523,7 @@ export const layerExecutor: Layer.Layer<
                 ...(transition?.type === "replace"
                   ? { replacementProviderSessionId: transition.replacementProviderSessionId }
                   : {}),
+                ...(transition?.type === "detach" ? { handoff: true } : {}),
               });
               if (transition?.type === "detach") {
                 // The handoff runs in its own session, so this one stays while work needs its process.

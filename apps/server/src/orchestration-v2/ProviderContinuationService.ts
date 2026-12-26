@@ -156,10 +156,16 @@ export const layer = Layer.effectDiscard(
       const completion = request.delegatedCompletion;
       return yield* threads.getThreadRecords(
         request.threadId,
-        ["messages", "runs", "providerTurns"],
+        ["messages", "runs", "providerTurns", "providerThreads"],
         completion === undefined
-          ? { messageIds: [], runIds: [], providerTurnIds: [] }
+          ? {
+              messageIds: [],
+              runIds: [],
+              providerTurnIds: [],
+              providerThreadIds: [request.providerThreadId],
+            }
           : {
+              providerThreadIds: [],
               messageIds: [completion.messageId],
               mailboxDelivery: completion,
             },
@@ -264,6 +270,21 @@ export const layer = Layer.effectDiscard(
             );
           retryAttempts.delete(retryKey);
           return;
+        }
+        // A buffered wake is a turn the agent already took, and only its own session can drain
+        // it. A session kept alive past a handoff would start that run on the provider that took
+        // over. A text wake carries its result, which any provider can use.
+        const waker = projection.providerThreads.find(({ id }) => id === request.providerThreadId);
+        if (
+          request.delivery !== "message_text" &&
+          waker !== undefined &&
+          waker.providerInstanceId !== projection.thread.modelSelection.instanceId
+        ) {
+          yield* Effect.logInfo("orchestration-v2.provider-continuation.replaced-provider", {
+            threadId: request.threadId,
+            providerThreadId: request.providerThreadId,
+          });
+          return yield* clearWake(request);
         }
         const messageId =
           request.messageId ??

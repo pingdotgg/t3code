@@ -1576,6 +1576,8 @@ function failureResetAt(
 }
 
 interface ActiveCodexTurnContext extends CodexSteerState {
+  /** Interrupted for a handoff: its background terminals stay tracked as after a completed turn. */
+  keepsBackgroundWork?: true;
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
@@ -8791,13 +8793,36 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   });
                 }
               }
+              const keepsBackgroundWork =
+                input.status === "interrupted" && input.context.keepsBackgroundWork === true;
               if (input.status === "interrupted" || input.status === "failed") {
+                // Codex ends a command it was waiting on; one with a terminal runs on.
+                const ended = keepsBackgroundWork
+                  ? new Set(
+                      [
+                        ...((yield* Ref.get(runningCommandItemsByTurn))
+                          .get(input.nativeTurnId)
+                          ?.values() ?? []),
+                      ].flatMap((item) => (item.processId === undefined ? [item.id] : [])),
+                    )
+                  : undefined;
                 yield* terminalizeRunningCommandItems(
                   input.context,
                   input.nativeTurnId,
                   input.status,
                   input.completedAt,
+                  ended,
                 );
+                if (ended !== undefined) {
+                  yield* Ref.update(runningCommandItemsByTurn, (current) => {
+                    const remaining = new Map(current.get(input.nativeTurnId));
+                    for (const id of ended) remaining.delete(id);
+                    const updated = new Map(current);
+                    if (remaining.size === 0) updated.delete(input.nativeTurnId);
+                    else updated.set(input.nativeTurnId, remaining);
+                    return updated;
+                  });
+                }
                 yield* terminalizeMcpCaptures(input.context, input.nativeTurnId);
               }
               const unfinishedToolStatus: "cancelled" | "interrupted" | "failed" =
@@ -8853,7 +8878,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 input.nativeTurnId,
               );
               const retainSettledContext =
-                input.status === "completed" &&
+                (input.status === "completed" || keepsBackgroundWork) &&
                 (yield* turnHasRetainedBackgroundWork(input.nativeTurnId));
               // A held goal predicts when settleGoalHold completes it.
               if (
@@ -10183,27 +10208,56 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return false;
           }),
           // Untraced: the run's event stream calls this once per provider event.
-          hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {
-            const contexts = [
-              ...(yield* Ref.get(activeTurns)).values(),
-              ...(yield* Ref.get(settledTurns)).values(),
-            ];
-            for (const context of contexts) {
-              // A parent turn that ended is in neither list while its subagent still runs.
-              if (
-                context.providerThread.id !== providerThread.id &&
-                !isSubagentOfProviderThread(context, providerThread.id)
-              )
-                continue;
-              if (yield* turnHasRetainedBackgroundWork(context.nativeTurnId)) return true;
-              if (
-                context.subagent !== null &&
-                (yield* Ref.get(activeTurns)).has(context.nativeTurnId)
-              )
-                return true;
-            }
-            return false;
-          }),
+          hasPendingBackgroundWorkForThread: Effect.fnUntraced(
+            function* (providerThread, probeOptions) {
+              const contexts = [
+                ...(yield* Ref.get(activeTurns)).values(),
+                ...(yield* Ref.get(settledTurns)).values(),
+              ];
+              for (const context of contexts) {
+                // A parent turn that ended is in neither list while its subagent still runs.
+                if (
+                  context.providerThread.id !== providerThread.id &&
+                  !isSubagentOfProviderThread(context, providerThread.id)
+                )
+                  continue;
+                if (yield* turnHasRetainedBackgroundWork(context.nativeTurnId)) return true;
+                if (
+                  context.subagent !== null &&
+                  (yield* Ref.get(activeTurns)).has(context.nativeTurnId)
+                )
+                  return true;
+              }
+              if (probeOptions?.includeSubagents !== true) return false;
+              // What the session-wide probe knows, for this thread's lineage only: another thread's
+              // work must not keep this one loaded.
+              const registeredSubagents = yield* Ref.get(subagentThreads);
+              const ownedBy = (subagent: CodexSubagentThreadContext) =>
+                subagent.providerThread.id === providerThread.id ||
+                subagent.parentContext.providerThread.id === providerThread.id ||
+                isSubagentOfProviderThread(subagent.parentContext, providerThread.id);
+              const ownedProviderThreadIds = new Set<string>([providerThread.id]);
+              for (const subagent of registeredSubagents.values()) {
+                if (!ownedBy(subagent)) continue;
+                if (subagent.task.status === "running") return true;
+                ownedProviderThreadIds.add(subagent.providerThread.id);
+              }
+              for (const item of undeliveredResults) {
+                if (
+                  item.providerThreadId != null &&
+                  ownedProviderThreadIds.has(item.providerThreadId)
+                )
+                  return true;
+              }
+              if (client.windowsShellThreads === undefined) return false;
+              const nativeId = providerThread.nativeThreadRef?.nativeId;
+              return (yield* client.windowsShellThreads).some((id) => {
+                if (id === nativeId) return true;
+                const subagent = registeredSubagents.get(id);
+                return subagent !== undefined && ownedBy(subagent);
+              });
+            },
+          ),
           ensureThread: (threadInput) =>
             rejectIfRetired.pipe(
               Effect.andThen(ensureInitialized),
@@ -10774,6 +10828,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (startingRetry !== undefined) {
                 yield* Deferred.fail(startingRetry.stop, retryStopped);
               }
+              // A handoff ends the turn only: what it left in the background is not the turn.
+              const handoff = requestedInput.handoff === true;
               const { turnInput, goalTurns } = yield* resolveGoalStopTarget(requestedInput);
               const [activeTurnContexts, settledTurnContexts] =
                 yield* turnTerminalizationPermit.withPermits(1)(
@@ -10818,11 +10874,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ]),
               );
               const inLineage = (context: ActiveCodexTurnContext) =>
-                lineageRoots.some(
-                  (root) => context === root || isDescendantCodexTurn(context, root),
-                ) ||
-                // Not the whole thread: late cleanup must spare subagents of turns started after Stop.
-                outlivedItsRoot(context);
+                handoff
+                  ? lineageRoots.includes(context)
+                  : lineageRoots.some(
+                      (root) => context === root || isDescendantCodexTurn(context, root),
+                    ) ||
+                    // Not the whole thread: late cleanup must spare subagents of turns started after Stop.
+                    outlivedItsRoot(context);
               const interruptTargetContexts = [
                 ...(activeTurn === undefined ? [] : [activeTurn]),
                 ...activeTurnContexts.filter(
@@ -10867,6 +10925,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 const target = { context, completion };
                 interruptTargets.push(target);
                 trackedInterruptNativeTurnIds.add(context.nativeTurnId);
+                if (handoff) context.keepsBackgroundWork = true;
                 return target;
               });
               for (const context of interruptTargetContexts) {
@@ -10897,7 +10956,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* Ref.update(runningCommandItemsByTurn, (current) => {
                   const updated = new Map(current);
                   for (const target of interruptTargets) {
-                    if (settledTurnContexts.includes(target.context)) continue;
+                    if (handoff || settledTurnContexts.includes(target.context)) continue;
                     updated.delete(target.context.nativeTurnId);
                   }
                   return updated;
@@ -11033,7 +11092,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               const terminateTrackedTerminals = Effect.fn("CodexAdapter.terminateTrackedTerminals")(
                 function* (targets: typeof interruptTargets) {
-                  const trackedTerminals = yield* collectTrackedTerminals(targets);
+                  const trackedTerminals = yield* collectTrackedTerminals(handoff ? [] : targets);
                   const pendingTerminals = Array.from(trackedTerminals.entries())
                     .filter(([key]) => !containedTerminalKeys.has(key))
                     .sort(
@@ -11064,6 +11123,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 if (failedTermination !== undefined && !failedTermination.success) {
                   return yield* failedTermination.error;
                 }
+                if (handoff) return;
                 yield* turnTerminalizationPermit.withPermits(1)(
                   Effect.gen(function* () {
                     const completedAt = yield* DateTime.now;

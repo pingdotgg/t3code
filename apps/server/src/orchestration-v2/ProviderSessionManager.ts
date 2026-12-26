@@ -435,6 +435,13 @@ interface LiveSessionEntry {
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
+  /** A server that already ran when its thread attached belongs to another session. */
+  readonly attachedAtByThread: Map<ThreadId, number>;
+  /**
+   * Threads another provider took over, until they open this session again. Their release also
+   * asks for work the ordinary idle check leaves out, and skips servers older than the session.
+   */
+  readonly replacedThreads: Set<ThreadId>;
   /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
   readonly openScopes: Set<Scope.Scope>;
 }
@@ -622,12 +629,21 @@ export const layerWithOptions = (
       const internetAddress = yield* HostProcess.InternetAddress;
       const networkInterfaces = yield* HostProcess.NetworkInterfaces;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
-      const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
-        Option.isNone(portDiscovery) || threadIds.size === 0
-          ? Effect.succeed(false)
-          : portDiscovery.value
-              .hasAgentServerForThreads(threadIds)
-              .pipe(Effect.catchCause(() => Effect.succeed(false)));
+      const hasListeningAgentServerFor = Effect.fnUntraced(
+        function* (entry: LiveSessionEntry, threadIds: ReadonlySet<ThreadId>) {
+          if (Option.isNone(portDiscovery) || threadIds.size === 0) return false;
+          // Discovery knows a server's thread, not its session, so start times tell whether a
+          // replaced session can own it.
+          const [threadId] = threadIds;
+          const replaced =
+            threadId !== undefined && threadIds.size === 1 && entry.replacedThreads.has(threadId);
+          return yield* portDiscovery.value.hasAgentServerForThreads(
+            threadIds,
+            replaced ? entry.attachedAtByThread.get(threadId) : undefined,
+          );
+        },
+        Effect.catchCause(() => Effect.succeed(false)),
+      );
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.
@@ -2228,13 +2244,22 @@ export const layerWithOptions = (
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
             ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+            : yield* hasListeningAgentServerFor(entry, entry.attachedThreadIds);
           const holdsSkillHooks =
             probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
+          // An idle session is resumed when its command reports, so the timer does not wait for
+          // one. A replaced session is not coming back, and closing it would end the command.
+          const replacedRunsCommand =
+            [...entry.attachedThreadIds].some((id) => entry.replacedThreads.has(id)) &&
+            probedRuntime.hasRunningDetachedCommand !== undefined &&
+            (yield* probedRuntime.hasRunningDetachedCommand.pipe(
+              Effect.catchCause(() => Effect.succeed(false)),
+            ));
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
             holdsSkillHooks ||
+            replacedRunsCommand ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
             (yield* Ref.get(entry.readyCompactions)).size > 0 ||
@@ -2922,12 +2947,15 @@ export const layerWithOptions = (
                 entry.runtime.hasPendingBackgroundWorkForThread === undefined
                   ? false
                   : yield* entry.runtime
-                      .hasPendingBackgroundWorkForThread(pending.providerThread)
+                      .hasPendingBackgroundWorkForThread(pending.providerThread, {
+                        // The turn-based probe misses a child registered before its turn started.
+                        includeSubagents: entry.replacedThreads.has(input.threadId),
+                      })
                       .pipe(Effect.catchCause(() => Effect.succeed(false)));
               if (
                 hasPendingWork ||
                 (input.archiveOnly !== true &&
-                  (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
+                  (yield* hasListeningAgentServerFor(entry, new Set([input.threadId]))))
               ) {
                 return "retry" as const;
               }
@@ -3005,6 +3033,8 @@ export const layerWithOptions = (
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
                     if (detach) attachedThreadIds.delete(input.threadId);
                     if (detach) latest.internetAddressByThread.delete(input.threadId);
+                    if (detach) latest.attachedAtByThread.delete(input.threadId);
+                    if (detach) latest.replacedThreads.delete(input.threadId);
                     return [
                       detach,
                       new Map(current).set(key, {
@@ -4182,6 +4212,7 @@ export const layerWithOptions = (
               }
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
+                existing.replacedThreads.delete(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,
@@ -4189,7 +4220,10 @@ export const layerWithOptions = (
                     cause: `Provider ${existing.runtime.driver} does not support attaching multiple app threads to one session.`,
                   });
                 }
-                if (!attached) yield* agentScope.clear(input.threadId);
+                if (!attached) {
+                  yield* agentScope.clear(input.threadId);
+                  existing.attachedAtByThread.set(input.threadId, yield* Clock.currentTimeMillis);
+                }
                 yield* ensureThreadAttached({
                   providerSessionId: input.providerSessionId,
                   threadId: input.threadId,
@@ -4345,6 +4379,8 @@ export const layerWithOptions = (
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
+                attachedAtByThread: new Map([[input.threadId, yield* Clock.currentTimeMillis]]),
+                replacedThreads: new Set(),
                 openScopes: new Set(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
@@ -4537,6 +4573,7 @@ export const layerWithOptions = (
             entry?.attachedThreadIds.has(input.threadId) === true ? entry : undefined;
           let entry = attached((yield* Ref.get(sessions)).get(key));
           if (entry === undefined) return;
+          entry.replacedThreads.add(input.threadId);
           // An interrupted turn's markBusy cancelled the idle timer and its markIdle may never come.
           if (!entry.supportsMultipleProviderThreads && entry.idleFiber === null) {
             yield* scheduleIdleReleaseInternal(input.providerSessionId);
@@ -4670,6 +4707,8 @@ export const layerWithOptions = (
               const attachedThreadIds = new Set(entry.attachedThreadIds);
               attachedThreadIds.delete(input.threadId);
               entry.internetAddressByThread.delete(input.threadId);
+              entry.attachedAtByThread.delete(input.threadId);
+              entry.replacedThreads.delete(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
               );

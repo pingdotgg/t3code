@@ -752,6 +752,11 @@ export interface ProviderAdapterInterruptInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
   readonly requestRuntimeRestart?: boolean;
+  /**
+   * Another provider takes over the conversation in its own session. End the turn itself and leave
+   * what it started in the background (subagents, terminals) running; Stop still ends those.
+   */
+  readonly handoff?: boolean;
 }
 
 export interface ProviderAdapterRuntimeRequestResponseInput {

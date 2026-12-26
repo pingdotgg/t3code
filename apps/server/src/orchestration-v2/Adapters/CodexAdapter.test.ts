@@ -7149,6 +7149,107 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["handoff", "Stop"] as const)(
+    "a %s interrupt of a turn whose native child runs a background terminal",
+    (kind) =>
+      Effect.gen(function* () {
+        const { harness, thread, controller, hasPendingBackgroundWork } = yield* openCodexHarness({
+          scenario: `codex-interrupt-child-terminal-${kind}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "dev-server",
+                  command: "npm run dev",
+                  processId: "4141",
+                  status: "inProgress",
+                });
+                yield* controller.emitSubagentStarted({
+                  parentThreadId: threadId,
+                  parentTurnId: turnId,
+                  childThreadId,
+                  childTurnId: "worker-turn",
+                });
+                yield* controller.emitCommand({
+                  threadId: childThreadId,
+                  turnId: "worker-turn",
+                  id: "worker-command",
+                  command: "sleep 300",
+                  processId: "4242",
+                  status: "inProgress",
+                });
+              }),
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+          },
+        });
+        const turn = yield* thread.startTurn("Spawn.");
+        yield* turn.awaitStarted();
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.input === "sleep 300",
+        );
+
+        yield* harness.session.interruptTurn({
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: yield* deriveCodexTurnId("fake-codex-turn-1"),
+          ...(kind === "handoff" ? { handoff: true } : {}),
+        });
+
+        const requested = (method: string, key: string) =>
+          controller
+            .requests()
+            .filter((request) => request.method === method)
+            .map((request) => (request.params as Record<string, unknown>)[key]);
+        const stops = kind === "Stop";
+        assert.sameMembers(requested("turn/interrupt", "turnId"), [
+          "fake-codex-turn-1",
+          ...(stops ? ["worker-turn"] : []),
+        ]);
+        assert.sameMembers(
+          requested("thread/backgroundTerminals/terminate", "processId"),
+          stops ? ["4141", "4242"] : [],
+        );
+        assert.equal(yield* hasPendingBackgroundWork, !stops);
+        assert.equal(
+          yield* harness.session.hasPendingBackgroundWorkForThread!(
+            thread.currentProviderThread(),
+            { includeSubagents: true },
+          ),
+          !stops,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("a replaced thread counts a native child registered before its turn started", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-registered-child-without-turn",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitSubagentStarted({
+                parentThreadId: threadId,
+                parentTurnId: turnId,
+                childThreadId,
+              });
+              yield* controller.completeTurn({ threadId, turnId });
+            }),
+        },
+      });
+      yield* thread.turn("Spawn.");
+      const probe = harness.session.hasPendingBackgroundWorkForThread!;
+      const owner = thread.currentProviderThread();
+      assert.isFalse(yield* probe(owner));
+      assert.isTrue(yield* probe(owner, { includeSubagents: true }));
+      // Another thread on the shared process owns none of it.
+      const other = { ...owner, id: ProviderThreadId.make("provider-thread:unrelated") };
+      assert.isFalse(yield* probe(other, { includeSubagents: true }));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps an outliving subagent open until Codex confirms Stop", () =>
     Effect.gen(function* () {
       const { harness, thread, controller, continuationRequests, hasPendingBackgroundWork } =

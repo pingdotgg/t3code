@@ -1315,6 +1315,12 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               if (mode === "linux-proc") {
                 return processProbeFailure(input);
               }
+              if (input.args.some((arg) => arg.includes("StartTime"))) {
+                return Effect.succeed(processOutput("2026-01-01T00:00:10.0000000Z\r\n"));
+              }
+              if (input.args.includes("lstart=")) {
+                return Effect.succeed(processOutput("Thu Jan  1 00:00:10 2026\n"));
+              }
               if (input.command === "netstat.exe") {
                 return Effect.succeed(
                   processOutput(
@@ -1383,6 +1389,12 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       // Both threads sharing port 43130 with an unowned listener are still detected.
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(true);
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
+      // A server older than the session asking is another session's; an unreadable start counts.
+      const startedAt = Date.UTC(2026, 0, 1, 0, 0, 10);
+      const newerThan = (time: number) =>
+        scanner.hasAgentServerForThreads(new Set([threadA]), time);
+      expect(yield* newerThan(startedAt)).toBe(true);
+      expect(yield* newerThan(startedAt + 1_000)).toBe(mode === "linux-proc");
       // Agent CLI and terminal-owned servers remain excluded.
       expect(yield* scanner.hasAgentServerForThreads(new Set([cliThread]))).toBe(false);
       expect(yield* scanner.hasAgentServerForThreads(new Set([terminalThread]))).toBe(false);

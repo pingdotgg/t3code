@@ -52,6 +52,7 @@ export interface StoryOptions extends Pick<
   | "responseStreamingMode"
   | "wrapProjectionStore"
   | "portDiscoveryLayer"
+  | "continuationRequests"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
