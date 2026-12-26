@@ -56,7 +56,9 @@ function ScrollArea({
     <ScrollAreaPrimitive.Root
       className={cn(
         "relative size-full min-h-0 overflow-hidden",
-        radius === "none" ? "rounded-none" : "rounded-[inherit]",
+        radius === "none"
+          ? "rounded-none"
+          : "rounded-[inherit] not-first:rounded-t-none has-[~[data-slot$=dialog-footer]]:rounded-b-none",
         className,
       )}
       {...props}

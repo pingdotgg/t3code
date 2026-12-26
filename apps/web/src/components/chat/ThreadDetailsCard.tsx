@@ -162,7 +162,10 @@ export function ThreadDetailsCard({
       onContextMenu={onContextMenu}
       data-thread-details-card
     >
-      <ScrollArea scrollFade className="min-h-0">
+      <ScrollArea
+        scrollFade
+        className="min-h-0 *:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-3"
+      >
         <div ref={setContentElement}>{children(density)}</div>
       </ScrollArea>
     </div>
