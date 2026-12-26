@@ -10682,6 +10682,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ":/.gitmodules",
     ]).pipe(Effect.map((entry) => entry.length > 0));
 
+  const moduleStore = (gitDir: string, name: string) => {
+    if (!name || path.isAbsolute(name) || name.split(/[\\/]/).includes("..")) return;
+    const modules = path.join(gitDir, "modules");
+    const candidate = path.resolve(modules, name);
+    if (candidate !== modules && isPathWithinRoot(modules, candidate)) return candidate;
+  };
+
   // A reference is optional. Only borrow from the same module and remote, and
   // avoid stores that can be missing objects when --dissociate repacks the clone.
   const submoduleReference = Effect.fn("GitVcsDriver.submoduleReference")(function* (
@@ -10691,10 +10698,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     const gitDir = (yield* resolveRepositoryPaths(source))?.gitDir;
     if (!gitDir || !(yield* gitAtLeast(source, 18))) return;
-    if (path.isAbsolute(name) || name.split(/[\\/]/).includes("..")) return;
-    const modules = path.join(gitDir, "modules");
-    const candidate = path.resolve(modules, name);
-    if (candidate === modules || !isPathWithinRoot(modules, candidate)) return;
+    const candidate = moduleStore(gitDir, name);
+    if (!candidate || /[\r\n]/.test(candidate)) return;
     const objects = path.join(candidate, "objects");
     if (path.relative(objects, yield* fileSystem.realPath(objects)) !== "") return;
     if (
@@ -10770,6 +10775,49 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (progress?.onSubmodulesStarted) {
         yield* progress.onSubmodulesStarted();
       }
+      // Git can be killed during --dissociate. Track the one clone in progress outside
+      // the checkout. Never detach an existing store or alternates the user changed.
+      const admin = (yield* resolveRepositoryPaths(worktreePath).pipe(
+        Effect.orElseSucceed(() => null),
+      ))?.gitDir;
+      const marker = admin && path.join(admin, "t3-submodule-reference");
+      const finishReference = Effect.gen(function* () {
+        if (!admin || !marker || !(yield* fileSystem.exists(marker))) return;
+        const pending = yield* readBoundedMetadataFile(marker, 65536);
+        const [name, expected] = pending?.split("\0") ?? [];
+        const store = name && moduleStore(admin, name);
+        if (!store || !expected) return;
+        const alternates = path.join(store, "objects", "info", "alternates");
+        const matches = Effect.gen(function* () {
+          return (
+            (yield* fileSystem.exists(alternates)) &&
+            path.relative(alternates, yield* fileSystem.realPath(alternates)) === "" &&
+            (yield* readBoundedMetadataFile(alternates, 65536)) === expected
+          );
+        });
+        if (yield* matches) {
+          yield* runGit(
+            "GitVcsDriver.createWorktree.dissociateSubmodule",
+            worktreePath,
+            ["--git-dir", store, "repack", "-a"],
+            { timeoutMs: null },
+          );
+          if (yield* matches) yield* fileSystem.remove(alternates);
+        }
+        yield* fileSystem.remove(marker, { force: true });
+      }).pipe(
+        Effect.mapError((error) =>
+          error._tag === "GitCommandError"
+            ? error
+            : new GitCommandError({
+                operation: "GitVcsDriver.createWorktree.dissociateSubmodule",
+                command: "git repack -a",
+                cwd: worktreePath,
+                detail: "Could not finish copying the submodule's borrowed objects.",
+                cause: error,
+              }),
+        ),
+      );
       const onSubmoduleLine = progress?.onSubmoduleLine;
       const updateSubmodules = (paths: readonly string[], cwd = worktreePath, reference?: string) =>
         runGit(
@@ -10924,9 +10972,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (uncheckedPaths.length > 0) {
           yield* updateSubmodules(uncheckedPaths, repositoryPath);
         }
+        if (repositoryPath === worktreePath) yield* finishReference;
         // Reference just this top-level clone. The normal update below handles
         // nested modules and any paths for which a local copy is unavailable.
         if (
+          admin &&
+          marker &&
           referenceSource &&
           !(yield* readConfigValue(repositoryPath, "submodule.alternateLocation").pipe(
             Effect.orElseSucceed(() => "no"),
@@ -10939,9 +10990,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.orElseSucceed(() => undefined),
             );
             if (!reference) continue;
+            const destination = moduleStore(admin, name);
+            if (
+              !destination ||
+              (yield* fileSystem.exists(destination).pipe(Effect.orElseSucceed(() => true)))
+            )
+              continue;
+            const expected = path.join(reference, "objects").split(path.sep).join("/") + "\n";
+            const recorded = yield* fileSystem
+              .writeFileString(marker, name + "\0" + expected, { flag: "wx" })
+              .pipe(Effect.result);
+            if (Result.isFailure(recorded)) break;
             const clone = yield* updateSubmodules([submodulePath], repositoryPath, reference).pipe(
               Effect.result,
             );
+            yield* finishReference;
             // A reference can disappear between discovery and clone. Let the ordinary
             // update retry a missing clone, never credentials or an incomplete checkout.
             if (Result.isSuccess(clone)) continue;

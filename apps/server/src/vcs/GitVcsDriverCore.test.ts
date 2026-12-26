@@ -9539,6 +9539,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const nested = pathService.join(worktreePath, "lib1", "inner");
         yield* stopBeforeCheckout(stopped);
         yield* stopBeforeCheckout(nested);
+        // A killed --dissociate leaves every object borrowed until the next update.
+        const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+        const objects = pathService.join(admin, "modules", "lib[1]", "objects");
+        const borrowed = pathService.join(yield* makeTmpDir("git-submodule-"), "objects");
+        yield* fileSystem.rename(objects, borrowed);
+        yield* fileSystem.makeDirectory(pathService.join(objects, "info"), { recursive: true });
+        const alternates = pathService.join(objects, "info", "alternates");
+        const contents = borrowed.split(pathService.sep).join("/") + "\n";
+        yield* fileSystem.writeFileString(alternates, contents);
+        yield* fileSystem.writeFileString(
+          pathService.join(admin, "t3-submodule-reference"),
+          "lib[1]\0" + contents,
+        );
+
         // A configured merge would leave the existing clone as it is.
         yield* git(worktreePath, ["config", "submodule.lib[1].update", "merge"]);
         const edit = pathService.join(worktreePath, "lib1", "README.md");
@@ -9546,6 +9560,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         yield* driver.updateWorktreeSubmodules(worktreePath);
 
+        assert.isFalse(yield* fileSystem.exists(alternates));
+        yield* git(stopped, ["fsck", "--full"]);
         assert.equal(yield* fileSystem.exists(pathService.join(stopped, "README.md")), true);
         assert.equal(yield* fileSystem.exists(pathService.join(nested, "README.md")), true);
         assert.equal(yield* fileSystem.readFileString(edit), "local edit\n");
