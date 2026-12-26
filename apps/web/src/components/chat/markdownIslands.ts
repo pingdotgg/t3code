@@ -140,6 +140,31 @@ interface Plan {
   readonly ancestors: Set<Element>;
 }
 
+// A streamed reply's next tree shares the nodes that did not change, so their React elements and
+// island checks carry over instead of being rebuilt on each update.
+const elementCache = new WeakMap<
+  Element,
+  {
+    readonly key: number;
+    readonly components: Partial<Components>;
+    readonly variant: string;
+    readonly inputs: ReadonlyArray<unknown>;
+    readonly node: ReactNode;
+  }
+>();
+const islandCache = new WeakMap<
+  Element,
+  { readonly inputs: ReadonlyArray<unknown>; readonly island: boolean }
+>();
+
+function isIsland(node: Element, options: MarkdownIslandOptions): boolean {
+  const cached = islandCache.get(node);
+  if (cached && sameInputs(cached.inputs, options.islandInputs)) return cached.island;
+  const island = options.isIsland(node);
+  islandCache.set(node, { inputs: options.islandInputs, island });
+  return island;
+}
+
 function renderContent(
   node: RootContent,
   key: number,
@@ -148,6 +173,32 @@ function renderContent(
 ): ReactNode {
   if (node.type === "text") return node.value;
   if (node.type !== "element") return null;
+  const cached = elementCache.get(node);
+  if (
+    cached?.key === key &&
+    cached.components === options.components &&
+    cached.variant === options.variant &&
+    sameInputs(cached.inputs, options.islandInputs)
+  ) {
+    return cached.node;
+  }
+  const rendered = renderElement(node, key, options, plan);
+  elementCache.set(node, {
+    key,
+    components: options.components,
+    variant: options.variant,
+    inputs: options.islandInputs,
+    node: rendered,
+  });
+  return rendered;
+}
+
+function renderElement(
+  node: Element,
+  key: number,
+  options: MarkdownIslandOptions,
+  plan: Plan,
+): ReactNode {
   if (plan.islands.has(node)) {
     return createElement(
       ReactFragment,
@@ -190,7 +241,7 @@ export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions
     let below = false;
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      const island = options.isIsland(child);
+      const island = isIsland(child, options);
       signature += island ? "1" : "0";
       if (island) {
         plan.islands.add(child);

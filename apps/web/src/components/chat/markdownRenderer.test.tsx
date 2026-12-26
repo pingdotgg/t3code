@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createMarkdownRenderer } from "./markdownRenderer";
+import { authoredMarkdownLinkSource, createMarkdownRenderer } from "./markdownRenderer";
 
 // Visible in the markup, so every URL attribute must pass through it.
 const urlTransform = (url: string) => `${url}#seen`;
@@ -32,6 +32,23 @@ describe("createMarkdownRenderer", () => {
   it("reuses a remembered message's element", () => {
     const element = renderAndRemember("# Title\n\nText with `code` and **bold**.");
     expect(render("# Title\n\nText with `code` and **bold**.")).toBe(element);
+  });
+
+  it("keeps the nodes a streamed update did not change", () => {
+    // A list stays one open block, so each update parses it whole.
+    const streamed = "- [**one**](b.ts)\n- two\n- thr";
+    const items = (text: string, parser = renderer) => {
+      const list = parser.parse(text).tree.children[0];
+      return list?.type === "element"
+        ? list.children.filter((node) => node.type === "element")
+        : [];
+    };
+    const before = items(streamed);
+    const after = items(`${streamed}ee\n- four`);
+    expect(after.map((item, index) => item === before[index])).toEqual([true, true, false, false]);
+    expect(after).toEqual(items(`${streamed}ee\n- four`, createMarkdownRenderer(options)));
+    const link = after[0]?.children.find((node) => node.type === "element");
+    expect(authoredMarkdownLinkSource(link)).toBe("[**one**](b.ts)");
   });
 
   it("adds speech offsets only when requested", () => {
