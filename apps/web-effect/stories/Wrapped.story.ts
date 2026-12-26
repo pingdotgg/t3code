@@ -1,4 +1,6 @@
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
+import { usageSummaryPersistence } from "@t3tools/client-runtime/state/server";
+import { wrappedUsageInput, wrappedUsageSince } from "@t3tools/client-runtime/state/wrapped";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -45,7 +47,12 @@ import {
   WRAPPED_USAGE_SUMMARY,
 } from "../testkit/fixtures/Wrapped.ts";
 import { type PageStorage, storedLocally } from "../testkit/FakeBrowser.ts";
-import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
+import {
+  makePlayApp,
+  type PlayHost,
+  PlayServers,
+  PRIMARY_ENVIRONMENT_ID,
+} from "../testkit/PlayApp.ts";
 
 const wrappedApp = (
   url: string,
@@ -79,13 +86,13 @@ it.effect(
       yield* play.expect(firstSlide).toExist();
       // Each slide plays for its time, then the next one shows.
       yield* TestClock.adjust("7 seconds");
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
       yield* play.expect(Locator.text("28 prompts this year.", { exact: true })).toExist();
 
       // Paused, the slide stays.
       yield* play.click(button("Pause"));
       yield* TestClock.adjust("1 minute");
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
       yield* play.click(button("Play"));
       yield* play.click(button("Next"));
       yield* play.expect(heading("See you next year.")).toExist();
@@ -94,7 +101,7 @@ it.effect(
       yield* play.click(button("Replay"));
       yield* play.expect(firstSlide).toExist();
       yield* play.press("ArrowRight");
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
       yield* play.press("ArrowLeft");
       yield* play.expect(firstSlide).toExist();
       yield* play.press("Escape");
@@ -219,7 +226,7 @@ it.effect("Pause keeps the slide's place, and Play plays only what was left of i
     yield* play.click(button("Play"));
     // The first slide plays for 7 seconds, and 5 of them had played.
     yield* TestClock.adjust("2 seconds");
-    yield* play.expect(heading("Regular")).toExist();
+    yield* play.expect(heading("You’re the Regular")).toExist();
   }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
 );
 
@@ -446,7 +453,7 @@ it.effect(
       yield* play.expect(button("Previous")).toExist();
       yield* play.expect(button("Next")).toBeAbsent();
       yield* play.click(button("Previous"));
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
     }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
 );
 
@@ -471,14 +478,14 @@ it.effect("a swipe moves between slides behind a curtain that wipes off", () =>
     yield* play.expect(firstSlide).toExist();
     yield* play.fire(canvas, "pointerdown", touch(600));
     yield* play.fire(canvas, "pointerup", touch(400));
-    yield* play.expect(heading("Regular")).toExist();
+    yield* play.expect(heading("You’re the Regular")).toExist();
     yield* play.expect(Locator.attr("data-wrapped-curtain", "next")).toExist();
     yield* TestClock.adjust("500 millis");
     yield* play.expect(curtain).toBeAbsent();
     // A short move is a tap, not a swipe.
     yield* play.fire(canvas, "pointerdown", touch(400));
     yield* play.fire(canvas, "pointerup", touch(380));
-    yield* play.expect(heading("Regular")).toExist();
+    yield* play.expect(heading("You’re the Regular")).toExist();
     yield* play.fire(canvas, "pointerdown", touch(400));
     yield* play.fire(canvas, "pointerup", touch(600));
     yield* play.expect(firstSlide).toExist();
@@ -497,7 +504,7 @@ it.effect(
       yield* TestClock.adjust("1 minute");
       yield* play.expect(firstSlide).toExist();
       yield* play.click(button("Next"));
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
       yield* play.expect(curtain).toBeAbsent();
     }).pipe(
       Effect.provide(
@@ -588,8 +595,13 @@ it.effect(
       yield* play.expect(firstSlide).toExist();
       yield* play.press("ArrowRight");
       yield* play.expect(heading(/^You ran at least \$30 worth of agents in T3 Code\.$/)).toExist();
+      // Each slide says a second line under its headline.
+      yield* play.expect(Locator.text(/ at API prices\. /)).toExist();
       yield* play.press("ArrowRight");
       yield* play.expect(heading("All your tools came to $60. 50% was in T3 Code.")).toExist();
+      yield* play
+        .expect(Locator.text(/^You spent \$\d+ in T3 Code in the last 30 days\.$/))
+        .toExist();
     }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SUMMARY))),
 );
 
@@ -619,7 +631,7 @@ it.effect("Start waits up to 8 seconds for a first scan of every agent's usage, 
     yield* play.expect(heading(/^You ran at least \$30 worth/)).toExist();
     // Half a scan would make T3 Code's share look too large, so there is no Machines slide.
     yield* play.press("ArrowRight");
-    yield* play.expect(heading("Regular")).toExist();
+    yield* play.expect(heading("You’re the Regular")).toExist();
   }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SCANNING, "allowed"))),
 );
 
@@ -728,4 +740,70 @@ it.effect("a pointer on a thread in the workday clock shows its hours and title,
       ),
     ),
   ),
+);
+
+it.effect("a failed usage access save says so, as apps/web, and asks again", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(usageQuestion).toExist();
+    (yield* PlayServers).get(PRIMARY_ENVIRONMENT_ID).settings.failWrites(1);
+    yield* play.click(button("Allow"));
+    yield* play.expect(Locator.text("Could not save usage access", { exact: true })).toExist();
+    yield* play.expect(usageQuestion).toExist();
+  }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SUMMARY))),
+);
+
+it.effect(
+  "a machine that is offline now counts with the usage this device saved of it, as apps/web",
+  () => {
+    const records = new Map([
+      [`build-box ${SAVED_YEAR_KEY}`, JSON.stringify(WRAPPED_SPEND_HISTORY)],
+    ]);
+    const report = buildWrappedReport(
+      [WRAPPED_SPEND_HISTORY],
+      new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    );
+    // apps/web's key for a usage summary: its query's label and the read's input.
+    const usageKey = JSON.stringify([
+      "environment-data:server:usage-summary",
+      wrappedUsageInput(wrappedUsageSince(report, [WRAPPED_SPEND_HISTORY])!),
+    ]);
+    return Effect.gen(function* () {
+      yield* usageSummaryPersistence.save(
+        EnvironmentId.make("build-box"),
+        usageKey,
+        WRAPPED_USAGE_SUMMARY,
+      );
+      assert.isTrue(records.has(`build-box ${usageKey}`));
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+      // This machine's own agents are asked about; the offline one's were answered before.
+      yield* play.click(button("Allow"));
+      yield* play.click(button("Start"));
+      yield* play.expect(firstSlide).toExist();
+      yield* play.press("ArrowRight");
+      yield* play.press("ArrowRight");
+      yield* play.expect(heading("Your tools came to at least $60.")).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            primary: { wrapped: {} },
+            saved: [
+              {
+                environmentId: EnvironmentId.make("build-box"),
+                label: "Build box",
+                transport: (host) => {
+                  host.endpointBehavior().failSocketOpen = true;
+                },
+              },
+            ],
+          }).pipe(Layer.provide(queryCache(records))),
+          queryCache(records),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    );
+  },
 );

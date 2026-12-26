@@ -22,16 +22,25 @@ import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Mount from "effect/ui/Mount";
+import * as Component from "effect/ui/Component";
 import type * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
+import { familyColor, familyLogo } from "@t3tools/client-runtime/state/wrapped-families";
+import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import { msg, plural, part } from "gt-i18n";
 
 import type { messagesFor } from "../../i18n/messages.ts";
+import { slideHeadline } from "./wrappedCopy.ts";
 
 // Port of apps/web's slides.tsx art, slide by slide.
 
 type M = ReturnType<typeof messagesFor>;
+
+/** Anything a builder's `children` takes. */
+export type Part<Msg> = View.Children<Msg, Scope.Scope>[number];
 
 const HOUR_MS = 3_600_000;
 
@@ -78,20 +87,25 @@ export const PointWrappedArt = Mount.makeStream(
     ),
 );
 
-const headlineSize = ({ w, h, portrait }: Vp) =>
+export const headlineSize = ({ w, h, portrait }: Vp) =>
   portrait
     ? clamp(36, Math.min(w * 0.122, h * 0.066), 84)
     : clamp(40, Math.min(w * 0.063, h * 0.112), 132);
 
-const labelSize = (vp: Vp) => (vp.portrait ? 13 : clamp(13, vp.w * 0.0112, 18));
+export const labelSize = (vp: Vp) => (vp.portrait ? 13 : clamp(13, vp.w * 0.0112, 18));
+
+export const tagSize = (vp: Vp) => (vp.portrait ? 24 : clamp(24, vp.w * 0.026, 46));
+
+/** apps/web's stage `d`: when a part's entrance starts. */
+export const d = (ms: number) => ({ "--d": `${Math.round(ms)}ms` });
 
 /** apps/web's Label: a small line of the chart's own text. */
-const label = <Msg>(
+export const label = <Msg>(
   h: Html.H<Msg>,
   vp: Vp,
   strong: boolean,
   style: Record<string, string>,
-  text: string,
+  ...text: ReadonlyArray<Part<Msg>>
 ) =>
   h.span
     .style({
@@ -103,19 +117,273 @@ const label = <Msg>(
       color: strong ? "var(--hg-ink)" : "var(--hg-dim)",
       ...style,
     })
-    .children(text);
+    .children(...text);
+
+/** Slows down like a wheel that stops. */
+export const easeOut = (t: number) => 1 - (1 - t) ** 4;
+/** Starts and stops gently, so the first lap can be seen. */
+export const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
+
+const CountKind = Schema.Literals(["count", "atLeastOne", "dollars", "days", "top"]);
+type CountKind = typeof CountKind.Type;
+
+const formatCount = (kind: CountKind, value: number, locale: string) => {
+  switch (kind) {
+    case "count":
+      return format.count(Math.round(value), locale);
+    case "atLeastOne":
+      return format.count(Math.max(1, Math.round(value)), locale);
+    case "dollars":
+      return format.dollars(value, locale);
+    case "days":
+      return value.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    case "top":
+      // A place that counts down from 100%: the value is how many are ruled out.
+      return format.topPercent(100 - value, locale);
+  }
+};
+
+/** apps/web's Count: writes a number counting up into its node, once, on animation frames. */
+const CountUp = Mount.make(
+  "CountWrappedNumber",
+  {
+    args: {
+      to: Schema.Number,
+      ms: Schema.Number,
+      dur: Schema.Number,
+      ease: Schema.Literals(["out", "inOut"]),
+      kind: CountKind,
+      locale: Schema.String,
+    },
+  },
+  (node: HTMLElement, { to, ms, dur, ease, kind, locale }) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (prefersReducedMotion()) return 0;
+        const curve = ease === "out" ? easeOut : easeInOut;
+        let frame = 0;
+        let start = 0;
+        const tick = (now: number) => {
+          if (start === 0) start = now;
+          const t = clamp(0, (now - start - ms) / dur, 1);
+          const text = formatCount(kind, to * curve(t), locale);
+          if (node.textContent !== text) node.textContent = text;
+          if (t < 1) frame = requestAnimationFrame(tick);
+        };
+        node.textContent = formatCount(kind, 0, locale);
+        frame = requestAnimationFrame(tick);
+        return frame;
+      }),
+      (frame) => Effect.sync(() => cancelAnimationFrame(frame)),
+    ).pipe(Effect.as(Component.noop)),
+);
+
+/**
+ * A number that counts up inside a sentence. The final number holds the width and is what is
+ * read out; the count runs over it.
+ */
+export const counter = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly to: number;
+    readonly kind: CountKind;
+    readonly locale: string;
+    readonly ms?: number;
+    readonly dur?: number;
+    readonly ease?: "out" | "inOut";
+  },
+) => {
+  const { to, kind, locale, ms = 140, dur = 950, ease = "out" } = options;
+  return h.span
+    .style({
+      position: "relative",
+      display: "inline-block",
+      whiteSpace: "nowrap",
+      fontVariantNumeric: "tabular-nums",
+    })
+    .children(
+      h.span.style({ color: "transparent" }).children(formatCount(kind, to, locale)),
+      h.span
+        .attr("aria-hidden", "true")
+        .style({ position: "absolute", inset: "0", textAlign: "right" })
+        .onMount(CountUp({ to, ms, dur, ease, kind, locale }))
+        .children(formatCount(kind, to, locale)),
+    );
+};
+
+/** apps/web's Passed: counts the marks a sweep has passed, from 0 to 1 on its way. */
+const CountPassed = Mount.make(
+  "CountWrappedPassed",
+  {
+    args: {
+      marks: Schema.Array(Schema.Number),
+      delay: Schema.Number,
+      duration: Schema.Number,
+      locale: Schema.String,
+    },
+  },
+  (node: HTMLElement, { marks, delay, duration, locale }) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (prefersReducedMotion()) return 0;
+        const [zeros, number] = [node.children[0], node.children[1]];
+        const total = format.count(marks.length, locale);
+        let frame = 0;
+        let start = 0;
+        const tick = (now: number) => {
+          if (start === 0) start = now;
+          const at = (now - start - delay) / duration;
+          const shown =
+            at >= 1 ? total : format.count(marks.filter((place) => place <= at).length, locale);
+          if (number) number.textContent = shown;
+          if (zeros) zeros.textContent = "0".repeat(Math.max(0, total.length - shown.length));
+          if (at < 1) frame = requestAnimationFrame(tick);
+        };
+        frame = requestAnimationFrame(tick);
+        return frame;
+      }),
+      (frame) => Effect.sync(() => cancelAnimationFrame(frame)),
+    ).pipe(Effect.as(Component.noop)),
+);
+
+export const passed = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly marks: ReadonlyArray<number>;
+    readonly delay: number;
+    readonly duration: number;
+    readonly locale: string;
+    /** Fills the empty places with faint zeros, for a count inside a sentence. */
+    readonly zeros?: boolean;
+  },
+) => {
+  const { marks, delay, duration, locale } = options;
+  const total = format.count(marks.length, locale);
+  return h.span
+    .style({
+      position: "relative",
+      display: "inline-block",
+      whiteSpace: "nowrap",
+      fontVariantNumeric: "tabular-nums",
+    })
+    .children(
+      h.span.style({ color: "transparent" }).children(total),
+      h.span
+        .attr("aria-hidden", "true")
+        .style({ position: "absolute", inset: "0", textAlign: "right" })
+        .onMount(CountPassed({ marks: [...marks].sort((a, b) => a - b), delay, duration, locale }))
+        .children(
+          h.span.style({ opacity: options.zeros === true ? "0.22" : "0" }),
+          h.span.children(total),
+        ),
+    );
+};
+
+/** A family's logo in the colour and size of the text around it. */
+export const logo = <Msg>(
+  h: Html.H<Msg>,
+  family: WrappedFamily,
+  style: Record<string, string> = {},
+) => {
+  const mark = familyLogo(family);
+  if (!mark) return null;
+  return h.svg
+    .attr("viewBox", `${mark.x} ${mark.y} ${mark.w} ${mark.h}`)
+    .attr("aria-hidden", "true")
+    .attr("fill", "currentColor")
+    .style({ width: "1em", height: "1em", flex: "none", ...style })
+    .children(
+      ...mark.paths.map(({ d: path, fillRule }) =>
+        h.path.key(path).attr("d", path).attr("fill-rule", fillRule),
+      ),
+    );
+};
+
+/** apps/web's Named: a name in a headline behind its logo, which stands as tall as the capitals. */
+export const named = <Msg>(
+  h: Html.H<Msg>,
+  family: WrappedFamily,
+  name: string,
+  options: { readonly dark?: boolean; readonly color?: string; readonly long?: boolean } = {},
+) =>
+  h.span
+    .style({
+      color: options.color ?? familyColor(family, options.dark ?? false),
+      ...(options.long === true
+        ? {
+            display: "inline-block",
+            maxWidth: "100%",
+            overflowWrap: "break-word",
+            // Balanced lines would split "GPT-5.3" at its hyphen.
+            textWrap: "wrap",
+          }
+        : { whiteSpace: "nowrap" }),
+    })
+    .children(
+      logo(h, family, {
+        display: "inline-block",
+        width: "0.76em",
+        height: "0.76em",
+        marginRight: "0.16em",
+        verticalAlign: "-0.02em",
+      }),
+      name,
+    );
+
+/** apps/web's Key: moves to the next line in one piece, in the slide's accent. */
+export const key = <Msg>(h: Html.H<Msg>, ...children: ReadonlyArray<Part<Msg>>) =>
+  h.span.style({ color: "var(--hg-accent)", display: "inline-block" }).children(...children);
+
+/**
+ * A translated sentence with some of its parts drawn: each part's text is found in order and
+ * replaced by its view. A translation that words a part otherwise shows it as plain text.
+ */
+export const marked = <Msg>(
+  text: string,
+  parts: ReadonlyArray<{ readonly text: string; readonly view: Part<Msg> }>,
+): ReadonlyArray<Part<Msg>> => {
+  const out: Array<Part<Msg>> = [];
+  let rest = text;
+  for (const part of parts) {
+    const at = part.text === "" ? -1 : rest.indexOf(part.text);
+    if (at < 0) continue;
+    if (at > 0) out.push(rest.slice(0, at));
+    out.push(part.view);
+    rest = rest.slice(at + part.text.length);
+  }
+  if (rest !== "") out.push(rest);
+  return out;
+};
 
 /** apps/web's Slide: one sentence on top and one chart that takes all the room above the controls. */
 export const slideFrame = <Msg>(
   h: Html.H<Msg>,
   vp: Vp,
   options: {
-    readonly title: string;
-    readonly line?: string;
-    readonly chart: Html.Element<Msg, never, Html.EventsOf<"div">, HTMLDivElement, "div">;
+    readonly title: string | ReadonlyArray<Part<Msg>>;
+    readonly line?: string | ReadonlyArray<Part<Msg>> | null | undefined;
+    /** The slide's place, before its line. */
+    readonly rank?:
+      | {
+          readonly percent: number;
+          readonly text: (place: Part<Msg>) => ReadonlyArray<Part<Msg>>;
+          readonly countdown?: boolean;
+          readonly locale: string;
+        }
+      | undefined;
+    /** The chart runs to both edges of the screen. */
+    readonly bleed?: boolean;
+    readonly chart: Part<Msg>;
   },
-) =>
-  h.div
+) => {
+  const { rank } = options;
+  const line =
+    options.line === undefined || options.line === null
+      ? []
+      : typeof options.line === "string"
+        ? [options.line]
+        : options.line;
+  return h.div
     .class("hz-abs")
     .style({
       inset: `${vp.top}px 0 ${Math.round(transportBottom(vp.h) + 48 + (vp.portrait ? 26 : 22))}px`,
@@ -136,19 +404,46 @@ export const slideFrame = <Msg>(
             ...(vp.portrait ? {} : { maxWidth: "15.5em" }),
           })
           .children(
-            h.span
-              .class("hz-mask")
-              .children(h.span.class("hz-up").style({ "--d": "120ms" }).children(options.title)),
+            h.span.class("hz-mask").children(
+              h.span
+                .class("hz-up")
+                .style(d(120))
+                .children(...(typeof options.title === "string" ? [options.title] : options.title)),
+            ),
           ),
-        options.line === undefined
+        line.length === 0 && rank === undefined
           ? null
           : h.div
               .class("hz-fade")
               .style({
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: vp.portrait ? "10px 12px" : "10px 18px",
                 marginTop: `${vp.portrait ? 14 : clamp(10, vp.h * 0.02, 22)}px`,
-                "--d": "320ms",
+                ...d(320),
               })
-              .children(h.p.class("hz-statement").children(options.line)),
+              .children(
+                h.p.class("hz-statement").children(
+                  rank === undefined
+                    ? null
+                    : h.b.style({ color: "var(--hg-accent)" }).children(
+                        ...rank.text(
+                          rank.countdown === true
+                            ? counter(h, {
+                                to: 100 - rank.percent,
+                                kind: "top",
+                                locale: rank.locale,
+                                ms: OUT_DELAY,
+                                dur: OUT_DURATION,
+                              })
+                            : format.topPercent(rank.percent, rank.locale),
+                        ),
+                      ),
+                  rank === undefined || line.length === 0 ? null : " ",
+                  ...line,
+                ),
+              ),
       ),
       h.div
         .style({
@@ -157,13 +452,18 @@ export const slideFrame = <Msg>(
           display: "flex",
           flexDirection: "column",
           marginTop: `${clamp(16, vp.h * 0.034, 40)}px`,
-          padding: `0 ${vp.m}px`,
+          ...(options.bleed === true ? {} : { padding: `0 ${vp.m}px` }),
         })
         .children(options.chart),
     );
+};
+
+/** How long the ranking slide takes to rule everyone else out. */
+export const OUT_DELAY = 650;
+export const OUT_DURATION = 2100;
 
 const AWAY_TIME = 2600;
-const SWEEP_DELAY = 350;
+export const SWEEP_DELAY = 350;
 
 const hoursText = (value: number, locale: string) =>
   value.toLocaleString(locale, { maximumFractionDigits: value < 10 ? 1 : 0 });
@@ -332,9 +632,6 @@ export const awaySlide = <Msg>(
 
 const THREAD_START = 300;
 const THREAD_TIME = 2300;
-/** Starts and stops gently, so the first lap can be seen. */
-const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
-
 const LongestThread = Schema.declare(
   (input: unknown): input is NonNullable<WrappedReport["longestThread"]> =>
     typeof input === "object" && input !== null,
@@ -523,8 +820,6 @@ export const longestThreadSlide = <Msg>(
   });
 };
 
-const tagSize = (vp: Vp) => (vp.portrait ? 24 : clamp(24, vp.w * 0.026, 46));
-
 const LAPS_START = 420;
 const LAPS_TIME = 2700;
 
@@ -617,6 +912,34 @@ export const PaintWrappedLaps = Mount.makeStream(
     ),
 );
 
+/**
+ * apps/web's workday sentence: as large as it fits beside the clock, up to half again its usual
+ * size, in no more lines than it has at that size. Only the browser knows how a language wraps.
+ */
+const FitWrappedHeadline = Mount.make(
+  "FitWrappedHeadline",
+  { args: { least: Schema.Number, most: Schema.Number, room: Schema.Number } },
+  (text: HTMLElement, { least, most, room }) =>
+    Effect.sync(() => {
+      const title = text.querySelector("h2");
+      const words = title?.firstElementChild;
+      if (!title || !words) return Component.noop;
+      const linesAt = (size: number) => {
+        title.style.fontSize = `${size}px`;
+        return Math.round(title.offsetHeight / size);
+      };
+      const lines = linesAt(least);
+      let next = most;
+      const fits = () =>
+        linesAt(next) <= lines &&
+        words.scrollWidth <= words.clientWidth &&
+        text.offsetHeight <= room;
+      while (next > least && !fits()) next = Math.max(least, next - 2);
+      title.style.fontSize = `${next}px`;
+      return Component.noop;
+    }),
+);
+
 /** A clock that keeps going round: one lap is all the hours a day has. */
 export const workdaySlide = <Msg>(
   h: Html.H<Msg>,
@@ -625,7 +948,6 @@ export const workdaySlide = <Msg>(
     readonly vp: Vp;
     readonly m: M;
     readonly locale: string;
-    readonly title: string;
     readonly point: LapPoint;
     readonly threadTitle: (threadId: string) => string | undefined;
     readonly onPoint: (point: LapPoint) => Msg;
@@ -652,9 +974,19 @@ export const workdaySlide = <Msg>(
   const title =
     pointedThread === undefined ? undefined : options.threadTitle(pointedThread.threadId);
   const hours = pointedThread?.hours ?? 0;
+  const counted = format.count(Math.max(1, Math.round(agentHours)), locale);
+  const hoursKey = t(msg`${{ hours: counted }} hours`);
   return h.div.class("contents").children(
     h.div
+      .key(`${w}x${height}`)
       .class("hz-abs")
+      .onMount(
+        FitWrappedHeadline({
+          least: headlineSize(vp),
+          most: portrait ? headlineSize(vp) : Math.floor(headlineSize(vp) * 1.5),
+          room: height - top - bottom - 48,
+        }),
+      )
       .style({
         left: `${m}px`,
         top: `${vp.top}px`,
@@ -672,9 +1004,33 @@ export const workdaySlide = <Msg>(
             textWrap: "balance",
           })
           .children(
-            h.span
-              .class("hz-mask")
-              .children(h.span.class("hz-up").style({ "--d": "60ms" }).children(options.title)),
+            h.span.class("hz-mask").children(
+              h.span
+                .class("hz-up")
+                .style(d(60))
+                .children(
+                  ...marked(slideHeadline(t, "workday", report, locale), [
+                    {
+                      text: hoursKey,
+                      view: h.span.style({ display: "block", color: "var(--hg-accent)" }).children(
+                        ...marked(hoursKey, [
+                          {
+                            text: counted,
+                            view: counter(h, {
+                              to: agentHours,
+                              kind: "atLeastOne",
+                              locale,
+                              ms: LAPS_START,
+                              dur: LAPS_TIME,
+                              ease: "inOut",
+                            }),
+                          },
+                        ]),
+                      ),
+                    },
+                  ]),
+                ),
+            ),
           ),
       ),
     h.div
@@ -713,7 +1069,14 @@ export const workdaySlide = <Msg>(
                 fontVariantNumeric: "tabular-nums",
               })
               .children(
-                laps.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+                counter(h, {
+                  to: laps,
+                  kind: "days",
+                  locale,
+                  ms: LAPS_START,
+                  dur: LAPS_TIME,
+                  ease: "inOut",
+                }),
               ),
             label(h, vp, true, { fontSize: `${Math.max(12, radius * 0.07)}px` }, t(msg("days"))),
           ),

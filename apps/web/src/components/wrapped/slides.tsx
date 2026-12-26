@@ -22,7 +22,13 @@ import {
   type SlideLook,
 } from "@t3tools/client-runtime/state/wrapped-slides";
 import type { WrappedMachine } from "@t3tools/shared/wrappedMachines";
-import { startedCurve, type WrappedReport, type WrappedTrend } from "@t3tools/shared/wrappedReport";
+import type { WrappedReport, WrappedTrend } from "@t3tools/shared/wrappedReport";
+import {
+  handoffFlow,
+  JOINED_MILESTONES,
+  joinedHeight,
+  joinedShares,
+} from "@t3tools/client-runtime/state/wrapped-charts";
 import { Num, part, Plural, plural, T, useGT, useLocale, Var } from "gt-react";
 import {
   type CSSProperties,
@@ -525,32 +531,7 @@ function FirstPromptsSlide({ report, vp }: SlideProps) {
   );
 }
 
-/** The share of people who had started by each day of the year, eased over a week. */
-const JOINED = (() => {
-  const curve = startedCurve();
-  const at = (day: number) => {
-    const next = Math.max(
-      1,
-      curve.findIndex((point) => point.day >= day),
-    );
-    const [from, to] = [curve[next - 1]!, curve[next]!];
-    return from.share + ((to.share - from.share) * (day - from.day)) / (to.day - from.day);
-  };
-  const last = curve.at(-1)!.day;
-  return Array.from({ length: last + 1 }, (_, day) => {
-    const reach = Math.min(4, day, last - day);
-    let sum = 0;
-    for (let near = day - reach; near <= day + reach; near += 1) sum += at(near);
-    return sum / (reach * 2 + 1);
-  });
-})();
-const MILESTONES = [0.01, 0.1, 0.25, 0.5];
-
-/**
- * Bars are the square root of the share, or ten quiet months would lie flat beside the last two.
- * The milestones say the real shares.
- */
-const joinedHeight = (share: number) => Math.sqrt(share) * 86;
+const JOINED = joinedShares();
 
 function StartedSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
@@ -564,7 +545,7 @@ function StartedSlide({ report, vp }: SlideProps) {
   const big = vp.portrait ? 24 : clamp(24, vp.w * 0.024, 40);
   // Labels stand to the left of their point, so one near the viewer's own mark would cover it.
   const gap = vp.portrait ? 34 : 16;
-  const milestones = MILESTONES.map((share) => ({
+  const milestones = JOINED_MILESTONES.map((share) => ({
     share,
     day: JOINED.findIndex((value) => value >= share),
   })).filter(({ day, share }) => x(day) - x(mine) > gap && (!vp.portrait || share !== 0.25));
@@ -2036,12 +2017,6 @@ export function LaunchesSlide({ report, vp }: SlideProps) {
 
 const hovers = () => window.matchMedia("(hover: hover)").matches;
 
-interface FlowNode {
-  readonly name: string;
-  readonly family: WrappedFamily;
-  readonly tasks: number;
-}
-
 export function HandoffsSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const gt = useGT();
@@ -2063,57 +2038,12 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
     </Named>
   );
 
-  const nodes = (side: "from" | "to"): ReadonlyArray<FlowNode> => {
-    const byName = new Map<string, FlowNode>();
-    for (const pair of pairs) {
-      const { name, family } = pair[side];
-      byName.set(name, { name, family, tasks: (byName.get(name)?.tasks ?? 0) + pair.tasks });
-    }
-    // The busiest pair goes on top of both sides, so its band runs straight across.
-    const first = most![side].name;
-    return [...byName.values()].sort(
-      (a, b) => Number(b.name === first) - Number(a.name === first) || b.tasks - a.tasks,
-    );
-  };
-  // Both sides are drawn 1000 tall. A small model still needs room for its name.
-  const place = (list: ReadonlyArray<FlowNode>) => {
-    const total = list.reduce((sum, node) => sum + node.tasks, 0);
-    const gap = 26;
-    const least = vp.portrait ? 62 : 74;
-    const raw = list.map((node) => Math.max(least, (node.tasks / total) * 1000));
-    const scale = (1000 - gap * (list.length - 1)) / raw.reduce((sum, height) => sum + height, 0);
-    let y = 0;
-    return new Map(
-      list.map((node, index) => {
-        const height = raw[index]! * scale;
-        const entry = { ...node, y, height, used: 0 };
-        y += height + gap;
-        return [node.name, entry] as const;
-      }),
-    );
-  };
-  const left = place(nodes("from"));
-  const right = place(nodes("to"));
-  const ribbons = pairs.map((pair, index) => {
-    const a = left.get(pair.from.name)!;
-    const b = right.get(pair.to.name)!;
-    const [ah, bh] = [(pair.tasks / a.tasks) * a.height, (pair.tasks / b.tasks) * b.height];
-    const [ay, by] = [a.y + a.used, b.y + b.used];
-    a.used += ah;
-    b.used += bh;
-    return {
-      key: `${pair.from.name}>${pair.to.name}`,
-      path: `M0,${ay} C500,${ay} 500,${by} 1000,${by} V${by + bh} C500,${by + bh} 500,${ay + ah} 0,${ay + ah} Z`,
-      pair,
-      main: index === 0,
-      color: familyColor(pair.from.family, true),
-    };
-  });
+  const { left, right, ribbons } = handoffFlow(pairs, vp.portrait);
   const shown = ribbons.find(({ key }) => key === pointed);
   const topLit = shown === undefined || shown.main;
   const spoken = (name: string) => (vp.portrait ? format.nickname(name) : name);
   const names = (side: typeof left, align: "left" | "right") =>
-    [...side.values()].map((node, index) => (
+    side.map((node, index) => (
       <div
         key={node.name}
         className="hz-lit"
