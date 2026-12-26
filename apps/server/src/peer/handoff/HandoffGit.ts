@@ -1230,7 +1230,12 @@ const make = Effect.gen(function* () {
         }
       }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
+      // `> NUL` in a POSIX shell on Windows creates a real file that Git cannot open, which fails
+      // all of `add`.
+      const excludeNulFiles = hostPlatform === "win32" ? [":(top,exclude,icase,glob)**/nul"] : [];
+      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/", ...excludeNulFiles], {
+        env,
+      });
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
       // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>

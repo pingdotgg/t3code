@@ -1,6 +1,7 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1874,6 +1875,53 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         ]);
       }),
     ),
+  );
+
+  // `> NUL` in a POSIX shell on Windows creates a real file that Git cannot open.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+    "leaves files named NUL behind and carries the rest",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const handoff = yield* HandoffGit.HandoffGit;
+          const { laptop, box, outDir, root } = yield* repos;
+          yield* workOnLaptop(laptop);
+          const packages = path.join(laptop, "packages");
+          yield* fileSystem.makeDirectory(packages);
+          yield* fileSystem.writeFileString(path.join(packages, "null.ts"), "export {};\n");
+          // Only the extended path reaches a file with a device's name.
+          for (const file of [path.join(laptop, "NUL"), path.join(packages, "nul")]) {
+            yield* Effect.acquireRelease(
+              fileSystem.writeFileString(`\\\\?\\${file}`, "stray output\n"),
+              () => fileSystem.remove(`\\\\?\\${file}`).pipe(Effect.orDie),
+            );
+          }
+
+          const packed = yield* handoff.pack({ cwd: packages, handoffId: "stray", outDir });
+          const worktree = path.join(root, "box-worktree");
+          yield* handoff.apply({
+            repoRoot: box,
+            worktreePath: worktree,
+            handoffId: "stray",
+            bundlePath: packed.bundlePath,
+            branch: packed.branch,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+          });
+          assert.deepEqual(yield* status(worktree), [
+            " D old.ts",
+            " M app.ts",
+            "?? .gitignore",
+            "?? packages/",
+            "A  new.ts",
+          ]);
+          assert.deepEqual(yield* fileSystem.readDirectory(path.join(worktree, "packages")), [
+            "null.ts",
+          ]);
+        }),
+      ),
   );
 
   it.effect("runs no repository hooks, and its undo keeps a branch someone moved since", () =>
