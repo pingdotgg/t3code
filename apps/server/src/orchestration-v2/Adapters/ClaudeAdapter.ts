@@ -6527,6 +6527,7 @@ interface ClaudeLiveQueryContext {
   readonly taskOutputRoot: string | undefined;
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
+  readonly ambientWatcherTaskIds: Set<string>;
   transcriptPath: string | undefined;
 }
 
@@ -16339,6 +16340,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return false;
         });
 
+        // Replacements T3 can put off wait for these; watchers never block one the user asked for.
+        const hasReasonToKeepProcess = (live: ClaudeLiveQueryContext) =>
+          live.ambientWatcherTaskIds.size > 0
+            ? Effect.succeed(true)
+            : liveProcessRunsBackgroundWork(live);
+
         const claudeProjectsDir = Effect.gen(function* () {
           const configuredDir = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
           return path.join(
@@ -16626,7 +16633,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !hasClaudeQueryEnded(existing) &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
+            ((yield* hasReasonToKeepProcess(existing)) ||
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
@@ -16644,7 +16651,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             // Decided before the transcript read: with no pending wakeup then, none can fire during it.
             const keepsWork =
-              (yield* liveProcessRunsBackgroundWork(existing)) ||
+              (yield* hasReasonToKeepProcess(existing)) ||
               scheduledWakeupsByNativeThread.has(nativeThreadId) ||
               (yield* holdsBufferedWake(
                 nativeThreadId,
@@ -16705,7 +16712,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !hasClaudeQueryEnded(existing) &&
             existing.startedWithApiModelId !== compiledSelection.apiModelId &&
             claudeProgramWasReplaced(existing.program, yield* readProgram) &&
-            !(yield* liveProcessRunsBackgroundWork(existing)) &&
+            !(yield* hasReasonToKeepProcess(existing)) &&
             !(yield* existing.query.hasListeningServer);
           const canReuse =
             !startsUpdatedProgram &&
@@ -17050,6 +17057,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               hostPlatform,
             ),
             emittedMessageUuids: new Set(),
+            ambientWatcherTaskIds: new Set(),
             transcriptPath: undefined,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
@@ -17081,6 +17089,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     // Run ids of one task sort in the order its runs opened, so an older one is late.
                     if (message.run_id < (newestTaskRuns.get(message.task_id) ?? "")) return;
                     newestTaskRuns.set(message.task_id, message.run_id);
+                  }
+                  // Claude's live-update watchers (one is armed on every Artifact publish) are not
+                  // activity, but only a live process hears updates. Only task_started marks one.
+                  if (
+                    message.type === "system" &&
+                    message.subtype === "task_started" &&
+                    message.task_type === "monitor_ws" &&
+                    message.ambient === true
+                  ) {
+                    context.ambientWatcherTaskIds.add(message.task_id);
+                    return;
+                  }
+                  if (
+                    message.type === "system" &&
+                    (message.subtype === "task_progress" ||
+                      message.subtype === "task_updated" ||
+                      message.subtype === "task_notification") &&
+                    context.ambientWatcherTaskIds.has(message.task_id)
+                  ) {
+                    if (message.subtype === "task_notification") {
+                      context.ambientWatcherTaskIds.delete(message.task_id);
+                    }
+                    return;
                   }
                   let firstInit = false;
                   if (
@@ -18674,6 +18705,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const sourceBusy = Effect.gen(function* () {
               return (
                 (yield* Ref.get(activeTurn)) !== null ||
+                ((yield* Ref.get(queryContext))?.ambientWatcherTaskIds.size ?? 0) > 0 ||
                 scheduledWakeupsByNativeThread.has(source) ||
                 sessionCronsByNativeThread.has(source) ||
                 ((yield* Ref.get(wakeBuffers)).get(source)?.messages.length ?? 0) > 0 ||
@@ -18843,6 +18875,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return false;
           }),
+          needsProcessWhileIdle: Effect.map(
+            Ref.get(queryContext),
+            (live) =>
+              live !== null && !hasClaudeQueryEnded(live) && live.ambientWatcherTaskIds.size > 0,
+          ),
           hasPendingBackgroundWorkForThread,
           owesBackgroundWake: Effect.fnUntraced(function* (providerThread) {
             const nativeThreadId = providerThread.nativeThreadRef?.nativeId;

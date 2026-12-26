@@ -2128,7 +2128,9 @@ export const layerWithOptions = (
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
           const runtimeProcessBound =
-            hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
+            (hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true) ||
+            (probedRuntime.needsProcessWhileIdle !== undefined &&
+              (yield* probedRuntime.needsProcessWhileIdle));
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
@@ -2136,6 +2138,7 @@ export const layerWithOptions = (
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const hasPendingWork =
             hasPendingRuntimeWork ||
+            runtimeProcessBound ||
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||

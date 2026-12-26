@@ -459,6 +459,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       readonly initialProviderItemIdentityVersion?: 2;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+    readonly needsProcessWhileIdle?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
@@ -600,6 +601,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
+          ...(options.needsProcessWhileIdle === undefined
+            ? {}
+            : { needsProcessWhileIdle: options.needsProcessWhileIdle }),
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
             : {
@@ -720,6 +724,7 @@ function layerTest(input: {
     readonly paused: Deferred.Deferred<void>;
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly needsProcessWhileIdle?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
@@ -783,6 +788,9 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWork === undefined
         ? {}
         : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+      ...(input.needsProcessWhileIdle === undefined
+        ? {}
+        : { needsProcessWhileIdle: input.needsProcessWhileIdle }),
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
@@ -3225,11 +3233,12 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
 
 // regression: #49432 the four-hour idle pin cap killed background work that dies with its process
 it.effect(
-  "ProviderSessionManagerV2 defers idle release while an attached thread has a listening agent server, and releases on stop or detach",
+  "ProviderSessionManagerV2 defers idle release while an attached thread has a listening agent server or its provider needs the process, and releases on stop or detach",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const listeningThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      const needsProcess = yield* Ref.make(false);
       const probes = yield* Queue.unbounded<boolean>();
       const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       const portDiscoveryLayer = PortScanner.layerTestWith({
@@ -3278,8 +3287,16 @@ it.effect(
         assert.isTrue(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
 
-        // Once the dev server stops, the next idle check releases the session.
+        // A provider that needs its process holds the session the same way.
         yield* Ref.set(listeningThreads, new Set());
+        yield* Ref.set(needsProcess, true);
+        for (let minute = 0; minute < 3; minute += 1) {
+          assert.equal(yield* nextIdleCheck, "probed");
+        }
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Once neither holds it, the next idle check releases the session.
+        yield* Ref.set(needsProcess, false);
         assert.equal(yield* nextIdleCheck, "probed");
         assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
         assert.isFalse(yield* manager.isLive(providerSessionId));
@@ -3299,6 +3316,9 @@ it.effect(
             capabilities: ExclusiveCapabilities,
             idleTimeoutMs: 60_000,
             maxIdlePinMs: 2 * 60_000,
+            needsProcessWhileIdle: Ref.get(needsProcess).pipe(
+              Effect.tap((needed) => (needed ? Queue.offer(probes, true) : Effect.void)),
+            ),
             backgroundTasksEndWithProcess: false,
             eventStreamsEnded,
             portDiscoveryLayer,
