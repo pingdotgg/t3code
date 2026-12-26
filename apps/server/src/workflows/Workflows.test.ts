@@ -3765,14 +3765,16 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
 it.effect("a linked agent keeps its turn when only the wait for it lost the link", () =>
   Effect.gen(function* () {
     let drops = 1;
+    let reads = 0;
     const { boot, agents } = yield* harness(undefined, ({ service }) => ({
       ...service,
       result: (turn, options) =>
-        Effect.suspend(() =>
-          drops-- > 0
+        Effect.suspend(() => {
+          reads++;
+          return drops-- > 0
             ? Effect.fail(new WorkflowAgentError({ reason: "the link is down" }))
-            : service.result(turn, options),
-        ),
+            : service.result(turn, options);
+        }),
     }));
     yield* boot(
       Effect.gen(function* () {
@@ -3796,6 +3798,20 @@ it.effect("a linked agent keeps its turn when only the wait for it lost the link
         );
         assert.deepStrictEqual(agents.interrupted, []);
         assert.equal((yield* workflows.get(runId)).run.result, "abc");
+
+        // A link that stays down is not waited on for ever: each turn is given up after three
+        // reads, stopped, and the workflow goes on to its fallback.
+        drops = Infinity;
+        const down = yield* workflows.start(
+          "fallback",
+          { project: "p1", environment: "env-b" },
+          { idempotencyKey: "down" },
+        );
+        yield* agents.started(down.runId, "second/0");
+        assert.deepStrictEqual(
+          [reads, agents.interrupted.map((stop) => stop.turnId)],
+          [8, [`${down.runId}/first/0`, `${down.runId}/first/1`]],
+        );
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

@@ -40,6 +40,8 @@ export interface AgentThread {
 }
 
 const CORRECTIONS = 2;
+// Reads of a linked turn's result that may fail in a row before the turn is taken for dead.
+const LOST_READS = 3;
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
@@ -125,16 +127,27 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
   const agents = yield* WorkflowAgents;
   const { turn, startedAt } = watch;
   const threadOf = { threadId: turn.threadId, environment: turn.environment };
+  // A linked machine out of reach says nothing about its turn, so a step that would take the
+  // failure as the turn's death asks again first. Only reads that fail in a row count: one that
+  // saw the turn at work first is a new drop.
+  let lostReads = 0;
   const resultOf = (quiet: number | undefined) =>
-    agents
-      .result(turn, { quiet: quiet === undefined ? undefined : Duration.millis(quiet) })
-      .pipe(
-        watch.onFailure === "pause"
-          ? Function.identity
-          : Effect.catch((error) =>
+    agents.result(turn, { quiet: quiet === undefined ? undefined : Duration.millis(quiet) }).pipe(
+      watch.onFailure === "pause"
+        ? Function.identity
+        : Function.flow(
+            Effect.retry({
+              while: (error) => {
+                if (turn.environment === undefined || error.final === true) return false;
+                lostReads = error.reached === true ? 1 : lostReads + 1;
+                return lostReads < LOST_READS;
+              },
+            }),
+            Effect.catch((error) =>
               Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
             ),
-      );
+          ),
+    );
   const settled = Effect.gen(function* () {
     if (watch.timeoutMs === undefined || startedAt === undefined) {
       return yield* resultOf(watch.quietMs);
@@ -150,7 +163,10 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
     // A stop that still fails pauses the run, so resuming tries the stop again. A step that
     // returns its failure says the turn may still be running.
     const stopping = agents
-      .interrupt({ ...threadOf, turnId: turn.turnId })
+      .interrupt(
+        { ...threadOf, turnId: turn.turnId },
+        { reason: "Its workflow step ran out of time" },
+      )
       .pipe(Effect.retry({ times: 2 }));
     const stop: "stopped" | "ended" | "failed" = yield* watch.onFailure === "pause"
       ? stopping
@@ -453,7 +469,10 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         `agent/${name}/${round}/stop`,
         Schema.Boolean,
         agents
-          .interrupt({ ...threadOf(lost), turnId: lost.turnId })
+          .interrupt(
+            { ...threadOf(lost), turnId: lost.turnId },
+            { reason: "Its workflow could not read its result" },
+          )
           .pipe(
             Effect.retry({ times: 2 }),
             Effect.as(true),
