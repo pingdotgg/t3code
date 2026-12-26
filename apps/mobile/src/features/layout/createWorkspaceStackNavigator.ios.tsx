@@ -54,6 +54,7 @@ import { WorkspaceEmptyDetail } from "./WorkspaceEmptyDetail";
 import { NativeColumnContent as ColumnContent } from "../../native/NativeColumnContent.ios";
 import {
   modalEnvelopeOptions,
+  useSheetEnvelopes,
   V5CardStackView,
   V5StackView,
 } from "../../native/createV5StackNavigator.ios";
@@ -522,6 +523,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
   const { layout } = useAdaptiveWorkspaceLayout();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs()!;
+  const envelopes = useSheetEnvelopes(props);
   // Native dismiss commits the route pop after the transition. Restore the dock
   // when the primary screen starts appearing, including interactive back gestures.
   const [primaryVisible, setPrimaryVisible] = useState(false);
@@ -612,19 +614,18 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     <NativeStackView
       presentationEnvelope
       {...props}
+      navigation={envelopes.navigation}
       state={{ ...props.state, routes, index: routes.length - 1, preloadedRoutes: [] }}
       descriptors={{
         ...Object.fromEntries(
           overlays.map((group) => {
             const route = group[0]!;
             const descriptor = props.descriptors[route.key]!;
-            const visibleRoute = group.at(-1)!;
             return [
               route.key,
               {
                 ...descriptor,
-                navigation: props.descriptors[visibleRoute.key]!.navigation,
-                route: visibleRoute,
+                route: envelopes.routeOf(group),
                 options: modalEnvelopeOptions(descriptor.options),
                 // Before iOS 26 the JS columns wrap this whole navigator in the content pane.
                 render: () => (

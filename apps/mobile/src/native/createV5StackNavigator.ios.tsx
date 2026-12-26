@@ -2,6 +2,7 @@ import {
   createNavigatorFactory,
   NavigationContext,
   NavigationRouteContext,
+  StackActions,
   StackRouter,
   useNavigationBuilder,
   usePreventRemoveContext,
@@ -52,6 +53,29 @@ export function modalEnvelopeOptions(options: NativeStackNavigationOptions) {
       ),
     ),
     headerShown: false,
+  };
+}
+
+/** UIKit closes a sheet whole: a guard on any page holds it, and closing pops every page but no later sheet. */
+export function useSheetEnvelopes({ navigation, describe }: V5StackViewProps) {
+  const { preventedRoutes } = usePreventRemoveContext();
+  const dispatch: typeof navigation.dispatch = (action) => {
+    const source = "source" in action ? action.source : undefined;
+    const { key: target, routes } = navigation.getState();
+    const sheet = partitionStackPresentations(routes, (route) =>
+      isPresentedRoute(describe(route, true).options),
+    ).find((pages) => pages.some((page) => page.key === source));
+    if (!sheet) return;
+    navigation.dispatch({
+      ...StackActions.pop(sheet.length),
+      source: sheet.at(-1)!.key,
+      target,
+    });
+  };
+  return {
+    navigation: { ...navigation, dispatch },
+    routeOf: (pages: V5StackViewProps["state"]["routes"]) =>
+      pages.find((page) => preventedRoutes[page.key]?.preventRemove) ?? pages[0]!,
   };
 }
 
@@ -292,6 +316,7 @@ export function V5CardStackView(
 }
 
 export function V5StackView(props: V5StackViewProps) {
+  const envelopes = useSheetEnvelopes(props);
   const groups = partitionStackPresentations(props.state.routes, (route) => {
     return isPresentedRoute(props.descriptors[route.key]?.options);
   });
@@ -300,13 +325,11 @@ export function V5StackView(props: V5StackViewProps) {
     groups.map((group) => {
       const first = group[0]!;
       const descriptor = props.descriptors[first.key]!;
-      const visibleRoute = group.at(-1)!;
       return [
         first.key,
         {
           ...descriptor,
-          navigation: props.descriptors[visibleRoute.key]!.navigation,
-          route: visibleRoute,
+          route: envelopes.routeOf(group),
           options: modalEnvelopeOptions(descriptor.options),
           render: () => (
             <V5CardStackView
@@ -327,6 +350,7 @@ export function V5StackView(props: V5StackViewProps) {
     <NativeStackView
       presentationEnvelope
       {...props}
+      navigation={envelopes.navigation}
       descriptors={descriptors}
       state={{ ...props.state, routes, index: routes.length - 1, preloadedRoutes: [] }}
     />
