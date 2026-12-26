@@ -93,10 +93,65 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
             input.fromOffset.offset <= stat.size
               ? input.fromOffset.offset
               : 0;
+          if (start === stat.size) {
+            return {
+              contents: "",
+              truncated: false,
+              startOffset: start,
+              endOffset: start,
+              identity,
+            };
+          }
           const maxLineBytes = Math.max(input.byteCap, input.maxLineBytes ?? input.byteCap);
-          const buffer = Buffer.alloc(Math.min(stat.size - start, input.byteCap));
-          const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-          const read = buffer.subarray(0, bytesRead);
+          const lead = start > 0 ? 1 : 0;
+          const buffer = Buffer.alloc(lead + Math.min(stat.size - start, input.byteCap));
+          const { bytesRead: rawRead } = await handle.read(buffer, 0, buffer.length, start - lead);
+          if (rawRead <= lead) {
+            return {
+              contents: "",
+              truncated: false,
+              startOffset: start,
+              endOffset: start,
+              identity,
+            };
+          }
+          const read = buffer.subarray(lead, rawRead);
+          const bytesRead = read.length;
+          // A cursor whose preceding byte is not LF sits inside a skipped over-cap line; discard through its LF.
+          if (lead === 1 && buffer[0] !== 0x0a) {
+            const firstNl = read.indexOf(0x0a);
+            let discarded = firstNl !== -1 ? firstNl + 1 : bytesRead;
+            let foundNewline = firstNl !== -1;
+            while (!foundNewline && discarded < maxLineBytes && start + discarded < stat.size) {
+              const nextLength = Math.min(
+                input.byteCap,
+                maxLineBytes - discarded,
+                stat.size - (start + discarded),
+              );
+              const nextBuffer = Buffer.alloc(nextLength);
+              const { bytesRead: nextRead } = await handle.read(
+                nextBuffer,
+                0,
+                nextLength,
+                start + discarded,
+              );
+              if (nextRead === 0) break;
+              const nl = nextBuffer.subarray(0, nextRead).indexOf(0x0a);
+              if (nl !== -1) {
+                discarded += nl + 1;
+                foundNewline = true;
+                break;
+              }
+              discarded += nextRead;
+            }
+            return {
+              contents: "",
+              truncated: start + discarded < stat.size,
+              startOffset: start,
+              endOffset: start + discarded,
+              identity,
+            };
+          }
           const lineEnd = read.lastIndexOf(0x0a) + 1;
           if (lineEnd > 0 || bytesRead < input.byteCap) {
             return {
