@@ -21,6 +21,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { isQuietFollowup } from "./RestartBackgroundNote.ts";
 
 export class DelegatedTaskQuestionReactor extends Context.Service<
   DelegatedTaskQuestionReactor,
@@ -123,6 +124,7 @@ const make = Effect.gen(function* () {
               runtimeRequestStatuses: ["pending"],
             },
           );
+          if (isQuietFollowup(task, child.thread)) continue;
           for (const request of child.runtimeRequests) {
             if (request.kind !== "user_input" || request.responseCapability.type !== "live") {
               continue;
@@ -216,7 +218,8 @@ const make = Effect.gen(function* () {
       if (
         task === undefined ||
         parent.thread.archivedAt !== null ||
-        parent.thread.deletedAt !== null
+        parent.thread.deletedAt !== null ||
+        isQuietFollowup(task, child)
       ) {
         return;
       }

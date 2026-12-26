@@ -946,4 +946,113 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       }),
     );
   });
+
+  it.effect.each([
+    { sender: "another child", wakes: false },
+    { sender: "a linked peer", wakes: false },
+    { sender: "the parent", wakes: true },
+    { sender: "the user", wakes: true },
+  ])(
+    "[#65934] tracks a follow-up from $sender on a finished child and wakes the parent: $wakes",
+    ({ sender, wakes }) => {
+      const id = sender.replaceAll(" ", "-");
+      const parent = Thread.ref(`followup-parent-${id}`);
+      const child = Thread.ref(`followup-child-${id}`);
+      const from =
+        sender === "the user"
+          ? {}
+          : sender === "a linked peer"
+            ? {
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                linkedSender: {
+                  environmentId: EnvironmentId.make("box"),
+                  threadId: Thread.ref(`followup-linked-peer-${id}`),
+                  title: "Box",
+                },
+              }
+            : {
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                senderThreadId:
+                  sender === "the parent" ? parent : Thread.ref(`followup-peer-${id}`),
+              };
+      return noContinueStory(
+        Story.runningTurn(parent, "delegate a build"),
+        Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /build it/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "BUILT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /BUILT/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.send(child, "clear the old copies", from)),
+        Story.turnStarts(child, /clear the old copies/),
+        // The parent still shows the child's work while it runs.
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 2);
+          assert.equal(p.subagents[1]?.status, "running");
+        }),
+        Story.emit(Provider.assistantMessage(child, "CLEARED")),
+        Story.emit(Provider.turnCompleted(child)),
+        ...(wakes
+          ? [Story.turnStarts(parent, /CLEARED/), Story.emit(Provider.turnCompleted(parent))]
+          : []),
+        Story.runs(parent, ["completed", "completed", ...(wakes ? ["completed" as const] : [])]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[1]?.status, "completed");
+          assert.equal(p.subagents[1]?.result, "CLEARED");
+          assert.equal(p.subagents[1]?.completionDelivery?.state, wakes ? "delivered" : "disposed");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#65934] peer follow-up does not reopen a stopped parent cohort and stays quiet",
+    () => {
+      const parent = Thread.ref("followup-stopped-parent");
+      const child = Thread.ref("followup-stopped-child");
+      const peer = Thread.ref("followup-stopped-peer");
+      return noContinueStory(
+        Story.runningTurn(parent, "delegate a build"),
+        Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /build it/),
+        Story.emit(Provider.assistantMessage(child, "BUILT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.when(Thread.stop(parent)),
+        Story.call(Provider.interruptTurn, { threadId: parent }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.call(Provider.steerTurn, { threadId: parent }),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+        Story.projection(parent, (p) => {
+          assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
+        }),
+        Story.when(
+          Thread.send(child, "peer check", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: peer,
+          }),
+        ),
+        Story.turnStarts(child, /peer check/),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 2);
+          assert.equal(p.subagents[1]?.status, "running");
+          assert.equal(p.subagents[1]?.completionWake, "settled_only");
+          assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
+        }),
+        Story.emit(Provider.assistantMessage(child, "PEER_OK")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.runs(parent, ["interrupted"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[1]?.status, "completed");
+          assert.equal(p.subagents[1]?.result, "PEER_OK");
+          assert.equal(p.subagents[1]?.completionDelivery?.state, "disposed");
+          assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
+        }),
+      );
+    },
+  );
 });
