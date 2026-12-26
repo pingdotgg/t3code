@@ -17986,33 +17986,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
-      // A usage limit keeps the queue waiting only while the limited run is the latest one. Hold it
-      // before the rewind removes that run, so a prompt sent during the rewind still releases it.
-      // A failed rewind keeps the hold, as the person still has a prompt to change. One refused for
-      // a running turn never held, so the queue still follows that turn.
-      const holdsQueue =
-        projection.runs.some(
-          (run) =>
-            run.ordinal > targetOrdinal && run.status !== "queued" && run.status !== "rolled_back",
-        ) &&
-        !projection.runs.some(
-          (run) =>
-            run.status === "preparing" || run.status === "starting" || run.status === "running",
-        );
-      for (const run of projection.runs) {
-        if (!holdsQueue || run.status !== "queued" || run.queueHeld === true) continue;
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "run.updated",
-          threadId: command.threadId,
-          runId: run.id,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...run, queueHeld: true },
-        });
-      }
       yield* emit(
         events,
         command,

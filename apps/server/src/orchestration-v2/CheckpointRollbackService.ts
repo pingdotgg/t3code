@@ -666,6 +666,38 @@ export const layer: Layer.Layer<
               }),
             );
           }
+          // Messages behind a usage limit wait only while the limited run is the latest one. The
+          // person is still editing its prompt, so rolling it back must not send them.
+          if (freshContext.runsToRollback.length > 0) {
+            const { runs } = yield* projections.getThreadRecords(input.threadId, ["runs"], {
+              runStatuses: ["queued", "preparing", "starting"],
+            });
+            const unheld = runs.filter((run) => run.status === "queued" && run.queueHeld !== true);
+            const starting = runs.filter((run) => run.status !== "queued");
+            const startingMessages =
+              unheld.length === 0 || starting.length === 0
+                ? []
+                : (yield* projections.getMessagesById(
+                    input.threadId,
+                    starting.map((run) => run.userMessageId),
+                  )).values();
+            // A prompt the person sent during the rewind already released the queue behind it.
+            const promptSent = Array.from(startingMessages).some(
+              (message) => message.createdBy === "user",
+            );
+            for (const run of promptSent ? [] : unheld) {
+              events.push(
+                yield* makeEvent({
+                  type: "run.updated",
+                  threadId: input.threadId,
+                  runId: run.id,
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: now,
+                  payload: { ...run, queueHeld: true },
+                }),
+              );
+            }
+          }
           const rootNodesById = new Map(freshContext.rootNodes.map((node) => [node.id, node]));
           for (const run of freshContext.runsToRollback) {
             const rootNode =

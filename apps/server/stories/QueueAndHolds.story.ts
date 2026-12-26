@@ -222,6 +222,42 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect("sends the queued message after the limit when the rewind fails", () => {
+    const story = Story.make({
+      name: "queue-limit-rewind-fails",
+      expectedFailedEffects: ["provider-thread.rollback"],
+    });
+    const t1 = Thread.ref("limit-rewind-fails");
+    const failedAttempt = [
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.fail(Provider.rollbackThread, Provider.rollbackError("rewind failed")),
+      Story.advance("5 minutes"),
+    ];
+    return story(
+      Story.runningTurn(t1, "limited"),
+      Story.when(Thread.queue(t1, "follow-up")),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Usage limit reached",
+          class: "usage_limit",
+          code: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
+      // The effect worker gives up after five attempts.
+      ...Array.from({ length: 5 }, () => failedAttempt).flat(),
+      Story.runs(t1, ["failed", "queued"]),
+      Story.advance("61 minutes"),
+      // The automatic continuation is an agent's message, which releases no hold on a user's.
+      Story.when(Thread.send(t1, "continue", { createdBy: "agent", creationSource: "server" })),
+      Story.turnStarts(t1, "continue"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect("places held queued messages after a continuation that started first", () => {
     const story = Story.make({ name: "queue-continuation-order" });
     const t1 = Thread.ref("continuation-order");
