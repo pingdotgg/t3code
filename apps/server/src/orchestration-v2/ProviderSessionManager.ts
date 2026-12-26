@@ -479,6 +479,7 @@ function sessionScopedArtifactThreadId(
     case "runtime_request.updated":
       return event.runtimeRequest.providerTurnId === null ? event.threadId : undefined;
     case "node.updated":
+      if (event.sessionScoped === true) return event.node.threadId;
       return event.node.runId === null && event.node.runtimeRequestId !== null
         ? event.node.threadId
         : undefined;
@@ -3880,7 +3881,8 @@ export const layerWithOptions = (
                         current?.runtime !== entry.runtime ||
                         ((event.type === "provider_thread.updated" ||
                           event.type === "subagent.updated" ||
-                          (event.type === "turn_item.updated" && event.sessionScoped === true)) &&
+                          ((event.type === "turn_item.updated" || event.type === "node.updated") &&
+                            event.sessionScoped === true)) &&
                           !current.attachedThreadIds.has(threadId))
                       )
                         return;

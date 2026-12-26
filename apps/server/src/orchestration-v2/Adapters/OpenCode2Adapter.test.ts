@@ -52,6 +52,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -505,17 +506,19 @@ type ResumedOpts = ReplayOpts & {
   readonly appThreadId?: ThreadId;
 };
 
+const harnessOptions = {
+  threadId,
+  providerSessionId,
+  modelSelection: bigPickle,
+  runtimePolicy: policy(),
+};
+
 const openHarness = Effect.fn("openHarness")(function* (
   entries: ReadonlyArray<ProviderReplayEntry>,
   opts?: ReplayOpts,
 ) {
   const adapter = yield* openCode2ReplayAdapter(entries, opts);
-  return yield* AdapterHarness.open(adapter, {
-    threadId,
-    providerSessionId,
-    modelSelection: bigPickle,
-    runtimePolicy: policy(),
-  });
+  return yield* AdapterHarness.open(adapter, harnessOptions);
 });
 
 const openResumed = Effect.fn("openResumed")(function* (
@@ -1416,7 +1419,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("recovers finished shells once across a missing shell, timeout and unload", () =>
+  it.effect("recovers finished shells once after a timeout and idle session release", () =>
     Effect.gen(function* () {
       const id = "sh_gone";
       const kept = shellInfo("sh_kept", { status: "exited", exit: 0 });
@@ -1444,7 +1447,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...openRequests(),
         ...req("rpc.call", "<any>", { output: null }),
       ];
-      const harness = yield* openHarness(
+      const adapter = yield* openCode2ReplayAdapter(
         [
           ...opening,
           ...resume,
@@ -1454,6 +1457,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...shellOut("retained", 8, 8, { id: kept.id }),
           ...req("shell.get", { id: slow.id }, "<hang>"),
           ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "lookup"),
+          ...opening,
           ...resume,
           ...jobs(id, kept.id),
           ...req("shell.get", { id: later.id }, dirResp(later)),
@@ -1463,6 +1467,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ],
         { version: "2.2.6", external: true, replayGate: gate },
       );
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const open = AdapterHarness.open(adapter, harnessOptions);
+      const harness = yield* open.pipe(Scope.provide(scope));
       const { session } = harness;
       const recovery = yield* session
         .resumeThread({
@@ -1482,14 +1489,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         "turn_item.updated",
         (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "retained",
       );
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
       yield* session.unloadThread!({ providerThread });
-      const resumed = yield* session.resumeThread({ providerThread });
-      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(resumed));
-      yield* harness.awaitEventOf(
+      yield* Scope.close(scope, Exit.void);
+      const next = yield* open;
+      const resumed = yield* next.session.resumeThread({ providerThread });
+      assert.isFalse(yield* next.session.hasPendingBackgroundWorkForThread!(resumed));
+      yield* next.awaitEventOf(
         "turn_item.updated",
         (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "slow",
       );
-      yield* harness.awaitEventOf(
+      yield* next.awaitEventOf(
         "turn_item.updated",
         (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "later",
       );
