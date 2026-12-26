@@ -13,7 +13,7 @@ Configure the default for new threads in **Settings → Threads → New threads 
 
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
-Below **Full access**, Claude, OpenCode 2 and GitHub Copilot use T3 Code's own tools for reading and for work inside the thread without asking. Tools that act outside it, such as merging a pull request, creating an issue, starting another thread, or delegating a task, go through the mode's approval. Antigravity does the same in **Auto** and **Auto-accept edits**.
+Below **Full access**, Claude, OpenCode 2 and GitHub Copilot use T3 Code's own tools for reading and for work inside the thread without asking. Tools that act outside it, such as merging a pull request, creating an issue, starting another thread, delegating a task, or clicking and typing in a browser preview page, go through the mode's approval. Antigravity does the same in **Auto** and **Auto-accept edits**.
 
 ## Remembering T3 Code tool approvals
 

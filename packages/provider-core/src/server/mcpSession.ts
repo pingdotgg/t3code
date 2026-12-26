@@ -60,7 +60,8 @@ export const T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS = [
 
 // T3 tools that run without a prompt below Full access: reads, and changes that stay in the calling
 // thread. An allow rule sees only the name, so a tool that can reach further for some arguments is
-// left out. ClaudeAdapter.test.ts fails until a new tool is put on one side.
+// left out, as is acting in a page, where a signed-in site takes it as the user's own action.
+// ClaudeAdapter.test.ts fails until a new tool is put on one side.
 export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
   ...T3_MCP_READ_ONLY_TOOLS,
   "tool_search",
@@ -81,13 +82,10 @@ export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
   "ci_logs",
   "preview_status",
   "preview_open",
-  "preview_dialog",
   "preview_navigate",
   "preview_resize",
   "preview_set_appearance",
   "preview_snapshot",
-  "preview_act",
-  "preview_evaluate",
   "preview_wait_for",
   "preview_recording_start",
   "preview_recording_stop",

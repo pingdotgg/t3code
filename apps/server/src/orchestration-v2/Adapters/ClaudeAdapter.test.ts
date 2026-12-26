@@ -973,6 +973,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
 
   it("classifies every served T3 tool for approval below Full access", () => {
     const asksFirst = [
+      "preview_act",
+      "preview_dialog",
+      "preview_evaluate",
       "pull_request_create",
       "pull_request_update",
       "pull_request_respond",
