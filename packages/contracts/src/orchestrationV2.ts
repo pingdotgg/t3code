@@ -1487,6 +1487,11 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /**
+   * The last rollback left this work running, and no turn has started since. Without it, a
+   * rollback's leftover roster is dead.
+   */
+  rollbackKeptBackgroundWork: Schema.optionalKey(Schema.Literal(true)),
   contextUsage: Schema.optional(Schema.NullOr(ThreadTokenUsageSnapshot)).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
