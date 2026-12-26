@@ -106,7 +106,8 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
         }),
       ).pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
       if (Option.isSome(bytes)) {
-        // Skipped output must not splice two unrelated lines together.
+        // Skipped output must not splice two unrelated lines together, and may have ended
+        // a concealed run (SGR 8) that would otherwise blank everything after the cut.
         const skipped = start > offset;
         let first = 0;
         if (skipped) {
@@ -116,7 +117,8 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
         }
         offset = start + bytes.value.byteLength;
         const text =
-          (skipped ? "\n" : "") + decoder.decode(bytes.value.subarray(first), { stream: true });
+          (skipped ? "\u001b[28m\n" : "") +
+          decoder.decode(bytes.value.subarray(first), { stream: true });
         if (text.length > 0) yield* input.onChunk(text);
       }
     }

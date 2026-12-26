@@ -57,8 +57,13 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
 function foldLine(line: string, linePen: Pen) {
   let pen = linePen;
   if (!CURSOR_MOVE.test(line)) {
-    for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
-    return { text: line, cursor: "", pen };
+    let concealed = pen.conceal;
+    for (const [sequence] of line.matchAll(SGR)) {
+      pen = applySgr(pen, sequence);
+      concealed ||= pen.conceal;
+    }
+    if (!concealed) return { text: line, cursor: "", pen };
+    pen = linePen;
   }
   const plain = penSgr({});
   const characters: Array<string> = [];
@@ -89,7 +94,8 @@ function foldLine(line: string, linePen: Pen) {
         styles[blank] = plain;
       }
       for (const character of token) {
-        characters[column] = character;
+        // Concealed text (SGR 8) keeps its width; its escape stays so a later append stays hidden.
+        characters[column] = pen.conceal && character !== "\t" ? " " : character;
         styles[column] = style;
         column += 1;
       }
@@ -284,6 +290,7 @@ interface Pen {
   underline?: boolean;
   strike?: boolean;
   inverse?: boolean;
+  conceal?: boolean;
   /** SGR parameters that select each colour as a foreground. */
   color?: string | undefined;
   backgroundColor?: string | undefined;
@@ -313,11 +320,13 @@ function applySgr(pen: Pen, sequence: string): Pen {
     else if (code === 3) next.italic = true;
     else if (code === 4) next.underline = true;
     else if (code === 7) next.inverse = true;
+    else if (code === 8) next.conceal = true;
     else if (code === 9) next.strike = true;
     else if (code === 22) next.bold = next.dim = false;
     else if (code === 23) next.italic = false;
     else if (code === 24) next.underline = false;
     else if (code === 27) next.inverse = false;
+    else if (code === 28) next.conceal = false;
     else if (code === 29) next.strike = false;
     else if (code >= 30 && code <= 37) next.color = `${code}`;
     else if (code >= 90 && code <= 97) next.color = `${code}`;
@@ -348,6 +357,7 @@ function penSgr(pen: Pen): string {
     pen.italic && "3",
     pen.underline && "4",
     pen.inverse && "7",
+    pen.conceal && "8",
     pen.strike && "9",
     pen.color,
     pen.backgroundColor?.replace(/^\d+/u, (code) => `${Number(code) + 10}`),
@@ -398,7 +408,8 @@ function spanStyle(pen: Pen, palette: ReadonlyArray<string>): TerminalSpanStyle 
   return Object.keys(style).length === 0 ? null : style;
 }
 
-/** Caps styled spans at maxSpans, then emits one plain remainder to bound DOM/native nodes. */
+/** Caps styled spans at maxSpans, then emits one plain remainder to bound DOM/native nodes.
+ * Takes a `TerminalOutputState`'s text, where concealed characters are already blank. */
 export function terminalOutputSpans(
   text: string,
   palette: ReadonlyArray<string>,

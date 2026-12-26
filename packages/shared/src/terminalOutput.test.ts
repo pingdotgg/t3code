@@ -65,6 +65,25 @@ describe("appendTerminalOutput", () => {
     );
   });
 
+  it("blanks concealed text until it is revealed or reset, however it is split into chunks", () => {
+    const input =
+      "a\u001b[8mSECRET\u001b[28m b\u001b[38;5;8mgray\u001b[0m\n\u001b[1;8mnext\nline\u001b[0m shown\u001b[8m10%\r20%";
+    const expected = "a       bgray\n    \n     shown   ";
+    const shown = (chunks: ReadonlyArray<string>) => terminalOutputPlainText(feed(chunks).text);
+    expect(shown([input])).toBe(expected);
+    expect(shown([...input])).toBe(expected);
+    for (let cut = 1; cut < input.length; cut += 1) {
+      expect(shown([input.slice(0, cut), input.slice(cut)])).toBe(expected);
+    }
+    expect(terminalOutputPlainText(input)).toBe(expected);
+  });
+
+  it("keeps text concealed when the escape that hid it falls out of the tail", () => {
+    const state = feed([`\u001b[8m${"x\n".repeat(100)}`, "SECRET\u001b[0m ok"], 20);
+    expect(state.truncated).toBe(true);
+    expect(terminalOutputPlainText(state.text)).toMatch(/^[ \n]+ ok$/u);
+  });
+
   it("does not hold a long unfinished escape", () => {
     const state = feed(["a\u001b]1337;File=", "x".repeat(200_000)]);
     expect(state.pending.length).toBeLessThan(10);

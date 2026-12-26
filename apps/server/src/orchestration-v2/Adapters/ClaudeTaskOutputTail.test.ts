@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import { normalizeTerminalOutput, terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 
@@ -53,7 +54,8 @@ describe("tailClaudeTaskOutput", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const { root, tasks, file } = yield* makeTaskFile;
         yield* fileSystem.makeDirectory(tasks, { recursive: true });
-        yield* fileSystem.writeFileString(file, "start\n");
+        const start = "\u001b[8mstart\n";
+        yield* fileSystem.writeFileString(file, start);
         const chunks = yield* Queue.unbounded<string>();
         yield* tailClaudeTaskOutput({
           root,
@@ -62,14 +64,20 @@ describe("tailClaudeTaskOutput", () => {
           stop: yield* Deferred.make<void>(),
           onChunk: (chunk) => Queue.offer(chunks, chunk),
         }).pipe(Effect.forkScoped);
-        assert.equal(yield* Queue.take(chunks), "start\n");
+        assert.equal(yield* Queue.take(chunks), start);
 
-        // The skip lands on the second byte of a two-byte é.
-        yield* fileSystem.writeFileString(file, `start\n${"é\n".repeat(1_000_000)}end.\n`);
+        // The skip lands on the second byte of a two-byte é, past the escape that ends the
+        // concealed run.
+        yield* fileSystem.writeFileString(
+          file,
+          `${start}\u001b[28m${"é\n".repeat(1_000_000)}end.\n`,
+        );
         const flooded = yield* Queue.take(chunks);
-        assert.isAtMost(flooded.length, 256 * 1024 + 1);
-        assert.equal(flooded.slice(0, 3), "\n\né");
+        assert.isAtMost(flooded.length, 256 * 1024 + 6);
+        assert.equal(flooded.slice(0, 8), "\u001b[28m\n\né");
         assert.isTrue(flooded.endsWith("é\nend.\n"));
+        const shown = terminalOutputPlainText(normalizeTerminalOutput(start + flooded).text);
+        assert.isTrue(shown.endsWith("é\nend.\n"));
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
