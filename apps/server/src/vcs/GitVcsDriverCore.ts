@@ -6169,12 +6169,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ? Math.max(0, Math.floor(mtime.value.getTime() / 1000))
               : 0;
             yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime);
-            yield* runGit(
-              "GitVcsDriver.prepareCommitContext.expandSplitIndex",
-              cwd,
-              [...config, "update-index", "--no-split-index"],
-              { env },
-            );
           } else {
             yield* runGit(
               "GitVcsDriver.prepareCommitContext.emptyIndex",
