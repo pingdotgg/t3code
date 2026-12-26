@@ -1210,6 +1210,9 @@ export interface ProjectionStoreV2Shape {
     readonly currentProviderThreadId: ProviderThreadId;
     readonly currentRunOrdinal: number;
   }) => Effect.Effect<ReadonlyArray<ProjectionInheritedBackgroundTurnItem>, ProjectionStoreV2Error>;
+  readonly getActiveBackgroundTurnItems: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, ProjectionStoreV2Error>;
@@ -8939,6 +8942,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
       );
 
+    const getActiveBackgroundTurnItems: ProjectionStoreV2Shape["getActiveBackgroundTurnItems"] =
+      Effect.fn("ProjectionStore.getActiveBackgroundTurnItems")(
+        function* (threadId) {
+          return yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const threads = yield* sql<{ readonly thread_id: string }>`
+                SELECT thread_id FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${threadId} LIMIT 1
+              `;
+              if (threads.length === 0) {
+                return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+              }
+              const rows = yield* sql<PayloadRow>`
+                SELECT item.payload_json
+                FROM orchestration_v2_projection_turn_items AS item
+                  INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
+                WHERE item.thread_id = ${threadId}
+                  AND item.type IN ('command_execution', 'dynamic_tool', 'subagent')
+                  AND item.status IN ('pending', 'running', 'waiting')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS run
+                    WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
+                  )
+                ORDER BY item.ordinal ASC, item.turn_item_id ASC
+              `;
+              return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
+            }),
+          );
+        },
+        (effect, threadId) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isProjectionStoreThreadNotFoundError(cause)
+                ? cause
+                : new ProjectionStoreReadError({ threadId, cause }),
+            ),
+          ),
+      );
+
     const getThreadProjection: ProjectionStoreV2Shape["getThreadProjection"] = (threadId) =>
       sql
         .withTransaction(readProjection(threadId, new Set()))
@@ -15238,6 +15280,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getProviderSwitchHistory: readOnReader(getProviderSwitchHistory),
       getTurnItemTail: readOnReader(getTurnItemTail),
       getInheritedBackgroundTurnItems: readOnReader(getInheritedBackgroundTurnItems),
+      getActiveBackgroundTurnItems: readOnReader(getActiveBackgroundTurnItems),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
       getRunningTurnContext: readOnReader(getRunningTurnContext),
       getThreadProviderContext: readOnReader(getThreadProviderContext),

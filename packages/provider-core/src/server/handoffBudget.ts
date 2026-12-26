@@ -4,12 +4,15 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
+  isOrchestrationV2WorkActive,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import * as Config from "effect/Config";
 
@@ -178,7 +181,9 @@ export function historicalMessage(
     case "command_execution":
       text = [
         `Command: ${item.input}`,
-        `Exit code: ${item.exitCode ?? "unknown"}`,
+        item.exitCode === undefined && isOrchestrationV2WorkActive(item.status)
+          ? `Status: ${item.status} at handoff (no exit code yet)`
+          : `Exit code: ${item.exitCode ?? "unknown"}`,
         item.output ?? "",
       ].join("\n");
       break;
@@ -291,6 +296,94 @@ const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 // These carry only a name and an item ID, so they never stand in for the newest outcome.
 const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
+const ACTIVE_HISTORICAL_STATUSES = new Set(["pending", "running", "waiting"]);
+const MAX_HANDOFF_BACKGROUND_TASKS = 10;
+const MAX_HANDOFF_BACKGROUND_TASK_DESCRIPTION_CHARS = 200;
+const MAX_HANDOFF_BACKGROUND_TASK_ID_CHARS = 120;
+const MAX_HANDOFF_BACKGROUND_TASKS_BYTES = 1_200;
+const ACTIVE_BACKGROUND_TASKS_HEADING =
+  "Active background tasks still running from earlier runs in this thread (owned by this thread; T3 will deliver completion notifications here when they finish):";
+// Recorded so a newer handoff with nothing running overrides an older pending one's list.
+const NO_ACTIVE_BACKGROUND_TASKS =
+  "No background tasks from earlier runs in this thread are still running.";
+
+function compactBackgroundText(text: string, maxChars: number): string {
+  const compacted = text.replace(/\s+/g, " ").trim();
+  return compacted.length <= maxChars ? compacted : `${graphemePrefix(compacted, maxChars - 3)}...`;
+}
+
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  if (maxBytes <= 3) return "...".slice(0, Math.max(0, maxBytes));
+  let out = "";
+  let bytes = 0;
+  for (const ch of text) {
+    const chBytes = Buffer.byteLength(ch);
+    if (bytes + chBytes > maxBytes - 3) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return `${out}...`;
+}
+
+function formatActiveBackgroundTasks(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+): string {
+  if (tasks.length === 0) return NO_ACTIVE_BACKGROUND_TASKS;
+  const lines: Array<string> = [];
+  const summaryLine = (remaining: number) =>
+    `- ... and ${remaining} more active background ${remaining === 1 ? "task" : "tasks"}.`;
+  let usedBytes = Buffer.byteLength(ACTIVE_BACKGROUND_TASKS_HEADING);
+  const reserveSummaryBytes = Buffer.byteLength(`\n${summaryLine(tasks.length)}`);
+  const maxListed = Math.min(tasks.length, MAX_HANDOFF_BACKGROUND_TASKS);
+  for (let index = 0; index < maxListed; index++) {
+    const task = tasks[index]!;
+    const description = task.description
+      ? compactBackgroundText(task.description, MAX_HANDOFF_BACKGROUND_TASK_DESCRIPTION_CHARS)
+      : "";
+    const taskId = compactBackgroundText(task.taskId, MAX_HANDOFF_BACKGROUND_TASK_ID_CHARS);
+    const child =
+      task.kind === "subagent" && task.childThreadId
+        ? `; child-thread=${compactBackgroundText(task.childThreadId, MAX_HANDOFF_BACKGROUND_TASK_ID_CHARS)}`
+        : "";
+    let line =
+      description.length > 0
+        ? `- [${task.kind}] ${description} (task=${taskId}${child})`
+        : `- [${task.kind}] task=${taskId}${child}`;
+    const hasMoreAfter = index + 1 < tasks.length;
+    const limit = hasMoreAfter
+      ? MAX_HANDOFF_BACKGROUND_TASKS_BYTES - reserveSummaryBytes
+      : MAX_HANDOFF_BACKGROUND_TASKS_BYTES;
+    if (lines.length === 0 && usedBytes + Buffer.byteLength(`\n${line}`) > limit) {
+      line = truncateUtf8(line, limit - usedBytes - 1);
+    }
+    const lineBytes = Buffer.byteLength(`\n${line}`);
+    if (lines.length > 0 && usedBytes + lineBytes > limit) {
+      break;
+    }
+    lines.push(line);
+    usedBytes += lineBytes;
+  }
+  const remaining = tasks.length - lines.length;
+  if (remaining > 0) {
+    lines.push(summaryLine(remaining));
+  }
+  return [ACTIVE_BACKGROUND_TASKS_HEADING, ...lines].join("\n");
+}
+
+/** `activeTasks` is undefined when the handoff recorded no inventory, and null when nothing ran. */
+export function splitActiveBackgroundTasks(coverage: string): {
+  readonly coverage: string;
+  readonly activeTasks: string | null | undefined;
+} {
+  const listed = coverage.indexOf(ACTIVE_BACKGROUND_TASKS_HEADING);
+  const index = listed === -1 ? coverage.indexOf(NO_ACTIVE_BACKGROUND_TASKS) : listed;
+  if (index === -1) return { coverage, activeTasks: undefined };
+  return {
+    coverage: coverage.slice(0, index).trimEnd(),
+    activeTasks: listed === -1 ? null : coverage.slice(index).trimEnd(),
+  };
+}
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -350,6 +443,9 @@ export function selectHistory(input: {
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   tryAdd(messages.findLastIndex(isInstruction));
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (ACTIVE_HISTORICAL_STATUSES.has(messages[index]!.status)) tryAdd(index);
+  }
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
   tryAdd(
@@ -376,10 +472,16 @@ export function handoffCoverage(input: {
   readonly threadId: string;
   readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
   readonly items: ReadonlyArray<{ readonly id: string }>;
+  readonly activeBackgroundTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask> | undefined;
 }): string {
+  const activeTasks =
+    input.activeBackgroundTasks === undefined
+      ? null
+      : formatActiveBackgroundTasks(input.activeBackgroundTasks);
   return [
     `Provider context handoff. Thread: ${input.threadId}. Covered app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}.`,
     `Source item range: ${input.items.at(0)?.id ?? "none"} through ${input.items.at(-1)?.id ?? "none"}.`,
     `Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
+    ...(activeTasks === null ? [] : [activeTasks]),
   ].join("\n");
 }
