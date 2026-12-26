@@ -1379,8 +1379,9 @@ const UNFINISHED_WORKFLOW_RUN_STATUSES = new Set([
   "in_progress",
 ]);
 
+// Another app's check can link to a run in its URL's query, so only the path names one.
 export const workflowRunIdOf = (url: string | null) =>
-  url?.match(/\/actions\/runs\/(\d+)(?:\/|$)/)?.[1] ?? null;
+  url?.match(/^[^?#]*\/actions\/runs\/(\d+)(?:[/?#]|$)/)?.[1] ?? null;
 
 /** Workflow runs GitHub has not finished, which may have no check runs on the head yet. */
 export function decodeUnfinishedWorkflowRunsJson(

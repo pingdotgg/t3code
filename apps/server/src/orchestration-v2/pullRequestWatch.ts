@@ -253,13 +253,20 @@ export function evaluatePullRequestWatch(
   // Holds this read shows leave the other checks to pass alone. Required ones wait for a held
   // workflow run, whose jobs may be required, but not for an optional job or another app's check.
   const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
-  const apart = checks
-    .filter((check) => required.length === 0 || (check.required !== true && !mayHideJobs(check)))
-    .map(approvalKey);
+  const holdsApart = () => {
+    const apart = new Set(
+      checks
+        .filter(
+          (check) => required.length === 0 || (check.required !== true && !mayHideJobs(check)),
+        )
+        .map(approvalKey),
+    );
+    return awaitingApproval.every((key) => apart.has(key));
+  };
   const passedNow =
     gate.length > 0 &&
-    awaitingApproval.every((key) => apart.includes(key)) &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
+    gate.every((check) => check.status !== "pending" && !isFailedCheck(check)) &&
+    (awaitingApproval.length === 0 || holdsApart());
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.
