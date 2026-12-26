@@ -87,6 +87,11 @@ describe("delimited file previews", () => {
       [""],
       ["1", "2"],
     ]);
+    expect(parseDelimitedPreview("Name;Qty;Note\nTea;2\nCoffee;1;hot", ",").rows).toEqual([
+      ["Name", "Qty", "Note"],
+      ["Tea", "2"],
+      ["Coffee", "1", "hot"],
+    ]);
   });
   it("respects a standalone sep=; first line without dropping it from the preview", () => {
     expect(parseDelimitedPreview('"sep=;"\nItem;Qty;Price\nTea;2;2,50', ",").rows).toEqual([
@@ -100,6 +105,35 @@ describe("delimited file previews", () => {
     expect(detector.push("\r\nItem;Qty;Price\r\n")).toBe(";");
     expect(parseDelimitedPreview('"sep=;",price\nTea,2', ",").rows[1]).toEqual(["Tea", "2"]);
   });
+  it("honors a sep=; directive after leading blank lines", () => {
+    expect(parseDelimitedPreview("\uFEFF\r\n\nsep=;\na,b,c\n1,2,3", ",").rows).toEqual([
+      ["sep=", ""],
+      ["a,b,c"],
+      ["1,2,3"],
+    ]);
+    const detector = createCsvPreviewDetector();
+    expect(detector.push("\n\r\n")).toBeUndefined();
+    expect(detector.push('"sep=;"\r\nItem;Qty')).toBe(";");
+  });
+  it("recognizes a sep=; directive in any letter case", () => {
+    const unquoted = createCsvPreviewDetector();
+    expect(unquoted.push("\ufeffSeP")).toBeUndefined();
+    expect(unquoted.push("=;\r")).toBe(";");
+    expect(createCsvPreviewDetector().push('"SEP=;"\nItem;Qty')).toBe(";");
+  });
+  it("keeps a proven quoted delimiter when a truncated preview ends early", () => {
+    expect(
+      parseDelimitedPreview('Mass, kg;"Notes"\n5;very long truncated cell', ",", {
+        inputComplete: false,
+      }).rows,
+    ).toEqual([
+      ["Mass, kg", "Notes"],
+      ["5", "very long truncated cell"],
+    ]);
+    const truncatedHeader = createCsvPreviewDetector();
+    expect(truncatedHeader.push('a,b;"c;d";still_in_header')).toBeUndefined();
+    expect(truncatedHeader.finish(false)).toBe(";");
+  });
   it("bounds rows, columns and cell length and reports partial content", () => {
     const table = parseDelimitedPreview(
       Array.from({ length: 101 }, () =>
@@ -112,6 +146,19 @@ describe("delimited file previews", () => {
     expect(table.rows[0]).toHaveLength(30);
     expect(table.rows[0]?.[0]).toHaveLength(2000);
     expect(parseDelimitedPreview('a,"unfinished', ",").truncated).toBe(true);
+    // A quote inside a skipped column must not open a quoted field.
+    expect(
+      parseDelimitedPreview('a,b,12","x,""y""\nz",d\ne,f,g', ",", {
+        maxColumns: 2,
+        detectCsv: false,
+      }),
+    ).toEqual({
+      rows: [
+        ["a", "b"],
+        ["e", "f"],
+      ],
+      truncated: true,
+    });
   });
   it("reads worker pages beyond the old row, column and cell limits", () => {
     const text = Array.from({ length: 128 }, (_, row) =>

@@ -1,15 +1,14 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   PULL_REQUEST_LIST_PROJECT_LIMIT,
-  type EnvironmentId,
-  type ProjectId,
   type PullRequestListCursors,
   type PullRequestListEntry,
   type PullRequestListProjectError,
   type PullRequestListResult,
   type PullRequestProviderSummary,
-  type RepositoryIdentity,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
@@ -30,12 +29,26 @@ export function comparePullRequestsByRecency(
   left: PullRequestListEntry,
   right: PullRequestListEntry,
 ) {
-  const leftUpdated = toSortableTimestamp(left.updatedAt);
-  const rightUpdated = toSortableTimestamp(right.updatedAt);
-  const measured = Number(leftUpdated === null) - Number(rightUpdated === null);
-  if (measured !== 0) return measured;
-  if (leftUpdated === null || rightUpdated === null) return 0;
-  return rightUpdated - leftUpdated;
+  return compareUpdateTimestamps(
+    toSortableTimestamp(left.updatedAt),
+    toSortableTimestamp(right.updatedAt),
+  );
+}
+
+/** `comparePullRequestsByRecency` on update times already parsed with `toSortableTimestamp`. */
+export function compareUpdateTimestamps(left: number | null, right: number | null) {
+  if (left === null || right === null) return Number(left === null) - Number(right === null);
+  return right - left;
+}
+
+/** Same order as sorting with `comparePullRequestsByRecency`, parsing each row's time once. */
+export function sortPullRequestsByRecency<Entry extends PullRequestListEntry>(
+  entries: ReadonlyArray<Entry>,
+): Array<Entry> {
+  return entries
+    .map((entry) => ({ entry, updated: toSortableTimestamp(entry.updatedAt) }))
+    .sort((left, right) => compareUpdateTimestamps(left.updated, right.updated))
+    .map(({ entry }) => entry);
 }
 
 export interface MergedPullRequestList {

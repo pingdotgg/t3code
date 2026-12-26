@@ -1,0 +1,342 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "./state/runtime.ts";
+import type { AtomCommandResult } from "./state/runtime.ts";
+import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import { errorDisplayMessage } from "./errors/index.ts";
+import { msg, part, plural, type M, type Msg } from "gt-i18n";
+
+/**
+ * Settings that list one thing per row (an MCP server, a provider account) and its state on every
+ * environment. Nothing here knows what the rows are.
+ */
+export interface MatrixEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly machine: EnvironmentMachineKind;
+  readonly online: boolean;
+}
+
+export type MatrixState =
+  /** `text` replaces the usual word for it. */
+  | { readonly kind: "on" | "off" | "none"; readonly text?: string | Msg }
+  | { readonly kind: "offline" | "sign-in" }
+  /** When a client last connected; `now` while it is. */
+  | { readonly kind: "time"; readonly text: string | Msg; readonly now: boolean }
+  /** Asks for access there. */
+  | { readonly kind: "waiting" }
+  /** Not read yet, or the read failed. Never shown as "Not added". */
+  | { readonly kind: "unknown"; readonly failed: boolean }
+  /** `text` says what failed, when more is known than that it failed to start. */
+  | { readonly kind: "failed"; readonly text?: string | Msg }
+  /** Only in these agents' own configs. */
+  | {
+      readonly kind: "found";
+      readonly agents: ReadonlyArray<{ readonly driver: string; readonly label: string }>;
+    };
+
+export interface MatrixRow {
+  readonly key: string;
+  readonly name: string;
+  /** A second line that tells it from a row with the same name, such as its project. */
+  readonly detail?: string | undefined;
+  readonly detailTone?: "warning";
+  /** Replaces a plain row's trailing text; null for none. */
+  readonly count?: string | Msg | null;
+  /** The name and second line for the grid, whose first column is narrow, when they differ. */
+  readonly grid?: { readonly name: string; readonly detail: string } | undefined;
+  readonly states: ReadonlyMap<EnvironmentId, MatrixState>;
+  /** The environments that have it, on or off. */
+  readonly added: ReadonlySet<EnvironmentId>;
+}
+
+/** Small text right after a plain row's name, such as a version. */
+export interface MatrixAside {
+  readonly text: string;
+  /** Marks a version that can or should be replaced. */
+  readonly notice: { readonly tone: "warning" | "muted"; readonly text: string } | null;
+}
+
+/** The environments the filter counts, offline ones included and ones switched off left out. */
+export const matrixEnvironmentIds = (
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
+  selected: ReadonlySet<EnvironmentId> | null,
+): EnvironmentId[] =>
+  [...presentations].flatMap(([id, { entry }]) =>
+    entry.enabled && (selected === null || selected.has(id)) ? [id] : [],
+  );
+
+const NONE: MatrixState = { kind: "none" };
+const OFFLINE: MatrixState = { kind: "offline" };
+
+export const matrixState = (
+  row: Pick<MatrixRow, "states">,
+  environment: MatrixEnvironment,
+): MatrixState =>
+  environment.online ? (row.states.get(environment.environmentId) ?? NONE) : OFFLINE;
+
+export const needsAttention = (state: MatrixState) =>
+  state.kind === "failed" || state.kind === "sign-in" || state.kind === "waiting";
+
+/** Rows that need something come first, then by name. */
+export function sortMatrixRows<Row extends MatrixRow>(rows: ReadonlyArray<Row>): Row[] {
+  const rank = (row: Row) => ([...row.states.values()].some(needsAttention) ? 0 : 1);
+  return [...rows].sort(
+    (left, right) =>
+      rank(left) - rank(right) ||
+      left.name.localeCompare(right.name) ||
+      (left.detail ?? "").localeCompare(right.detail ?? ""),
+  );
+}
+
+/** What a row's own page remembers of it. */
+export interface MatrixPage {
+  readonly key: string;
+  /** Its first environment and ID, once it was found. */
+  readonly place: string;
+  /** Kept for the title while the page slides away after Remove. */
+  readonly name: string;
+}
+
+export const matrixPage = (key: string): MatrixPage => ({ key, place: "", name: "" });
+
+/**
+ * The row a page shows, and what to remember of it, which is `page` itself while nothing changed.
+ * An edit changes the row's key, so the page then follows it by its place.
+ */
+export function followMatrixRow<
+  Row extends MatrixRow & {
+    readonly cells: ReadonlyArray<{
+      readonly environment: MatrixEnvironment;
+      readonly id: string;
+    }>;
+  },
+>(
+  rows: ReadonlyArray<Row>,
+  page: MatrixPage,
+): { readonly row: Row | undefined; readonly page: MatrixPage } {
+  const placeOf = ({ environment, id }: Row["cells"][number]) =>
+    `${environment.environmentId}:${id}`;
+  const row =
+    rows.find(({ key }) => key === page.key) ??
+    rows.find(({ cells }) => cells.some((cell) => placeOf(cell) === page.place));
+  if (row === undefined) return { row, page };
+  const next = { key: row.key, place: placeOf(row.cells[0]!), name: row.name };
+  return {
+    row,
+    page:
+      next.key === page.key && next.place === page.place && next.name === page.name ? page : next,
+  };
+}
+
+/** A row's environments for its page: what needs you first, offline ones last. */
+export function sortMatrixEnvironments<Environment extends MatrixEnvironment>(
+  row: Pick<MatrixRow, "states">,
+  environments: ReadonlyArray<Environment>,
+): Environment[] {
+  const rank = (environment: Environment) =>
+    !environment.online ? 2 : needsAttention(matrixState(row, environment)) ? 0 : 1;
+  return [...environments].sort((left, right) => rank(left) - rank(right));
+}
+
+export function matrixStateLabel(state: MatrixState): string | Msg {
+  switch (state.kind) {
+    case "on":
+      return state.text ?? msg({ context: "state on one environment" })`On`;
+    case "off":
+      return state.text ?? msg({ context: "state on one environment" })`Off`;
+    case "none":
+      return state.text ?? msg("Not added");
+    case "time":
+      return state.text;
+    case "waiting":
+      return msg("Wants access");
+    case "offline":
+      return msg({ context: "state of an environment" })`Offline`;
+    case "sign-in":
+      return msg({ context: "state on one environment" })`Needs sign-in`;
+    case "unknown":
+      return state.failed ? msg("Couldn't check") : msg("Checking…");
+    case "failed":
+      return state.text ?? msg("Failed to start");
+    case "found":
+      return msg`Found in ${{ agents: state.agents.map(({ label }) => label).join(", ") }}`;
+  }
+}
+
+/** What a screen reader says for a row: its name, then its state on every environment. */
+export function matrixRowLabel(
+  row: MatrixRow,
+  environments: ReadonlyArray<MatrixEnvironment>,
+  resolve: M,
+): string {
+  return [
+    row.name,
+    ...(row.detail === undefined ? [] : [row.detail]),
+    ...environments.map((environment) => {
+      const state = resolve(matrixStateLabel(matrixState(row, environment)));
+      return environments.length === 1 ? state : `${environment.label}: ${state}`;
+    }),
+  ].join(", ");
+}
+
+// The last column's cells are centred, so the card needs little padding after them.
+const CARD_PADDING = 20;
+// Both include the row's icon.
+const MIN_NAME = 148;
+const ROOMY_NAME = 180;
+const LABEL_COLUMN = 56;
+const MAX_COLUMN = 104;
+
+/** The grid's column width, or null when labelled columns don't fit and plain rows take over. */
+export function matrixColumnWidth(
+  cardWidth: number,
+  columns: number,
+  fontScale: number,
+): number | null {
+  if (columns < 2 || cardWidth === 0) return null;
+  const scale = Math.max(1, fontScale);
+  const available = cardWidth - CARD_PADDING;
+  const widest = Math.floor((available - MIN_NAME * scale) / columns);
+  if (widest < LABEL_COLUMN * scale) return null;
+  const roomy = Math.floor((available - ROOMY_NAME * scale) / columns);
+  return Math.min(widest, MAX_COLUMN, Math.max(LABEL_COLUMN, roomy));
+}
+
+/** "Maya's MacBook Pro" reads as "MacBook Pro" while that stays unique. */
+export function matrixColumnLabels(
+  environments: ReadonlyArray<Pick<MatrixEnvironment, "label">>,
+): string[] {
+  const short = environments.map(({ label }) => label.replace(/^.+?['’]s\s+/, ""));
+  return environments.map(({ label }, index) =>
+    short.filter((other) => other === short[index]).length > 1 ? label : short[index]!,
+  );
+}
+
+/** A plain row's trailing text: how many environments have it, or which one. */
+export function matrixCount(
+  row: MatrixRow,
+  environments: ReadonlyArray<MatrixEnvironment>,
+): string | Msg | undefined {
+  if (row.count !== undefined) return row.count ?? undefined;
+  if (row.detail !== undefined) return row.detail;
+  const online = environments.filter((environment) => environment.online);
+  const states = online.map((environment) => matrixState(row, environment));
+  const added = online.filter((environment) => row.added.has(environment.environmentId));
+  if (added.length === 0) {
+    const unknown = states.find((state) => state.kind === "unknown");
+    if (unknown !== undefined) return matrixStateLabel(unknown);
+    return states.length > 0 && states.every((state) => state.kind === "off")
+      ? matrixStateLabel({ kind: "off" })
+      : matrixStateLabel(states.find((state) => state.kind === "none") ?? NONE);
+  }
+  if (online.length === 1) {
+    const state = states[0]!;
+    return state.kind === "off" || state.kind === "unknown" ? matrixStateLabel(state) : undefined;
+  }
+  return added.length === 1
+    ? added[0]!.label
+    : msg`${{ count: added.length }} of ${{ total: online.length }}`;
+}
+
+/** Where a row waits for a sign-in, or null when nowhere does. */
+export function matrixSignInNote(
+  row: Pick<MatrixRow, "states">,
+  online: ReadonlyArray<MatrixEnvironment>,
+): string | Msg | null {
+  const waiting = online.filter((environment) => matrixState(row, environment).kind === "sign-in");
+  if (waiting.length === 0) return null;
+  return online.length === 1
+    ? matrixStateLabel({ kind: "sign-in" })
+    : waiting.length === 1
+      ? msg`Needs sign-in on ${{ environment: waiting[0]!.label }}`
+      : msg`Needs sign-in on ${{ count: waiting.length }} environments`;
+}
+
+/** What a write to several environments left behind. */
+export interface EnvironmentWriteOutcome<Environment extends MatrixEnvironment> {
+  readonly saved: ReadonlyArray<Environment>;
+  readonly failed: ReadonlyArray<{
+    readonly environment: Environment;
+    /** Absent for a write that was refused or interrupted. */
+    readonly error?: unknown;
+    readonly reason: (resolve: M) => string;
+    /** Nothing was sent. */
+    readonly refused?: true;
+  }>;
+}
+
+/** A write that a check stopped before anything was sent. */
+export interface RefusedWrite {
+  readonly refused: string | Msg;
+}
+
+/** One write per environment, all at once; one that fails doesn't stop the others. */
+export async function writeToEnvironments<Environment extends MatrixEnvironment>(
+  environments: ReadonlyArray<Environment>,
+  write: (environment: Environment) => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>,
+): Promise<EnvironmentWriteOutcome<Environment>> {
+  const results = await Promise.all(
+    environments.map(async (environment) => ({ environment, result: await write(environment) })),
+  );
+  const saved: Environment[] = [];
+  const failed: Array<EnvironmentWriteOutcome<Environment>["failed"][number]> = [];
+  for (const { environment, result } of results) {
+    if ("refused" in result) {
+      failed.push({
+        environment,
+        reason: (resolve) => resolve(result.refused),
+        refused: true,
+      });
+    } else if (result._tag === "Success") {
+      saved.push(environment);
+    } else {
+      // An interrupted write may not have landed, so it isn't reported as saved.
+      const interrupted = isAtomCommandInterrupted(result);
+      const error = interrupted ? null : squashAtomCommandFailure(result);
+      failed.push({
+        environment,
+        ...(interrupted ? {} : { error }),
+        reason: (resolve) =>
+          interrupted
+            ? resolve(msg("The connection dropped before this finished."))
+            : (errorDisplayMessage(error, resolve) ??
+              resolve(msg("The environment request failed."))),
+      });
+    }
+  }
+  return { saved, failed };
+}
+
+/** Which environments took a write and which didn't, or null when all of them did. */
+export function environmentWriteFailure(
+  { saved, failed }: EnvironmentWriteOutcome<MatrixEnvironment>,
+  resolve: M,
+): { readonly title: string; readonly message: string } | null {
+  if (failed.length === 0) return null;
+  if (saved.length === 0 && failed.length === 1) {
+    return {
+      title: resolve(msg("The settings could not be saved.")),
+      message: failed[0]!.reason(resolve),
+    };
+  }
+  return {
+    title: resolve(
+      msg`${plural(
+        { count: failed.length },
+        {
+          one: part`Not saved on ${{ count: failed.length }} environment`,
+          other: part`Not saved on ${{ count: failed.length }} environments`,
+        },
+      )}`,
+    ),
+    message: [
+      ...failed.map(({ environment, reason }) => `${environment.label}: ${reason(resolve)}`),
+      ...(saved.length === 0
+        ? []
+        : [
+            resolve(msg`Saved on: ${{ environments: saved.map(({ label }) => label).join(", ") }}`),
+          ]),
+    ].join("\n"),
+  };
+}

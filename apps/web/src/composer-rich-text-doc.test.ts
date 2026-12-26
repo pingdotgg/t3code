@@ -4,6 +4,8 @@ import { TaskList } from "@tiptap/extension-task-list";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
 
 import {
@@ -188,6 +190,35 @@ describe("literal editor answers", () => {
 });
 
 describe("composer rich text document model", () => {
+  it("maps cursors from the serialized doc's own context references", () => {
+    const chip = (id: string) => `[${id}](t3-context://v1/thread/${id})`;
+    const source = [
+      `Intro ${chip("a")} @src/a.ts $skill`,
+      "```ts",
+      `const link = "${chip("in-fence")}";`,
+      "```",
+      `Between ${chip("b")} ${chip("a")} [${chip("c")}]`,
+      "~~~",
+      "still code",
+      "~~~",
+      `After ${chip("d")}`,
+      "```",
+      `unfinished ${chip("e")}`,
+    ].join("\n");
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(source, (name) => ({ label: name, description: null })),
+    );
+    const map = serializeEditorDoc(doc);
+    expect(map.contextReferences).toEqual(collectComposerContextReferences(map.value));
+    expect(map.contextIds).toEqual(["a", "b", "c", "d", "e"]);
+    for (let offset = 0; offset <= map.value.length; offset += 1) {
+      expect(collapseExpandedComposerCursor(map.value, offset, false, map.contextReferences)).toBe(
+        collapseExpandedComposerCursor(map.value, offset),
+      );
+    }
+  });
+
   it("rebases reused marked runs and chips when editing preceding text", () => {
     const source = "First line\n> **review** $check and *iterative* notes\n\nNext line";
     const docFrom = (value: string) =>
@@ -402,6 +433,20 @@ describe("composer rich text document model", () => {
       expect(roundTrip(value).value).toBe(value);
     },
   );
+
+  it("keeps a rule when a chip is inserted on the empty line below it", () => {
+    const skillLabelFor = (name: string) => ({ label: name, description: null });
+    const doc = ProseMirrorNode.fromJSON(schema, buildDocJson("---", skillLabelFor));
+    const map = serializeEditorDoc(doc);
+    const caret = flatToMarkdown(map, pmToFlat(map, TextSelection.atEnd(doc).from));
+    const { prompt } = insertInlineContextReference(map.value, caret, {
+      kind: "image",
+      contextId: "image_1",
+      label: "shot.png",
+    });
+    const blocks = buildDocJson(prompt, skillLabelFor).content.map((node) => node.type);
+    expect(blocks).toEqual(["horizontalRule", "paragraph"]);
+  });
 
   it.each([
     "# Heading",

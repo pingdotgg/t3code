@@ -3,14 +3,17 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
-  ProviderInstanceId,
+  MessageId,
+  ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
-  VcsProcessExitError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -39,7 +42,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { makePersistenceLayers } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
@@ -50,6 +53,7 @@ const { layerAll: layerPersistence } = makePersistenceLayers();
 function makeExecutorLayer(input: {
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
+  readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
   readonly decorateThreads: (
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
@@ -77,7 +81,14 @@ function makeExecutorLayer(input: {
     ServerSettings.layerTest(
       input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
     ),
-    ProviderTurnControlService.layer.pipe(
+    Layer.effect(
+      ProviderTurnControlService.ProviderTurnControlServiceV2,
+      Effect.map(ProviderTurnControlService.ProviderTurnControlServiceV2, (control) => ({
+        ...control,
+        ...(input.steer === undefined ? {} : { steer: input.steer }),
+      })),
+    ).pipe(
+      Layer.provide(ProviderTurnControlService.layer),
       Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provide(baseRuntime),
     ),
@@ -297,7 +308,79 @@ it.effect("settles a delegated child once its restart continuation fails for goo
   }),
 );
 
-it.effect("keeps requeueing a failed claim while the database is locked", () =>
+it.effect("a steer never reads every run of the thread", () =>
+  Effect.gen(function* () {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    const providerTurnId = ProviderTurnId.make("provider-turn:steer");
+    const steer: EffectOutbox.OrchestrationEffectV2 = {
+      id: "effect:steer",
+      commandId: CommandId.make("command:steer"),
+      threadId,
+      request: {
+        type: "provider-turn.steer",
+        providerSessionId: ProviderSessionId.make("provider-session:steer"),
+        providerThreadId,
+        providerTurnId,
+        messageId: MessageId.make("message:steer"),
+      },
+      status: "running",
+      attemptCount: 1,
+      availableAt: timestamp,
+      leaseOwner: "test-worker",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      completedAt: null,
+      lastError: null,
+    };
+    const readsAfter = Effect.fnUntraced(function* (
+      outcome: Effect.Effect<void, ProviderTurnControlService.ProviderTurnControlError>,
+    ) {
+      const reads = yield* Ref.make<ReadonlyArray<"every run" | "narrowed">>([]);
+      yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        yield* Effect.exit(executor.execute(steer, { willRetry: true }));
+      }).pipe(
+        Effect.provide(
+          makeExecutorLayer({
+            steer: () => outcome,
+            decorateThreads: (threads) => ({
+              ...threads,
+              getThreadRecords: (id, fields, filter) =>
+                Ref.update(reads, (current) => [
+                  ...current,
+                  fields.some((field) => field === "runs") &&
+                  filter?.runForMessageId === undefined &&
+                  filter?.runIds === undefined
+                    ? ("every run" as const)
+                    : ("narrowed" as const),
+                ]).pipe(Effect.andThen(threads.getThreadRecords(id, fields, filter))),
+            }),
+          }),
+        ),
+      );
+      return yield* Ref.get(reads);
+    });
+
+    const accepted = yield* readsAfter(Effect.void);
+    const turnEnded = yield* readsAfter(
+      Effect.fail(
+        new ProviderTurnControlService.ProviderTurnControlError({
+          threadId,
+          operation: "steer",
+          providerTurnId,
+          turnCompleted: true,
+        }),
+      ),
+    );
+    assert.notInclude(accepted, "every run");
+    assert.notInclude(turnEnded, "every run");
+  }),
+);
+
+it.effect.each([
+  ["locked", new SqlError.LockTimeoutError({ cause: null })],
+  ["full", SqlError.classifySqliteError({ errcode: 13, errno: 13 })],
+] as const)("keeps requeueing a failed claim while the database is %s", ([state, reason]) =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const effectId = "effect:worker-requeue-lock-timeout";
@@ -325,9 +408,7 @@ it.effect("keeps requeueing a failed claim while the database is locked", () =>
               return yield* new EffectOutbox.EffectOutboxError({
                 operation: "retry",
                 effectId,
-                cause: new SqlError.SqlError({
-                  reason: new SqlError.LockTimeoutError({ cause: null }),
-                }),
+                cause: new SqlError.SqlError({ reason }),
               });
             }
             const result = yield* outbox.retry(input);
@@ -344,7 +425,7 @@ it.effect("keeps requeueing a failed claim while the database is locked", () =>
             new EffectWorker.OrchestrationEffectExecutionError({
               effectId,
               effectType: "provider-runtime.continue",
-              cause: "simulated database is locked",
+              cause: `simulated database is ${state}`,
             }),
           ),
       }),

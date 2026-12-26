@@ -1,11 +1,11 @@
-import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts";
+import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
   isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { inlineMarkdownUnitMarks } from "./richText.ts";
+import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
 
 export interface ComposerContextReference {
   kind: ComposerContextKind;
@@ -51,6 +51,10 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
     const fenceEnd = start + prompt.slice(start).search(/[^ \t\r]|$/);
     if (!isInsideMarkdownCode(prompt, fenceEnd)) return "\n";
   }
+  // The empty line drawn below a last-line divider is not in the prompt, so its caret sits here.
+  if (start === prompt.length && RULE_LINE.test(line) && !isInsideMarkdownCode(prompt, start)) {
+    return "\n";
+  }
   const prev = prompt[start - 1] ?? " ";
   if (/\s/.test(prev)) return "";
   if (STYLED_DELIMITER.test(prev)) {
@@ -63,8 +67,10 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
       let before = at - 1;
       while (before >= 0 && marks[before] === null) before -= 1;
       const outer = marks[before] ?? [];
+      // A reference starts with punctuation, so the run stays an opener only after the same flanking.
+      const beforeUnits = prompt.slice(lineStart + Math.max(0, before - 1), lineStart + before + 1);
       if (
-        /\s/.test(prompt[lineStart + before] ?? " ") &&
+        flanksPunctuation(Array.from(beforeUnits).at(-1) ?? "") &&
         marks[at].some((mark) => !outer.includes(mark)) &&
         !isInsideMarkdownCode(prompt, lineStart)
       ) {
