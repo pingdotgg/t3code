@@ -588,8 +588,13 @@ it.effect(
       yield* play.expect(firstSlide).toExist();
       yield* play.press("ArrowRight");
       yield* play.expect(heading(/^You ran at least \$30 worth of agents in T3 Code\.$/)).toExist();
+      // Each slide says a second line under its headline.
+      yield* play.expect(Locator.text(/ at API prices\. /)).toExist();
       yield* play.press("ArrowRight");
       yield* play.expect(heading("All your tools came to $60. 50% was in T3 Code.")).toExist();
+      yield* play
+        .expect(Locator.text(/^You spent \$\d+ in T3 Code in the last 30 days\.$/))
+        .toExist();
     }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SUMMARY))),
 );
 
