@@ -154,12 +154,16 @@ export function appendTerminalOutput(
   chunk: string,
   maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
 ): TerminalOutputState {
-  // Only the current line can still change.
-  const settled = state.text.lastIndexOf("\n") + 1;
-  const folded = foldTerminalOutput(
-    state.text.slice(settled) + state.pending + chunk,
-    state.linePen,
-  );
+  const plain = state.pending === "" && !/[\u0000-\u0008\u000b-\u001f\u007f]/u.test(chunk);
+  // A newline can carry styles from the open line into the next line's pen.
+  const settled =
+    plain && !chunk.includes("\n") ? state.text.length : state.text.lastIndexOf("\n") + 1;
+  const open = state.text.slice(settled);
+  const raw = open + state.pending + chunk;
+  const folded =
+    plain && !open.includes(ESC)
+      ? { text: raw, pending: "", linePen: state.linePen }
+      : foldTerminalOutput(raw, state.linePen);
   const full = state.text.slice(0, settled) + folded.text;
   const text = keepTail(full, maxChars);
   return {
