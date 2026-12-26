@@ -6336,8 +6336,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const appNotes = turnInput.resume
         ? []
         : unseenAppNotes(turnInput.appContext, state.deliveredAppNotes);
-      yield* client.session
-        .prompt({
+      yield* OpenCode2Client.promptWithImages(
+        client,
+        {
           sessionID,
           id,
           text: withAppNotes(appNotes, messageText),
@@ -6345,8 +6346,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ...(skills.length === 0
             ? {}
             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
-        })
-        .pipe(Effect.asVoid);
+        },
+        sending,
+      );
       recordAppNotes(state.deliveredAppNotes, appNotes);
     });
 
@@ -6782,8 +6784,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }),
           );
           if (settled) return;
-          yield* client.session
-            .prompt({
+          yield* OpenCode2Client.promptWithImages(
+            client,
+            {
               sessionID: Session.ID.make(sessionId),
               id: inboxID,
               text: withAppNotes(admission.appNotes ?? [], messageText),
@@ -6792,27 +6795,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ? {}
                 : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
               delivery: "steer",
-            })
-            .pipe(
-              Effect.asVoid,
-              Effect.raceFirst(Deferred.await(admitted)),
-              Effect.catch((cause) =>
-                lock.withPermit(
-                  Effect.gen(function* () {
-                    if (
-                      turn.steers.get(inboxID)?.status === "accepted" ||
-                      turn.settledInbox.has(inboxID)
-                    ) {
-                      return;
-                    }
-                    // Leave delivery pending for the worker's retry or Stop's unread-steer sweep.
-                    releaseSubmission(!CLEAR_PROMPT_REJECTIONS.has(cause._tag));
-                    if (state.active === turn) yield* endIfSettled(state, turn);
-                    return yield* cause;
-                  }),
-                ),
+            },
+            () => state.active === turn && !turn.interrupted && !turn.settledInbox.has(inboxID),
+          ).pipe(
+            Effect.raceFirst(Deferred.await(admitted)),
+            Effect.catch((cause) =>
+              lock.withPermit(
+                Effect.gen(function* () {
+                  if (
+                    turn.steers.get(inboxID)?.status === "accepted" ||
+                    turn.settledInbox.has(inboxID)
+                  ) {
+                    return;
+                  }
+                  // Leave delivery pending for the worker's retry or Stop's unread-steer sweep.
+                  releaseSubmission(!CLEAR_PROMPT_REJECTIONS.has(cause._tag));
+                  if (state.active === turn) yield* endIfSettled(state, turn);
+                  return yield* cause;
+                }),
               ),
-            );
+            ),
+          );
           yield* lock.withPermit(acceptSteer(state, turn, inboxID));
         },
         (effect, steerInput) =>

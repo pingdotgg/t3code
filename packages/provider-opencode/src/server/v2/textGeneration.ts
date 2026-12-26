@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream";
 
 import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -181,7 +182,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
       const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
       if (exists) images.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
     }
-    yield* client.session.prompt({
+    yield* OpenCode2Client.promptWithImages(client, {
       sessionID: session.id,
       text: input.prompt,
       ...(images.length === 0 ? {} : { files: images }),

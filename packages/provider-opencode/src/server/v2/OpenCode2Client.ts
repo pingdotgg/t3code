@@ -1,6 +1,6 @@
 import * as Path from "effect/Path";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
-import { Event, OpenCode } from "@opencode/client/effect";
+import { Event, OpenCode, type OpenCodeClient } from "@opencode/client/effect";
 import { OpenCodeEvent } from "@opencode/protocol/groups/event";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -349,6 +349,51 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
   });
 
 export const layer = Layer.effect(OpenCode2Client, make);
+
+const quoteImageName = Schema.encodeSync(Schema.fromJsonString(Schema.String));
+
+/**
+ * OpenCode rejects undecodable images before admitting anything to the inbox.
+ * Only that specific rejection is safe to retry. Keep the message ID and delivery mode.
+ */
+export const promptWithImages = Effect.fnUntraced(function* (
+  client: OpenCodeClient,
+  input: Parameters<OpenCodeClient["session"]["prompt"]>[0],
+  canRetry?: () => boolean,
+) {
+  let request = input;
+  let files = input.files ?? [];
+  while (true) {
+    const result = yield* client.session.prompt(request).pipe(Effect.result);
+    if (Result.isSuccess(result)) return;
+    const error = result.failure;
+    const sent = request.files;
+    if (error._tag !== "InvalidRequestError" || error.field !== "files" || !sent)
+      return yield* error;
+    const index = sent.findIndex(
+      ({ name }) => name !== undefined && error.message === `Image could not be decoded: ${name}`,
+    );
+    const name = files[index]?.name;
+    if (name === undefined || canRetry?.() === false) return yield* error;
+    // The error names a file, not its URI. Disambiguate once before dropping
+    // anything and restore the original names when resubmitting the rest.
+    if (sent.some((file, i) => i !== index && file.name === sent[index]!.name)) {
+      request = {
+        ...input,
+        text: request.text,
+        files: files.map((file, i) => ({ ...file, name: `${i + 1}. ${file.name}` })),
+      };
+      continue;
+    }
+    const notice = `[Image ${quoteImageName(name)} omitted: OpenCode could not decode it.]`;
+    files = files.filter((_, i) => i !== index);
+    request = {
+      ...input,
+      text: request.text ? `${request.text}\n\n${notice}` : notice,
+      files: files.length > 0 ? files : undefined,
+    };
+  }
+});
 
 /** Send input only initially; cursor pages must omit order or OpenCode rejects them. */
 export const paginate = <Input extends { readonly cursor?: unknown }, Item, E, R>(

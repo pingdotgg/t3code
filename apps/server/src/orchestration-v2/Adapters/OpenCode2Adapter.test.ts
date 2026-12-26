@@ -4384,6 +4384,45 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  // regression: #66691 OpenCode rejects the entire prompt before admission if an image is damaged
+  it.effect("keeps the text, other images and message ID after an image decode rejection", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "oc2-image-" });
+      const good = imgAttach("12345678", "chart.png");
+      const bad = imgAttach("23456789", "damaged.png");
+      const path = (attachment: typeof good) =>
+        resolveAttachmentPath({ attachmentsDir, attachment })!;
+      for (const file of [good, bad]) yield* fs.writeFileString(path(file), "image");
+      type Prompt = { readonly id: string; readonly text: string; readonly files?: unknown };
+      const prompts: Array<Prompt> = [];
+      const { thread } = yield* openResumed(
+        [
+          ...req("session.prompt", "<any>", {
+            status: 400,
+            body: {
+              _tag: "InvalidRequestError",
+              field: "files",
+              message: "Image could not be decoded: damaged.png",
+            },
+          }),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { attachmentsDir, onPrompt: (input) => prompts.push(input as Prompt) },
+      );
+      const turn = yield* thread.startTurn("Read the chart", { attachments: [good, bad] });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(prompts, 2);
+      assert.deepInclude(prompts[1], {
+        id: prompts[0]!.id,
+        files: [{ uri: NodeURL.pathToFileURL(path(good)).href, name: good.name }],
+      });
+      assert.include(prompts[1]!.text, "Read the chart");
+      assert.include(prompts[1]!.text.slice(prompts[0]!.text.length), bad.name);
+    }),
+  );
+
   it.effect.each([false, true])(
     "formats turn and steer attachment paths and local file URLs (external=%s)",
     (external) =>
