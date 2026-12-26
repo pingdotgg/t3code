@@ -60,7 +60,7 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
-const THIRD_PARTY_QUOTA_MESSAGE = /^Third-party quota reached\b/i;
+const THIRD_PARTY_QUOTA_MESSAGE = /^(?:⚠\ufe0f?\s*)?(Third-party quota reached\b.*)$/is;
 const decodeErrorMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -315,10 +315,16 @@ function isInvalidMedia(text: string, httpStatus: string, message: string, statu
 
 function thirdPartyQuotaMessage(text: string, apiMessage: string | undefined): string | undefined {
   const direct = apiMessage?.trim();
-  if (direct !== undefined && THIRD_PARTY_QUOTA_MESSAGE.test(direct)) return direct;
+  if (direct !== undefined) {
+    const match = THIRD_PARTY_QUOTA_MESSAGE.exec(direct);
+    if (match !== null) return match[1];
+  }
   for (const json of errorJsonBodies(text)) {
     const message = Option.getOrUndefined(decodeErrorMessage(json))?.error.message.trim();
-    if (message !== undefined && THIRD_PARTY_QUOTA_MESSAGE.test(message)) return message;
+    if (message !== undefined) {
+      const match = THIRD_PARTY_QUOTA_MESSAGE.exec(message);
+      if (match !== null) return match[1];
+    }
   }
   return undefined;
 }
@@ -446,7 +452,7 @@ function turnFailure(
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
-    message: message!.trim(),
+    message: (rateLimited ? thirdPartyMessage : undefined) ?? message!.trim(),
     code: status ?? null,
     retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
     resetAt: resetAtFrom(text, now) ?? null,

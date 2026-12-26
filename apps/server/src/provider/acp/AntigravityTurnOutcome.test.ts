@@ -135,6 +135,12 @@ const THIRD_PARTY_STATUS_QUOTA_ERROR = Buffer.concat([
     "RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.",
   ),
 ]);
+const THIRD_PARTY_PREFIXED_STATUS_QUOTA_ERROR = Buffer.concat([
+  Buffer.from([0x12, 0x8a]),
+  Buffer.from(
+    "RESOURCE_EXHAUSTED (code 429): ⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.",
+  ),
+]);
 const THIRD_PARTY_JSON_QUOTA_ERROR = errorPayload(
   `RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.\u001aHTTP 429 Too Many Requests\n\n${JSON.stringify(
     {
@@ -289,26 +295,31 @@ describe("watchAntigravityPromptOutcome", () => {
           },
         },
       );
-      assert.deepEqual(
-        yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, THIRD_PARTY_STATUS_QUOTA_ERROR],
-        ]),
-        {
-          ...reusable({
-            class: "usage_limit",
-            message:
-              "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.",
-            code: "RESOURCE_EXHAUSTED",
-            retryable: true,
-            resetAt: "1970-01-07T03:49:29.000Z",
-          }),
-          modelCooldown: {
-            resetAt: "1970-01-07T03:49:29.000Z",
-            windowId: "3p",
+      for (const statusPayload of [
+        THIRD_PARTY_STATUS_QUOTA_ERROR,
+        THIRD_PARTY_PREFIXED_STATUS_QUOTA_ERROR,
+      ]) {
+        assert.deepEqual(
+          yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, statusPayload],
+          ]),
+          {
+            ...reusable({
+              class: "usage_limit",
+              message:
+                "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.",
+              code: "RESOURCE_EXHAUSTED",
+              retryable: true,
+              resetAt: "1970-01-07T03:49:29.000Z",
+            }),
+            modelCooldown: {
+              resetAt: "1970-01-07T03:49:29.000Z",
+              windowId: "3p",
+            },
           },
-        },
-      );
+        );
+      }
       for (const compact of [false, true]) {
         assert.deepEqual(
           yield* turn([
