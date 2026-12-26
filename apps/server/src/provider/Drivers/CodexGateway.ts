@@ -19,6 +19,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { providerModelsFromSettings } from "@t3tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Sse from "effect/encoding/Sse";
 import * as FileSystem from "effect/FileSystem";
@@ -86,6 +87,16 @@ const terminalResponse = Schema.decodeUnknownResult(
 const failedTest: ApiGatewayTestResult = { status: "failed" };
 const maxTestEventSize = 10 * 1024 * 1024;
 
+function rejectedGateway(provider: ServerProvider): ServerProvider {
+  return {
+    ...provider,
+    gatewayStatus: "rejected",
+    status: "error",
+    auth: { ...provider.auth, status: "unauthenticated" },
+    message: "The gateway rejected the API key.",
+  };
+}
+
 export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
   input: ProviderDriverCreateInput<CodexSettings>,
 ) {
@@ -126,8 +137,10 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
     })),
   );
   let lastModels: ReadonlyArray<ServerProviderModel> = [];
-  let rejected = false;
+  let rejected: ServerProvider | undefined;
+  let publishRejection: Effect.Effect<void> | undefined;
   const check = Effect.gen(function* (): Effect.fn.Return<ServerProvider> {
+    const rejectionAtStart = rejected;
     const base = yield* pending;
     if (!enabled) return base;
     if (!baseUrl || !apiKey)
@@ -147,9 +160,11 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
       ],
       { concurrency: 2 },
     );
+    // A model test can reject the key while a successful listing is still waiting on Codex.
+    if (rejected && rejected !== rejectionAtStart) return rejected;
     const status = Result.isFailure(result) ? result.failure.status : undefined;
     if (Result.isSuccess(result)) {
-      rejected = false;
+      rejected = undefined;
       const byId = new Map<string, ServerProviderModel>();
       for (const { id, name } of result.success) {
         // Some gateways repeat the same ID for different backends. Prefer a display name.
@@ -157,44 +172,36 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
         byId.set(id, { slug: id, name, isCustom: false, capabilities: null });
       }
       lastModels = [...byId.values()];
-    } else if (status === 401 || status === 403) {
-      rejected = true;
     }
     const models = providerModelsFromSettings(lastModels, config.customModels, null);
     const gatewayStatus = Result.isSuccess(result)
       ? lastModels.length
         ? "listed"
         : "empty"
-      : rejected
-        ? "rejected"
-        : "failed";
+      : "failed";
     const message = !executable
       ? "Install Codex to use this gateway."
-      : rejected
-        ? "The gateway rejected the API key."
-        : gatewayStatus === "failed"
-          ? `Could not list models${status ? ` (HTTP ${status})` : ""}. Check the connection or add model IDs manually.`
-          : models.length === 0
-            ? "No models listed. Add model IDs manually."
-            : undefined;
-    return {
+      : gatewayStatus === "failed"
+        ? `Could not list models${status ? ` (HTTP ${status})` : ""}. Check the connection or add model IDs manually.`
+        : models.length === 0
+          ? "No models listed. Add model IDs manually."
+          : undefined;
+    const checked: ServerProvider = {
       ...base,
       models,
       gatewayStatus,
       message,
       installed: executable !== null,
       version: executable?.version ?? null,
-      status: !executable || rejected || !models.length ? "error" : message ? "warning" : "ready",
+      status: !executable || !models.length ? "error" : message ? "warning" : "ready",
       auth: {
-        status: rejected
-          ? "unauthenticated"
-          : Result.isSuccess(result)
-            ? "authenticated"
-            : "unknown",
+        status: Result.isSuccess(result) ? "authenticated" : "unknown",
         type: "apiKey",
         endpoint: new URL(baseUrl).origin,
       },
     };
+    if (rejected || status === 401 || status === 403) rejected = rejectedGateway(checked);
+    return rejected ?? checked;
   });
   const snapshot = yield* makeManagedServerProvider({
     resolveMaintenance: () =>
@@ -206,6 +213,17 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
     haveSettingsChanged: () => false,
     initialSnapshot: () => pending,
     checkProvider: check,
+    enrichSnapshot: ({ snapshot: current, publishSnapshot }) => {
+      // This publisher belongs to the latest check, even if a model test began on an older one.
+      publishRejection = Effect.uninterruptible(
+        Effect.gen(function* () {
+          const checkedAt = DateTime.formatIso(yield* DateTime.now);
+          rejected = rejectedGateway({ ...current, checkedAt });
+          yield* publishSnapshot(rejected);
+        }),
+      );
+      return rejected && current.gatewayStatus !== "rejected" ? publishRejection : Effect.void;
+    },
     refreshOnInterval: false,
   }).pipe(
     Effect.mapError(
@@ -227,6 +245,7 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
       !enabled ||
       !apiKey ||
       !baseUrl ||
+      !publishRejection ||
       rejected ||
       current.status === "error" ||
       !current.models.some(({ slug }) => slug === model)
@@ -251,12 +270,14 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
         Effect.provideService(HttpClient.TracerPropagationEnabled, false),
         Effect.flatMap((response) => {
           if (response.status < 200 || response.status >= 300) {
-            // A 403 on /responses can be specific to the selected model.
-            if (response.status === 401) rejected = true;
-            return Effect.succeed<ApiGatewayTestResult>({
+            const failure: ApiGatewayTestResult = {
               status: "failed",
               httpStatus: response.status,
-            });
+            };
+            // A 403 on /responses can be specific to the selected model.
+            return response.status === 401 && publishRejection
+              ? Effect.as(publishRejection, failure)
+              : Effect.succeed(failure);
           }
           // This is a one-shot POST. Ignore reconnect hints and stop at the first terminal event.
           let outcome: ApiGatewayTestResult | undefined;

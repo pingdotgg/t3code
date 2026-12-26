@@ -182,6 +182,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
       let name = "First";
       let testStatus = 200;
       let testRequests = 0;
+      let holdInstallation = false;
+      const listingReturned = yield* Deferred.make<void>();
+      const releaseInstallation = yield* Deferred.make<void>();
       let precedingEvent = 'data: {"type":"response.failed"}\n\n';
       const instance = yield* CodexDriver.create({
         instanceId,
@@ -208,7 +211,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }),
         Effect.provideService(CodexInstallation.CodexInstallation, {
           ...installation,
-          resolve: () => Effect.succeed(executable),
+          resolve: () =>
+            holdInstallation
+              ? Deferred.await(releaseInstallation).pipe(Effect.as(executable))
+              : Effect.succeed(executable),
           acquire: () => Effect.succeed(executable),
         }),
         Effect.provideService(CodexAdapterSupport.CodexAppServerClientFactory, {
@@ -246,6 +252,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                 );
               }
               expect(request.url).toBe("https://gateway.test/api/v1/models");
+              if (holdInstallation) Deferred.doneUnsafe(listingReturned, Exit.void);
               return HttpClientResponse.fromWeb(
                 request,
                 Response.json(
@@ -325,10 +332,28 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect((yield* instance.snapshot.refresh).gatewayStatus).toBe("listed");
       testStatus = 403;
       expect(yield* testModel("shared")).toEqual({ status: "failed", httpStatus: 403 });
+      expect((yield* instance.snapshot.getSnapshot).gatewayStatus).toBe("listed");
       yield* open;
       expect(launches).toHaveLength(2);
+      // An older successful listing still waits for Codex when the model rejects this key.
+      holdInstallation = true;
+      const older = yield* Effect.forkScoped(instance.snapshot.refresh);
+      yield* Deferred.await(listingReturned);
+      const published = yield* instance.snapshot.streamChanges.pipe(
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
       testStatus = 401;
       expect(yield* testModel("manual")).toEqual({ status: "failed", httpStatus: 401 });
+      const rejected = yield* instance.snapshot.getSnapshot;
+      expect(rejected.gatewayStatus).toBe("rejected");
+      expect(rejected.auth.status).toBe("unauthenticated");
+      expect(rejected.status).toBe("error");
+      expect(rejected.models).toEqual(updated.models);
+      expect(yield* Fiber.join(published)).toEqual(Option.some(rejected));
+      holdInstallation = false;
+      yield* Deferred.succeed(releaseInstallation, undefined);
+      expect((yield* Fiber.join(older)).gatewayStatus).toBe("rejected");
       yield* open;
       expect(launches).toHaveLength(2);
       testStatus = 200;
@@ -337,7 +362,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
       status = 503;
       expect((yield* instance.snapshot.refresh).gatewayStatus).toBe("rejected");
       status = 200;
-      expect((yield* instance.snapshot.refresh).gatewayStatus).toBe("listed");
+      const recovered = yield* instance.snapshot.refresh;
+      expect(recovered.gatewayStatus).toBe("listed");
+      expect(recovered.auth.status).toBe("authenticated");
+      expect(recovered.status).toBe("ready");
       expect((yield* testModel("manual")).status).toBe("ok");
       yield* open;
       expect(launches).toHaveLength(3);
