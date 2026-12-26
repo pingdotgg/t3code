@@ -196,8 +196,11 @@ describe("convertCodeFenceOnEnter", () => {
   it.each([
     ["text ``` ", "text", "```", ""],
     ["check this ~~~py ", "check this", "~~~", "py"],
+    ["text \\ ~~~py", "text \\", "~~~", "py"],
     ["use ```foo``` ```ts", "use ```foo```", "```", "ts"],
     ['use <span title="```"> ```ts', 'use <span title="```">', "```", "ts"],
+    [`text \`\`\`${"a".repeat(98)}`, "text", "```", "a".repeat(98)],
+    [`text \`\`\`${" ".repeat(100)}`, "text", "```", ""],
   ])(
     "splits trailing fence in %j into preceding paragraph %j and %s(%s) code block",
     (text, prefix, fence, language) => {
@@ -282,9 +285,41 @@ describe("convertCodeFenceOnEnter", () => {
     expect(editor.state.doc.lastChild!.attrs).toMatchObject({ fence: "~~~", language: "py" });
   });
 
+  it("keeps marked prefix characters outside an adjacent unmarked opening fence", () => {
+    const editor = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "text " },
+              { type: "text", text: "`", marks: [{ type: "bold" }] },
+              { type: "text", text: "```ts" },
+            ],
+          },
+        ],
+      },
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+
+    expect(convert(editor)).toBe(true);
+    expect(editor.state.doc.childCount).toBe(2);
+    const before = editor.state.doc.child(0);
+    const block = editor.state.doc.child(1);
+    expect(before.textContent).toBe("text `");
+    expect(block.type.name).toBe("codeBlock");
+    expect(block.attrs).toMatchObject({ fence: "```", language: "ts", close: "\n```" });
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("text **`**\n```ts\nx\n```");
+  });
+
   it.each([
     ["```js\nx\n````\n```ts", "```", "ts"],
     ["hello~~~\ncheck this ~~~py", "~~~", "py"],
+    ["~~~js\n~~~not-a-close\n~~~\ntext ~~~py", "~~~", "py"],
+    ["```js\n```not-a-close\n```\ntext ```ts", "```", "ts"],
   ])("opens the trailing fence in %j after earlier lines", (text, fence, language) => {
     for (const editor of [paragraphEditor(text), hardBreakEditor(text)]) {
       expect(convert(editor)).toBe(true);
@@ -299,11 +334,14 @@ describe("convertCodeFenceOnEnter", () => {
 
   it.each([
     "use ```foo``` ",
+    "use ```foo```` ```ts",
     "````md\nsee ```ts",
+    "~~~js\n~~~not-a-close\ntext ~~~py",
     "use ```foo ```",
     "fix this: ```ts\nconst x = 1\nfoo()```",
     "use ```ts for typescript",
     "text \\```",
+    "text \\~~~py",
     "hello~~~",
   ])("leaves %j untouched so Enter can send normally", (text) => {
     const editor = paragraphEditor(text);
