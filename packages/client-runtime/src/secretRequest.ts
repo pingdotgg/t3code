@@ -416,6 +416,17 @@ export const secretForUrlOrSaved = (
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>
   Object.hasOwn(values, key) ? (values[key] ?? "") : "";
 
+/** The secret a pasted key fills: an empty one first, since spaces alone can be a typed secret. */
+export function secretRequestPasteTarget(
+  inputs: ReadonlyArray<SecretRequestInput>,
+  values: Readonly<Record<string, string>>,
+): SecretRequestInput | undefined {
+  const blank = inputs.filter(
+    (input) => input.secret && !secretRequestValue(values, input.key).trim(),
+  );
+  return blank.find((input) => !secretRequestValue(values, input.key)) ?? blank[0];
+}
+
 export type SecretRequestReply =
   /** Keyed by `SecretRequestInput.key`. */
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
@@ -439,7 +450,9 @@ export function secretRequestAnswerInput(
   }
   const entries: Array<readonly [string, string]> = [];
   for (const input of secretRequestInputs(item)) {
-    const value = secretRequestValue(answer.values, input.key).trim();
+    const typed = secretRequestValue(answer.values, input.key);
+    // Android keeps the line break that ends a pasted secret; browsers drop it.
+    const value = input.secret ? typed.replace(/^[\r\n]+|[\r\n]+$/g, "") : typed.trim();
     if (value.length > 0) entries.push([input.key, value]);
     else if (!input.optional) return null;
   }

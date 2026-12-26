@@ -1,7 +1,8 @@
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
-import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import { SecretRequestAnswerInput, SecretRequestError } from "@t3tools/contracts/secretRequest";
 import { SecretProviderKind } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -43,25 +44,30 @@ describe("secretRequestAnswerInput", () => {
     ],
   } as const;
   const ids = { threadId: "thread", turnItemId: "item" };
+  const decodeAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
 
-  it("answers a single request with its trimmed secret", () => {
-    expect(
-      secretRequestAnswerInput(single as never, { type: "save", values: { "": " t " } }),
-    ).toEqual({ ...ids, answer: { type: "save", secret: "t" } });
-    expect(secretRequestAnswerInput(single as never, { type: "save", values: { "": " " } })).toBe(
-      null,
-    );
+  it("answers a single request with its secret as typed, minus a pasted line break", () => {
+    const answer = (secret: string) =>
+      secretRequestAnswerInput(single as never, { type: "save", values: { "": secret } });
+    expect(decodeAnswer(answer(" t \n"))).toEqual({
+      ...ids,
+      answer: { type: "save", secret: " t " },
+    });
+    expect(decodeAnswer(answer(" "))).toEqual({ ...ids, answer: { type: "save", secret: " " } });
+    expect(answer("")).toBe(null);
   });
 
   it("answers a fields request once every required field has a value, keyed by name", () => {
     expect(
-      secretRequestAnswerInput(login as never, {
-        type: "save",
-        values: { email: "a@acme.dev ", password: "pw" },
-      }),
+      decodeAnswer(
+        secretRequestAnswerInput(login as never, {
+          type: "save",
+          values: { email: "a@acme.dev ", password: " pw " },
+        }),
+      ),
     ).toEqual({
       ...ids,
-      answer: { type: "save", values: { email: "a@acme.dev", password: "pw" } },
+      answer: { type: "save", values: { email: "a@acme.dev", password: " pw " } },
     });
     expect(
       secretRequestAnswerInput(login as never, { type: "save", values: { email: "a@acme.dev" } }),

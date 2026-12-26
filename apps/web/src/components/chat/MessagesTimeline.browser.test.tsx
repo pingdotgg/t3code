@@ -3271,9 +3271,9 @@ it("fills a secret request field that holds only whitespace from a composer past
   await userEvent.type(input, "   ");
   expect(input.value).toBe("   ");
   const save = [...document.querySelectorAll<HTMLButtonElement>('button[type="submit"]')][0];
-  expect(save?.disabled).toBe(true);
+  expect(save?.disabled).toBe(false);
 
-  // Save treats the field as empty, so a paste from the composer should fill it too.
+  // Spaces alone can be saved, but a key pasted into the composer still replaces them.
   const filled = await act(() =>
     fillPendingSecretRequest(ENVIRONMENT_ID, threadId, "sk-test-dummy-value"),
   );

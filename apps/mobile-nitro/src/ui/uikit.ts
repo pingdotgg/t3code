@@ -195,6 +195,7 @@ export async function promptSecrets(input: {
     readonly label: string;
     readonly placeholder: string;
     readonly secure: boolean;
+    readonly allowsBlank?: boolean;
   }>;
   readonly confirmText: string;
 }): Promise<ReadonlyArray<string> | undefined> {
