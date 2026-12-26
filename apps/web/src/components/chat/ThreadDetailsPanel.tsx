@@ -13,7 +13,8 @@ import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
 import { T } from "gt-react";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { use, useState, type ComponentProps, type ReactNode } from "react";
+import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
@@ -27,6 +28,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
+import { ThreadDetailsTokenUsage } from "./ThreadDetailsTokenUsage";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
@@ -111,6 +113,7 @@ const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
+  const hiddenThread = use(HiddenThreadContext);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
@@ -353,6 +356,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           context:
             visible.context && props.usage.contextWindow ? (
               <ThreadDetailsContext usage={props.usage.contextWindow} />
+            ) : null,
+          tokens:
+            visible.tokens && props.isServerThread && !hiddenThread ? (
+              <ThreadDetailsTokenUsage {...activeThreadRef} />
             ) : null,
           machineLoad: visible.machineLoad ? (
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />

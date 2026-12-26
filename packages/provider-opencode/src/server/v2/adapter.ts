@@ -1,3 +1,8 @@
+import {
+  addModelTokens,
+  type ModelTokenLedger,
+  turnModelUsage,
+} from "@t3tools/provider-core/server/modelTokenUsage";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as NodeURL from "node:url";
@@ -200,6 +205,9 @@ interface ActiveTurn {
   missedEvents: boolean;
   steps: number;
   readonly models: Set<string>;
+  readonly modelTokens: ModelTokenLedger;
+  // By assistant message; a step whose start was missed has none.
+  readonly stepModels: Map<string, string>;
   lastStep: Tokens | undefined;
   before: string | null | undefined;
   compaction: { readonly nativeId: string; readonly startedAt: DateTime.Utc } | undefined;
@@ -912,6 +920,7 @@ const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["s
       }
     : {
         ...models,
+        ...turnModelUsage(turn.modelTokens, turn.missedEvents || turn.models.size > 1),
         usageScope: "main_agent" as const,
         usageStatus:
           status === "completed" && !turn.missedEvents && turn.steps >= turn.startedSteps
@@ -2063,6 +2072,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       missedEvents: false,
       steps: 0,
       models: new Set(),
+      modelTokens: new Map(),
+      stepModels: new Map(),
       lastStep: undefined,
       before: undefined,
       compaction: undefined,
@@ -3752,12 +3763,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* emitCompaction(state, turn, "failed");
         case "session.step.started":
           turn.startedSteps += 1;
-          turn.models.add(`${event.data.model.providerID}/${event.data.model.id}`);
+          const model = `${event.data.model.providerID}/${event.data.model.id}`;
+          turn.models.add(model);
+          turn.stepModels.set(event.data.assistantMessageID, model);
           return;
         case "session.step.ended":
         case "session.step.failed": {
           const tokens = event.data.tokens;
           if (tokens === undefined) return;
+          addModelTokens(turn.modelTokens, turn.stepModels.get(event.data.assistantMessageID), {
+            inputTokens: tokens.input + tokens.cache.read + tokens.cache.write,
+            cachedInputTokens: tokens.cache.read,
+            outputTokens: tokens.output + tokens.reasoning,
+          });
           turn.steps += 1;
           turn.lastStep = tokens;
           turn.usage.input += tokens.input + tokens.cache.read + tokens.cache.write;

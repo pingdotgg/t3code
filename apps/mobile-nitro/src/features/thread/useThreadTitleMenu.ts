@@ -6,9 +6,12 @@ import {
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
+import { useNavigation } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
@@ -19,16 +22,27 @@ import * as Actions from "../home/threadListActions.ts";
 export function useThreadTitleMenu(
   environmentId: EnvironmentId,
   thread: EnvironmentThreadShell | null,
+  /** Also set for a thread only its detail knows, such as an archived one. */
+  savedThreadId: ThreadId | null,
 ) {
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
-  if (!thread || denied || !config) return undefined;
-  const menu = threadTitleActions(thread, now);
-  if (!menu) return undefined;
+  if (!savedThreadId) return undefined;
+  const tokenUsage = {
+    id: "tokenUsage",
+    title: m(msg("Token usage")),
+    group: "thread",
+    on: false,
+  };
+  const openTokenUsage = () =>
+    navigation.push("ThreadTokenUsage", { environmentId, threadId: savedThreadId });
+  const menu = !thread || denied || !config ? null : threadTitleActions(thread, now);
+  if (!thread || !menu || !config) return { items: [tokenUsage], onSelect: openTokenUsage };
   const pin = {
     id: menu.pin,
     title:
@@ -48,8 +62,12 @@ export function useThreadTitleMenu(
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
   const items = menu.snooze ? [pin, snooze, primary] : [pin, primary];
   return {
-    items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
+    items: [
+      ...items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
+      tokenUsage,
+    ],
     onSelect: async (id: string) => {
+      if (id === tokenUsage.id) return openTokenUsage();
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id !== snooze.id || !menu.snooze) return;

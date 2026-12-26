@@ -1,3 +1,8 @@
+import {
+  addModelTokens,
+  type ModelTokenLedger,
+  turnModelUsage,
+} from "@t3tools/provider-core/server/modelTokenUsage";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -220,6 +225,8 @@ interface ActiveTurn {
   /** Copilot's own id for each message sent, the only one it gives for a message it refuses. */
   readonly sent: Map<string, SentMessage>;
   readonly models: Set<string>;
+  readonly modelTokens: ModelTokenLedger;
+  readonly agentTokens: { inputTokens: number; outputTokens: number };
   readonly taskCalls: Map<string, CopilotEventOf<"tool.execution_start">["data"]>;
   usage:
     | {
@@ -724,7 +731,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         status: OrchestrationV2ProviderTurn["status"],
       ) {
         const now = yield* DateTime.now;
-        const { usage } = turn;
+        const { usage, agentTokens } = turn;
+        const agentsUsedTokens = agentTokens.inputTokens + agentTokens.outputTokens > 0;
         const settled = status !== "running";
         yield* emit({
           type: "provider_turn.updated",
@@ -758,6 +766,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                     reasoningTokens: usage.reasoningTokens,
                     hasSubagents: turn.hasSubagents,
                     ...(turn.models.size === 0 ? {} : { models: [...turn.models] }),
+                    ...(agentsUsedTokens ? { otherUsage: { ...agentTokens } } : {}),
+                    ...turnModelUsage(turn.modelTokens, agentsUsedTokens),
                   },
                 }),
           },
@@ -1327,6 +1337,20 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           }
           case "subagent.failed":
             return yield* finishAgent(state, agent, "failed", event.data.error);
+          case "assistant.usage": {
+            // A background agent can outlive its run, whose counts are final by then.
+            const turn = state.agentTurns.get(agentId);
+            if (turn === undefined || turn !== state.turn) return;
+            const { model, inputTokens = 0, cacheReadTokens = 0, outputTokens = 0 } = event.data;
+            turn.agentTokens.inputTokens += inputTokens;
+            turn.agentTokens.outputTokens += outputTokens;
+            addModelTokens(turn.modelTokens, model || undefined, {
+              inputTokens,
+              cachedInputTokens: cacheReadTokens,
+              outputTokens,
+            });
+            return;
+          }
           case "tool.execution_start": {
             if (event.data.toolName !== "task") break;
             // Nested agents report under the run, which needs this call for their prompt.
@@ -1522,6 +1546,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               yield* projection.emitNotice(turn.lane, event.id, cutOff);
             }
             if (data.model) turn.models.add(data.model);
+            addModelTokens(turn.modelTokens, data.model || undefined, {
+              inputTokens: data.inputTokens ?? 0,
+              cachedInputTokens: data.cacheReadTokens ?? 0,
+              outputTokens: data.outputTokens ?? 0,
+            });
             turn.usage = {
               inputTokens: (turn.usage?.inputTokens ?? 0) + (data.inputTokens ?? 0),
               outputTokens: (turn.usage?.outputTokens ?? 0) + (data.outputTokens ?? 0),
@@ -2638,6 +2667,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           unreadSteers: new Set(),
           sent: new Map(),
           models: new Set(),
+          modelTokens: new Map(),
+          agentTokens: { inputTokens: 0, outputTokens: 0 },
           taskCalls: new Map(),
           usage: undefined,
           todoRevision: 0,
