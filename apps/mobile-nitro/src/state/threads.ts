@@ -18,7 +18,6 @@ import {
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
-  makeProjectHasThreadsAtom,
   resolveListedAncestorThreadRef,
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
@@ -126,11 +125,6 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
-});
-
-export const projectHasThreadsAtom = makeProjectHasThreadsAtom({
-  threadRefsByProject: environmentThreadShells.environmentThreadRefsByProjectAtom,
-  olderSettled: olderSettledThreads.olderSettledAtom,
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.

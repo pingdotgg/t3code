@@ -221,26 +221,6 @@ const ICON_BACKGROUNDS = [
 
 const MAX_NAMED_FOLDER_ATTEMPTS = 100;
 
-/**
- * What T3 Code keeps in its data folder, some of it only once first used. A project there would be
- * taken for the No project folder, hold later projects, or let its files be run as T3 Code's own.
- */
-const DATA_FOLDER_NAMES = [
-  "bin",
-  "caches",
-  "dev",
-  "projects",
-  "runtime",
-  "scratch",
-  "source",
-  "ssh-launch",
-  "tools",
-  "usage-host-id",
-  "userdata",
-  "workflows",
-  "worktrees",
-];
-
 function escapeXml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -605,6 +585,12 @@ const make = Effect.gen(function* () {
       const target = yield* realPath(chosen).pipe(
         Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })),
       );
+      // A project in the data folder could take over a folder T3 Code uses itself.
+      const baseDir = yield* realPath(config.baseDir).pipe(
+        Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })),
+      );
+      if (isSamePath(target, baseDir))
+        return yield* new NamedProjectParentError({ parentDirectory });
       return { root: withDriveLetter(chosen, target), target };
     },
   );
@@ -626,7 +612,7 @@ const make = Effect.gen(function* () {
   // answers for one whose real path cannot be found.
   const isOwned = Effect.fn("ManagedProjectFolders.isOwned")(function* (
     folder: Pick<ClaimedFolder, "workspaceRoot" | "target">,
-    whenUnsure: (projectRoot: string) => Effect.Effect<boolean>,
+    whenUnsure: boolean,
   ) {
     const roots = (yield* projects.listShells()).map((project) => project.workspaceRoot);
     if (
@@ -644,9 +630,9 @@ const make = Effect.gen(function* () {
           // An offline network drive can take minutes to answer.
           Effect.timeout("2 seconds"),
           Effect.catch((error) =>
-            error._tag === "FolderRealPathError" && isMissingFolder(error)
-              ? Effect.succeed(false)
-              : whenUnsure(root),
+            Effect.succeed(
+              error._tag === "FolderRealPathError" && isMissingFolder(error) ? false : whenUnsure,
+            ),
           ),
         ),
       { concurrency: 8 },
@@ -663,35 +649,10 @@ const make = Effect.gen(function* () {
     yield* fileSystem.remove(workspaceRoot, options);
   });
 
-  /** Whether a path's links end in the claimed folder's name, as far as they can be read in time. */
-  const linksToName = Effect.fn("ManagedProjectFolders.linksToName")(function* (
-    { workspaceRoot, target }: ClaimedFolder,
-    projectRoot: string,
-  ) {
-    let folder = projectRoot;
-    yield* Effect.gen(function* () {
-      for (let links = 0; links < 40; links++) {
-        folder = path.resolve(path.dirname(folder), yield* fileSystem.readLink(folder));
-        if (isSamePath(folder, workspaceRoot) || isSamePath(folder, target)) return;
-      }
-    }).pipe(Effect.timeout("2 seconds"), Effect.ignore);
-    return path.basename(folder).toLowerCase() === path.basename(workspaceRoot).toLowerCase();
-  });
-
-  // Asks the file system directly, then goes by name: a path only leads to the claimed folder if it
-  // ends in that name once its links are followed. Treating every project that stays unreachable as
-  // the owner would let one on an offline drive block all new projects.
-  const mayLeadTo = (claimed: ClaimedFolder) => (projectRoot: string) =>
-    fileSystem.stat(projectRoot).pipe(
-      Effect.map((info) => fileIdentity(info) === claimed.identity),
-      Effect.timeout("2 seconds"),
-      Effect.catch(() => linksToName(claimed, projectRoot)),
-    );
-
   const acceptNamedFolder = Effect.fn("ManagedProjectFolders.acceptNamedFolder")(function* (
     folder: ClaimedFolder,
   ) {
-    const owned = yield* isOwned(folder, mayLeadTo(folder));
+    const owned = yield* isOwned(folder, false);
     // Looking up owners can take seconds. After a swap, the next name would be made elsewhere too.
     if ((yield* folderIdentity(folder.workspaceRoot, folder.target)) !== folder.identity) {
       return yield* new FolderReplacedError({ folder: folder.workspaceRoot });
@@ -714,26 +675,13 @@ const make = Effect.gen(function* () {
           )
         : yield* resolveNamedProjectParent(parentDirectory);
     const folderName = newProjectFolderName(name);
-    // Real paths count too, because two drive letters can lead to the same data folder.
-    const isReserved =
-      DATA_FOLDER_NAMES.includes(folderName) &&
-      (yield* realPath(config.baseDir).pipe(
-        Effect.map((baseDir) =>
-          [root, rootTarget].some(
-            (parent) => isSamePath(parent, baseDir) || isSamePath(parent, config.baseDir),
-          ),
-        ),
-        Effect.orElseSucceed(() => true),
-      ));
     const claimed = yield* claimFreeFolder(
-      (attempt) => {
-        const number = isReserved ? attempt + 1 : attempt;
-        return Effect.succeed(
-          number > MAX_NAMED_FOLDER_ATTEMPTS
+      (attempt) =>
+        Effect.succeed(
+          attempt > MAX_NAMED_FOLDER_ATTEMPTS
             ? Option.none()
-            : Option.some(path.join(root, number === 1 ? folderName : `${folderName}-${number}`)),
-        );
-      },
+            : Option.some(path.join(root, attempt === 1 ? folderName : `${folderName}-${attempt}`)),
+        ),
       (folder, cause) => new NamedProjectFolderError({ folder, cause }),
       // A project whose folder was removed from disk still owns its path. Checked after the claim
       // because only an existing folder can be compared.
@@ -810,7 +758,7 @@ const make = Effect.gen(function* () {
     const claimed = yield* claimNamedFolder(input.name, input.parentDirectory);
     const { workspaceRoot } = claimed;
     // By now a project can own the folder. Keep it when that cannot be ruled out.
-    const removeFolder = isOwned(claimed, () => Effect.succeed(true)).pipe(
+    const removeFolder = isOwned(claimed, true).pipe(
       Effect.flatMap((owned) =>
         owned ? Effect.void : removeClaimed(claimed, { recursive: true }),
       ),

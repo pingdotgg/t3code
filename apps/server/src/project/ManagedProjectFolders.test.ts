@@ -658,72 +658,23 @@ it.effect("starts a named project in a chosen folder without touching what is al
   ),
 );
 
-it.effect("keeps the folders T3 Code makes for itself free of named projects", () =>
+it.effect("refuses to start a project in T3 Code's own data folder", () =>
   withScratch(({ baseDir }) =>
-    withGitEnv(
-      TEST_IDENTITY,
-      Effect.gen(function* () {
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-        const path = yield* Path.Path;
-        const create = (name: string) =>
-          folders.createNamedProject({ name, parentDirectory: baseDir });
-
-        const named = yield* create("Scratch");
-        assert.equal(path.basename(named.workspaceRoot), "scratch-2");
-        for (const [name, folder] of [
-          ["Projects", "projects-2"],
-          ["Workflows", "workflows-2"],
-        ] as const) {
-          assert.equal(path.basename((yield* create(name)).workspaceRoot), folder);
-        }
-
-        const { projectId } = yield* folders.ensureScratchProject;
-        assert.notEqual(projectId, named.projectId);
-        assert.isFalse(yield* folders.isScratchProject(named.projectId));
-      }),
-    ),
+    Effect.gen(function* () {
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const link = path.join(baseDir, "link");
+      yield* fileSystem.symlink(baseDir, link);
+      for (const parentDirectory of [baseDir, link]) {
+        const error = yield* folders
+          .createNamedProject({ name: "Workflows", parentDirectory })
+          .pipe(Effect.flip);
+        assert.equal(error._tag, "NamedProjectParentError");
+      }
+      assert.isFalse(yield* fileSystem.exists(path.join(baseDir, "workflows")));
+    }),
   ),
-);
-
-it.effect("keeps its own folder names reserved behind another drive letter", () =>
-  Effect.gen(function* () {
-    let share = "";
-    let failingLookup = "";
-    yield* withScratch(
-      ({ baseDir }) =>
-        withGitEnv(
-          TEST_IDENTITY,
-          Effect.gen(function* () {
-            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-            const fileSystem = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            share = yield* fileSystem.realPath(baseDir);
-            const otherLetter = path.join(baseDir, "mapped");
-            yield* fileSystem.symlink(share, otherLetter);
-            for (const [name, failing] of [
-              ["workflows", ""],
-              ["tools", baseDir],
-            ] as const) {
-              failingLookup = failing;
-              const created = yield* folders.createNamedProject({
-                name,
-                parentDirectory: otherLetter,
-              });
-              assert.equal(created.workspaceRoot, path.join(otherLetter, `${name}-2`));
-            }
-          }),
-        ),
-      {
-        realPath: async (target) => {
-          if (target === failingLookup) {
-            failingLookup = "";
-            throw Object.assign(new Error("I/O error"), { code: "EIO" });
-          }
-          return (await NodeFSP.realpath(target)).replace(share, "\\\\server\\share\\t3");
-        },
-      },
-    );
-  }),
 );
 
 it.effect("finds a folder's owner however the owner's path reaches it", () =>
@@ -951,9 +902,6 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
   Effect.gen(function* () {
     let entered = yield* Deferred.make<void>();
     const failOnce = new Set<string>();
-    let unreachable = "";
-    let stalledLinks: ReadonlyArray<string> = [];
-    let stalled = yield* Deferred.make<void>();
     yield* withScratch(
       ({ baseDir }) =>
         withGitEnv(
@@ -967,21 +915,14 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
             const link = path.join(baseDir, "link");
             yield* fileSystem.makeDirectory(code);
             yield* fileSystem.symlink(code, link);
-            for (const [name, ownerRoot, aliasOf, staysUnreachable] of [
-              ["same-path", path.join(code, "same-path"), null, false],
-              ["linked-parent", path.join(link, "linked-parent"), null, false],
-              ["linked", path.join(baseDir, "alias-1"), code, false],
-              ["unreachable", path.join(baseDir, "alias-2"), code, true],
-              // Its second link never answers.
-              ["unreachable-parent", path.join(baseDir, "alias-3"), link, true],
+            for (const [name, ownerRoot] of [
+              ["same-path", path.join(code, "same-path")],
+              ["linked-parent", path.join(link, "linked-parent")],
             ] as const) {
-              const create = folders.createNamedProject({ name, parentDirectory: code });
-              const folder = path.join(code, name);
-              if (aliasOf !== null) {
-                yield* fileSystem.symlink(path.join(aliasOf, name), ownerRoot);
-              }
               entered = yield* Deferred.make<void>();
-              const cancelled = yield* create.pipe(Effect.forkChild);
+              const cancelled = yield* folders
+                .createNamedProject({ name, parentDirectory: code })
+                .pipe(Effect.forkChild);
               yield* Deferred.await(entered);
               yield* projects.create({
                 commandId: CommandId.make(`command:${name}`),
@@ -991,26 +932,7 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
               });
               failOnce.add(ownerRoot);
               yield* Fiber.interrupt(cancelled);
-              assert.isTrue(yield* fileSystem.exists(path.join(folder, "README.md")), name);
-
-              // A new project does not take the place of the owner's missing folder either.
-              yield* fileSystem.remove(folder, { recursive: true });
-              failOnce.clear();
-              if (ownerRoot !== folder) failOnce.add(ownerRoot);
-              unreachable = staysUnreachable ? ownerRoot : "";
-              stalledLinks = [folder, path.join(link, name)];
-              stalled = yield* Deferred.make<void>();
-              entered = yield* Deferred.make<void>();
-              const next = yield* create.pipe(Effect.forkChild);
-              const timeout = yield* Deferred.await(stalled).pipe(
-                Effect.andThen(TestClock.adjust("2 seconds")),
-                Effect.forkChild,
-              );
-              yield* Deferred.await(entered);
-              assert.isTrue(yield* fileSystem.exists(`${folder}-2`), name);
-              assert.isFalse(yield* fileSystem.exists(folder), name);
-              yield* Fiber.interrupt(next);
-              yield* Fiber.interrupt(timeout);
+              assert.isTrue(yield* fileSystem.exists(path.join(code, name, "README.md")), name);
             }
           }),
         ),
@@ -1019,16 +941,6 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
           failOnce.delete(target)
             ? Promise.reject(Object.assign(new Error("I/O error"), { code: "EIO" }))
             : NodeFSP.realpath(target),
-        fileSystem: (real) => ({
-          ...real,
-          stat: (target) => real.stat(target === unreachable ? `${target}-unreachable` : target),
-          readLink: (target) =>
-            stalledLinks.includes(target)
-              ? Effect.suspend(() => Deferred.succeed(stalled, undefined)).pipe(
-                  Effect.andThen(Effect.never),
-                )
-              : real.readLink(target),
-        }),
         projects: (real) => ({
           ...real,
           create: () =>

@@ -64,7 +64,7 @@ import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/file
 import { randomUUID } from "../../platform/native.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
-import { preferencesAtom, saveNewProjectParents } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -576,14 +576,16 @@ function LocalFolderScreen(props: {
     { environmentId, newProjectsRoot }: AddProjectEnvironment,
     parentDirectory: string,
   ) => {
-    try {
-      await saveNewProjectParents((parents) =>
-        rememberNewProjectParent(parents, environmentId, parentDirectory, newProjectsRoot),
-      );
-      return null;
-    } catch (cause) {
-      return formatQueryError(Cause.fail(cause));
-    }
+    const { newProjectParents } = readPreferences();
+    await savePreferences({
+      newProjectParents: rememberNewProjectParent(
+        newProjectParents,
+        environmentId,
+        parentDirectory,
+        newProjectsRoot,
+      ),
+    }).catch(() => undefined);
+    return null;
   };
   const pickParent = async (pick: () => Promise<string | null>) => {
     setError(null);
@@ -757,7 +759,7 @@ function LocalFolderScreen(props: {
           environment={environment}
           path={path}
           onNavigate={browseTo}
-          {...(newProjectParent
+          {...(newProjectParent !== undefined
             ? {
                 defaultPath: environment.newProjectsRoot,
                 onUseDefault: (path: string) => {

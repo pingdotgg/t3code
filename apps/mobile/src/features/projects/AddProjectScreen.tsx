@@ -1760,7 +1760,7 @@ export function AddProjectLocalFolderScreen(props: {
             navigateToBrowsePath={navigateToBrowsePath}
             pathInput={pathInput}
             setPathInput={setPathInput}
-            {...(newProjectParent
+            {...(newProjectParent !== null
               ? {
                   defaultPath: environment.newProjectsRoot,
                   onUseDefault: (path: string) => {

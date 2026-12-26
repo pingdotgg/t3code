@@ -428,30 +428,17 @@ export function resolveNewProjectParent(
   // Only Windows drops a space that ends a name; elsewhere `demo ` and `demo` are two folders.
   const path =
     trimmed === "~" || isWindowsPlatform(input.platform) ? trimmed : input.rawPath.trimStart();
-  if (path !== "~" && !isHostPath(path)) {
-    return {
-      ok: false,
-      error: resolve(
-        path.length === 0
-          ? msg("Enter a project path.")
-          : msg("Relative paths require an active project in this environment."),
-      ),
-    };
-  }
-  if (isUnsupportedWindowsProjectPath(path, input.platform)) {
-    return {
-      ok: false,
-      error: resolve(msg("Windows-style paths are only supported on Windows environments.")),
-    };
-  }
-  if (isWindowsPlatform(input.platform) && isWslSharePath(path)) {
-    return {
-      ok: false,
-      error: resolve(
-        msg("This folder is inside WSL. Create the project on the WSL environment instead."),
-      ),
-    };
-  }
+  const problem =
+    path.length === 0
+      ? msg("Enter a project path.")
+      : path !== "~" && !isHostPath(path)
+        ? msg("Relative paths require an active project in this environment.")
+        : isUnsupportedWindowsProjectPath(path, input.platform)
+          ? msg("Windows-style paths are only supported on Windows environments.")
+          : isWindowsPlatform(input.platform) && isWslSharePath(path)
+            ? msg("This folder is inside WSL. Create the project on the WSL environment instead.")
+            : null;
+  if (problem !== null) return { ok: false, error: resolve(problem) };
   // Outside Windows a backslash is part of a name, so it says nothing about the separator.
   return {
     ok: true,

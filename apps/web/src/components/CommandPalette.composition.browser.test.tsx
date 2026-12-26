@@ -281,6 +281,7 @@ it("creates a new project in a folder picked with the native dialog", async () =
   await page.getByText("New project", { exact: true }).click();
   await page.getByRole("combobox").fill("My App");
   await page.getByText("Project location", { exact: true }).click();
+  await expect.element(page.getByText("Use default", { exact: true })).toBeVisible();
   await act(() =>
     (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
   );

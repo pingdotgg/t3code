@@ -3000,9 +3000,7 @@ function OpenCommandPaletteDialog(props: {
   );
 
   const defaultProjectsRoot =
-    newProjectFolderPick !== null && newProjectFolderPick.environmentId in newProjectParents
-      ? newProjectsRootFor(newProjectFolderPick.environmentId)
-      : null;
+    newProjectFolderPick === null ? null : newProjectsRootFor(newProjectFolderPick.environmentId);
   const defaultFolderGroup: CommandPaletteView["groups"][number] | null =
     newProjectFolderPick === null || defaultProjectsRoot === null
       ? null
