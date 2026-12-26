@@ -15,13 +15,16 @@ import {
   VcsProcessTimeoutError,
   VcsUnsupportedOperationError,
 } from "@t3tools/contracts/vcs";
+import { WorkspaceFoldersError } from "@t3tools/contracts/workspaceFolders";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -464,6 +467,91 @@ it.effect(
         );
       }).pipe(Effect.provide(layerTest));
     }),
+);
+
+it.effect(
+  "checkpoints the repositories it can read, but refuses to guess them for a rewind",
+  () => {
+    const stalled = Effect.fail(
+      new WorkspaceFoldersError({ operation: "list", detail: "stalled" }),
+    );
+    let scanStalls = false;
+    let submodulesStall = true;
+    return Effect.gen(function* () {
+      const input = {
+        rootScope: scopeFor("stalled-folders", "/wrapper"),
+        projectId: ProjectId.make("project:stalled-folders"),
+        worktreePath: null,
+      };
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      assert.deepEqual(
+        (yield* checkpoints.repositoryScopes(input)).map((repository) => repository.cwd),
+        ["/wrapper/api"],
+      );
+      assert.isNull(yield* checkpoints.repositoryScopesIfReadable(input));
+      scanStalls = true;
+      submodulesStall = false;
+      assert.isNull(yield* checkpoints.repositoryScopesIfReadable(input));
+    }).pipe(
+      Effect.provide(
+        CheckpointService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              NodeServices.layer,
+              workspaceFoldersTestLayer({
+                forThread: ({ requireScan }) =>
+                  scanStalls && requireScan === true
+                    ? stalled
+                    : Effect.succeed({
+                        folders: [{ name: "api", path: "/wrapper/api", isGitRepository: true }],
+                        extraRoots: [],
+                      }),
+                submodules: () => (submodulesStall ? stalled : Effect.succeed([])),
+              }),
+              checkpointStoreTestLayer({}),
+            ),
+          ),
+          Layer.provideMerge(NodeCrypto.layer),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "leaves nested repositories to their own checkpoints while .gitmodules cannot be read",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-nested-scopes-" });
+      yield* fileSystem.makeDirectory(path.join(cwd, "api"));
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitmodules"), "");
+      const alias = path.join(yield* fileSystem.makeTempDirectoryScoped(), "alias");
+      yield* fileSystem.symlink(cwd, alias);
+      const reading = yield* Deferred.make<void>();
+      const answered = yield* Deferred.make<void>();
+      const outer = scopeFor("nested-outer", cwd);
+      const nested = yield* CheckpointService.nestedScopePaths([
+        outer,
+        scopeFor("nested-inner", path.join(alias, "api")),
+      ]).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          readFileString: () =>
+            Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Deferred.await(answered)),
+              Effect.as(""),
+            ),
+        }),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(reading);
+      yield* TestClock.adjust("10 seconds");
+      assert.deepEqual((yield* Fiber.join(nested)).get(outer.id), ["api"]);
+      yield* Deferred.succeed(answered, undefined);
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 // A project can hold dozens of repositories with work in progress that a turn never touches.

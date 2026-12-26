@@ -597,7 +597,10 @@ const projectAddCommand = Command.make("add", {
         const { discoverFolders, mergeProjectFolders } = yield* Effect.promise(
           () => import("../workspace/WorkspaceFolders.ts"),
         );
-        const found = yield* discoverFolders(workspaceRoot);
+        // The server looks again whenever it reads the project, so a stuck folder can wait.
+        const found = yield* discoverFolders(workspaceRoot).pipe(
+          Effect.catchTags({ FolderScanStalledError: () => Effect.succeed([]) }),
+        );
         if (named.length > PROJECT_TRACKED_FOLDERS_MAX) {
           return yield* new ProjectTooManyTrackedFoldersError({
             operation: "addProject",

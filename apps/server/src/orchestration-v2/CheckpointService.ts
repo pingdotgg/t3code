@@ -135,15 +135,49 @@ type NestedScopePaths = ReadonlyMap<CheckpointScopeId, ReadonlyArray<string>>;
 export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(function* (
   scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // The thread's own scope, so a read already stuck in its folder is not started again.
+  const [root] = scopes;
+  if (root === undefined) return new Map() as NestedScopePaths;
+  // Kept through a stall: without them a repository behind a symlink looks unrelated.
+  const realPaths = new Map<string, string>();
+  return yield* WorkspaceFolders.withFolderProbes(
+    path.resolve(root.cwd),
+    ({ declared, realPath }) =>
+      nestedPaths(scopes, path, {
+        realPath: (target) =>
+          realPath(target).pipe(
+            Effect.tap((real) => Effect.sync(() => realPaths.set(target, real))),
+          ),
+        submodules: (cwd) =>
+          declared(path.join(cwd, ".gitmodules")).pipe(
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          ),
+      }),
+    false,
+  ).pipe(
+    Effect.catchTags({
+      FolderScanStalledError: () =>
+        nestedPaths(scopes, path, {
+          realPath: (target) => Effect.succeed(realPaths.get(target) ?? target),
+          submodules: () => Effect.succeed([]),
+        }),
+    }),
+  );
+});
+
+const nestedPaths = Effect.fnUntraced(function* (
+  scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
+  path: Path.Path,
+  read: {
+    readonly realPath: (target: string) => Effect.Effect<string>;
+    readonly submodules: (cwd: string) => Effect.Effect<ReadonlyArray<string>>;
+  },
+) {
   const resolved = yield* Effect.forEach(
     scopes,
     (scope) =>
-      fileSystem.realPath(scope.cwd).pipe(
-        Effect.orElseSucceed(() => path.resolve(scope.cwd)),
-        Effect.map((cwd) => ({ id: scope.id, cwd })),
-      ),
+      read.realPath(path.resolve(scope.cwd)).pipe(Effect.map((cwd) => ({ id: scope.id, cwd }))),
     { concurrency: REPOSITORY_SCOPE_CONCURRENCY },
   );
   const nested = new Map<CheckpointScopeId, ReadonlyArray<string>>();
@@ -158,13 +192,7 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
         : [relative.split(path.sep).join("/")];
     });
     if (inside.length === 0) continue;
-    const submodules = new Set(
-      WorkspaceFolders.parseGitmodulesPaths(
-        yield* fileSystem
-          .readFileString(path.join(outer.cwd, ".gitmodules"))
-          .pipe(Effect.orElseSucceed(() => "")),
-      ),
-    );
+    const submodules = new Set(yield* read.submodules(outer.cwd));
     const excluded = [...new Set(inside)].filter(
       (relative) =>
         !submodules.has(relative) &&
@@ -188,7 +216,8 @@ export interface CheckpointServiceV2Shape {
   /**
    * One scope per tracked Git folder the thread reaches now, under its root scope. Ids depend only
    * on the thread and the tracked path, so every run names the same scope. Empty when the folders
-   * cannot be read: the thread then runs with its root scope alone.
+   * cannot be read: the thread then runs with its root scope alone. Unreadable submodules are left
+   * out without losing the other repositories.
    */
   readonly repositoryScopes: (input: {
     readonly rootScope: OrchestrationV2CheckpointScope;
@@ -1124,14 +1153,24 @@ export const layer: Layer.Layer<
       Effect.scoped,
     );
 
-    const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
+    const readRepositoryScopes = (requireScan: boolean) =>
       Effect.fn("CheckpointService.repositoryScopes")(
-        function* (input) {
-          const workspace = yield* workspaceFolders.forThread(input);
-          const submodules = yield* workspaceFolders.submodules({
+        function* (input: Parameters<CheckpointServiceV2Shape["repositoryScopes"]>[0]) {
+          const workspace = yield* workspaceFolders.forThread({ ...input, requireScan });
+          const readSubmodules = workspaceFolders.submodules({
             ...input,
             folders: workspace.folders,
           });
+          const submodules = yield* requireScan
+            ? readSubmodules
+            : readSubmodules.pipe(
+                Effect.catchTags({
+                  WorkspaceFoldersError: (cause) =>
+                    Effect.logWarning("Checkpointing without the thread's submodules.", cause).pipe(
+                      Effect.as([]),
+                    ),
+                }),
+              );
           return yield* Effect.forEach(
             [...workspace.folders.filter((folder) => folder.isGitRepository), ...submodules],
             (folder) =>
@@ -1172,8 +1211,11 @@ export const layer: Layer.Layer<
             ),
           ),
       );
+    const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
+      readRepositoryScopes(true);
+    const readScopesOrStored = readRepositoryScopes(false);
     const repositoryScopes: CheckpointServiceV2Shape["repositoryScopes"] = (input) =>
-      repositoryScopesIfReadable(input).pipe(Effect.map((scopes) => scopes ?? []));
+      readScopesOrStored(input).pipe(Effect.map((scopes) => scopes ?? []));
 
     const captureRepositoryBaselines = Effect.fn("CheckpointService.captureRepositoryBaselines")(
       function* (input: {

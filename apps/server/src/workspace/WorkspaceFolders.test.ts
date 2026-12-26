@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -170,7 +171,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           method,
           pathOrDescriptor: target,
         });
-      const firstStall = yield* Deferred.make<void>();
+      const stalls = yield* Queue.unbounded<Deferred.Deferred<void>>();
       let inFlight = 0;
       let peak = 0;
       const discovery = yield* WorkspaceFolders.discoverFolders(home).pipe(
@@ -183,8 +184,9 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
               ? Effect.gen(function* () {
                   inFlight += 1;
                   peak = Math.max(peak, inFlight);
-                  yield* Deferred.succeed(firstStall, undefined);
-                  yield* Effect.sleep("5 seconds");
+                  const timedOut = yield* Deferred.make<void>();
+                  yield* Queue.offer(stalls, timedOut);
+                  yield* Deferred.await(timedOut);
                   inFlight -= 1;
                   return yield* denied("readDirectoryEntries", directory);
                 })
@@ -192,14 +194,90 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         }),
         Effect.forkChild,
       );
-      yield* Deferred.await(firstStall);
-      yield* TestClock.adjust("1 minute");
+      for (const _ of protectedFolders) {
+        yield* Deferred.succeed(yield* Queue.take(stalls), undefined);
+      }
       const found = yield* Fiber.join(discovery);
       assert.deepEqual(
         found.map((entry) => entry.path),
         [path.join(home, "code", "api")],
       );
       assert.isBelow(peak, 4);
+    }),
+  );
+
+  // A cloud drive that stops answering can hold an open for minutes, or for good.
+  it.effect("keeps scanning other projects while one is on a folder that never answers", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const healthy = path.join(tmp, "healthy");
+      const repo = path.join(healthy, "api");
+      yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+      const blockedProject = Effect.fnUntraced(function* (name: string) {
+        const root = path.join(tmp, name);
+        for (const drive of ["drive-a", "drive-b", "drive-c"]) {
+          yield* fs.makeDirectory(path.join(root, drive), { recursive: true });
+        }
+        return { root, opened: yield* Deferred.make<void>() };
+      });
+      const first = yield* blockedProject("blocked-1");
+      const second = yield* blockedProject("blocked-2");
+      const answered = yield* Deferred.make<void>();
+      const held = Effect.fnUntraced(function* (project: { opened: Deferred.Deferred<void> }) {
+        opens += 1;
+        yield* Deferred.succeed(project.opened, undefined);
+        yield* Deferred.await(answered);
+      });
+      let opens = 0;
+      const blocking = Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        readDirectoryEntries: (directory) => {
+          const project = [first, second].find(({ root }) => path.dirname(directory) === root);
+          if (project === undefined) return fs.readDirectoryEntries(directory);
+          return held(project).pipe(Effect.as([]));
+        },
+        // A dead mount blocks the metadata lookups too, not only the listing. The real read comes
+        // first, so a released call ends without waiting for the disk.
+        stat: (target) =>
+          path.basename(target) === ".git" && path.dirname(path.dirname(target)) === first.root
+            ? fs.stat(target).pipe(Effect.ensuring(held(first)))
+            : fs.stat(target),
+      });
+      const discover = (root: string) => WorkspaceFolders.discoverFolders(root).pipe(blocking);
+      const found = [{ path: repo, name: "api", discovered: true as const }];
+
+      const firstScan = yield* discover(first.root).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(first.opened);
+      const healthyScan = yield* discover(healthy).pipe(Effect.forkChild);
+      yield* TestClock.adjust("2 seconds");
+      assert.deepEqual(yield* Fiber.join(healthyScan), found);
+
+      // A stall is an error, never "no repositories": the caller would drop the ones it stored.
+      yield* TestClock.adjust("10 seconds");
+      assert.strictEqual((yield* Fiber.join(firstScan))._tag, "FolderScanStalledError");
+      yield* discover(first.root).pipe(Effect.flip);
+      assert.strictEqual(opens, 2);
+      assert.deepEqual(yield* discover(healthy), found);
+
+      // With every slot stuck, a healthy project falls back to its stored folders without waiting.
+      const secondScan = yield* discover(second.root).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(second.opened);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(secondScan);
+      const stored = [{ path: path.join(healthy, "stored"), name: "stored", discovered: true }];
+      const folders = WorkspaceFolders.projectFolders({
+        workspaceRoot: healthy,
+        trackedFolders: stored,
+      }).pipe(blocking);
+      assert.deepEqual(yield* folders, stored);
+
+      yield* Deferred.succeed(answered, undefined);
+      // Lets the released calls hand back their slots.
+      yield* Effect.yieldNow;
+      assert.deepEqual(yield* discover(first.root), []);
+      assert.deepEqual(yield* folders, found);
     }),
   );
 
@@ -720,6 +798,127 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }).pipe(
         Effect.provide(
           layerFor({ workspaceRoot, trackedFolders: [inside, repository, missing, linked] }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("starts a turn with the stored folders while a project folder is stuck", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const app = path.join(tmp, "app");
+      const drive = path.join(app, "drive");
+      const extra = path.join(tmp, "extra");
+      yield* fs.makeDirectory(drive, { recursive: true });
+      yield* fs.makeDirectory(path.join(extra, ".git"), { recursive: true });
+      const scanning = yield* Deferred.make<void>();
+      const answered = yield* Deferred.make<void>();
+      const blocking = Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        readDirectoryEntries: (directory) =>
+          directory === drive
+            ? Deferred.succeed(scanning, undefined).pipe(
+                Effect.andThen(Deferred.await(answered)),
+                Effect.as([]),
+              )
+            : fs.readDirectoryEntries(directory),
+      });
+      yield* Effect.gen(function* () {
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        const thread = { projectId, worktreePath: null };
+        const expected = {
+          folders: [
+            { name: "api", path: path.join(app, "api"), isGitRepository: true },
+            { name: "extra", path: extra, isGitRepository: true },
+          ],
+          extraRoots: [extra],
+        };
+        const turn = yield* workspaceFolders.forThread(thread).pipe(Effect.forkChild);
+        yield* Deferred.await(scanning);
+        yield* TestClock.adjust("10 seconds");
+        assert.deepEqual(yield* Fiber.join(turn), expected);
+        assert.deepEqual(yield* workspaceFolders.forThread(thread), expected);
+        const rewind = workspaceFolders.forThread({ ...thread, requireScan: true });
+        assert.strictEqual((yield* Effect.flip(rewind))._tag, "WorkspaceFoldersError");
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(answered, undefined)),
+        Effect.provide(
+          layerFor({
+            workspaceRoot: app,
+            trackedFolders: [
+              { path: path.join(app, "api"), name: "api", discovered: true },
+              { path: extra, name: "extra" },
+            ],
+          }).pipe(Layer.provide(blocking)),
+        ),
+      );
+    }),
+  );
+
+  it.effect("tells a rewind when a task folder's repositories cannot be read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const app = path.join(tmp, "x", "app");
+      const drive = path.join(app, "drive");
+      const root = path.join(tmp, "worktrees", "feature");
+      const worktreePath = path.join(root, "app");
+      const gitmodules = path.join(worktreePath, ".gitmodules");
+      yield* fs.makeDirectory(drive, { recursive: true });
+      yield* fs.makeDirectory(worktreePath, { recursive: true });
+      yield* fs.writeFileString(gitmodules, "");
+      const scanning = yield* Deferred.make<void>();
+      const reading = yield* Deferred.make<void>();
+      const answered = yield* Deferred.make<void>();
+      const block = (started: Deferred.Deferred<void>) =>
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(answered)));
+      const blocking = Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        readDirectoryEntries: (directory) =>
+          directory === drive
+            ? block(scanning).pipe(Effect.as([]))
+            : fs.readDirectoryEntries(directory),
+        readFileString: (file, encoding) =>
+          file === gitmodules
+            ? block(reading).pipe(Effect.as(""))
+            : fs.readFileString(file, encoding),
+      });
+
+      yield* Effect.gen(function* () {
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+        yield* taskFolders.put({
+          root,
+          projectId,
+          projectRoot: app,
+          anchor: path.join(tmp, "x"),
+          projectPath: worktreePath,
+          projectIsWorktree: true,
+          repositories: [],
+        });
+        const thread = { projectId, worktreePath };
+
+        const rewind = yield* workspaceFolders
+          .forThread({ ...thread, requireScan: true })
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(scanning);
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual((yield* Fiber.join(rewind))._tag, "WorkspaceFoldersError");
+        assert.deepEqual((yield* workspaceFolders.forThread(thread)).folders, []);
+
+        const submodules = yield* workspaceFolders
+          .submodules({ ...thread, folders: [] })
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("10 seconds");
+        assert.strictEqual((yield* Fiber.join(submodules))._tag, "WorkspaceFoldersError");
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(answered, undefined)),
+        Effect.provide(
+          layerFor({ workspaceRoot: app, trackedFolders: [] }).pipe(Layer.provide(blocking)),
         ),
       );
     }),
