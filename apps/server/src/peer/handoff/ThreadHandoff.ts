@@ -1434,14 +1434,12 @@ const make = Effect.gen(function* () {
         return (yield* depart(input.threadId)) ?? moving;
       }).pipe(Effect.forkIn(handoffs), Effect.flatMap(Fiber.join));
     },
-    Effect.mapError(
-      (error) =>
-        new ThreadHandoffError({
-          reason: error.reason,
-          message: withoutAgentAdvice(error.message),
-          cause: error,
-        }),
-    ),
+    Effect.mapError((error) => {
+      const message = withoutAgentAdvice(error.message);
+      return message === error.message
+        ? error
+        : new ThreadHandoffError({ reason: error.reason, message, cause: error });
+    }),
   );
 
   const cancel: ThreadHandoff["Service"]["cancel"] = Effect.fn("ThreadHandoff.cancel")(
