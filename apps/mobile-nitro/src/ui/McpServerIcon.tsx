@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { Image, View } from "nitro-ui-renderer";
 
-import { isInlineSvgDataUrl } from "./dataImageUri.ts";
 import { Icon } from "./Icon.tsx";
-import { imageLoaderFor, svgImageLoaderFor } from "./RemoteImage.tsx";
+import { iconImageLoaderFor } from "./RemoteImage.tsx";
 import { useTheme } from "./theme.ts";
 
 const SIZE = 20;
@@ -11,10 +10,7 @@ const BOX = { width: 22, height: 22, alignItems: "center", justifyContent: "cent
 const IMAGE_LAYOUT = { width: SIZE, height: SIZE, overflow: "hidden" } as const;
 const IMAGE_STYLE = { cornerRadius: 4 } as const;
 
-const loaderFor = (icon: string) =>
-  isInlineSvgDataUrl(icon) || /\.svg(?:$|[?#])/i.test(icon)
-    ? svgImageLoaderFor(icon, SIZE * 3)
-    : imageLoaderFor(icon);
+const loaderFor = (icon: string) => iconImageLoaderFor(icon, SIZE * 3);
 
 /** As on web: the MCP server's own icon, else a globe for an address or a terminal for a command. */
 export function McpServerIcon(props: {
