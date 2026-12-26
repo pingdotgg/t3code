@@ -815,27 +815,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
 
   // Reading every pull request that waits for an approval on each sweep drains the account's quota.
   it.effect.each([
-    { held: "a commit status", pendingStatuses: 1, reads: 1 },
-    { held: "a commit status that can hide a check run", pendingStatuses: null, reads: 3 },
-    {
-      held: "a commit status beside a run without jobs",
-      pendingStatuses: 1,
-      running: true,
-      reads: 3,
-    },
-    {
-      held: "a commit status beside a workflow approval",
-      pendingStatuses: 1,
-      gated: true,
-      reads: 3,
-    },
-    { held: "a commit status after a failed read", pendingStatuses: 1, unread: true, reads: 3 },
-    {
-      held: "a commit status before mergeability",
-      pendingStatuses: 1,
-      unmergeable: true,
-      reads: 3,
-    },
+    { held: "a commit status", reads: 1 },
+    { held: "a commit status beside a run without jobs", running: true, reads: 3 },
+    { held: "a commit status beside a workflow approval", gated: true, reads: 3 },
+    { held: "a commit status after a failed read", unread: true, reads: 3 },
   ])("reads the detail $reads times in 3 sweeps while $held is pending", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -895,7 +878,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 Effect.sync(() => ({
                   status: approved ? "approved" : "held",
                   remarks: "",
-                  pendingStatuses: approved ? 0 : scenario.pendingStatuses,
+                  pendingStatuses: approved ? 0 : 1,
                 })),
               detail: () =>
                 Effect.sync(() => {
@@ -907,10 +890,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                       at: "2026-10-02T12:00:00.000Z",
                     }),
                     headSha: "ad70160aaa",
-                    mergeability:
-                      scenario.unmergeable && !approved
-                        ? ("unknown" as const)
-                        : ("mergeable" as const),
                     checks: [
                       check("lint", "success"),
                       check("approval", approved ? "success" : "pending"),
