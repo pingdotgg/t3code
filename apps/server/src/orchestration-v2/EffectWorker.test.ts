@@ -216,6 +216,7 @@ it.effect(
           readonly usedPercent: number;
           readonly resetsAt?: string;
         }>,
+        defaultTarget: "gemini-4-neon" | "claude-opus-5-5" = "gemini-4-neon",
       ): ServerProvider => ({
         instanceId: instance,
         driver: ProviderDriverKind.make("antigravity"),
@@ -230,14 +231,17 @@ it.effect(
             slug: "gemini-4-neon",
             name: "Gemini 4 Neon",
             isCustom: false,
-            aliases: ["antigravity-default"],
+            ...(defaultTarget === "gemini-4-neon" ? { aliases: ["antigravity-default"] } : {}),
             capabilities: null,
           },
           {
             slug: "claude-opus-5-5",
             name: "Claude Opus 5.5",
             isCustom: false,
-            aliases: ["opus-alias"],
+            aliases:
+              defaultTarget === "claude-opus-5-5"
+                ? ["opus-alias", "antigravity-default"]
+                : ["opus-alias"],
             capabilities: null,
           },
           {
@@ -251,11 +255,12 @@ it.effect(
         skills: [],
         usageLimits: { checkedAt, windows },
       });
-      const initialSnapshot = baseProvider("1970-01-01T00:00:00.000Z", []);
+      const instanceSnapshot = yield* Ref.make(baseProvider("1970-01-01T00:00:00.000Z", []));
       const currentSnapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
       const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
       const publishUsage = (snapshot: ServerProvider) =>
-        Ref.set(currentSnapshots, [snapshot]).pipe(
+        Ref.set(instanceSnapshot, snapshot).pipe(
+          Effect.andThen(Ref.set(currentSnapshots, [snapshot])),
           Effect.andThen(PubSub.publish(changes, [snapshot])),
         );
       // No credentialBinding: acquire and valid must still resolve aliases from the instance snapshot.
@@ -268,7 +273,7 @@ it.effect(
         },
         displayName: undefined,
         enabled: true,
-        snapshot: { getSnapshot: Effect.succeed(initialSnapshot) },
+        snapshot: { getSnapshot: Ref.get(instanceSnapshot) },
       } as unknown as ProviderInstance;
       const instanceRegistryLayer = Layer.effect(
         ProviderInstanceRegistry.ProviderInstanceRegistry,
@@ -434,6 +439,183 @@ it.effect(
         yield* TestClock.adjust("2 seconds");
         yield* Deferred.await(aliasStarted);
         assert.isTrue(yield* Fiber.join(aliasFiber));
+        yield* launches.finish(RunAttemptId.make("run-opus-alias"), true);
+        // Let the recovering pressure window settle so the next checks start from a healthy state.
+        yield* TestClock.adjust("5 minutes");
+
+        // An undated 3p cooldown still applies a scoped backoff without blocking Gemini.
+        const undatedAt = yield* DateTime.now;
+        yield* launches.observe(
+          instance,
+          {
+            id: TurnItemId.make("antigravity-3p-undated"),
+            providerThreadId,
+            startedAt: undatedAt,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: "RESOURCE_EXHAUSTED",
+              message: "Third-party quota reached.",
+              retryable: true,
+              resetAt: null,
+            },
+            updatedAt: undatedAt,
+          },
+          {
+            timedRetries: new Map<string, number>(),
+            model: "claude-opus-5-5",
+            modelCooldown: { model: "claude-opus-5-5", resetAt: null, windowId: "3p" },
+          },
+        );
+        assert.isTrue(
+          yield* launches
+            .acquire(
+              instance,
+              threadId,
+              RunAttemptId.make("run-neon-undated"),
+              slot,
+              "gemini-4-neon",
+            )
+            .pipe(
+              Effect.flatMap(({ valid }) => valid),
+              Effect.scoped,
+            ),
+        );
+        const undated3pStarted = yield* Deferred.make<void>();
+        const undated3pFiber = yield* launches
+          .acquire(
+            instance,
+            threadId,
+            RunAttemptId.make("run-sonnet-undated"),
+            slot,
+            "claude-sonnet-5-5",
+          )
+          .pipe(
+            Effect.flatMap(({ valid }) => valid),
+            Effect.tap(() => Deferred.succeed(undated3pStarted, undefined)),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+        yield* TestClock.adjust(1_999);
+        assert.isFalse(yield* Deferred.isDone(undated3pStarted));
+        yield* TestClock.adjust(1);
+        yield* Deferred.await(undated3pStarted);
+        assert.isTrue(yield* Fiber.join(undated3pFiber));
+        yield* launches.finish(RunAttemptId.make("run-sonnet-undated"), true);
+
+        // Undated exhausted 3p-weekly outranks finite exhausted 3p-5h in either order and stays held
+        // past the finite reset; a queued default alias unblocks if the default moves to Gemini.
+        for (const [label, weeklyFirst] of [
+          ["5h-first", false],
+          ["weekly-first", true],
+        ] as const) {
+          const roundStart = yield* DateTime.now;
+          const shortReset = DateTime.formatIso(DateTime.add(roundStart, { minutes: 10 }));
+          yield* publishUsage(baseProvider(DateTime.formatIso(roundStart), [], "claude-opus-5-5"));
+          yield* launches.observe(
+            instance,
+            {
+              id: TurnItemId.make(`antigravity-3p-${label}`),
+              providerThreadId,
+              startedAt: roundStart,
+              status: "failed",
+              failure: {
+                class: "usage_limit",
+                code: "RESOURCE_EXHAUSTED",
+                message: "Third-party quota reached.",
+                retryable: true,
+                resetAt: shortReset,
+              },
+              updatedAt: roundStart,
+            },
+            {
+              timedRetries: new Map<string, number>(),
+              model: "claude-opus-5-5",
+              modelCooldown: { model: "claude-opus-5-5", resetAt: shortReset, windowId: "3p" },
+            },
+          );
+          const defaultMovedStarted = yield* Deferred.make<void>();
+          const defaultMovedFiber = yield* launches
+            .acquire(
+              instance,
+              threadId,
+              RunAttemptId.make(`run-default-${label}`),
+              slot,
+              "antigravity-default",
+            )
+            .pipe(
+              Effect.flatMap(({ valid }) => valid),
+              Effect.tap(() => Deferred.succeed(defaultMovedStarted, undefined)),
+              Effect.scoped,
+              Effect.forkScoped,
+            );
+          const held3pStarted = yield* Deferred.make<void>();
+          const held3pFiber = yield* launches
+            .acquire(
+              instance,
+              threadId,
+              RunAttemptId.make(`run-3p-undated-${label}`),
+              slot,
+              "claude-sonnet-5-5",
+            )
+            .pipe(
+              Effect.flatMap(({ valid }) => valid),
+              Effect.tap(() => Deferred.succeed(held3pStarted, undefined)),
+              Effect.scoped,
+              Effect.forkScoped,
+            );
+          yield* TestClock.adjust("1 minute");
+          assert.isFalse(yield* Deferred.isDone(defaultMovedStarted));
+          assert.isFalse(yield* Deferred.isDone(held3pStarted));
+
+          const fiveHour = {
+            id: "3p-5h",
+            kind: "session" as const,
+            label: "Claude and GPT session",
+            usedPercent: 100,
+            resetsAt: shortReset,
+          };
+          const undatedWeekly = {
+            id: "3p-weekly",
+            kind: "weekly" as const,
+            label: "Claude and GPT weekly",
+            usedPercent: 100,
+          };
+          // Move antigravity-default to Gemini while 3p-weekly stays undated and exhausted.
+          yield* publishUsage(
+            baseProvider(
+              DateTime.formatIso(yield* DateTime.now),
+              [
+                { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 20 },
+                ...(weeklyFirst ? [undatedWeekly, fiveHour] : [fiveHour, undatedWeekly]),
+              ],
+              "gemini-4-neon",
+            ),
+          );
+          yield* Deferred.await(defaultMovedStarted);
+          assert.isTrue(yield* Fiber.join(defaultMovedFiber));
+          yield* launches.finish(RunAttemptId.make(`run-default-${label}`), true);
+
+          // Advance past the finite 3p-5h reset: undated 3p-weekly must still hold 3p launches.
+          yield* TestClock.adjust("15 minutes");
+          assert.isFalse(yield* Deferred.isDone(held3pStarted));
+
+          // Recovering 3p-weekly releases the held 3p delegate.
+          yield* publishUsage(
+            baseProvider(
+              DateTime.formatIso(yield* DateTime.now),
+              [
+                { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 20 },
+                { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
+                { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 0 },
+              ],
+              "gemini-4-neon",
+            ),
+          );
+          yield* Deferred.await(held3pStarted);
+          assert.isTrue(yield* Fiber.join(held3pFiber));
+          yield* launches.finish(RunAttemptId.make(`run-3p-undated-${label}`), true);
+        }
       }).pipe(Effect.provide(launchesLayer));
     }),
 );

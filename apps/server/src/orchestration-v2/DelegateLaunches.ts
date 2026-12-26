@@ -230,16 +230,18 @@ function matchingScopedWindow(
         ? windows.filter((candidate) => candidate.id.startsWith(`${model.id}-`))
         : windows.filter((candidate) => candidate.id === model.id);
   if (candidates.length === 0) return undefined;
-  // A pool can report a healthy or disabled 5h window ahead of an exhausted weekly one.
+  // A pool can report a healthy or disabled 5h window ahead of an exhausted weekly one,
+  // and an exhausted window with no reset time must outrank any finite reset.
   let blocking: ServerProviderUsageWindow | undefined;
   let blockingReset = -Infinity;
   for (const candidate of candidates) {
     if (candidate.usedPercent < 100) continue;
     const reset = Date.parse(candidate.resetsAt ?? "");
     if (Number.isFinite(reset) && reset <= now) continue;
-    if (!blocking || (Number.isFinite(reset) && reset > blockingReset)) {
+    const effectiveReset = Number.isFinite(reset) ? reset : Infinity;
+    if (!blocking || effectiveReset > blockingReset) {
       blocking = candidate;
-      blockingReset = Number.isFinite(reset) ? reset : blockingReset;
+      blockingReset = effectiveReset;
     }
   }
   return blocking ?? candidates[0];
@@ -285,11 +287,16 @@ function reconcileQuota(
       if (confirmed) next = undefined;
       continue;
     }
-    if (!Number.isFinite(reset) || (!confirmed && reset <= (next?.reset ?? 0))) continue;
+    const effectiveReset = model !== undefined && !Number.isFinite(reset) ? Infinity : reset;
+    if (
+      (model === undefined && !Number.isFinite(effectiveReset)) ||
+      (!confirmed && effectiveReset <= (next?.reset ?? 0))
+    )
+      continue;
     next = {
       at: confirmedAt,
       auth,
-      reset,
+      reset: effectiveReset,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
     };
   }
@@ -665,6 +672,12 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
+          for (const account of accounts.values()) {
+            for (const job of account.pending) {
+              const source = sources.get(job.instanceId);
+              if (source) job.resolvedModel = resolveModelSlug(source.provider, job.model);
+            }
+          }
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
@@ -998,9 +1011,15 @@ const make = Effect.gen(function* () {
         at,
         reset: restoring ? 0 : reset,
       };
-      if (modelCooldown?.resetAt) {
+      if (modelCooldown) {
         const { model, resetAt, windowId } = modelCooldown;
-        const end = Date.parse(resetAt);
+        const parsed = resetAt ? Date.parse(resetAt) : Number.NaN;
+        // Keep a scoped backoff when a pool-only cooldown arrives without a reset timestamp.
+        const end = Number.isFinite(parsed)
+          ? parsed
+          : !checkQuota
+            ? Math.max(until, now + BACKOFF_MS)
+            : 0;
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
           account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
