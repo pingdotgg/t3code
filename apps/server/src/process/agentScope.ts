@@ -21,6 +21,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { HostSystemProbes } from "../resourceTelemetry/HostResources.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
@@ -102,6 +103,8 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
 // Delegation lets rootless containers (Podman, kind) manage their own cgroups.
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
+// systemd writes each scope's unit file, a few KiB, to XDG_RUNTIME_DIR.
+const MIN_RUNTIME_DIR_BYTES = 1024 ** 2;
 // An emptied OOMPolicy=continue scope unloads as a success and takes memory.events with it.
 // This sleeper keeps it loaded until stop() has read the count. System directories come
 // first so a hung mount in the inherited PATH cannot stall the launch.
@@ -180,6 +183,7 @@ export const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const { hasOtherLiveOwner } = yield* ProviderProcesses.ProviderProcesses;
   const totalMemoryBytes = yield* HostProcess.TotalMemoryBytes;
+  const { statfs } = yield* HostSystemProbes;
   const ownedSlice = ownedAgentSlice(stateDir);
   const layerScope = yield* Effect.scope;
 
@@ -203,6 +207,27 @@ export const make = Effect.gen(function* () {
 
   const run = (command: string, args: ReadonlyArray<string>) =>
     runner.run({ command, args, timeout: "5 seconds" }).pipe(Effect.option);
+
+  /**
+   * Why systemd could not write a scope's unit file now, or undefined when it could. Asked
+   * before the launch because systemd-run exits 1 both for a refused scope and for an agent
+   * that failed, so retrying afterwards could start an agent twice. Asking systemd itself
+   * would cost every launch another process.
+   */
+  const scopeRefusal = Effect.fn("agentScope.scopeRefusal")(function* (runtimeDir: string) {
+    const disk = yield* Effect.promise(() => statfs(runtimeDir).catch(() => undefined));
+    // A tmpfs without a size limit reports no blocks at all.
+    if (disk !== undefined && disk.blocks > 0 && disk.bavail * disk.bsize < MIN_RUNTIME_DIR_BYTES)
+      return "XDG_RUNTIME_DIR is almost full";
+    const writable = yield* fileSystem
+      .access(path.join(runtimeDir, "systemd/transient"), { writable: true })
+      .pipe(
+        Effect.as(true),
+        // systemd creates a missing directory itself.
+        Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
+      );
+    return writable ? undefined : "systemd's transient unit directory is not writable";
+  });
 
   const readCgroupFile = (controlGroup: string, file: string) =>
     fileSystem
@@ -686,6 +711,17 @@ export const make = Effect.gen(function* () {
       if (resolved === null) return { command, args };
       const scope = yield* systemd;
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
+      const refusal = yield* scopeRefusal(scope.runtimeDir);
+      if (refusal !== undefined) {
+        // The thread's previous scope must not answer for this agent.
+        if (threadId !== undefined) yield* track(scope.systemctl, threadId, undefined);
+        yield* Effect.logWarning("Launching without a systemd scope, so without memory limits", {
+          name,
+          threadId,
+          reason: refusal,
+        });
+        return agentScopeCommand({ command: anchor(resolved), args, shell });
+      }
       yield* scope.applyMemoryLimits;
       const unit = unitName(name, "scope");
       // An agent outlives a tool's OOM kill. Terminals and preview browsers have no agent to spare.

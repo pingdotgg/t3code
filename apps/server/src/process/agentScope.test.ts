@@ -5,13 +5,15 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { AgentScope, agentScopeCommand } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as PlatformError from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
@@ -19,6 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { HostSystemProbes } from "../resourceTelemetry/HostResources.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { make, ownedAgentSlice } from "./agentScope.ts";
 
@@ -44,6 +47,7 @@ const withFakeSystemd = <A, E>(
     readonly stateDir: string;
     readonly cgroupRoot: string;
     readonly memory: { total: number; swapKb: number };
+    readonly runtimeDir: { freeBytes: number; writable: boolean };
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -72,6 +76,7 @@ const withFakeSystemd = <A, E>(
     const failingVerbs = new Set<string>();
     const oomdKills = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
+    const runtimeDir = { freeBytes: GiB, writable: true };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -119,12 +124,26 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.TotalMemoryBytes, () => memory.total),
+      Effect.provideService(HostSystemProbes, {
+        ...HostSystemProbes.defaultValue(),
+        statfs: async () => ({ blocks: GiB, bsize: 1, bavail: runtimeDir.freeBytes }),
+      }),
       Effect.provideService(HostProcess.Environment, {
         PATH: bin,
         XDG_RUNTIME_DIR: "/run/user/1",
       }),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
+        access: (path, options) =>
+          path === "/run/user/1/systemd/transient" && !runtimeDir.writable
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "access",
+                }),
+              )
+            : fileSystem.access(path, options),
         // Synchronous, so TestClock.adjust runs a stop from its sleep to its next one.
         readFileString: (path) =>
           Effect.sync(() => {
@@ -152,6 +171,7 @@ const withFakeSystemd = <A, E>(
           stateDir,
           cgroupRoot,
           memory,
+          runtimeDir,
         }),
       ),
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
@@ -459,6 +479,46 @@ describe("AgentScope service", () => {
         { oomPolicy },
       ),
   );
+
+  it.effect.each([
+    { reason: "XDG_RUNTIME_DIR is almost full", broken: { freeBytes: 4096 } },
+    {
+      reason: "systemd's transient unit directory is not writable",
+      broken: { writable: false },
+    },
+  ])("launches without a scope only while $reason", ({ reason, broken }) => {
+    const logged: Array<unknown> = [];
+    return withFakeSystemd(({ scope, units, runtimeDir }) =>
+      Effect.gen(function* () {
+        const launch = scope.wrap({ command: "agent", args: ["go"], name: "t", threadId: "a" });
+        const scoped = yield* launch;
+        units.set(unitOf(scoped), { activeState: "failed", result: "oom-kill" });
+        expect(yield* scope.oomKilled("a")).toBe(true);
+
+        Object.assign(runtimeDir, broken);
+        const unscoped = yield* launch;
+        const agentPath = String(scoped.args.at(-2));
+        expect(unscoped).toEqual(
+          agentScopeCommand({ command: agentPath, args: ["go"], shell: "/bin/sh" }),
+        );
+        expect(logged).toContainEqual([expect.any(String), { name: "t", threadId: "a", reason }]);
+        // Nothing may still answer for the thread's earlier, scoped agent.
+        expect(yield* scope.oomKilled("a")).toBe(false);
+        expect(yield* scope.kill("a")).toBe(false);
+
+        Object.assign(runtimeDir, { freeBytes: GiB, writable: true });
+        const recovered = yield* launch;
+        expect(recovered.unit).toBe(unitOf(recovered));
+        expect(recovered.unit).toMatch(/^t3code-t-/);
+      }),
+    ).pipe(
+      Effect.provide(
+        Logger.layer([Logger.make(({ message }) => logged.push(message))], {
+          mergeWithExisting: false,
+        }),
+      ),
+    );
+  });
 
   it.effect("follows a live memory or swap change at the next launch", () =>
     withFakeSystemd(({ scope, calls, failingVerbs, memory }) =>
