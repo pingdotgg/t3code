@@ -64,6 +64,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { makeThread, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -5021,6 +5022,68 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       assert.deepStrictEqual([listed.threads, listed.total], [[], 0]);
       assert.isBelow(Math.max(0, ...requestSizes), threadCount);
     }).pipe(Effect.provide(recorded));
+  });
+
+  it.effect("a finished-only page keeps its status when a new run starts during the read", () => {
+    const listed = Deferred.makeUnsafe<void>();
+    const resume = Deferred.makeUnsafe<void>();
+    const service = layerOrchestratorMcp({
+      wrapThreads: (real) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...real,
+          listProjectThreads: (query) =>
+            real
+              .listProjectThreads(query)
+              .pipe(
+                Effect.tap(Deferred.succeed(listed, undefined)),
+                Effect.tap(Deferred.await(resume)),
+              ),
+        }),
+    });
+    return Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:changing-status");
+      const title = "Changing status mid-page";
+      yield* store.apply(
+        threadCreatedEvent("list:created", { ...makeThread(threadId, EPOCH), title }),
+      );
+      const start = (ordinal: number, status: "completed" | "running") =>
+        store.apply(
+          runEvent(
+            `list:run:${ordinal}`,
+            "run.created",
+            makeRun({
+              id: RunId.make(`run:changing-status:${ordinal}`),
+              ordinal,
+              status,
+              threadId,
+              startedAt: EPOCH,
+              completedAt: status === "completed" ? EPOCH : null,
+            }),
+          ),
+        );
+      yield* start(1, "completed");
+      const read = mcp.listThreads(client, {
+        allProjects: true,
+        titleContains: title,
+        statuses: ["completed"],
+        limit: 1,
+      });
+      const first = yield* Effect.forkChild(read);
+      yield* Deferred.await(listed);
+      const writer = yield* start(2, "running").pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust(0);
+      yield* Deferred.succeed(resume, undefined);
+      const page = yield* Fiber.join(first);
+      yield* Fiber.join(writer);
+      assert.deepStrictEqual(
+        page.threads.map((thread) => thread.status),
+        ["completed"],
+      );
+      assert.equal(page.total, 1);
+      assert.equal((yield* read).total, 0);
+    }).pipe(Effect.provide(service));
   });
 
   it.effect("keeps a page within the result budget and resumes at the thread left out", () => {
