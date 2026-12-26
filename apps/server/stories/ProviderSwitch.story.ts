@@ -2,11 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
-
-import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 
 const recording = ChatFileAttachment.make({
   type: "file",

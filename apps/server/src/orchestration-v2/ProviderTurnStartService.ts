@@ -97,8 +97,8 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
+  groupedCommandName,
   isSlashCommandMessage,
-  leadingSlashName,
   scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
@@ -1232,7 +1232,7 @@ export const layer: Layer.Layer<
       const deferredRewoundHandoff =
         isRewoundBoundaryHandoff &&
         firstHandoff.delivery === undefined &&
-        keptAcceptedAfterFirstHandoff.every((source) => ranAsCommand(source))
+        keptAcceptedAfterFirstHandoff.every(ranAsCommand)
           ? firstHandoff
           : undefined;
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
@@ -1981,21 +1981,22 @@ export const layer: Layer.Layer<
         yield* baseline;
         return CUT_TURN_SETTLED;
       }
-      const provider = Option.isNone(providerRegistry)
-        ? undefined
-        : (yield* providerRegistry.value.getProviders).find(
-            (candidate) => candidate.instanceId === run.providerInstanceId,
-          );
-      const workspaceCommands = provider?.workspaceSnapshots?.find(
-        (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
-      )?.slashCommands;
-      const commandNames = new Set(
-        (workspaceCommands ?? provider?.slashCommands ?? []).map((command) => command.name),
-      );
+      const providers = Option.isNone(providerRegistry)
+        ? []
+        : yield* providerRegistry.value.getProviders;
+      const isListedCommand = (candidate: typeof message) => {
+        const name = groupedCommandName(candidate);
+        if (name === undefined) return false;
+        if (session.commandsRefuseFiles === true && candidate.attachments.length > 0) return false;
+        const provider = providers.find((entry) => entry.instanceId === run.providerInstanceId);
+        const workspace = provider?.workspaceSnapshots?.find(
+          (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
+        );
+        const commands = workspace?.slashCommands ?? provider?.slashCommands;
+        return commands?.some((command) => command.name === name) === true;
+      };
       const isCommandMessage = (candidate: typeof message) =>
-        isSlashCommandMessage(candidate) ||
-        (commandNames.has(leadingSlashName(candidate) ?? "") &&
-          (session.commandsRefuseFiles !== true || candidate.attachments.length === 0));
+        isSlashCommandMessage(candidate) || isListedCommand(candidate);
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
@@ -3338,9 +3339,7 @@ export const layer: Layer.Layer<
       };
       const runningRun: OrchestrationV2Run = {
         ...Struct.omit(run, ["ranListedCommand"]),
-        ...(slashCommand && !isSlashCommandMessage(providerMessage)
-          ? { ranListedCommand: true as const }
-          : {}),
+        ...(isListedCommand(providerMessage) ? { ranListedCommand: true as const } : {}),
         ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
         status: "running",
         startedAt: run.startedAt ?? now,
@@ -3881,6 +3880,7 @@ export const layer: Layer.Layer<
       const prompt =
         attempt.reason === "initial" &&
         !manualResume &&
+        !isListedCommand(providerMessage) &&
         run.outputSchema === undefined &&
         run.restartContinuationOfRunId === undefined
           ? yield* joinWaitingSteers({

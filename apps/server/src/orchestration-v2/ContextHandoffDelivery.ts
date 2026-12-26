@@ -26,12 +26,12 @@ export const isSlashCommandMessage = (message: {
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
 
-/** The first word without its slash. A grouped command like `/git/hello` looks like a path, so look it up by name. */
-export const leadingSlashName = (message: {
+/** `git/hello` for `/git/hello WORLD`. A path has the same shape, so check that the provider lists it. */
+export const groupedCommandName = (message: {
   readonly role: string;
   readonly text: string;
 }): string | undefined =>
-  message.role === "user" ? /^\s*\/(\S+)/u.exec(message.text)?.[1] : undefined;
+  message.role === "user" ? /^\s*\/([^\s/]+\/\S+)/u.exec(message.text)?.[1] : undefined;
 
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
