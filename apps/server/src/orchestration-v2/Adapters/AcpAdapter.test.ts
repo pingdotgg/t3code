@@ -1610,6 +1610,107 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  const openConfirmedModelHarness = Effect.fn("openConfirmedModelHarness")(function* (
+    options: OpenAcpOptions & { readonly model?: string; readonly confirmSessionId?: string } = {},
+  ) {
+    const instanceId = ProviderInstanceId.make("acp-test-confirmed-model");
+    const modelOption = (currentValue: string) =>
+      selectOpt("model", "Agent", "model", currentValue, [
+        ["agent", "Current"],
+        ["beta", "Beta"],
+      ]);
+    const outcomes: Array<EffectAcpSchema.RequestPermissionResponse["outcome"]> = [];
+    const acp = yield* openAcpHarness({
+      ...options,
+      instanceId,
+      modelSelection: { instanceId, model: options.model ?? "agent" },
+      runtime: {
+        configOptions: [modelOption("agent")],
+        onSetConfigOption: Effect.fn("confirmedModel.onSetConfigOption")(
+          function* (_id, value, ctrl) {
+            if (value === "agent") return { configOptions: [modelOption("agent")] };
+            const { outcome } = yield* ctrl.requestPermission({
+              sessionId: options.confirmSessionId ?? SESSION_ID,
+              toolCall: { toolCallId: "model-switch", title: "Switch model?", kind: "other" },
+              options: [
+                { optionId: "allow-once", name: "Switch", kind: "allow_once" },
+                { optionId: "deny", name: "Keep", kind: "reject_once" },
+              ],
+            });
+            outcomes.push(outcome);
+            if (outcome.outcome !== "selected" || outcome.optionId !== "allow-once") {
+              return yield* acpRequestError({
+                code: -32603,
+                message: "model switch declined",
+                method: "session/set_config_option",
+              });
+            }
+            return { configOptions: [modelOption(String(value))] };
+          },
+        ),
+      },
+    });
+    return { ...acp, outcomes, beta: { instanceId, model: "beta" } };
+  });
+
+  // regression: #26852 the agent confirms a model change before the turn exists.
+  it.effect("answers a permission request the agent sends during a model switch", () =>
+    Effect.gen(function* () {
+      const acp = yield* openConfirmedModelHarness();
+      const { terminal } = yield* acp.thread.turn("switch", { modelSelection: acp.beta });
+      assert.deepStrictEqual(acp.outcomes, [{ outcome: "selected", optionId: "allow-once" }]);
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("answers a permission request the agent sends while the session opens", () =>
+    Effect.gen(function* () {
+      const acp = yield* openConfirmedModelHarness({ model: "beta" });
+      assert.deepStrictEqual(acp.outcomes, [{ outcome: "selected", optionId: "allow-once" }]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("answers a model switch on resume from the policy the thread resumes with", () =>
+    Effect.gen(function* () {
+      const acp = yield* openConfirmedModelHarness({
+        runtimeMode: "approval-required",
+        confirmSessionId: "persisted-session",
+      });
+      yield* acp.harness.session.resumeThread({
+        providerThread: {
+          ...acp.thread.currentProviderThread(),
+          nativeThreadRef: {
+            driver: ACP_TEST_DRIVER,
+            nativeId: "persisted-session",
+            strength: "strong",
+          },
+        },
+        modelSelection: acp.beta,
+        runtimePolicy: { ...acp.runtimePolicy, runtimeMode: "full-access" },
+      });
+      assert.deepStrictEqual(acp.outcomes, [{ outcome: "selected", optionId: "allow-once" }]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { agent: "a prompt-response agent", flavor: {} },
+    { agent: "a work-state agent", flavor: { followAgentWorkState: true } },
+  ])("declines a model switch no turn can ask about and keeps the thread usable: $agent", (row) =>
+    Effect.gen(function* () {
+      const acp = yield* openConfirmedModelHarness({
+        runtimeMode: "approval-required",
+        continuation: true,
+        flavor: row.flavor,
+      });
+      const refused = yield* acp.thread
+        .startTurn("switch", { modelSelection: acp.beta })
+        .pipe(Effect.flip);
+      assert.include(Cause.pretty(Cause.fail(refused)), "model switch declined");
+      assert.deepStrictEqual(acp.outcomes, [{ outcome: "selected", optionId: "deny" }]);
+      yield* acp.thread.startTurn("stay on the current model");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "names the session's effort in the runtime notes and resends them when it changes",
     () =>

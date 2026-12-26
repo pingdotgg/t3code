@@ -3091,6 +3091,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Client terminals run with server privileges; apply turn policy and prior user approvals.
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
+        let configuringSession: {
+          readonly sessionId: string;
+          readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
+        } | null = null;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
@@ -9684,10 +9688,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)
                   : undefined;
+              // No turn can start until configureSession ends, so waiting for one would deadlock.
+              const configuringPolicy =
+                configuringSession?.sessionId === params.sessionId
+                  ? configuringSession.runtimePolicy
+                  : undefined;
               if (
-                (followsAgentWorkState &&
+                configuringPolicy === undefined &&
+                ((followsAgentWorkState &&
                   dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
-                (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
+                  (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest))
               ) {
                 if (!(yield* awaitRequestTurn(handlerGeneration)))
                   return { outcome: { outcome: "cancelled" } } as const;
@@ -9695,18 +9705,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const admitted = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.gen(function* () {
-                  const context = followsAgentWorkState
-                    ? yield* Ref.get(activeTurn)
-                    : yield* activeContext;
+                  const context =
+                    followsAgentWorkState || configuringPolicy !== undefined
+                      ? yield* Ref.get(activeTurn)
+                      : yield* activeContext;
                   const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
+                    context?.input.runtimePolicy ?? configuringPolicy ?? latestRuntimePolicy,
                     policyRequest(
                       params.sessionId === (yield* Ref.get(activeSessionId))
                         ? context?.tools.get(params.toolCall.toolCallId)
                         : undefined,
                     ),
                   );
-                  if (disposition !== "ask") {
+                  // An approval card needs a turn; without one, "ask" declines.
+                  if (
+                    disposition !== "ask" ||
+                    (context === null && configuringPolicy !== undefined)
+                  ) {
                     const optionId =
                       disposition === "allow"
                         ? selectAutoApprovedPermissionOption(answerableParams)
@@ -10485,7 +10500,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
-        const configureSession = Effect.fnUntraced(function* (
+        const applySessionConfiguration = Effect.fnUntraced(function* (
           startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           modelSelection: ModelSelection,
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
@@ -10762,6 +10777,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
         });
+        const configureSession = (...args: Parameters<typeof applySessionConfiguration>) =>
+          Effect.suspend(() => {
+            const [{ sessionId }, , runtimePolicy] = args;
+            configuringSession = { sessionId, runtimePolicy };
+            return applySessionConfiguration(...args);
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                configuringSession = null;
+              }),
+            ),
+          );
 
         yield* configureSession(
           started,
