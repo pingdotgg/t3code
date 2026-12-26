@@ -31,67 +31,79 @@
     var(--code-foreground)
   );
 
+  /* Painted as written: the --mix-* rule below stops Pierre from fading them again. */
   --diffs-bg-addition-override: light-dark(
     color-mix(
       in srgb,
-      var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4),
+      var(--code-background) calc(90% - var(--appearance-contrast-boost, 0%) / 40),
       var(--diff-addition)
     ),
     color-mix(
       in srgb,
-      var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4),
+      var(--code-background) calc(88% - var(--appearance-contrast-boost, 0%) / 20),
       var(--diff-addition)
     )
   );
   --diffs-bg-addition-number-override: light-dark(
     color-mix(
       in srgb,
-      var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4),
+      var(--code-background) calc(80% - var(--appearance-contrast-boost, 0%) / 40),
       var(--diff-addition)
     ),
     color-mix(
       in srgb,
-      var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4),
+      var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 20),
       var(--diff-addition)
     )
+  );
+  --diffs-fg-number-addition-override: color-mix(
+    in srgb,
+    var(--diff-addition-foreground) 80%,
+    var(--code-foreground)
   );
   --diffs-bg-addition-hover-override: color-mix(
     in srgb,
     var(--code-background) 85%,
     var(--diff-addition)
   );
-  /* Pierre resolves emphasis on the host, before the diff's overrides can inherit. */
-  /* Light emphasis stays above t3-light's readable syntax luminance floor. */
+  /* Pierre resolves emphasis on the host, before the diff's overrides can inherit.
+     It is drawn over the row tint; in light mode the two together must stay above t3-light's
+     readable syntax luminance floor. */
   --diffs-bg-addition-emphasis: light-dark(
-    rgb(from var(--diffs-addition-base) r g b / 15%),
+    rgb(from var(--diffs-addition-base) r g b / 9%),
     rgb(
-      from var(--diffs-addition-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4)
+      from var(--diffs-addition-base) r g b / calc(14% + var(--appearance-contrast-boost, 0%) / 4)
     )
   );
 
   --diffs-bg-deletion-override: light-dark(
     color-mix(
       in srgb,
-      var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4),
+      var(--code-background) calc(90% - var(--appearance-contrast-boost, 0%) / 40),
       var(--diff-deletion)
     ),
     color-mix(
       in srgb,
-      var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4),
+      var(--code-background) calc(88% - var(--appearance-contrast-boost, 0%) / 20),
       var(--diff-deletion)
     )
   );
   --diffs-bg-deletion-number-override: light-dark(
     color-mix(
       in srgb,
-      var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4),
+      var(--code-background) calc(80% - var(--appearance-contrast-boost, 0%) / 40),
       var(--diff-deletion)
     ),
     color-mix(
       in srgb,
-      var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4),
+      var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 20),
       var(--diff-deletion)
     )
+  );
+  --diffs-fg-number-deletion-override: color-mix(
+    in srgb,
+    var(--diff-deletion-foreground) 80%,
+    var(--code-foreground)
   );
   --diffs-bg-deletion-hover-override: color-mix(
     in srgb,
@@ -99,14 +111,24 @@
     var(--diff-deletion)
   );
   --diffs-bg-deletion-emphasis: light-dark(
-    rgb(from var(--diffs-deletion-base) r g b / 15%),
+    rgb(from var(--diffs-deletion-base) r g b / 9%),
     rgb(
-      from var(--diffs-deletion-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4)
+      from var(--diffs-deletion-base) r g b / calc(14% + var(--appearance-contrast-boost, 0%) / 4)
     )
   );
 
   background-color: var(--diffs-bg) !important;
   color: var(--code-foreground) !important;
+}
+
+/* Pierre mixes the row and number overrides into the code surface again. These undocumented
+   variables are the share of the surface it keeps; recheck them when bumping @pierre/diffs. */
+:is([data-line], [data-no-newline], [data-gutter-buffer], [data-column-number]):is(
+  [data-line-type="change-addition"],
+  [data-line-type="change-deletion"]
+) {
+  --mix-light: 0%;
+  --mix-dark: 0%;
 }
 
 /* The library's change-icon colors are tuned for dark canvases; light mode takes the app's darker tokens. */
