@@ -12,6 +12,7 @@ import {
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isMovedThreadId,
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
@@ -101,6 +102,7 @@ import {
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -739,6 +741,29 @@ function delegatedTaskRun(
     : childProjection.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
 
+function delegatedTaskWork(
+  child: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "messages" | "contextTransfers" | "subagents" | "providerThreads"
+  >,
+  task: OrchestrationV2Subagent,
+) {
+  const childRun = delegatedTaskRun(child, task);
+  const progress = delegatedTaskProgress(child, {
+    unsettled: task.result === null && task.cancelledRunId === undefined,
+  });
+  const followupRuns =
+    childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(child, task.id) : undefined;
+  const taskResultRun =
+    followupRuns === undefined
+      ? progress.resultRun
+      : delegatedTaskResultRun(
+          followupRuns,
+          task.cancelledRunId === undefined ? child.messages : [],
+        );
+  return { childRun, progress, followupRuns, taskResultRun };
+}
+
 function hasPendingChildRuns(
   childProjection: Pick<OrchestrationV2ThreadProjection, "runs">,
   delegatedRun: OrchestrationV2Run | undefined,
@@ -1350,6 +1375,8 @@ function threadDetail(
     creationSource: projection.thread.creationSource,
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
+    ...(shell.lastErrorClass == null ? {} : { lastErrorClass: shell.lastErrorClass }),
+    ...(shell.usageLimitResetAt == null ? {} : { usageLimitResetAt: shell.usageLimitResetAt }),
     activeRunId: detailActiveRunId(shell, projection),
     providerInstanceId: projection.thread.modelSelection.instanceId,
     model: projection.thread.modelSelection.model,
@@ -1784,8 +1811,11 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = resolveProjectSettings(settings, project.id, project).settings
-      .defaultModelSelection;
+    const selection = replaceHiddenModel(
+      { settings, providers: yield* providerRegistry.getProviders },
+      project.id,
+      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
+    );
     if (selection === null)
       return yield* failure(
         "invalid_request",
@@ -2004,7 +2034,10 @@ const make = Effect.gen(function* () {
         threadManagement,
         scope,
         threadId,
-        `Thread ${threadId} is no longer available.`,
+        // Handoff sources of every version match this exact text when an import never landed.
+        scope.client?.linked === true && isMovedThreadId(threadId)
+          ? `Thread ${threadId} is no longer available.`
+          : `Thread ${threadId} was not found.`,
       );
     }
     const input = { projectId: shell.projectId, threadId: shell.id };
@@ -2402,19 +2435,10 @@ const make = Effect.gen(function* () {
         { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
       )
       .pipe(Effect.mapError(threadManagementFailure));
-    const childRun = delegatedTaskRun(childControls, task);
-    const progress = delegatedTaskProgress(childControls, {
-      unsettled: task.result === null && task.cancelledRunId === undefined,
-    });
-    const followupRuns =
-      childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
-    const taskResultRun =
-      followupRuns === undefined
-        ? progress.resultRun
-        : delegatedTaskResultRun(
-            followupRuns,
-            task.cancelledRunId === undefined ? childControls.messages : [],
-          );
+    const { childRun, progress, followupRuns, taskResultRun } = delegatedTaskWork(
+      childControls,
+      task,
+    );
     const taskWorkState =
       followupRuns === undefined
         ? progress.state
@@ -4637,19 +4661,17 @@ const make = Effect.gen(function* () {
         result.run?.delegatedTaskId ??
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined);
       const ownedTask =
-        result.timedOut &&
-        status !== "waiting" &&
-        parent !== undefined &&
-        taskId !== undefined &&
-        (yield* loadTasks(parent.thread.id, [taskId])).some(
-          (task) =>
-            task.id === taskId &&
-            task.origin === "app_owned" &&
-            task.threadId === parent.thread.id &&
-            task.childThreadId === input.threadId &&
-            task.completionDelivery?.state !== "disposed" &&
-            (result.run?.delegatedTaskId !== undefined || task.result === null),
-        );
+        result.timedOut && status !== "waiting" && parent !== undefined && taskId !== undefined
+          ? (yield* loadTasks(parent.thread.id, [taskId])).find(
+              (task) =>
+                task.id === taskId &&
+                task.origin === "app_owned" &&
+                task.threadId === parent.thread.id &&
+                task.childThreadId === input.threadId &&
+                task.completionDelivery?.state !== "disposed" &&
+                (result.run?.delegatedTaskId !== undefined || task.result === null),
+            )
+          : undefined;
       // A child waiting on a question or approval needs an answer, not a wake.
       const childRequests = ownedTask
         ? (yield* threadManagement
@@ -4658,11 +4680,34 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(threadManagementFailure))).runtimeRequests
         : [];
-      const wakesCaller =
-        ownedTask &&
+      let wakesCaller =
+        ownedTask !== undefined &&
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
+      // A question answered by message blocks the task only once a restart cancelled the run that
+      // asked it, which can be a later run than the one this wait names.
+      if (
+        wakesCaller &&
+        ownedTask !== undefined &&
+        childRequests.some(
+          (request) => request.status === "pending" && request.kind === "user_input",
+        )
+      ) {
+        const child = yield* threadManagement
+          .getThreadRecords(
+            input.threadId,
+            ["runs", "messages", "contextTransfers", "subagents", "providerThreads"],
+            { messageRoles: ["user"], omitSettledSubagents: true },
+          )
+          .pipe(Effect.mapError(threadManagementFailure));
+        const { taskResultRun } = delegatedTaskWork(child, ownedTask);
+        wakesCaller =
+          taskResultRun === undefined ||
+          !(yield* threadManagement
+            .recoveredQuestionPending(input.threadId, taskResultRun, childRequests)
+            .pipe(Effect.mapError(threadManagementFailure)));
+      }
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
@@ -4756,29 +4801,36 @@ const make = Effect.gen(function* () {
           status: interrupted === undefined ? "no_active_run" : "interrupt_requested",
         } satisfies OrchestratorMcpThreadInterruptResult;
       }
-      const result = yield* threadManagement
-        .interruptThread({
+      const interrupt = (followRestart: boolean) =>
+        threadManagement.interruptThread({
           projectId: target.thread.projectId,
           commandId: stableCommandId({
             scope,
             requestKey: key,
-            operation: "thread-interrupt",
+            // A refused first stop leaves its command id rejected.
+            operation: followRestart ? "thread-interrupt-restarted" : "thread-interrupt",
           }),
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
+          followRestart,
           reason: agentStopReason(input.reason),
           ...(stoppedBy === undefined ? {} : { stoppedBy }),
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : failure(
-                  "orchestration_error",
-                  `Unable to interrupt thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                ),
-          ),
-        );
+        });
+      const result = yield* interrupt(false).pipe(
+        // A run that a restart cut off is stopped where it continues, as its wait follows it.
+        Effect.filterOrElse(
+          (stopped) => input.runId === undefined || stopped.type !== "already_terminal",
+          () => interrupt(true),
+        ),
+        Effect.mapError((error) =>
+          isThreadManagementError(error)
+            ? threadManagementFailure(error)
+            : failure(
+                "orchestration_error",
+                `Unable to interrupt thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+              ),
+        ),
+      );
       if (result.type === "no_active_run") {
         return {
           threadId: input.threadId,

@@ -1,3 +1,6 @@
+import * as NodeV8 from "node:v8";
+import * as NodeVM from "node:vm";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -295,7 +298,64 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
     assert.equal(turnItems.findLast((item) => item.type === "error")?.title, title);
   });
 
+NodeV8.setFlagsFromString("--expose-gc");
+const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
+
 describe("Regressions: Provider turn startup", () => {
+  it.effect("a turn started after a provider switch lets go of earlier handoffs", () => {
+    const thread = Thread.ref("switch-back-release");
+    const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const claudeModel = {
+      instanceId: ProviderInstanceId.make("claude"),
+      model: "claude-sonnet-4-6",
+    };
+    let loaded: ReadonlyArray<WeakRef<object>> = [];
+    let loadedEveryRun = false;
+    const switchStory = Story.make({
+      name: "switch-back-release",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getTurnStartContext: (threadId, runId) =>
+          store.getTurnStartContext(threadId, runId).pipe(
+            Effect.tap((context) =>
+              Effect.sync(() => {
+                loadedEveryRun = !context.omittedCompletedRuns;
+                loaded = context.contextHandoffs
+                  .filter((handoff) => handoff.delivery !== undefined)
+                  .map((handoff) => new WeakRef(handoff));
+              }),
+            ),
+          ),
+      }),
+    });
+    const { codex, claude } = switchStory.providers;
+    return switchStory(
+      Story.runningTurn(thread, "First request"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.switchProvider(thread, claudeModel)),
+      Story.when(Thread.send(thread, "Second request")),
+      Story.call(codex.unloadThread, { threadId: thread }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(thread, /Second request/, { provider: claude, model: claudeModel.model }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.switchProvider(thread, codexModel)),
+      Story.when(Thread.send(thread, "Third request")),
+      Story.call(claude.unloadThread, { threadId: thread }),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(thread, /Third request/, { provider: codex, model: codexModel.model }),
+      Story.projection(thread, ({ runs }) => {
+        assert.equal(runs.at(-1)?.status, "running");
+        // Only a start that loads every run can reuse the loaded context for its run records.
+        assert.isTrue(loadedEveryRun);
+        assert.lengthOf(loaded, 1);
+        collectGarbage();
+        assert.isUndefined(loaded[0]?.deref());
+      }),
+    );
+  });
+
   it.effect.each([
     { carriesOver: "nothing", recovers: false },
     { carriesOver: "a turn run here", recovers: true },
