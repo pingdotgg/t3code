@@ -376,6 +376,11 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           );
         });
 
+      const dnsRecords = (count: number) =>
+        Story.expect(`${count} DNS records`, ({ ctx }) => {
+          expect(ctx.cloudflare.dnsRecords.size).toBe(count);
+        });
+
       return story(
         Story.User.link(alice, first, direct),
         Story.User.link(alice, second, direct),
@@ -436,14 +441,19 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         // The first host learns its tunnel is off, which must not read as a revoked link.
         Story.Host.registerRecovery(first),
         Story.ok({ status: "tunnel_off" }),
-        Story.Host.recoverTunnel(first),
+        // Its lost DNS record is on purpose, so asking for it back must not republish it.
+        Story.Host.recoverTunnel(first, { dnsMissing: true }),
         Story.ok({ endpointRuntime: null }),
+        dnsRecords(3),
         Story.User.connectDirectly(alice, first),
         Story.ok({ ok: true }),
 
-        // Unlinking forgets the machine's private addresses.
+        // Unlinking forgets the machine's private addresses, and its DNS record stays gone.
         Story.User.unlink(alice, fourth),
         Story.ok(),
+        Story.Host.recoverTunnel(fourth, { dnsMissing: true }),
+        Story.status(401),
+        dnsRecords(2),
         Story.expect("no routes kept for a revoked link", ({ ctx }) =>
           savedRoutes(ctx, fourth).pipe(
             Effect.map((rows) => expect(rows).toEqual([{ routes: null, routesUpdatedAt: null }])),
