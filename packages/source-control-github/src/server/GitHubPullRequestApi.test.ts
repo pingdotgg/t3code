@@ -3856,6 +3856,65 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect.each([{ host: "github.com" }, { host: "github.example.com" }])(
+    "lists the checks when a token can read them but not their workflow runs: $host",
+    ({ host }) =>
+      Effect.gen(function* () {
+        // GitHub answers the rest and nulls each workflow run a token without Actions can't read.
+        const answer = {
+          ...coreResponse({
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    statusCheckRollup: {
+                      state: "FAILURE",
+                      contexts: {
+                        nodes: [
+                          {
+                            __typename: "StatusContext",
+                            context: "deploy",
+                            state: "SUCCESS",
+                            targetUrl: null,
+                            createdAt: "2026-07-01T00:00:00Z",
+                            description: null,
+                          },
+                          checkRun({ name: "build", conclusion: "FAILURE" }),
+                        ],
+                        pageInfo: { hasNextPage: false, endCursor: null },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          }),
+          errors: [
+            refusedChecks(
+              ["nodes", 1, "checkSuite", "workflowRun"],
+              "Resource not accessible by integration",
+            ),
+          ],
+        };
+        mockedExecute.mockImplementation((call) =>
+          Effect.succeed(
+            output(encodeJson(matches(call, "contexts(") ? answer : { data: answer.data })),
+          ),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const detail = yield* cli.getPullRequestDetail({
+          ...pullRequestInput,
+          repository: "acme/workflow-runs-refused",
+          host,
+        });
+        expect(detail.checksState).toBe("failing");
+        expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
+          ["build", "failure"],
+          ["deploy", "success"],
+        ]);
+      }),
+  );
+
   it.effect.each([
     { name: "generic-forbidden", errors: [refusedChecks([], "Forbidden")] },
     { name: "unrelated-path", errors: [refusedChecks(["totalCount"])] },

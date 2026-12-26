@@ -82,8 +82,9 @@ import {
   PullRequestActionStateEnterprise,
   type PullRequestActionStateLegacy,
   PullRequestCore,
-  type PullRequestCoreLegacy,
+  PullRequestCoreLegacy,
   PullRequestCheckContexts,
+  PullRequestCheckContextsLegacy,
   PullRequestCoreEnterprise,
   PullRequestOverview,
   PullRequestReadsGraphQLGroup,
@@ -449,6 +450,29 @@ const isRefusedCheckSuites = ({ path, type }: GraphQLClientError.GraphQLError) =
   path[2] === "commits" &&
   path[6] === "checkSuites";
 
+// A check run's workflow run needs access to Actions, which a token that reads checks can lack.
+const isRefusedCheckWorkflowRun = ({ path, type }: GraphQLClientError.GraphQLError) =>
+  type === "FORBIDDEN" &&
+  path?.length === 12 &&
+  path[0] === "repository" &&
+  path[1] === "pullRequest" &&
+  path[2] === "commits" &&
+  path[3] === "nodes" &&
+  isIndex(path[4]) &&
+  path[5] === "commit" &&
+  path[6] === "statusCheckRollup" &&
+  path[7] === "contexts" &&
+  path[8] === "nodes" &&
+  isIndex(path[9]) &&
+  path[10] === "checkSuite" &&
+  path[11] === "workflowRun";
+
+const isRefusedWorkflowRun = (error: GraphQLClientError.GraphQLError) =>
+  isRefusedCheckSuites(error) || isRefusedCheckWorkflowRun(error);
+
+const isMissingPullRefOrRefusedWorkflowRun = (error: GraphQLClientError.GraphQLError) =>
+  isMissingPullRef(error) || isRefusedCheckWorkflowRun(error);
+
 const isRefusedCheckContexts = <E>(
   error: E,
 ): error is E &
@@ -460,7 +484,7 @@ const isRefusedCheckContexts = <E>(
   error.reason.errors.every(
     (entry) =>
       isRefusedCheckContext(entry) ||
-      isRefusedCheckSuites(entry) ||
+      isRefusedWorkflowRun(entry) ||
       isRefusedRequestedReviewer(entry) ||
       isMissingPullRef(entry),
   );
@@ -491,10 +515,16 @@ const tolerating =
  * fails only the comparison against it. The rest of that answer stands, its comparison unknown.
  */
 const toleratingMissingPullRef = tolerating(isMissingPullRef);
-const toleratingRefusedCheckSuites = tolerating(isRefusedCheckSuites);
+const toleratingRefusedWorkflowRuns = tolerating(isRefusedWorkflowRun);
+const toleratingRefusedCheckWorkflowRuns = tolerating(isRefusedCheckWorkflowRun);
+const toleratingCoreGaps = tolerating(isMissingPullRefOrRefusedWorkflowRun);
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
 const decodePullRequestOverview = Schema.decodeUnknownEffect(PullRequestOverview.result);
 const decodePullRequestCheckContexts = Schema.decodeUnknownEffect(PullRequestCheckContexts.result);
+const decodePullRequestCheckContextsLegacy = Schema.decodeUnknownEffect(
+  PullRequestCheckContextsLegacy.result,
+);
+const decodePullRequestCoreLegacy = Schema.decodeUnknownEffect(PullRequestCoreLegacy.result);
 const decodePullRequestCoreEnterprise = Schema.decodeUnknownEffect(
   PullRequestCoreEnterprise.result,
 );
@@ -1935,8 +1965,12 @@ export const make = Effect.gen(function* () {
         after,
       };
       const result = yield* legacy
-        ? client.PullRequestCheckContextsLegacy(variables)
-        : client.PullRequestCheckContexts({ ...variables, workflowRuns: false });
+        ? client
+            .PullRequestCheckContextsLegacy(variables)
+            .pipe(toleratingRefusedCheckWorkflowRuns(decodePullRequestCheckContextsLegacy))
+        : client
+            .PullRequestCheckContexts({ ...variables, workflowRuns: false })
+            .pipe(toleratingRefusedCheckWorkflowRuns(decodePullRequestCheckContexts));
       const next = toPullRequestCheckContextsPage(result);
       if (next === null || next.headSha !== first.headSha) {
         return yield* readError(
@@ -2066,7 +2100,7 @@ export const make = Effect.gen(function* () {
   }) =>
     client
       .PullRequestCheckContexts({ ...subject, required: true, after: null, workflowRuns: true })
-      .pipe(toleratingRefusedCheckSuites(decodePullRequestCheckContexts));
+      .pipe(toleratingRefusedWorkflowRuns(decodePullRequestCheckContexts));
 
   const getPullRequestChecks: GitHubPullRequestApi["Service"]["getPullRequestChecks"] = Effect.fn(
     "GitHubPullRequestApi.getPullRequestChecks",
@@ -2104,7 +2138,11 @@ export const make = Effect.gen(function* () {
       requestedReviewers: number,
     ) {
       const common = { owner, name, number: input.number, requestedReviewers, detailedChecks };
-      if (legacy) return yield* client.PullRequestCoreLegacy(common);
+      if (legacy) {
+        return yield* client
+          .PullRequestCoreLegacy(common)
+          .pipe(toleratingRefusedCheckWorkflowRuns(decodePullRequestCoreLegacy));
+      }
       const cloud = isCloud(input.host);
       const variables = {
         ...common,
@@ -2115,10 +2153,10 @@ export const make = Effect.gen(function* () {
       return yield* githubDotCom
         ? client
             .PullRequestCore({ ...variables, branchRules: true })
-            .pipe(toleratingMissingPullRef(decodePullRequestCore))
+            .pipe(toleratingCoreGaps(decodePullRequestCore))
         : client
             .PullRequestCoreEnterprise(variables)
-            .pipe(toleratingMissingPullRef(decodePullRequestCoreEnterprise));
+            .pipe(toleratingCoreGaps(decodePullRequestCoreEnterprise));
     });
     // The same answer from three documents read side by side. Null when they saw different heads.
     const readCoreParts = Effect.fn("GitHubPullRequestApi.readCoreParts")(function* () {
