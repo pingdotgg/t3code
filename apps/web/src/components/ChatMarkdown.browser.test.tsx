@@ -1070,7 +1070,7 @@ describe("ChatMarkdown quotes", () => {
       "| Agent |\n| --- |\n| model:codex/gpt-6.1 |",
       "Run $design-kit on the page first.",
       "Then Run on the page again, as GPT-6.1 said.",
-      "Use $design-kit then check Design Kit.",
+      "Recommended: $design-kit (Design Kit) + model:codex/gpt-6.1 for UI.",
     ].join("\n\n");
     await using screen = await render(
       <div data-assistant-citation-source="reply">
@@ -1111,15 +1111,17 @@ describe("ChatMarkdown quotes", () => {
     expect(find(`Play ${clock} now.`)?.toString()).toBe(audio!.textContent);
     // The same words also stand elsewhere, without a chip or as plain text.
     expect(find("Run  on the", " page first.")?.toString()).toBe("Run Design Kit on the");
-    // Phones save the written text around a quote, not the names chips show.
+    // Phones save the written text around a quote, so chips on both sides hide its context.
     const plain = text.lastIndexOf("Design Kit");
     const phone = createAssistantTextSelector(text, plain, plain + "Design Kit".length)!;
     const found = resolveAssistantCitationRange(source, phone)!;
     expect(found.toString()).toBe("Design Kit");
     expect(found.startContainer.parentElement!.closest("button")).toBeNull();
-    // A chip's quote whose surroundings changed is not moved to the same name in plain text.
+    // A chip's quote stays on the chip when a name beside it changed.
     const renamed = { ...model, suffix: model.suffix.replace("Design Kit", "Old Kit") };
-    expect(resolveAssistantCitationRange(source, renamed)).toBeNull();
+    expect(chip.contains(resolveAssistantCitationRange(source, renamed)!.startContainer)).toBe(
+      true,
+    );
   });
 });
 

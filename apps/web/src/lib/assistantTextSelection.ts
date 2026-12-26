@@ -1,7 +1,4 @@
-import {
-  ASSISTANT_CITATION_CONTEXT_LENGTH,
-  type AssistantCitation,
-} from "@t3tools/contracts/assistantCitations";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 
 import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@t3tools/shared/markdownClipboard";
 
@@ -59,11 +56,7 @@ type TextChunk = { node: Text | Element; start: number; end: number };
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
 
-function readAssistantText(
-  root: HTMLElement,
-  // Without chips both read the same, and the legacy selector is cheaper to match.
-  excluded = root.querySelector(CHIP_LABEL) ? EXCLUDED_SELECTOR : LEGACY_EXCLUDED_SELECTOR,
-) {
+function readAssistantText(root: HTMLElement, excluded = EXCLUDED_SELECTOR) {
   const parts: string[] = [];
   const chunks: TextChunk[] = [];
   let length = 0;
@@ -220,24 +213,6 @@ function rawTextOffset(text: string, normalizedOffset: number): number {
   return text.length;
 }
 
-/** Phones save a chip as its written text, so the context around plain text can differ here. The
- * nearest word on one side still tells that text from a chip of the same name. */
-function hasSavedNeighbor(
-  text: string,
-  match: { start: number; end: number },
-  selector: AssistantTextSelector,
-): boolean {
-  const start = rawTextOffset(text, match.start);
-  const end = rawTextOffset(text, match.end);
-  const before = text.slice(Math.max(0, start - ASSISTANT_CITATION_CONTEXT_LENGTH), start);
-  const after = text.slice(end, end + ASSISTANT_CITATION_CONTEXT_LENGTH);
-  const words = (value: string) => value.match(/[\p{L}\p{N}]+/gu) ?? [];
-  return (
-    words(before).at(-1) === words(selector.prefix).at(-1) ||
-    words(after)[0] === words(selector.suffix)[0]
-  );
-}
-
 export function resolveAssistantCitationRange(
   root: HTMLElement,
   selector: AssistantTextSelector,
@@ -248,11 +223,14 @@ export function resolveAssistantCitationRange(
   if (!match?.inContext && root.querySelector(CHIP_LABEL) !== null) {
     const legacy = readAssistantText(root, LEGACY_EXCLUDED_SELECTOR);
     const legacyMatch = findAssistantCitationText(legacy.text, selector);
-    if (
-      legacyMatch !== null &&
-      (legacyMatch.inContext ||
-        (match === null && hasSavedNeighbor(legacy.text, legacyMatch, selector)))
-    ) {
+    // A chip and plain text can share a name. One side of the context can still tell them apart;
+    // when chips on both sides hide it, as in a phone's quote, the plain text is the one meant.
+    if (!legacyMatch?.inContext) {
+      match ??=
+        findAssistantCitationText(stream.text, { ...selector, suffix: "" }) ??
+        findAssistantCitationText(stream.text, { ...selector, prefix: "" });
+    }
+    if (legacyMatch !== null && (legacyMatch.inContext || match === null)) {
       stream = legacy;
       match = legacyMatch;
     }
