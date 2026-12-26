@@ -1182,7 +1182,10 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
       scheduled = false;
       if (stopped) return;
       const restarted = current === undefined ? Result.try(start) : Result.succeed(current);
-      if (Result.isFailure(restarted)) return stop(String(restarted.failure));
+      if (Result.isFailure(restarted)) {
+        runFork(warn(String(restarted.failure)));
+        return;
+      }
       restarted.success.sent++;
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
       restarted.success.worker.postMessage(0);
@@ -1363,6 +1366,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
         [],
         undefined,
       );
+      // Inspect any WAL left from an earlier run even if no new write arrives.
+      checkpointAfterWrite();
     }
   }
   const readerPool = { unavailable: false };

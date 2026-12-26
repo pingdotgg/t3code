@@ -1013,17 +1013,20 @@ it.effect("checks the WAL only after commits and retires the idle checkpoint wor
       const sql = yield* SqlClient.SqlClient;
       const checkpointer = checkpointWorkers.at(-1)!;
       using messages = vi.spyOn(checkpointer, "postMessage");
+      // Startup inspects any existing WAL once; reads after that do not wake the worker.
+      vi.advanceTimersByTime(50);
+      assert.deepEqual(messages.mock.calls, [[0]]);
       yield* sql`SELECT value FROM counters`;
       vi.advanceTimersByTime(50);
-      assert.deepEqual(messages.mock.calls, []);
+      assert.deepEqual(messages.mock.calls, [[0]]);
       yield* sql`UPDATE counters SET value = value + 1`;
       vi.advanceTimersByTime(50);
-      assert.deepEqual(messages.mock.calls, [[0]]);
+      assert.deepEqual(messages.mock.calls, [[0], [0]]);
       // An idle report sent before the latest check arrived keeps the worker.
-      checkpointer.emit("message", { type: "idle", seen: 0 });
-      assert.deepEqual(messages.mock.calls, [[0]]);
       checkpointer.emit("message", { type: "idle", seen: 1 });
-      assert.deepEqual(messages.mock.calls, [[0], ["close", []]]);
+      assert.deepEqual(messages.mock.calls, [[0], [0]]);
+      checkpointer.emit("message", { type: "idle", seen: 2 });
+      assert.deepEqual(messages.mock.calls, [[0], [0], ["close", []]]);
       yield* Effect.promise(() => workerExits.get(checkpointer)!);
       yield* sql`UPDATE counters SET value = value + 1`;
       vi.advanceTimersByTime(50);
