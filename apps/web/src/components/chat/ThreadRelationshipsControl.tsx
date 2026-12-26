@@ -215,21 +215,30 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
           }}
         >
           <BotIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-          <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
-            {props.label}
-          </span>
-          {failedCount > 0 ? (
-            <SectionHeaderStatus>
-              <T>
-                <Var>{failedCount}</Var> failed
-              </T>
-            </SectionHeaderStatus>
-          ) : null}
-          {expanded ? null : (
-            <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
-              {props.rows.length}
+          <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
+            <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
+              {props.label}
             </span>
-          )}
+            {failedCount > 0 ? (
+              <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "shrink-0")}>
+                <SectionHeaderStatus>
+                  <T>
+                    <Var>{failedCount}</Var> failed
+                  </T>
+                </SectionHeaderStatus>
+              </span>
+            ) : null}
+            {expanded ? null : (
+              <span
+                className={cn(
+                  THREAD_DETAILS_PANEL_LABEL_CLASS,
+                  "shrink-0 text-xs font-normal tabular-nums text-muted-foreground",
+                )}
+              >
+                {props.rows.length}
+              </span>
+            )}
+          </span>
           <ChevronDownIcon
             aria-hidden
             className={cn(
