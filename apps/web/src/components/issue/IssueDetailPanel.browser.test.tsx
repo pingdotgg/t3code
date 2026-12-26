@@ -106,6 +106,24 @@ vi.mock(import("~/state/issues"), async (original) => {
       url: "https://example.atlassian.net/browse/SUP-13",
     }),
   );
+  const jiraReferencesAtom = Atom.make(
+    AsyncResult.success({
+      ...serviceDeskDetail,
+      key: "SUP-14",
+      displayKey: "SUP-14",
+      url: "https://example.atlassian.net/browse/SUP-14",
+      body: "Fix opened in #38661.",
+      comments: [
+        {
+          id: "jira-1",
+          author: null,
+          body: "Also see #41322 and abcdef1.",
+          createdAt: "2026-01-02T00:00:00.000Z",
+          url: "https://example.atlassian.net/browse/SUP-14?focusedCommentId=1",
+        },
+      ],
+    }),
+  );
   const candidatesAtom = Atom.make(
     AsyncResult.success({
       labels: [
@@ -132,9 +150,11 @@ vi.mock(import("~/state/issues"), async (original) => {
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : input.key === "404"
-              ? failedAtom
-              : detailAtom) as never,
+            : input.key === "SUP-14"
+              ? jiraReferencesAtom
+              : input.key === "404"
+                ? failedAtom
+                : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -149,8 +169,9 @@ const reference = {
   key: "7",
 };
 
-function setComments(comments: IssueDetail["comments"]) {
+function setComments(comments: IssueDetail["comments"], body = "") {
   state.openLink.mockClear();
+  (detail as { body: string }).body = body;
   (detail as { comments: unknown }).comments = comments;
 }
 
@@ -271,6 +292,60 @@ describe("IssueDetailPanel", () => {
     const description = page.getByText("API مفتاح الوصول إلى الخدمة", { exact: true });
     await expect.element(description).toBeVisible();
     expect(getComputedStyle(description.element()).direction).toBe("rtl");
+  });
+
+  it("autolinks GitHub shorthand references in issue descriptions and comments", async () => {
+    setComments(
+      [
+        {
+          id: "1",
+          author: null,
+          body: "Also see #41322 and abcdef1.",
+          createdAt: "2026-01-02T00:00:00.000Z",
+          url: `${detail.url}#issuecomment-1`,
+        },
+      ],
+      "Fix opened in #38661.",
+    );
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+
+    const descriptionLink = screen.getByRole("link", { name: "#38661" });
+    await expect
+      .element(descriptionLink)
+      .toHaveAttribute("href", "https://github.com/owner/repo/issues/38661");
+    await expect
+      .element(descriptionLink)
+      .toHaveAttribute("data-pull-request-autolink", "reference");
+
+    const commentLink = screen.getByRole("link", { name: "#41322" });
+    await expect
+      .element(commentLink)
+      .toHaveAttribute("href", "https://github.com/owner/repo/issues/41322");
+    await expect.element(commentLink).toHaveAttribute("data-pull-request-autolink", "reference");
+
+    const commitLink = screen.getByRole("link", { name: "abcdef1" });
+    await expect
+      .element(commitLink)
+      .toHaveAttribute("href", "https://github.com/owner/repo/commit/abcdef1");
+    await expect.element(commitLink).toHaveAttribute("data-pull-request-autolink", "commit");
+  });
+
+  it("leaves shorthand references as plain text on standalone trackers like Jira", async () => {
+    await using screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-14" }}
+      />,
+    );
+
+    await expect.element(screen.getByText("Fix opened in #38661.")).toBeInTheDocument();
+    await expect.element(screen.getByText("Also see #41322 and abcdef1.")).toBeInTheDocument();
+    await expect.element(screen.getByRole("link", { name: "#38661" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("link", { name: "#41322" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("link", { name: "abcdef1" })).not.toBeInTheDocument();
+    expect(screen.container.querySelectorAll("a[data-pull-request-autolink]")).toHaveLength(0);
   });
 
   it("offers the issue on GitHub when it fails to load", async () => {

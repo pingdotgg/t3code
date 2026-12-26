@@ -8,24 +8,23 @@ export interface ReferenceAutolinker {
 }
 
 /**
- * Finds the references the change request's host links in plain text, resolved against the change
- * request's repository. Null when the host links none.
+ * Finds the references the host of a change request or issue links in plain text, resolved against
+ * the page's repository. Null when the host links none.
  */
 export function changeRequestReferenceAutolinker(
-  changeRequest: { readonly provider: string; readonly url: string } | null | undefined,
+  page: { readonly provider: string; readonly url: string } | null | undefined,
 ): ReferenceAutolinker | null {
-  if (!changeRequest) return null;
-  const find = sourceControlClients.get(changeRequest.provider).referenceAutolinks;
-  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
-    .repositoryUrl;
-  if (find === undefined || repositoryUrl === undefined) return null;
+  if (!page) return null;
+  const find = sourceControlClients.get(page.provider).referenceAutolinks;
+  const repositoryUrl = pageRepositoryUrl(page);
+  if (find === undefined || repositoryUrl === null) return null;
   const autolinks = (text: string) => find(text, repositoryUrl);
   autolinks.candidate = find.candidate;
   return autolinks;
 }
 
 /** The web URL of the repository a change request or issue belongs to. */
-function pageRepositoryUrl(page: {
+export function pageRepositoryUrl(page: {
   readonly provider: string;
   readonly url: string;
 }): string | null {

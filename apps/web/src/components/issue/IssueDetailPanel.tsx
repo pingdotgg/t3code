@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
@@ -75,6 +76,7 @@ import {
   PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
+import { pullRequestMarkdownExtensions } from "../pullRequest/pullRequestMarkdown.logic";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
@@ -543,9 +545,11 @@ export function IssueDetailPanel({
     return <IssueDetailGhost seed={listEntry} />;
   }
 
+  const issuePage = { provider: detail.tracker, url: detail.url };
   const markdownContext = {
-    extensions: { mediaPage: { provider: detail.tracker, url: detail.url } },
-    lineBreaks: false,
+    // A tracker with no repository, such as Linear, gets only its media resolved.
+    extensions: { mediaPage: issuePage, ...pullRequestMarkdownExtensions(issuePage) },
+    lineBreaks: sourceControlClients.find(detail.tracker)?.hardLineBreaks ?? false,
     threadRef,
     repository: null,
     projectId: reference.projectId,
