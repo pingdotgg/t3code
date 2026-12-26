@@ -320,6 +320,11 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /** The id a thread's next turn must open, which a settings edit changes for a shared session. */
+  readonly currentSessionId: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly instanceId: ProviderInstanceId;
+  }) => Effect.Effect<ProviderSessionId>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -2187,6 +2192,14 @@ export const layerWithOptions = (
           ),
         );
 
+      const hasReplacedSettings = Effect.fnUntraced(function* ({ superseded }: LiveSessionEntry) {
+        return (
+          superseded !== undefined &&
+          (yield* Deferred.isDone(superseded)) &&
+          (yield* Deferred.await(superseded)) === "settings"
+        );
+      });
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -2205,10 +2218,7 @@ export const layerWithOptions = (
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
           // Released now, a session on replaced settings does not hold up the next send.
-          const settingsReplaced =
-            entry.superseded !== undefined &&
-            (yield* Deferred.isDone(entry.superseded)) &&
-            (yield* Deferred.await(entry.superseded)) === "settings";
+          const settingsReplaced = yield* hasReplacedSettings(entry);
           const hasPendingRuntimeWork =
             settingsReplaced || probedRuntime.hasPendingBackgroundWork === undefined
               ? false
@@ -4169,6 +4179,17 @@ export const layerWithOptions = (
                       "The session is still busy in the previous working directory. Retry when the turn finishes.",
                   });
                 }
+                // The edit landed after this turn chose its session id; a retry chooses the new one.
+                if (
+                  existing?.supportsMultipleProviderThreads &&
+                  (yield* hasReplacedSettings(existing))
+                ) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: target.instanceId,
+                    providerSessionId: target.providerSessionId,
+                    cause: "The provider's settings changed while the turn was starting. Retry.",
+                  });
+                }
               }
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
@@ -4470,6 +4491,22 @@ export const layerWithOptions = (
             ),
         ),
         release: releaseEntry,
+        currentSessionId: Effect.fn("ProviderSessionManager.currentSessionId")(function* (input) {
+          const providerInstanceId = input.instanceId;
+          const shared = idAllocator.derive.providerSession({ providerInstanceId });
+          const { providerSessionId } = input;
+          if (providerSessionId !== shared && !providerSessionId.startsWith(`${shared}:`)) {
+            return providerSessionId;
+          }
+          // A missing instance is reported when the turn opens its session.
+          const adapter = Option.getOrUndefined(yield* Effect.option(lookupAdapter(input)));
+          return adapter === undefined
+            ? providerSessionId
+            : idAllocator.derive.providerSession({
+                providerInstanceId,
+                generation: adapter.sharedSessionGeneration,
+              });
+        }),
         holdForTurnStart: Effect.fn("ProviderSessionManager.holdForTurnStart")(function* <A, E, R>(
           input: {
             readonly providerSessionId: ProviderSessionId;

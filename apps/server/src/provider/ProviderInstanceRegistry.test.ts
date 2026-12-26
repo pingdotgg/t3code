@@ -470,13 +470,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       next: { environment: [token, { name: "token", value: "new", sensitive: false }] },
     },
     { edit: "a secret config field", drains: false, next: { config: { apiKey: "new" } } },
-    {
-      edit: "the account folder when threads share a session",
-      drains: false,
-      shared: true,
-      next: { config: { apiKey: "old", shadowHomePath: "/other-account" } },
-    },
-  ])("editing $edit lets open sessions finish: $drains", ({ drains, next, shared = false }) =>
+  ])("editing $edit lets open sessions finish: $drains", ({ drains, next }) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
       const driver: AnyProviderDriver = {
@@ -485,11 +479,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         create: () =>
           Effect.succeed({
             snapshot: {},
-            orchestrationAdapter: {
-              openSession: () => Effect.never,
-              getCapabilities: () =>
-                Effect.succeed({ sessions: { supportsMultipleProviderThreadsPerSession: shared } }),
-            },
+            orchestrationAdapter: { openSession: () => Effect.never },
           } as unknown as ProviderInstance),
       };
       const entry: ProviderInstanceConfig = {
@@ -516,6 +506,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* mutator.reconcile({ [instanceId]: { ...entry, ...next } });
       if (drains) {
         expect(ended.pollUnsafe()).toBeUndefined();
+        const replacement = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+        expect(replacement.sharedSessionGeneration).toBe(1);
         yield* Fiber.interrupt(session);
       }
       yield* Fiber.join(ended);

@@ -141,27 +141,21 @@ const catalogOnly = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): bool
 
 // Undefined closes at once: never delay a disable, a driver switch, or a usage access or credential
 // change.
-const drainableEdit = Effect.fnUntraced(function* <R>(
+const drainableEdit = <R>(
   driver: AnyProviderDriver<R> | undefined,
-  { entry, instance }: LiveEntry,
-  next: ProviderInstanceConfig,
-): Effect.fn.Return<DrainableEdit | undefined> {
+  a: ProviderInstanceConfig,
+  b: ProviderInstanceConfig,
+): DrainableEdit | undefined => {
   if (
-    entry.driver !== next.driver ||
-    !resolveProviderInstanceEnabled(next) ||
-    entry.usageAccess !== next.usageAccess ||
-    !sameCredentials(driver, entry, next)
+    a.driver !== b.driver ||
+    !resolveProviderInstanceEnabled(b) ||
+    a.usageAccess !== b.usageAccess ||
+    !sameCredentials(driver, a, b)
   ) {
     return undefined;
   }
-  if (catalogOnly(entry, next)) return "catalog";
-  // Other threads join a shared session while it drains, and would run on the old account.
-  const shared = yield* instance.orchestrationAdapter.getCapabilities().pipe(
-    Effect.map(({ sessions }) => sessions.supportsMultipleProviderThreadsPerSession),
-    Effect.orElseSucceed(() => true),
-  );
-  return shared ? undefined : "settings";
-});
+  return catalogOnly(a, b) ? "catalog" : "settings";
+};
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
@@ -351,6 +345,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   readonly entry: ProviderInstanceConfig;
   readonly deferSecrets: boolean;
   readonly carriedSecrets?: InstanceSecrets | undefined;
+  readonly sharedSessionGeneration: number | undefined;
 }): Effect.fn.Return<
   | { readonly kind: "live"; readonly live: LiveEntry }
   | {
@@ -528,6 +523,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         ...created.orchestrationAdapter,
         retired: Deferred.await(retired),
         superseded: Deferred.await(superseded),
+        sharedSessionGeneration: input.sharedSessionGeneration,
         openSession: Effect.fn("ProviderInstanceRegistry.openSession")(function* (
           input: Parameters<typeof created.orchestrationAdapter.openSession>[0],
         ) {
@@ -579,6 +575,7 @@ const makeReconcile = <R>(input: {
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
   const { state, driversById, blockedReason, parentScope } = input;
   const draining = new Set<LiveEntry>();
+  const sessionGenerations = new Map<ProviderInstanceId, number>();
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
@@ -596,7 +593,7 @@ const makeReconcile = <R>(input: {
         if (
           next &&
           !rebuild.has(id) &&
-          (yield* drainableEdit(driversById.get(live.entry.driver), live, next)) !== undefined
+          drainableEdit(driversById.get(live.entry.driver), live.entry, next) !== undefined
         ) {
           continue;
         }
@@ -620,8 +617,11 @@ const makeReconcile = <R>(input: {
         ) {
           replacedIds.add(instanceId);
           if (nextEntry && !rebuild.has(instanceId)) {
-            const edit = yield* drainableEdit(driversById.get(live.entry.driver), live, nextEntry);
+            const edit = drainableEdit(driversById.get(live.entry.driver), live.entry, nextEntry);
             if (edit) drained.set(instanceId, [live, edit]);
+            if (edit === "settings") {
+              sessionGenerations.set(instanceId, (sessionGenerations.get(instanceId) ?? 0) + 1);
+            }
           }
         }
       }
@@ -711,6 +711,7 @@ const makeReconcile = <R>(input: {
           entry,
           deferSecrets,
           carriedSecrets: carried.get(instanceId),
+          sharedSessionGeneration: sessionGenerations.get(instanceId),
         });
         if (result.kind === "live") {
           builtEntries.set(instanceId, result.live);
