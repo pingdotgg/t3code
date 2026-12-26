@@ -2331,7 +2331,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             maxOutputBytes: 1,
             outputMode: "truncate",
           });
-          if (tracked.stdout.length === 0) {
+          if (!tracked.stdoutTruncated) {
             return yield* new VcsUnsupportedOperationError({
               operation,
               kind: "git",
@@ -3517,8 +3517,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         prepared?.ignoreRulesInWorkspace ??
         (yield* hasIgnoreRulesInWorkspace(input.cwd, config?.excludesFile));
 
-      // An empty index and checkpoint have nothing for git restore's pathspec to match.
-      if (tracked.stdout.length > 0) {
+      // An empty index and checkpoint have nothing for git restore's pathspec to match. The byte
+      // that is kept decodes to "" when it starts a longer character, so ask whether more was cut.
+      if (tracked.stdoutTruncated) {
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
@@ -3546,7 +3547,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             maxOutputBytes: 1,
             outputMode: "truncate",
           });
-          if (missing.stdout.length > 0) yield* restoreAll;
+          if (missing.stdoutTruncated) yield* restoreAll;
         }
         if (sparseCheckout) {
           // Sparse exclusions stay excluded; only skip-worktree paths the rules select are manual.

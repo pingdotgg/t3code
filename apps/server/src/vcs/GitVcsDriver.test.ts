@@ -2103,20 +2103,19 @@ it.effect("restores a checkpoint before the first commit without staging its fil
       }
       const cwd = nested ? path.join(root, "nested") : root;
       yield* fileSystem.makeDirectory(cwd, { recursive: true });
-      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "original\n");
+      // Git lists this name first, and its first character is longer than one byte.
+      const file = "说明.txt";
+      yield* fileSystem.writeFileString(path.join(cwd, file), "original\n");
       const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/unborn");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "changed\n");
+      yield* fileSystem.writeFileString(path.join(cwd, file), "changed\n");
       yield* fileSystem.writeFileString(path.join(cwd, "added.txt"), "new\n");
 
       assert.isTrue(
         yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }),
       );
 
-      assert.strictEqual(
-        yield* fileSystem.readFileString(path.join(cwd, "file.txt")),
-        "original\n",
-      );
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, file)), "original\n");
       assert.isFalse(yield* fileSystem.exists(path.join(cwd, "added.txt")));
       const staged = yield* driver.execute({
         operation: "test",
