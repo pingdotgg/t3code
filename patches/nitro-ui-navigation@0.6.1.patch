@@ -1926,7 +1926,7 @@ index 2a0023b4dd77ffa14bec59ab2cd2d76bc5f9a027..784e7767567bf969d171838ca2e565e5
    }
  
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
-index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f3246b29806 100644
+index 966099e5009c7ce54400ac0f9667ba36beb393a3..738dfabe2ed07e97323ce77a8124eb3e0ae23ad2 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
 @@ -1,9 +1,14 @@
@@ -2321,7 +2321,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f32
    }
  
    // The stacks can't change while the Activity is stopped, and each catches up on its own as it starts.
-@@ -272,17 +563,44 @@ private constructor(
+@@ -272,17 +563,47 @@ private constructor(
      val width = if (container.isLaidOut) container.width / density else configuration.screenWidthDp.toFloat()
      val fits = width >= COLUMNS_MIN_WIDTH && configuration.screenHeightDp >= COLUMNS_MIN_HEIGHT
      val collapsed = prefersCollapsed || !fits
@@ -2366,13 +2366,16 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f32
 +    }
 +    val popped = if (returning) detail.stack.takePoppedSnapshot() else null
 +    val from = if (returning) detail.view else sidebar.view
++    val barColumn = if (returning || opening) dockedBarColumn(container) else null
++    // Opening the first detail takes the tab bar away with the sidebar, so its picture goes too.
++    val barBelow = if (opening && barColumn != null) barHeightBelow(sidebar.view, barColumn) else 0
 +    val leaving = if (returning) popped ?: PendingSnapshot(detail.view)::await else null
-+    val opened = if (opening) PendingSnapshot(sidebar.view) else null
-+    val leavingBounds = Rect(from.left, from.top, from.right, from.bottom)
++    val opened = if (opening) PendingSnapshot(sidebar.view, barBelow) else null
++    val leavingBounds = Rect(from.left, from.top, from.right, from.bottom + barBelow)
      // A new arrangement shows at once.
      updateScreens(!changed)
      val hasDetails = screens.size > 3
-@@ -291,16 +609,68 @@ private constructor(
+@@ -291,16 +612,72 @@ private constructor(
      // A sidebar that would leave the detail less than its least width beside the inspector steps aside for it.
      val hidesSidebar = !wantsSidebar || (showsInspector && !sidebarFits)
      val showsSidebar = if (collapsed) !hasDetails else !hidesSidebar
@@ -2392,9 +2395,13 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f32
 +    }
 +    show(inspector.view, showsInspector)
 +    if (leaving != null) {
-+      transition = ScreenAxisTransition(container, sidebar.view, leaving, leavingBounds, forward = false).also { it.start() }
++      transition = ScreenAxisTransition(
++        container, sidebar.view, leaving, leavingBounds, forward = false, coverHost = barColumn ?: container,
++      ).also { it.start() }
 +    } else if (opened != null) {
-+      transition = ScreenAxisTransition(container, detail.view, opened::await, leavingBounds, forward = true).also { it.start() }
++      transition = ScreenAxisTransition(
++        container, detail.view, opened::await, leavingBounds, forward = true, coverHost = barColumn ?: container,
++      ).also { it.start() }
 +    }
 +    val placeholder = screens.firstOrNull()
 +    sidebar.stack.screenRole = if (collapsed) ScreenColumnRole.SINGLE else ScreenColumnRole.SIDEBAR
@@ -2449,7 +2456,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f32
      if (changed) {
        val current = collapsedListeners.toList()
        for (listener in current) listener.callOnUI(collapsed)
-@@ -348,25 +718,16 @@ private constructor(
+@@ -348,25 +725,16 @@ private constructor(
      column.stack.setScreens(next, animated)
    }
  
@@ -2482,7 +2489,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f32
    }
  
    override fun addOnPopListener(listener: Callback<(Double) -> Unit>): ListenerSubscription {
-@@ -379,8 +740,18 @@ private constructor(
+@@ -379,8 +747,18 @@ private constructor(
      return ListenerSubscription(remove)
    }
  
@@ -2503,7 +2510,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f32
  
    override fun addOnCollapsedChangedListener(listener: Callback<(Boolean) -> Unit>): ListenerSubscription {
      collapsedListeners.add(listener)
-@@ -402,6 +773,16 @@ private constructor(
+@@ -402,6 +780,16 @@ private constructor(
      return ListenerSubscription(remove)
    }
  
@@ -2520,7 +2527,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f32
    override fun addOnInspectorHiddenListener(listener: Callback<() -> Unit>): ListenerSubscription {
      inspectorHiddenListeners.add(listener)
      val remove: Callback<() -> Unit> =
-@@ -415,18 +796,18 @@ private constructor(
+@@ -415,18 +803,18 @@ private constructor(
    companion object : HybridNavigationSplitSpec.Companion {
      override fun constructor(): HybridNavigationSplit {
        val context = AndroidHost.context
@@ -2548,7 +2555,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f32
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
-index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c8fe433d0 100644
+index 2416276c830cd3ce814298512e18e1af3bb6133f..e22a45732a8ac4ff0f2822357c6504060af4b142 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
 @@ -1,6 +1,8 @@
@@ -2959,27 +2966,34 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        } else {
          transaction.hide(fragment)
          transaction.setMaxLifecycle(fragment, Lifecycle.State.STARTED)
-@@ -472,14 +704,32 @@ private constructor(
+@@ -472,14 +704,39 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      active?.sharedElementEnterTransition = sharedTransition
 +    if (previous !== next) finishTransition()
 +    // A hidden screen drops its images and toolbar actions, so the outgoing side is an async snapshot.
 +    val outgoingView = previous?.fragment?.view
-+    val pushedOver = if (axis && pushing) outgoingView?.let(::PendingSnapshot) else null
++    val barColumn = if (axis) dockedBarColumn(content) else null
++    // A push from a tab's root takes the tab bar away with the old screen, so its picture goes too.
++    val barBelow = if (pushing && barColumn != null && outgoingView != null) barHeightBelow(outgoingView, barColumn) else 0
++    val pushedOver = if (axis && pushing) outgoingView?.let { PendingSnapshot(it, barBelow) } else null
 +    val poppedOver =
 +      if (!axis || pushing) null
 +      else takePoppedSnapshot() ?: outgoingView?.let { PendingSnapshot(it)::await }
-+    val outgoingBounds = outgoingView?.let { Rect(0, 0, it.width, it.height) }
++    val outgoingBounds = outgoingView?.let { Rect(0, 0, it.width, it.height + barBelow) }
      try {
        transaction.commitNow()
 +      if (previous !== next) outgoingView?.alpha = 1f
        displayedScreen = next
 +      val incomingView = active?.view
 +      if (incomingView != null && poppedOver != null && outgoingBounds != null) {
-+        transition = ScreenAxisTransition(content, incomingView, poppedOver, outgoingBounds, forward = false).also { it.start() }
++        transition = ScreenAxisTransition(
++          content, incomingView, poppedOver, outgoingBounds, forward = false, coverHost = barColumn ?: content,
++        ).also { it.start() }
 +      } else if (incomingView != null && pushedOver != null && outgoingBounds != null) {
-+        transition = ScreenAxisTransition(content, incomingView, pushedOver::await, outgoingBounds, forward = true).also { it.start() }
++        transition = ScreenAxisTransition(
++          content, incomingView, pushedOver::await, outgoingBounds, forward = true, coverHost = barColumn ?: content,
++        ).also { it.start() }
 +      } else {
 +        SnapshotBitmapPool.release(poppedOver?.invoke())
 +        pushedOver?.discard()
@@ -2993,7 +3007,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
    }
  
    private fun updateModals(manager: FragmentManager, animated: Boolean) {
-@@ -522,6 +772,11 @@ private constructor(
+@@ -522,6 +779,11 @@ private constructor(
      notifyPop(removed.size)
    }
  
@@ -3005,7 +3019,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
    private fun sharedElementTransition(
      transaction: FragmentTransaction,
      previous: HybridNavigationScreen,
-@@ -558,6 +813,8 @@ private constructor(
+@@ -558,6 +820,8 @@ private constructor(
    }
  
    companion object : HybridNavigationStackSpec.Companion {
@@ -4842,10 +4856,10 @@ index 65de1bb71e32d6a07c4f1f3aaf7f7428b1a58573..6f30b5fdd8e527f665c0e5d4efcacac1
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt b/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee292b2642
+index 0000000000000000000000000000000000000000..b950f674662f585e2e9701e3a59ed3241a6c5f99
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,206 @@
 +package com.margelo.nitro.navigation
 +
 +import android.animation.Animator
@@ -4860,13 +4874,43 @@ index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee
 +import android.view.ViewTreeObserver
 +import android.view.animation.LinearInterpolator
 +import android.view.animation.PathInterpolator
++import android.widget.LinearLayout
 +import android.widget.Toolbar
 +
 +/**
++ * The column the tabs dock their bar in, when [host] sits above the bar in it. The bar leaves with
++ * a push from a tab's root and returns with the pop back to it, so the transition covers its place.
++ */
++internal fun dockedBarColumn(host: View): ViewGroup? {
++  val column = AndroidNavigationChrome.bottomBar?.get()?.parent as? LinearLayout ?: return null
++  if (column.orientation != LinearLayout.VERTICAL) return null
++  var parent = host.parent
++  while (parent != null && parent !== column) parent = parent.parent
++  return if (parent === column) column else null
++}
++
++/**
++ * How far the bar reaches below [view], which it sits right under, as the last frame drew it: the
++ * push that hides the bar can reach the bar first, and the bar's layout keeps its place until then.
++ */
++internal fun barHeightBelow(view: View, column: ViewGroup): Int {
++  val bar = AndroidNavigationChrome.bottomBar?.get() ?: return 0
++  if (bar.parent !== column || !bar.isLaidOut || bar.height == 0) return 0
++  val bounds = Rect(0, 0, view.width, view.height)
++  runCatching { column.offsetDescendantRectToMyCoords(view, bounds) }.onFailure { return 0 }
++  return if (kotlin.math.abs(bar.top - bounds.bottom) <= 1) bar.bottom - bounds.bottom else 0
++}
++
++/**
 + * Claude's push and pop: the old screen stays as a snapshot until the new one has drawn its
-+ * content, then the new one slides in from the side it comes from while the two crossfade.
++ * content, then the new one slides in from the side it comes from while the snapshot fades off it.
 + * React renders a pushed screen's content frames after the screen itself, and tears a popped
 + * one down before the stack hears of it, so neither can animate as a live view.
++ *
++ * The new screen stays opaque under the fading snapshot, like Android's own screen changes:
++ * fading both lets the lighter chrome behind them show through the whole screen. [coverHost]
++ * also holds the tab bar that leaves on a push and returns on a pop, so the snapshot covers
++ * the bar's place until the new screen has taken it.
 + */
 +internal class ScreenAxisTransition(
 +  private val host: ViewGroup,
@@ -4874,12 +4918,21 @@ index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee
 +  private val takeOutgoing: () -> Bitmap?,
 +  private val outgoingBounds: Rect,
 +  private val forward: Boolean,
++  private val coverHost: ViewGroup = host,
 +) {
-+  constructor(host: ViewGroup, incoming: View, outgoing: Bitmap, outgoingBounds: Rect, forward: Boolean) :
-+    this(host, incoming, { outgoing }, outgoingBounds, forward)
++  constructor(
++    host: ViewGroup,
++    incoming: View,
++    outgoing: Bitmap,
++    outgoingBounds: Rect,
++    forward: Boolean,
++    coverHost: ViewGroup = host,
++  ) : this(host, incoming, { outgoing }, outgoingBounds, forward, coverHost)
 +
 +  private var outgoing: Bitmap? = null
 +  private var drawable: BitmapDrawable? = null
++  // The snapshot's place in [coverHost].
++  private val coverBounds = Rect()
 +  private val startedAt = SystemClock.uptimeMillis()
 +  private var animator: ValueAnimator? = null
 +  private var finished = false
@@ -4903,8 +4956,8 @@ index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee
 +  }
 +
 +  fun start() {
-+    // The tab bar can leave as this starts, and the new screen would show where it was.
-+    incoming.alpha = 0f
++    coverBounds.set(outgoingBounds)
++    if (coverHost !== host) coverHost.offsetDescendantRectToMyCoords(host, coverBounds)
 +    if (!forward && hasContent(incoming)) {
 +      host.viewTreeObserver.addOnPreDrawListener(startOnFirstPreDraw)
 +      host.invalidate()
@@ -4919,7 +4972,7 @@ index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee
 +    host.viewTreeObserver.removeOnPreDrawListener(coverBeforeDraw)
 +    val bitmap = takeOutgoing() ?: return finish()
 +    outgoing = bitmap
-+    drawable = BitmapDrawable(host.resources, bitmap).apply { bounds = outgoingBounds }.also { host.overlay.add(it) }
++    drawable = BitmapDrawable(host.resources, bitmap).apply { bounds = coverBounds }.also { coverHost.overlay.add(it) }
 +  }
 +
 +  fun finish() {
@@ -4931,7 +4984,7 @@ index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee
 +    animator = null
 +    incoming.alpha = 1f
 +    incoming.translationX = 0f
-+    drawable?.let { host.overlay.remove(it) }
++    drawable?.let { coverHost.overlay.remove(it) }
 +    drawable = null
 +    val taken = outgoing ?: takeOutgoing()
 +    outgoing = null
@@ -4943,7 +4996,7 @@ index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee
 +  // requestLayout to settle or for one more draw cost three to four frames on each push.
 +  private fun waitForContent() {
 +    if (finished) return
-+    if (incoming.isLaidOut && hasContent(incoming)) {
++    if (incoming.isLaidOut && hasContent(incoming) && fillsCover()) {
 +      animate(initialPlayTimeMs = FIRST_FRAME_MS)
 +    } else if (SystemClock.uptimeMillis() - startedAt >= MAX_WAIT_MS) {
 +      incoming.afterNextDraw { animate() }
@@ -4963,11 +5016,10 @@ index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee
 +    fun apply(t: Float) {
 +      val fade = (t * SLIDE_MS / FADE_MS).coerceIn(0f, 1f)
 +      val moved = ease.getInterpolation(t)
-+      incoming.alpha = fade
 +      incoming.translationX = slide * (1f - moved)
 +      drawable.alpha = ((1f - fade) * 255).toInt()
 +      val dx = (-slide * moved).toInt()
-+      drawable.setBounds(outgoingBounds.left + dx, outgoingBounds.top, outgoingBounds.right + dx, outgoingBounds.bottom)
++      drawable.setBounds(coverBounds.left + dx, coverBounds.top, coverBounds.right + dx, coverBounds.bottom)
 +    }
 +    apply((initialPlayTimeMs.toFloat() / SLIDE_MS).coerceIn(0f, 1f))
 +    animator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -4982,6 +5034,16 @@ index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee
 +      start()
 +      if (initialPlayTimeMs > 0L) currentPlayTime = initialPlayTimeMs
 +    }
++  }
++
++  // A pushed screen grows into the tab bar's place a few frames after the bar leaves; fading
++  // before then shows the empty space between them.
++  private fun fillsCover(): Boolean {
++    if (!forward || coverHost === host) return true
++    val reach = Rect(0, 0, incoming.width, incoming.height)
++    // Throws once the screen has left the hierarchy, and then there is nothing to wait for.
++    runCatching { coverHost.offsetDescendantRectToMyCoords(incoming, reach) }.onFailure { return true }
++    return reach.bottom >= coverBounds.bottom - 1
 +  }
 +
 +  // Something besides the header has a size, so React has rendered the screen's content.
@@ -5006,10 +5068,10 @@ index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt b/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..45a51758149c171b4b19e5934662f14d3bc4b013
+index 0000000000000000000000000000000000000000..53cbf8009dce67ffd82b3a63d20ab3c00bfb5ae1
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,153 @@
 +package com.margelo.nitro.navigation
 +
 +import android.graphics.Bitmap
@@ -5068,10 +5130,11 @@ index 0000000000000000000000000000000000000000..45a51758149c171b4b19e5934662f14d
 +}
 +
 +/**
-+ * A copy of the view's pixels that finishes in the background. The copy reads the frame already on
-+ * screen, so it runs while the main thread commits the next screen instead of making it wait.
++ * A copy of the view's pixels, and [extraBottom] more below it, that finishes in the background.
++ * The copy reads the frame already on screen, so it runs while the main thread commits the next
++ * screen instead of making it wait.
 + */
-+internal class PendingSnapshot(view: View) {
++internal class PendingSnapshot(view: View, extraBottom: Int = 0) {
 +  private val done = CountDownLatch(1)
 +  @Volatile private var bitmap: Bitmap? = null
 +  @Volatile private var discarded = false
@@ -5082,11 +5145,12 @@ index 0000000000000000000000000000000000000000..45a51758149c171b4b19e5934662f14d
 +      ?.takeIf { view.isAttachedToWindow && view.rootView === it.decorView }
 +    if (view.width > 0 && view.height > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null) {
 +      val targetW = ((view.width * SNAPSHOT_SCALE_NUM) / SNAPSHOT_SCALE_DEN).coerceAtLeast(1)
-+      val targetH = ((view.height * SNAPSHOT_SCALE_NUM) / SNAPSHOT_SCALE_DEN).coerceAtLeast(1)
++      val height = view.height + extraBottom
++      val targetH = ((height * SNAPSHOT_SCALE_NUM) / SNAPSHOT_SCALE_DEN).coerceAtLeast(1)
 +      val target = SnapshotBitmapPool.obtain(targetW, targetH)
 +      val location = IntArray(2)
 +      view.getLocationInWindow(location)
-+      val source = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
++      val source = Rect(location[0], location[1], location[0] + view.width, location[1] + height)
 +      try {
 +        PixelCopy.request(window, source, target, { result ->
 +          var releaseTarget = false
