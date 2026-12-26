@@ -9452,7 +9452,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command));
         if (
           [...queuedMessages.values()].some((message) => {
-            if (message.createdBy !== "agent") return false;
+            if (
+              message.createdBy !== "agent" ||
+              // Automatic wakes and completions are not messages the agent sent.
+              message.notification !== undefined ||
+              message.delegatedCompletion !== undefined
+            ) {
+              return false;
+            }
             if (command.linkedSender !== undefined) {
               return (
                 message.linkedSender?.environmentId === command.linkedSender.environmentId &&
