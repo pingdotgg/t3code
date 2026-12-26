@@ -87,11 +87,12 @@ describe("partitionThreadList", () => {
       now: "2026-04-10T12:00:00.000Z",
       workingShelfEnabled: true,
       inboxReturnAt: (thread) =>
-        thread.id === activeA.id ? Date.parse("2026-04-11T00:00:00.000Z") : undefined,
+        thread.id === activeB.id ? Date.parse("2026-04-11T00:00:00.000Z") : undefined,
       sortSections: sorters,
       isWorking,
     });
-    expect(boostedInbox.activeThreads[0]?.id).toBe(activeA.id);
+    expect(boostedInbox.activeThreads).not.toBe(firstInbox.activeThreads);
+    expect(boostedInbox.activeThreads[0]?.id).toBe(activeB.id);
 
     // Standard mode also reuses active sort when an unrelated settled thread updates.
     const settled = {
