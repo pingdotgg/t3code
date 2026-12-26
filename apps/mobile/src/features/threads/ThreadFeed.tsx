@@ -5087,7 +5087,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     props.latestRun === null && runlessWorkActive ? lastRunlessFoldRunId(props.feed) : null,
     previousTurn,
   );
-  if (previousTurn?.runId !== latestTurn?.runId || previousTurn?.status !== latestTurn?.status) {
+  if (previousTurn !== latestTurn) {
     setPreviousTurn(latestTurn);
     setInteractionState((current) => {
       const next = runFoldsAfterLatestTurnChange(current.runFolds, previousTurn, latestTurn, {

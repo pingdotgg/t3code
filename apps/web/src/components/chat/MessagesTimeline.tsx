@@ -659,11 +659,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : null,
     previousTurn,
   );
-  if (
-    observedTurn.identity !== listIdentityKey ||
-    previousTurn?.runId !== latestTurn?.runId ||
-    previousTurn?.status !== latestTurn?.status
-  ) {
+  if (observedTurn.identity !== listIdentityKey || previousTurn !== latestTurn) {
     setObservedTurn({ identity: listIdentityKey, turn: latestTurn });
     setRunFolds((folds) =>
       runFoldsAfterLatestTurnChange(folds, previousTurn, latestTurn, {

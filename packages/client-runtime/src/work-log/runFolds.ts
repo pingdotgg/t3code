@@ -7,7 +7,7 @@ export interface RunFolds {
   readonly autoExpandedRunIds: ReadonlySet<RunId>;
 }
 
-export interface LatestTurn {
+interface LatestTurn {
   readonly runId: RunId;
   readonly status: OrchestrationV2RunStatus;
 }
@@ -62,18 +62,23 @@ export function runlessFoldRunId(promptId: string): RunId {
 
 /**
  * The turn the fold rule follows. A provider-native child thread never gets app runs, so its live
- * response stands in for one, and stays the latest turn as completed once its work stops.
+ * response stands in for one, and stays the latest turn as completed once its work stops. Returns
+ * `previous` itself while neither the turn nor its status changed.
  */
 export function latestFoldTurn(
   latestRun: LatestTurn | null,
   liveRunlessFoldId: RunId | null,
   previous: LatestTurn | null,
 ): LatestTurn | null {
-  if (latestRun !== null) return latestRun;
-  if (liveRunlessFoldId !== null) return { runId: liveRunlessFoldId, status: "running" };
-  return previous?.runId.startsWith(RUNLESS_FOLD_PREFIX)
-    ? { runId: previous.runId, status: "completed" }
-    : null;
+  let latest = latestRun;
+  if (latest === null && liveRunlessFoldId !== null) {
+    latest = { runId: liveRunlessFoldId, status: "running" };
+  } else if (latest === null && previous?.runId.startsWith(RUNLESS_FOLD_PREFIX)) {
+    latest = { runId: previous.runId, status: "completed" };
+  }
+  return latest?.runId === previous?.runId && latest?.status === previous?.status
+    ? previous
+    : latest;
 }
 
 /** Whether the previous latest turn ended in this change, including when the next one replaced it at once. */
