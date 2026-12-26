@@ -1499,6 +1499,74 @@ it.effect.each([false, true])(
     }),
 );
 
+it.effect.each(["running", "waking"] as const)(
+  "a superseded session with %s background work outlives the next turn's start",
+  (phase) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const superseded = yield* Deferred.make<void>();
+      const working = yield* Ref.make(true);
+      const probed = yield* Queue.unbounded<void>();
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      const probe = (value: Effect.Effect<boolean>) =>
+        value.pipe(Effect.tap(() => Queue.offer(probed, undefined)));
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-superseded-working");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const runtime = yield* manager.open(input);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* runtime.resumeThread({ providerThread });
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          Deferred.succeed(superseded, undefined),
+        );
+        // Waiting for the close too makes a lost session fail here instead of hanging.
+        yield* Effect.raceFirst(Queue.take(probed), Queue.take(eventStreamsEnded));
+        assert.strictEqual(yield* manager.open(input), runtime);
+
+        yield* Ref.set(working, false);
+        assert.notStrictEqual(yield* manager.open(input), runtime);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            eventStreamsEnded,
+            superseded,
+            ...(phase === "running"
+              ? {
+                  hasPendingBackgroundWork: probe(Ref.get(working)),
+                  // OpenCode's shape: the work outlives an ordinary release, but not this one.
+                  backgroundTasksEndWithProcess: false,
+                }
+              : {
+                  runtime: {
+                    releaseOnNetworkChange: probe(
+                      Ref.get(working).pipe(Effect.map((waking) => !waking)),
+                    ),
+                  },
+                }),
+          }),
+        ),
+      );
+    }),
+);
+
 const NO_MAC = "00:00:00:00:00:00";
 it.effect.each<{
   readonly outcome: string;

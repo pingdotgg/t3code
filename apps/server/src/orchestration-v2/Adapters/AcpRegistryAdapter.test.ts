@@ -310,10 +310,12 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   };
 
   let published: AcpRegistryLiveConfiguration | undefined;
+  let coordinator: AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator["Service"];
   const coordinatorLayer = Layer.effect(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     Effect.gen(function* () {
       const base = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      coordinator = base;
       if (options.liveConfiguration !== undefined) {
         yield* base.publishLiveConfiguration(instanceId, options.liveConfiguration);
       }
@@ -407,6 +409,7 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
     offers,
     offered,
     latestPublished: () => published,
+    coordinator: () => coordinator,
     awaitMarker,
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
@@ -778,6 +781,32 @@ describe("AcpRegistryAdapter", () => {
             ],
           );
         }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("an open session accepts a custom model added after it started", () =>
+      Effect.gen(function* () {
+        const reg = yield* openRegistryHarness({
+          settings: { agentId: "fixture-agent", authMethodId: "test" },
+          storedModel: "listed",
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentCapabilities: { loadSession: false },
+              authMethods: [{ id: "test", name: "Test" }],
+            }),
+            configOptions: [selectOpt("model", "model", "listed", ["listed"])],
+            onPrompt: () => Effect.succeed(END_TURN),
+          },
+        });
+        yield* reg.coordinator().provideCustomModels(reg.instanceId, ["added-model"]);
+        const { terminal } = yield* reg.thread.turn("test prompt", {
+          modelSelection: { instanceId: reg.instanceId, model: "added-model" },
+        });
+        assert.equal(terminal.status, "completed", terminal.failure?.message);
+        assert.deepEqual(reg.controller().configWrites(), [
+          { configId: "model", value: "added-model" },
+        ]);
+      }).pipe(Effect.provide(layerTest)),
     );
 
     // github/copilot-cli#5363: session/new reports built-in defaults, so selected model + shown effort must be written.
