@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { expect as expectElement } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { sourceControlBrowserApp } from "../../../testkit/PlayApp.ts";
@@ -32,7 +33,8 @@ const PAGES: Record<
   { readonly paths: ReadonlyArray<string>; readonly next: string | null }
 > = {
   first: { paths: ["src/f0.ts", "src/f1.ts", "src/f2.ts"], next: "p2" },
-  p2: { paths: ["src/f3.ts", "src/f4.ts", "src/f5.ts"], next: null },
+  // Enough files that the first leaves the list's overscan.
+  p2: { paths: Array.from({ length: 7 }, (_, index) => `src/f${index + 3}.ts`), next: null },
 };
 
 // The memory host, with the pull request's diff in two pages.
@@ -216,4 +218,85 @@ it.live("Space scrolls the Code tab instead of typing into chat, as apps/web (#5
       sourceControlBrowserApp({ storage: { local: { "t3code:client-settings:v1": `{}` } } }),
     ),
   ),
+);
+
+/** Chromium before 137 has no composed ranges, and Safari 16.4 no shadow selection at all. */
+const withoutSelectionApis = (shadowSelection: boolean) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const { getComposedRanges } = Selection.prototype;
+      const own = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, "getSelection");
+      Reflect.deleteProperty(Selection.prototype, "getComposedRanges");
+      if (!shadowSelection) Reflect.deleteProperty(ShadowRoot.prototype, "getSelection");
+      return { getComposedRanges, own };
+    }),
+    ({ getComposedRanges, own }) =>
+      Effect.sync(() => {
+        Selection.prototype.getComposedRanges = getComposedRanges;
+        if (own) Object.defineProperty(ShadowRoot.prototype, "getSelection", own);
+      }),
+  );
+
+it.live.each([
+  { engine: "with composed ranges", setUp: Effect.void },
+  { engine: "without composed ranges", setUp: withoutSelectionApis(true) },
+  { engine: "without shadow selections", setUp: withoutSelectionApis(false) },
+])(
+  "copies a selection after its whole file has scrolled out of the Code tab, $engine, as apps/web (#64690)",
+  ({ setUp }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* setUp;
+        const container = yield* mountTab;
+        const loadMore = () =>
+          [...container.querySelectorAll("button")].find(
+            (button) => button.textContent?.trim() === "Load more files",
+          );
+        // Every page, from the top, where an earlier test may have left the tab elsewhere.
+        yield* Effect.promise(() =>
+          poll(() => {
+            loadMore()?.click();
+            const scroller = scrollerOf(container);
+            if (scroller !== null) scroller.scrollTop = 0;
+            return (
+              container.textContent?.includes("10 files") === true &&
+              row(container, "src/f0.ts", 6) !== null
+            );
+          }).toBe(true),
+        );
+        // A drag, because Safari 16.4 leaves only the pointer to go by.
+        yield* Effect.promise(() =>
+          userEvent.dragAndDrop(row(container, "src/f0.ts", 1)!, row(container, "src/f0.ts", 6)!, {
+            // From the end of line 1: the gutter's comment button covers the start of a row.
+            sourcePosition: { x: 400, y: 8 },
+            targetPosition: { x: 400, y: 8 },
+          }),
+        );
+        const scroller = scrollerOf(container)!;
+        yield* Effect.promise(() =>
+          poll(() => {
+            scroller.scrollTop += 2000;
+            return container.querySelector('[data-key="src/f0.ts"]');
+          }).toBeNull(),
+        );
+
+        const clipboardData = new DataTransfer();
+        (document.activeElement ?? document.body).dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+        );
+        expect(clipboardData.getData("text/plain")).toBe(
+          "\n" +
+            Array.from(
+              { length: 5 },
+              (_, index) => `export const line${index + 2} = ${index + 1};`,
+            ).join("\n"),
+        );
+      }),
+    ).pipe(
+      Effect.provide(
+        sourceControlBrowserApp({
+          storage: { local: { "t3code:client-settings:v1": `{"diffFilesCollapsed":false}` } },
+        }),
+      ),
+    ),
 );

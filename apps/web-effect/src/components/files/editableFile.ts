@@ -21,7 +21,7 @@ import {
   PREFERRED_HIGHLIGHTER,
   toLineRange,
 } from "../../lib/pierreDiff.ts";
-import { SourceSelection } from "../../lib/sourceSelection.ts";
+import { fileRows, SourceSelection } from "@t3tools/client-runtime/source-selection";
 import { countLineBreaks } from "./lineBreaks.ts";
 import { markLongLineNotes } from "../../lib/longLineNotes.ts";
 
@@ -587,8 +587,10 @@ export const RenderReadOnlyFile = Mount.makeStream(
         // apps/web's resolveQuoteSelection: the selection's own boxes, else its mounted lines.
         const reportText = () => {
           const root = node.querySelector("diffs-container")?.shadowRoot ?? null;
-          const range = root === null ? null : selection.selectedLineRange(root, contents);
-          if (root === null || range === null) return clearText();
+          const lines =
+            root === null ? null : selection.selectedLineRange(root, fileRows(contents));
+          if (root === null || lines === null) return clearText();
+          const range = { start: lines.startLine, end: lines.endLine };
           const bounds = node.getBoundingClientRect();
           let rects: Array<DOMRect> = [];
           try {
