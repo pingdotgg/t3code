@@ -51,7 +51,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { formatFullTimestamp } from "~/timestampFormat";
 
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
@@ -94,6 +94,7 @@ import {
   readableFailure,
   visibleBody,
   type PullRequestChatSubject,
+  type PullRequestCodeReveal,
   type PullRequestConversationItem,
   type PullRequestFinding,
 } from "./pullRequestDetail.logic";
@@ -117,6 +118,7 @@ import {
 import { PullRequestReactionBar } from "./PullRequestReactions";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
@@ -187,20 +189,39 @@ function CommentIdentity({
   );
 }
 
+type OpenFile = (path: string, at?: PullRequestCodeReveal["at"]) => void;
+
 function CommentLocation({
   comment,
   thread,
+  onOpenFile,
 }: {
   comment: PullRequestComment;
   thread: PullRequestConversationThread | undefined;
+  onOpenFile: OpenFile | undefined;
 }) {
+  const gt = useGT();
   const path = thread?.path ?? comment.path;
   if (!path) return null;
   const label = `${path}${thread?.line ? `:${thread.line}` : ""}`;
   return (
     <div className="mt-2 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-      <SharedTooltipTrigger render={<span className="truncate font-mono" />} label={label}>
-        {label}
+      <SharedTooltipTrigger
+        render={
+          onOpenFile ? (
+            <InlineButton
+              tone="muted"
+              className="min-w-0 shrink"
+              aria-label={gt`Open ${{ path: label }} in Code`}
+              onClick={() => onOpenFile(path, thread && reviewThreadDiffFocus(thread))}
+            />
+          ) : (
+            <span className="flex min-w-0" />
+          )
+        }
+        label={label}
+      >
+        <span className="truncate font-mono font-normal">{label}</span>
       </SharedTooltipTrigger>
       {thread?.isOutdated ? (
         <span className="shrink-0">
@@ -330,6 +351,7 @@ function CollapsedComment({
   replies = null,
   moreReplies = null,
   onAddToChat,
+  onOpenFile,
   openKey,
 }: {
   comment: PullRequestComment;
@@ -344,6 +366,7 @@ function CollapsedComment({
   replies?: ReactNode;
   moreReplies?: ReactNode;
   onAddToChat?: (() => void) | undefined;
+  onOpenFile: OpenFile | undefined;
   openKey: string;
 }) {
   const gt = useGT();
@@ -386,7 +409,7 @@ function CollapsedComment({
             {onAddToChat ? <AddToChatButton onClick={onAddToChat} /> : null}
             {reactionBar}
           </div>
-          <CommentLocation comment={comment} thread={thread} />
+          <CommentLocation comment={comment} thread={thread} onOpenFile={onOpenFile} />
           {!open && body ? (
             <CollapsibleTrigger
               dir={markdownProseDirection(body)}
@@ -550,6 +573,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   fixCheckLabel: requestedFixCheckLabel,
   onFixFinding,
   onAddToChat,
+  onOpenFile,
   onRefresh,
   onRefreshChecks = onRefresh,
 }: {
@@ -572,6 +596,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
+  /** Absent where the host serves no diff, so there is no Code tab to open. */
+  onOpenFile?: OpenFile;
   onRefresh: () => void;
   onRefreshChecks?: () => void;
 }) {
@@ -716,7 +742,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const location = parsePullRequestAnchor(revealUrl);
+  // An artifacts link only stays on Summary when there is no Artifacts tab.
+  const location = parsePullRequestAnchor(revealUrl, false);
   const nextChecksReveal = location?.kind === "checks" ? 1 : 0;
   const nextDescriptionReveal = location?.kind === "summary" && location.anchor !== "top" ? 1 : 0;
   const [reveals, setReveals] = useState(() => ({
@@ -967,7 +994,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         </div>
         {reply ? null : (
           <div className="px-3">
-            <CommentLocation comment={comment} thread={thread} />
+            <CommentLocation comment={comment} thread={thread} onOpenFile={onOpenFile} />
           </div>
         )}
         {body === null && !canEditPullRequestComment(detail, comment) ? null : (
@@ -1013,6 +1040,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           replies={replies}
           moreReplies={moreReplies}
           onAddToChat={onAddToChat && chat !== null ? () => onAddToChat(chat) : undefined}
+          onOpenFile={onOpenFile}
           reactionBar={reactionBarFor(comment)}
           resolveButton={resolveButtonFor(thread)}
           openKey={`${commentEditing.viewKey}:${item.kind}:${item.id}`}

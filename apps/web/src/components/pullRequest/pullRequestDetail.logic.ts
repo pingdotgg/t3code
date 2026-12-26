@@ -13,6 +13,7 @@ import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
+import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import {
   allowedPullRequestUpdateMethods,
@@ -1371,6 +1372,13 @@ export function buildPullRequestContext(input: PullRequestContextMetadata): Revi
   return pullRequestContextComment(input, []);
 }
 
+/** A file the Code tab is asked to show, at one of its lines when given. `nonce` tells asks apart. */
+export interface PullRequestCodeReveal {
+  readonly path: string;
+  readonly at?: GuideDiffFocus | undefined;
+  readonly nonce: number;
+}
+
 /** A remark the reader can bring into the chat: a conversation on a line, or one comment. */
 export type PullRequestChatSubject = Extract<PullRequestFinding, { kind: "thread" | "comment" }>;
 
@@ -1539,7 +1547,7 @@ export function buildAddSelectionToAgentHandoff(input: {
   readonly request: string;
 }): FixFindingsHandoff {
   return {
-    prompt: bounded(input.request),
+    prompt: input.request,
     reviewComments: [
       pullRequestContextComment(input, []),
       {

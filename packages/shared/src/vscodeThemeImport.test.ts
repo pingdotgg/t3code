@@ -148,6 +148,8 @@ describe("VS Code theme import", () => {
         { scope: "markup.heading", settings: { fontStyle: "bold" } },
         { scope: "variable", settings: { fontStyle: "italic bold" } },
         { scope: "variable.parameter", settings: { fontStyle: "" } },
+        { scope: "markup.inserted.diff", settings: { foreground: "#a6e3a1" } },
+        { scope: "markup.deleted", settings: { foreground: "#f38ba8" } },
       ],
     });
     expect(theme.syntax?.dark).toMatchObject({
@@ -155,6 +157,8 @@ describe("VS Code theme import", () => {
       operator: { color: "#ff00ff" },
       string: { color: "#00ff00" },
       comment: { color: "#888c10", font_style: "italic", font_weight: 700 },
+      "diff.plus": { color: "#a6e3a1" },
+      "diff.minus": { color: "#f38ba8" },
       foreground: { color: "#aabbcc" },
     });
     expect(theme.syntax?.dark?.title).toEqual({ font_weight: 700 });

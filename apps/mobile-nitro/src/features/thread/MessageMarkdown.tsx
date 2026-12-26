@@ -10,6 +10,7 @@ import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import {
   findLatestTurnChangingFile,
   type ThreadCheckpointSummary,
@@ -160,7 +161,7 @@ function threadFilePaths(
   // apps/mobile offers "Save or share" only for a file it knows how to hand over.
   const shareable =
     fullPath !== null && dot >= 0 && hostPreviewMimeTypeFromExtension(name.slice(dot)) !== null;
-  return { open: relativePath ?? resolved, fullPath, relativePath, shareable };
+  return { open: projectPanelPath(relativePath ?? resolved), fullPath, relativePath, shareable };
 }
 
 type MessageReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
@@ -479,7 +480,7 @@ function openMessageLink(
       }
       // The lookup asks the server, and the thread can be left before it answers.
       void lookup.then((found) => {
-        if (navigation.isFocused()) open(found ?? paths.open);
+        if (navigation.isFocused()) open(found === null ? paths.open : projectPanelPath(found));
       });
       return;
     }
@@ -815,6 +816,7 @@ interface InlineAssetEntry {
  * Resolves signed server URLs and rewrites those destinations before handing the markdown to native.
  */
 function InlineResolvedMarkdown(props: {
+  readonly mathScrollKey: string | undefined;
   readonly text: string;
   readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
@@ -864,6 +866,7 @@ function InlineResolvedMarkdown(props: {
       ))}
       <Markdown
         text={rewrittenText}
+        mathScrollKey={props.mathScrollKey}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}
@@ -1164,9 +1167,19 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [threadRef, mediaContext, mediaSizes, gallery, onLinkPress],
   );
 
+  const sourceItemId = props.reply?.sourceItemId;
+  const sourceThreadId = props.reply?.sourceThreadId;
+  const mathScrollKey = useMemo(
+    () =>
+      Platform.OS === "android" && sourceItemId
+        ? JSON.stringify([threadRef.environmentId, sourceThreadId, sourceItemId])
+        : undefined,
+    [threadRef.environmentId, sourceThreadId, sourceItemId],
+  );
   if (inlineAssets.length > 0) {
     return (
       <InlineResolvedMarkdown
+        mathScrollKey={mathScrollKey}
         text={videoLinks?.text ?? text}
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
@@ -1186,6 +1199,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   return (
     <Markdown
+      mathScrollKey={mathScrollKey}
       text={videoLinks?.text ?? text}
       streaming={props.streaming}
       onLinkPress={openInlineLink}

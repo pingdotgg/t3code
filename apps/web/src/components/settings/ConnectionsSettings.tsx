@@ -141,6 +141,7 @@ import {
   NetworkAccessDescription,
 } from "./AuthorizedClientsSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
 import {
   AccessClientsSettings,
   ALL_CLIENTS_SECTION_ID,
@@ -189,6 +190,11 @@ const CLIENTS_FALLBACKS = {
   [AUTHORIZED_CLIENTS_TARGET]: ALL_CLIENTS_SECTION_ID,
   [CREATE_LINK_TARGET]: ALL_CLIENTS_SECTION_ID,
 };
+/** One environment's settings are in its own section. */
+const ENVIRONMENT_FALLBACKS = {
+  ...CLIENTS_FALLBACKS,
+  [ACCESS_SETTINGS_SECTION_ID]: "connections-environment",
+};
 
 function AccessSettings() {
   const { search } = useSettingsScope();
@@ -223,7 +229,11 @@ function AccessSettings() {
   }
   // Search and links name a section. All but the clients belong to one environment.
   const everyClient = target === ALL_CLIENTS_SECTION_ID;
-  const needsEnvironment = target !== "" && !everyClient && target !== AUTHORIZED_CLIENTS_TARGET;
+  const needsEnvironment =
+    target !== "" &&
+    !everyClient &&
+    target !== AUTHORIZED_CLIENTS_TARGET &&
+    target !== ACCESS_SETTINGS_SECTION_ID;
   if (several && environment !== null && (machine === null ? needsEnvironment : everyClient)) {
     return (
       <Navigate
@@ -250,9 +260,16 @@ function AccessSettings() {
     onCreateLink: (id: EnvironmentId) => openEnvironment(id, CREATE_LINK_TARGET),
   };
   return (
-    <SettingsPageContainer searchTargetFallbacks={CLIENTS_FALLBACKS}>
+    <SettingsPageContainer
+      searchTargetFallbacks={
+        several && machine === null ? CLIENTS_FALLBACKS : ENVIRONMENT_FALLBACKS
+      }
+    >
       {several && machine === null ? (
-        <AccessClientsSettings environmentId={null} {...links} />
+        <>
+          <AccessClientsSettings environmentId={null} {...links} />
+          <AccessSettingsSection />
+        </>
       ) : (
         // Keyed so pairing credentials and pending work never carry over to another environment.
         <ConnectionsSettingsContent
