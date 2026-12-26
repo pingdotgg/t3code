@@ -599,13 +599,17 @@ const makeLaptop = Effect.gen(function* () {
         ),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-  const callAsClient = (name: string, args: Record<string, unknown>) =>
+  const callAsClient = (
+    name: string,
+    args: Record<string, unknown>,
+    access: AuthMcpClientAccess = "read-only",
+  ) =>
     server.callTool({ name, arguments: args }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...scopeOf("outside-client"),
         requestNamespace: "client:session-1",
         thread: undefined,
-        client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
+        client: { sessionId: "session-1", label: "claude.ai", access },
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
@@ -924,7 +928,31 @@ it.effect("brings a repository to a linked environment, only through full access
       });
       expect(created.structuredContent).toMatchObject(register);
       expect((yield* Ref.get(seen)).clones).toEqual([clone]);
-      expect((yield* Ref.get(seen)).projects).toMatchObject([register]);
+
+      // An outside agent has no thread here, and is still an agent. A workflow step is not, and
+      // calls as every release has, with neither a thread nor the agent mark.
+      yield* a.callAsClient(
+        "t3_project_create",
+        { environmentId: box.environmentId, ...register },
+        "full-access",
+      );
+      yield* a.peers.call({
+        environmentId: box.environmentId,
+        tool: "t3_project_create",
+        arguments: register,
+        limits: { runtimeMode: "full-access", interactionMode: "default" },
+        success: Schema.Unknown,
+      });
+      expect((yield* Ref.get(seen)).projects).toMatchObject(
+        [true, true, false].map((refuseProjectWorktree) => ({
+          ...register,
+          refuseProjectWorktree,
+        })),
+      );
+      yield* Ref.update(seen, (current) => ({
+        ...current,
+        projects: current.projects.slice(0, 1),
+      }));
 
       // A plan-mode agent here may not, and nothing leaves.
       yield* Ref.set(b.bearers, []);

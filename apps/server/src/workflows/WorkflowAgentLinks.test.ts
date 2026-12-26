@@ -27,6 +27,7 @@ interface Call {
   readonly tool: string;
   readonly arguments: Record<string, unknown>;
   readonly runtimeMode: string;
+  readonly agentCall: boolean | undefined;
 }
 
 const TIMESTAMP = "2026-07-01T00:00:00.000Z";
@@ -86,6 +87,7 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: s
               tool: input.tool,
               arguments: input.arguments,
               runtimeMode: input.limits.runtimeMode,
+              agentCall: input.agentCall,
             });
             const answer = left.get(input.tool)?.shift();
             return isFailure(answer) ? Effect.fail(answer) : decodeAnswer(input.success, answer);
@@ -293,6 +295,8 @@ it.effect("registers a folder that is not a project there yet", () =>
           ["t3_thread_launch", "p-new"],
         ],
       );
+      // Sent as every release has: the environment there registers a folder it refuses an agent.
+      assert.isTrue(there.calls.every((call) => call.agentCall === undefined));
     }
   }),
 );

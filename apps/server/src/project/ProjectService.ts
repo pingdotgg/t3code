@@ -44,7 +44,7 @@ import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverride
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
-import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
+import { makeIsWorktreeContainer, makeLinkedWorktreeMainCheckout } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   discoverFolders,
@@ -57,6 +57,11 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  /**
+   * Refuses a linked worktree whose main checkout is already a project. Agents set it: they
+   * otherwise register each worktree they work in as one more project for the same repository.
+   */
+  readonly refuseProjectWorktree?: boolean;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
@@ -208,6 +213,12 @@ export class ProjectService extends Context.Service<
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
+const projectWorktreeDetail = (
+  workspaceRoot: string,
+  owner: Pick<ProjectStore.ProjectRow, "projectId" | "title">,
+) =>
+  `${workspaceRoot} is a Git worktree of project ${JSON.stringify(owner.title)} (${owner.projectId}), not a project of its own. To work in it, call t3_thread_launch with projectId ${JSON.stringify(owner.projectId)} and workspaceStrategy ${JSON.stringify({ type: "existing_worktree", worktreePath: workspaceRoot })}.`;
+
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
@@ -224,6 +235,7 @@ export const make = Effect.gen(function* () {
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
   );
+  const linkedWorktreeMainCheckout = yield* makeLinkedWorktreeMainCheckout;
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
@@ -345,6 +357,36 @@ export const make = Effect.gen(function* () {
     });
   });
   // A folder may be missing from disk: it shows as missing until it is restored or removed.
+  const rejectProjectWorktree = Effect.fn("ProjectService.rejectProjectWorktree")(function* (
+    projectId: ProjectId,
+    workspaceRoot: string,
+  ) {
+    const mainCheckout = yield* linkedWorktreeMainCheckout(workspaceRoot);
+    if (mainCheckout === undefined) return;
+    const failed = (cause: unknown) =>
+      new ProjectOperationError({ operation: "list-projects", projectId, cause });
+    let owner = Option.getOrUndefined(
+      yield* projects.findActiveByWorkspaceRoot(mainCheckout).pipe(Effect.mapError(failed)),
+    );
+    if (owner === undefined) {
+      // Git records resolved paths; the project may have been added through a symlink.
+      const target = normalizeProjectPathForComparison(mainCheckout);
+      for (const row of yield* projects.list().pipe(Effect.mapError(failed))) {
+        const real = yield* fileSystem
+          .realPath(row.workspaceRoot)
+          .pipe(Effect.orElseSucceed(() => row.workspaceRoot));
+        if (normalizeProjectPathForComparison(real) !== target) continue;
+        owner = row;
+        break;
+      }
+    }
+    if (owner === undefined) return;
+    return yield* new ProjectInvalidError({
+      projectId,
+      detail: projectWorktreeDetail(workspaceRoot, owner),
+    });
+  });
+
   const withDiscovered = (workspaceRoot: string, added: ReadonlyArray<ProjectTrackedFolder>) =>
     projectFolders({ workspaceRoot, trackedFolders: added }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -653,6 +695,9 @@ export const make = Effect.gen(function* () {
         createIfMissing: input.createWorkspaceRootIfMissing ?? false,
       });
       yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+      if (input.refuseProjectWorktree === true) {
+        yield* rejectProjectWorktree(input.projectId, workspaceRoot);
+      }
       const trackedFolders = yield* normalizeTrackedFolders(
         input.projectId,
         workspaceRoot,

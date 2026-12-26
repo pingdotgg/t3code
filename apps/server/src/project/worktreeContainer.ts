@@ -97,3 +97,35 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
     return false;
   });
 });
+
+/**
+ * The main checkout a linked worktree belongs to, read from the files Git links them with. A
+ * folder that is no linked worktree, a bare repository's worktree, and anything this cannot
+ * establish answer nothing.
+ */
+export const makeLinkedWorktreeMainCheckout = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  const read = (file: string) =>
+    fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => undefined));
+  const realPath = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => undefined));
+
+  return Effect.fn("ProjectService.linkedWorktreeMainCheckout")(function* (workspaceRoot: string) {
+    const gitfile = yield* read(path.join(workspaceRoot, ".git"));
+    const gitfileTarget = gitfile === undefined ? undefined : parseGitfileTarget(gitfile);
+    if (gitfileTarget === undefined) return undefined;
+    // A relative gitfile is relative to the folder itself, not to a symlink that reaches it.
+    const root = yield* realPath(workspaceRoot);
+    if (root === undefined) return undefined;
+    const gitDir = path.resolve(root, gitfileTarget);
+    // Only a linked worktree's Git directory names a common one; a submodule's does not.
+    const commonDirTarget = (yield* read(path.join(gitDir, "commondir")))?.trim();
+    if (commonDirTarget === undefined || commonDirTarget === "") return undefined;
+    const commonDir = yield* realPath(path.resolve(gitDir, commonDirTarget));
+    return commonDir === undefined || path.basename(commonDir) !== ".git"
+      ? undefined
+      : path.dirname(commonDir);
+  });
+});

@@ -829,6 +829,48 @@ it.effect("a launch binds only an existing checkout that is one of the project's
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("an agent cannot register a project's worktree as a second project", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-project-worktree-" }),
+    );
+    const repo = path.join(root, "repo");
+    const worktree = path.join(root, "feature");
+    const alias = path.join(root, "alias");
+    const outside = path.join(root, "outside");
+    yield* fileSystem.makeDirectory(repo);
+    yield* fileSystem.makeDirectory(outside);
+    const { projectId, built, call } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      workspaceRoot: repo,
+    });
+    const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
+    for (const args of [
+      ["init", "-b", "main"],
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+      ["worktree", "add", "-b", "feature", worktree],
+    ]) {
+      yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
+    }
+    yield* Effect.promise(() => NodeFSP.symlink(worktree, alias, "junction"));
+
+    for (const workspaceRoot of [worktree, alias]) {
+      const refused = (yield* call("t3_project_create", { title: "Feature", workspaceRoot })).at(
+        -1,
+      );
+      expect(refused?.result, workspaceRoot).toMatchObject({ code: "invalid_request" });
+      expect(JSON.stringify(refused?.result), workspaceRoot).toContain(projectId);
+    }
+    expect(
+      (yield* call("t3_project_create", { title: "Outside", workspaceRoot: outside })).at(-1)
+        ?.result,
+    ).toMatchObject({ workspaceRoot: outside });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a launch into a new worktree creates nothing when its base ref has no commit", () =>
   Effect.scoped(
     Effect.gen(function* () {

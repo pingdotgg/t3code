@@ -56,6 +56,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** A linked environment makes this request for one of its agents (`T3-Agent-Call`). */
+  readonly agentCall?: boolean | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
@@ -80,6 +82,22 @@ export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
  * it. Read only from a linked client.
  */
 export const SENDER_THREAD_HEADER = "t3-sender-thread";
+
+/**
+ * `T3-Agent-Call: 1`: a linked environment makes the request for one of its agents, which may
+ * have no thread to name in `T3-Sender-Thread`. Its workflows call without it, as every caller
+ * did before the header existed. Read only from a linked client.
+ */
+export const AGENT_CALL_HEADER = "t3-agent-call";
+
+/**
+ * Whether an agent asks. A linked call with neither a thread nor the mark is a workflow step
+ * there, or comes from a release before the mark, and is served as it always was.
+ */
+export const calledByAgent = (scope: McpInvocationScope): boolean =>
+  scope.client?.linked !== true ||
+  scope.client.agentCall === true ||
+  scope.client.senderThread !== undefined;
 
 /** A header because older peers reject unknown tool arguments. */
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
