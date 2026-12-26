@@ -8,7 +8,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { isMacPlatform } from "../../lib/utils";
 import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { BetterT3Mark } from "../BetterT3Mark";
-import { T3Wordmark } from "../T3Wordmark";
+import { T3AppIcon } from "../T3AppIcon";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -110,11 +110,7 @@ export function AboutApps({
       <div className="grid gap-3 @min-[34rem]/about:grid-cols-2">
         <AppCard
           id={id}
-          mark={
-            <span className="grid size-full place-items-center rounded-xl bg-foreground text-background">
-              <T3Wordmark className="w-8" />
-            </span>
-          }
+          mark={<T3AppIcon className="size-full rounded-xl" />}
           name="T3 Code"
           description={<T>The app itself: its server, your threads, and your agents.</T>}
           version={
@@ -144,7 +140,12 @@ export function AboutApps({
         <AppCard
           mark={<BetterT3Mark className="size-full" />}
           name="Better T3"
-          description={<T>The interface you are looking at: a calmer T3 Code for the Mac.</T>}
+          description={
+            <T>
+              The interface you are looking at: a calmer T3 Code for the Mac. Unofficial, and not
+              made, supported or endorsed by T3 Tools, Inc.
+            </T>
+          }
           version={
             BETTER_T3_BUILD ? (
               <>

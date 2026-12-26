@@ -1,6 +1,6 @@
 /**
  * The cells of the Better T3 icon in one color, shared with canvas renderers. They stand in for T3
- * Code's wordmark, which a published fork can't use (see TRADEMARK.md). The names stay upstream's.
+ * Code's wordmark in Wrapped and its shared card. The names stay upstream's.
  */
 export const T3_WORDMARK_VIEWBOX = {
   x: 0,
