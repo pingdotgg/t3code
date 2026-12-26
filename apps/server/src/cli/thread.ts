@@ -455,9 +455,13 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);
-  // An unknown id would otherwise resolve as a not-yet-created path under the cwd's project.
-  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(identifier)) {
-    return yield* new ThreadProjectNotFoundError({ identifier });
+  // A shell can leave a trailing CR on an id read from a CRLF file. Respect literal
+  // paths first, but never treat a padded id as a new file in the cwd's project.
+  const trimmedId = identifier.trim();
+  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(trimmedId)) {
+    const project = projects.find((project) => project.id === trimmedId);
+    if (project !== undefined) return project;
+    return yield* new ThreadProjectNotFoundError({ identifier: trimmedId });
   }
   const target = resolvedTarget ?? requestedPath;
   const roots = yield* Effect.forEach(projects, (project) =>
@@ -980,22 +984,32 @@ const launchTitle = (title: Option.Option<string>, message: string) =>
     }),
   });
 
-const launchWorkspaceStrategy = (input: {
+const launchWorkspaceStrategy = Effect.fnUntraced(function* (input: {
+  readonly local: boolean;
   readonly worktree: Option.Option<string>;
   readonly branch: Option.Option<string>;
-}) =>
-  Option.match(input.worktree, {
-    onNone: () =>
-      Option.isSome(input.branch)
-        ? Effect.fail(new ThreadUsageError({ detail: "--branch needs --worktree <base-ref>." }))
-        : Effect.void,
-    onSome: (baseRef) =>
-      Effect.succeed({
-        type: "worktree" as const,
-        baseRef,
-        ...Option.match(input.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
-      }),
-  });
+}) {
+  if (input.local) {
+    if (Option.isSome(input.worktree) || Option.isSome(input.branch)) {
+      return yield* new ThreadUsageError({
+        detail: "--local can't be combined with --worktree or --branch.",
+      });
+    }
+    return { type: "root" as const };
+  }
+  if (Option.isNone(input.worktree)) {
+    if (Option.isSome(input.branch)) {
+      return yield* new ThreadUsageError({ detail: "--branch needs --worktree <base-ref>." });
+    }
+    // The server applies the project's default for new threads.
+    return undefined;
+  }
+  return {
+    type: "worktree" as const,
+    baseRef: input.worktree.value,
+    ...Option.match(input.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
+  };
+});
 
 /**
  * Options are model specific, so they need an explicit model. `true` and
@@ -1166,6 +1180,10 @@ const threadStartCommand = Command.make("start", {
   branch: Flag.String("branch").pipe(
     Flag.withDescription("Branch name for the new worktree."),
     Flag.optional,
+  ),
+  local: Flag.Boolean("local").pipe(
+    Flag.withDescription("Run in the project folder, even when new threads default to a worktree."),
+    Flag.withDefault(false),
   ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,

@@ -120,7 +120,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ProviderSessions":
     case "ProviderVariable":
     case "UsageSource":
-    case "AddUsageSource":
+    case "UsageSourceForm":
     case "TextGenerator":
     case "TextGeneratorForm":
     case "TextGeneratorModels":
@@ -297,6 +297,9 @@ function settingsSections(input: {
           icon: "paintbrush",
           title: m(msg("Appearance")),
           terms: [
+            msg({
+              context: "settings row for the typeface of code, diffs, and the terminal",
+            })`Monospace font`,
             msg("Color scheme"),
             msg("Themes"),
             msg({ context: "settings search keyword" })`show usage consumed`,
@@ -407,6 +410,8 @@ function settingsSections(input: {
           icon: "mic",
           title: m(msg("Voice")),
           terms: [
+            msg("Model memory"),
+            msg("Unload now"),
             msg("Raw audio"),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
@@ -428,11 +433,17 @@ function settingsSections(input: {
           title: m(msg("Providers")),
           disabled: noServer,
           terms: [
+            msg("Show in Usage"),
+            msg("Native sessions"),
+            msg({ context: "settings field, the program a provider runs" })`Command`,
+            msg("Display name"),
+            msg("Name"),
             msg({ context: "settings search keyword" })`provider accounts`,
             "codex",
             "claude",
             "cursor",
             "opencode",
+            "copilot",
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
             msg({ context: "settings search keyword" })`environment variables`,
@@ -448,10 +459,12 @@ function settingsSections(input: {
           title: m(msg("Threads")),
           disabled: noServer,
           terms: [
+            msg("Auto-settle"),
             msg({ context: "settings search keyword" })`new threads`,
             msg({ context: "settings search keyword" })`default workspace`,
             msg({ context: "settings search keyword" })`default permissions`,
             msg({ context: "settings search keyword" })`response streaming`,
+            msg("Agent browser access"),
             msg({ context: "settings search keyword" })`browser access`,
             msg({ context: "settings search keyword" })`suggest next prompt`,
             msg({ context: "settings search keyword" })`tab complete`,
@@ -479,6 +492,7 @@ function settingsSections(input: {
           title: m(msg("Tools")),
           disabled: noServer,
           terms: [
+            msg("Found in your agents"),
             "mcp",
             msg({ context: "settings search keyword" })`MCP servers`,
             msg({ context: "settings search keyword" })`sign in`,
@@ -521,6 +535,7 @@ function settingsSections(input: {
           title: m(msg("Source control & issues")),
           disabled: noServer,
           terms: [
+            msg("Source control providers"),
             "git",
             msg({ context: "settings search keyword" })`pull requests`,
             msg({ context: "settings search keyword" })`agent credits`,
@@ -535,6 +550,8 @@ function settingsSections(input: {
           title: m(msg("Worktrees")),
           disabled: noServer,
           terms: [
+            msg("Worktree branch naming"),
+            msg("Branch naming instructions"),
             msg({ context: "settings search keyword" })`worktree`,
             msg({ context: "settings search keyword" })`branch naming`,
             msg({ context: "settings search keyword" })`branch prefix`,
