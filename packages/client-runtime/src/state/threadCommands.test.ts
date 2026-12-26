@@ -664,6 +664,27 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
+  it.effect.each(["settle", "snooze"] as const)(
+    "an undo right behind an offline %s cancels it",
+    (action) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        const [run, revert] =
+          action === "settle"
+            ? [h.commands.settle.run(h.registry, target), h.commands.unsettle.run(h.registry, undo)]
+            : [
+                h.commands.snooze.run(h.registry, snooze),
+                h.commands.unsnooze.run(h.registry, undo),
+              ];
+        const acting = yield* Effect.forkChild(run, { startImmediately: true });
+        expect(yield* revert).toMatchObject({ cancelledOnDevice: true });
+        yield* Fiber.join(acting);
+        expect(yield* queued(h)).toEqual([]);
+        yield* h.reconnect();
+        yield* expectNothingSent(h);
+      }),
+  );
+
   it.effect("sends a settle queued before a restart", () =>
     Effect.gen(function* () {
       const storage = { value: null as string | null };
