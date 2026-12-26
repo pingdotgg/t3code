@@ -162,20 +162,69 @@ describe("attachment upload registry", () => {
       const refused = queue.current(uploadKey(environmentId, "waiting"))!;
       runs[3]!.reject(new Error("Upload rejected (413)"));
       yield* Fiber.await(refused);
-      // The other transfer still sends to the address that is gone. It stays for a waiting send.
+      // The other transfer still sends to the address that is gone. A waiting send gets the new one.
       address = "http://relay";
       const send = yield* Effect.forkChild(queue.upload(requests[1]!), { startImmediately: true });
       queue.sync(requests);
-      expect(runs).toHaveLength(4);
-      yield* Fiber.interrupt(send);
-      queue.sync(requests);
+      yield* Effect.yieldNow;
       expect(runs.slice(4).map((run) => run.id)).toEqual(["broken"]);
+      // The new transfer has lost nothing, so a live move does not cut it off.
+      address = "http://lan";
+      queue.sync(requests);
+      yield* Effect.yieldNow;
+      expect(aborted).toEqual(["broken"]);
       runs[4]!.resolve("uploaded");
+      expect(yield* Fiber.join(send)).toBe("uploaded");
       yield* Effect.promise(() => queue.settled());
       expect(aborted).toEqual(["broken"]);
       expect(statuses()).toEqual(["ready", "ready", "failed"]);
       queue.dispose();
     }),
+  );
+
+  it.effect("starts a stalled upload over after a live session moves to another address", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const pass = (ms: number) => Effect.promise(() => vi.advanceTimersByTimeAsync(ms));
+      const runs: Array<PromiseWithResolvers<string> & { report: (progress: number) => void }> = [];
+      let address = "http://relay";
+      const queue = createQueue({
+        upload: (_request, _signal, report) => {
+          const run = { ...Promise.withResolvers<string>(), report };
+          runs.push(run);
+          return run.promise;
+        },
+        onChange: () => {},
+        address: () => address,
+      });
+      const local = request("video");
+      queue.sync([local]);
+      const send = yield* Effect.forkChild(queue.upload(local), { startImmediately: true });
+      // A drop that came back at the same address does not count against the later live move.
+      queue.sync([local], new Set([environmentId]));
+      queue.sync([local]);
+      address = "http://lan";
+      queue.sync([local]);
+      // The old route still carries the bytes, so the transfer goes on.
+      yield* pass(9_000);
+      runs[0]!.report(0.5);
+      // A drop does not cut it off either, and there is nothing to start over on until it ends.
+      queue.sync([local], new Set([environmentId]));
+      yield* pass(20_000);
+      expect(runs).toHaveLength(1);
+      queue.sync([local]);
+      yield* pass(10_000);
+      expect(runs).toHaveLength(2);
+      // The old route can also fail the transfer before it counts as stalled.
+      address = "http://relay";
+      queue.sync([local]);
+      runs[1]!.reject(new ConnectionTransientError({ reason: "transport", detail: "Lost" }));
+      yield* pass(0);
+      expect(runs).toHaveLength(3);
+      runs[2]!.resolve("uploaded");
+      expect(yield* Fiber.join(send)).toBe("uploaded");
+      queue.dispose();
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers()))),
   );
 
   it("retries a failed attachment when the worker restores requests after reconnect", async () => {

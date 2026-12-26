@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -64,7 +65,17 @@ interface Owner {
   lostConnection: boolean;
   /** Where the transfer sends to. */
   address: string | undefined;
+  /**
+   * Completed when the environment is connected at another address than the transfer's, with
+   * whether it had to reconnect for that.
+   */
+  moved: Deferred.Deferred<boolean>;
+  /** Counts progress reports, to tell a stalled transfer from a running one. */
+  reports: number;
 }
+
+/** A live session can move to a better route while the old one still carries the transfer. */
+const MOVED_UPLOAD_STALL = "10 seconds";
 
 /** How many attachments the clients upload to one environment at once. */
 export const ATTACHMENT_UPLOADS_PER_ENVIRONMENT = 3;
@@ -128,22 +139,47 @@ export function createAttachmentUploadRegistry<Request>(options: {
     if (owners.get(key) === owner) setStatus(key, status);
   };
 
+  /** Ends once the transfer has to start over at the environment's new address. */
+  const stranded = Effect.fnUntraced(function* (owner: Owner, isLost: () => boolean) {
+    if (yield* Deferred.await(owner.moved)) return;
+    let reports: number;
+    do {
+      reports = owner.reports;
+      yield* Effect.sleep(MOVED_UPLOAD_STALL);
+    } while (owner.reports !== reports || isLost());
+  });
+
+  // Whoever waits for the entry, a send included, gets the result of the transfer that lands.
   const transfer = (key: UploadKey<Request>, owner: Owner) => {
     const request = key.request!;
+    const isLost = () => lost.has(options.environmentId(request));
     return Effect.suspend(() => {
       owner.started = true;
+      owner.lostConnection = isLost();
       owner.address = options.address?.(request);
-      if (statuses[key.id]?.status !== "uploading") {
-        setOwnStatus(owner, key.id, uploading(0, key.retry));
-      }
-      return options.upload(request, (progress) =>
-        setOwnStatus(
-          owner,
-          key.id,
-          uploading(Math.floor(Math.max(0, Math.min(1, progress)) * 20) / 20, key.retry),
-        ),
+      owner.moved = Deferred.makeUnsafe();
+      setOwnStatus(owner, key.id, uploading(0, key.retry));
+      return Effect.raceFirst(
+        options.upload(request, (progress) => {
+          owner.reports++;
+          setOwnStatus(
+            owner,
+            key.id,
+            uploading(Math.floor(Math.max(0, Math.min(1, progress)) * 20) / 20, key.retry),
+          );
+        }),
+        Effect.as(stranded(owner, isLost), null),
       );
     }).pipe(
+      // It broke with its connection or address, and there is a new one to start over on.
+      Effect.catchIf(
+        (error) =>
+          (owner.lostConnection || Deferred.isDoneUnsafe(owner.moved)) &&
+          !isLost() &&
+          shouldRetryThreadOutboxDelivery(error),
+        () => Effect.succeed(null),
+      ),
+      Effect.repeat({ until: (uploadedId): uploadedId is string => uploadedId !== null }),
       Semaphore.withPermits(permitsFor(options.environmentId(request)), 1),
       Effect.tap((uploadedId) => options.onUploaded?.(request, uploadedId) ?? Effect.void),
       Effect.tap(() => Effect.sync(() => setOwnStatus(owner, key.id, { status: "ready" }))),
@@ -155,7 +191,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
             owners.get(key.id) === owner &&
             shouldRetryThreadOutboxDelivery(error)
           ) {
-            // It broke with its connection, so it starts over, now or on the next one.
+            // It broke with its connection, so it starts over on the next one.
             restart(key.id);
             return;
           }
@@ -174,7 +210,13 @@ export function createAttachmentUploadRegistry<Request>(options: {
     Scope.provide(scope)(
       RcMap.make({
         lookup: Effect.fn("AttachmentUploads.lookup")(function* (key: UploadKey<Request>) {
-          const owner: Owner = { started: false, lostConnection: false, address: undefined };
+          const owner: Owner = {
+            started: false,
+            lostConnection: false,
+            address: undefined,
+            moved: Deferred.makeUnsafe(),
+            reports: 0,
+          };
           owners.set(key.id, owner);
           setStatus(key.id, uploading(0, key.retry));
           yield* Effect.addFinalizer(() =>
@@ -216,13 +258,13 @@ export function createAttachmentUploadRegistry<Request>(options: {
     synced.get(id)?.();
     synced.delete(id);
   }
-  /** The connection came back at another address, and the transfer still sends to the old one. */
-  const isStranded = (owner: Owner | undefined, request: Request) => {
-    if (!owner?.lostConnection || owner.address === undefined) return false;
+  /** The environment is connected at another address than the one the transfer sends to. */
+  const hasMoved = (owner: Owner, request: Request) => {
+    if (owner.address === undefined) return false;
     const address = options.address?.(request);
     return address !== undefined && address !== owner.address;
   };
-  function syncUploads(requests: ReadonlyArray<Request>, retryKey?: string) {
+  function syncUploads(requests: ReadonlyArray<Request>, retryKey?: string, wasLost = lost) {
     if (disposed) return;
     requested = requests;
     const keys = new Map(requests.map((request) => [options.key(request), request]));
@@ -235,9 +277,8 @@ export function createAttachmentUploadRegistry<Request>(options: {
           continue;
         }
         owner.lostConnection = true;
-      } else if (statuses[id]?.status === "uploading" && isStranded(owner, request)) {
-        // Starts over below, unless a send still waits for this transfer.
-        letGo(id);
+      } else if (owner?.started && hasMoved(owner, request)) {
+        Deferred.doneUnsafe(owner.moved, Exit.succeed(wasLost.has(options.environmentId(request))));
       }
       if (!synced.has(id)) synced.set(id, holdUpload(new UploadKey(id, request, id === retryKey)));
     }
@@ -267,8 +308,9 @@ export function createAttachmentUploadRegistry<Request>(options: {
      * their own request. The others start on the next connection.
      */
     sync(requests: ReadonlyArray<Request>, disconnected: ReadonlySet<EnvironmentId> = new Set()) {
+      const wasLost = lost;
       lost = disconnected;
-      syncUploads(requests);
+      syncUploads(requests, undefined, wasLost);
     },
     invalidate,
     restart,
