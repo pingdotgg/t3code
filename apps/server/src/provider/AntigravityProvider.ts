@@ -93,6 +93,33 @@ function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
   return createModelCapabilities({ optionDescriptors: [descriptor] });
 }
 
+/** The levels the last run published, so a restart keeps the defaults the picker still shows. */
+function rememberedThinkingLevels(
+  models: ReadonlyArray<ServerProviderModel>,
+): Array<[string, ThinkingConfig]> {
+  return models.flatMap((model) => {
+    const descriptor = model.capabilities?.optionDescriptors?.find(
+      (option) => option.type === "select" && option.role === "reasoning",
+    );
+    if (descriptor?.type !== "select") return [];
+    const { id, label, description, currentValue, options } = descriptor;
+    const config: ThinkingConfig = {
+      id,
+      name: label,
+      description: description ?? null,
+      category: "thought_level",
+      type: "select",
+      currentValue,
+      options: options.map((option) => ({
+        value: option.id,
+        name: option.label,
+        description: option.description ?? null,
+      })),
+    };
+    return [[model.slug, config]];
+  });
+}
+
 function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
   return config.options.flatMap((entry) =>
     "value" in entry ? [entry.value] : entry.options.map((option) => option.value),
@@ -104,10 +131,11 @@ function mergeLiveThinkingConfig(
   next: RawThinkingConfig | null,
 ): ThinkingConfig | null {
   if (next === null) return null;
-  if (existing?.currentValue !== undefined) {
-    return selectOptionValues(next).includes(existing.currentValue)
-      ? { ...next, currentValue: existing.currentValue }
-      : next;
+  if (
+    existing?.currentValue !== undefined &&
+    selectOptionValues(next).includes(existing.currentValue)
+  ) {
+    return { ...next, currentValue: existing.currentValue };
   }
   // A live session's value is the thread's choice, not the model's default.
   const { currentValue: _selected, ...withoutDefault } = next;
@@ -269,8 +297,8 @@ interface AntigravityProviderOptions {
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
-  /** Last saved values, because passive health checks do not open an ACP session to observe slash commands or unversioned overrides. */
-  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
+  /** Last saved values, because passive health checks do not open an ACP session to observe slash commands, thinking levels, or unversioned overrides. */
+  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "models">;
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -338,7 +366,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
   // Commands of folders whose draft entry a skill scan dropped, so later scans still report them.
   const workspaceCommands = new Map<string, ServerProvider["slashCommands"]>();
-  const thinkingLevels = new Map<string, ThinkingConfig | null>();
+  const thinkingLevels = new Map<string, ThinkingConfig | null>(
+    rememberedThinkingLevels(options.rememberedMetadata?.models ?? []),
+  );
   let defaultModelSlug: string | undefined;
   const observeThinkingLevels = (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
@@ -611,13 +641,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     session?: { readonly resumed?: boolean },
   ) {
     if (!settings.enabled) return;
-    const authoritative = session?.resumed !== true;
+    const modelSlug = sessionModelSlug(started.sessionSetupResult);
+    const fresh = session?.resumed !== true;
+    // A new chat can start at a different level from the catalog. Only a probe
+    // replaces a known default while the live model still offers it.
+    const authoritative =
+      fresh &&
+      (session === undefined ||
+        !modelSlug ||
+        thinkingLevels.get(modelSlug)?.currentValue === undefined);
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
-    if (authoritative) {
-      const modelSlug = sessionModelSlug(started.sessionSetupResult);
-      if (modelSlug) defaultModelSlug = modelSlug;
-    }
+    if (fresh && modelSlug) defaultModelSlug = modelSlug;
     observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
@@ -864,6 +899,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
       }),
     } satisfies ManagedServerProvider,
+    defaultThinkingLevel: (model: string) =>
+      Effect.sync(() => thinkingLevels.get(model)?.currentValue),
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

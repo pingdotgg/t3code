@@ -25,10 +25,13 @@ import {
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
+  antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
+  applyAntigravityThinkingLevel,
   buildAntigravityPrompt,
   legacyAntigravityFamily,
   type AntigravityAcpRuntimeInput,
+  type AntigravityDefaultThinkingLevel,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
@@ -136,6 +139,7 @@ export interface AntigravityAdapterOptions {
   readonly withProcess: AntigravityAuth["withProcess"];
   readonly defaultModel: Effect.Effect<string | undefined>;
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
+  readonly defaultThinkingLevel?: AntigravityDefaultThinkingLevel;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly onSessionStarted?: (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -453,12 +457,35 @@ export function makeAntigravityAcpAdapterFlavor(
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
-      return yield* applyAntigravityAcpModelSelection({
+      const model = yield* applyAntigravityAcpModelSelection({
         runtime,
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
         mapError: (cause) => cause,
+      });
+      yield* applyAntigravityThinkingLevel({
+        runtime,
+        modelSelection,
+        model,
+        defaultThinkingLevel: options.defaultThinkingLevel,
+      });
+      return model;
+    }),
+    refreshModelOptions: Effect.fn("AntigravityAdapter.refreshModelOptions")(function* ({
+      runtime,
+      modelSelection,
+    }) {
+      const config = yield* runtime.getConfigOptions;
+      const thinking = antigravityThinkingConfig(config);
+      if (!thinking || modelSelection.options?.some(({ id }) => id === thinking.id)) return;
+      const model = config.find(({ id }) => id === "model");
+      if (model?.type !== "select") return;
+      yield* applyAntigravityThinkingLevel({
+        runtime,
+        modelSelection,
+        model: model.currentValue,
+        defaultThinkingLevel: options.defaultThinkingLevel,
       });
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),

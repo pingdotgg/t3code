@@ -369,6 +369,7 @@ interface OpenAgyOptions {
   readonly interactionMode?: "default" | "plan";
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly modelSelection?: ModelSelection;
+  readonly defaultThinkingLevel?: AntigravityAdapterOptions["defaultThinkingLevel"];
   readonly initialNativeThreadId?: string;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly onSessionEvent?: AntigravityAdapterOptions["onSessionEvent"];
@@ -399,6 +400,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     selfInvocation,
     withProcess: (_stop, task) => task,
     defaultModel: Effect.undefined,
+    defaultThinkingLevel: options.defaultThinkingLevel ?? (() => Effect.succeed("medium")),
     models: Effect.succeed([
       {
         slug: "gemini-4-neon",
@@ -3200,6 +3202,52 @@ describe("AntigravityAdapter executed model", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+it.effect("uses the model's catalog thinking level unless the thread picked one", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("antigravity-thinking-test");
+    let level = "medium";
+    const modelSelection = { instanceId, model: "gemini-4-neon" };
+    const agy = yield* openAgyHarness({
+      instanceId,
+      modelSelection,
+      defaultThinkingLevel: () => Effect.sync(() => level),
+      runtime: {
+        configOptions: [
+          ...agyConfigOptions(),
+          {
+            id: "thought_level",
+            name: "Thinking",
+            category: "thought_level",
+            type: "select",
+            currentValue: "high",
+            options: [
+              { value: "medium", name: "Medium" },
+              { value: "high", name: "High" },
+            ],
+          },
+        ],
+      },
+    });
+    yield* agy.thread.turn("use the default");
+    level = "high";
+    yield* agy.thread.turn("use the refreshed default");
+    level = "medium";
+    yield* agy.thread.turn("refresh again");
+    yield* agy.thread.turn("use high", {
+      modelSelection: { ...modelSelection, options: [{ id: "thought_level", value: "high" }] },
+    });
+    yield* agy.thread.turn("return to the default");
+    assert.deepEqual(
+      agy
+        .controller()
+        .configWrites()
+        .filter(({ configId }) => configId === "thought_level")
+        .map(({ value }) => value),
+      ["medium", "high", "medium", "high", "medium"],
+    );
+  }).pipe(Effect.provide(layerSession)),
+);
 
 describe("AntigravityAdapter runtime mode ceiling", () => {
   const modesSetFor = Effect.fn("modesSetFor")(function* (

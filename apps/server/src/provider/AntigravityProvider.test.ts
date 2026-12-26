@@ -569,8 +569,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           },
         ]);
 
-        // Updating an observed model's choices keeps its recorded default while still offered,
-        // and falls back if the agent removes that default.
+        // A live session can narrow the choices but cannot establish a new default.
         yield* harness.provider.onConfigOptionsUpdated([
           catalogModels,
           thinking("max", ["low", "medium", "high", "xhigh", "max"]),
@@ -599,9 +598,13 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         )?.capabilities?.optionDescriptors?.[0];
         expect(narrowed).toMatchObject({
           id: "thought_level",
-          currentValue: "medium",
           options: [{ id: "low" }, { id: "medium" }],
         });
+        expect(yield* harness.provider.defaultThinkingLevel("neon")).toBeUndefined();
+        yield* harness.provider.onConfigOptionsUpdated(
+          [catalogModels, thinking("medium", ["low", "medium"])],
+          { fromCatalogProbe: true },
+        );
 
         // A catalog probe records each model's default level and keeps the default model intact.
         yield* harness.provider.onConfigOptionsUpdated(
