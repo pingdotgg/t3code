@@ -248,7 +248,7 @@ export function SettingsSidebarTakeover({ pathname }: { readonly pathname: strin
     if (isMobile) setOpenMobile(false);
   };
   return (
-    <div className="absolute inset-0 z-10 flex flex-col bg-sidebar">
+    <div className="absolute inset-0 z-10 flex flex-col bg-sidebar surface-grain">
       <SidebarChromeHeader isElectron={isElectron} />
       <SettingsSidebarNav
         pathname={pathname}
