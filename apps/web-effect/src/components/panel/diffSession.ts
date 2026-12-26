@@ -2,6 +2,8 @@ import * as Atom from "effect/reactivity/Atom";
 import * as UiAtom from "effect/ui/UiAtom";
 import * as Schema from "effect/Schema";
 
+import { CodeTop } from "../pullRequest/codeViewTop.ts";
+
 /**
  * apps/web's diff panel session store: the whitespace toggle, which every thread's diff follows
  * until the page reloads. Null follows the client's setting.
@@ -14,12 +16,12 @@ export const DiffWhitespaceOverride = UiAtom.share(
 /**
  * apps/web's session store for the panel's folds and scroll positions: by scope key
  * (`${environmentId}:${thread}:${scope}`), the files folded and those whose fold was set, and the
- * file each scope was scrolled to. Held for the app's life, as apps/web's, in this app's registry.
+ * place each scope was scrolled to: its file, offset and top line, as apps/web's positionByScopeKey. Held for the app's life, as apps/web's, in this app's registry.
  */
 export interface DiffViewSessionState {
   readonly collapsedFileKeysByScopeKey: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly knownFileKeysByScopeKey: Readonly<Record<string, ReadonlyArray<string>>>;
-  readonly anchorByScopeKey: Readonly<Record<string, string>>;
+  readonly anchorByScopeKey: Readonly<Record<string, CodeTop>>;
 }
 
 export const EMPTY_DIFF_VIEW_SESSION: DiffViewSessionState = {
@@ -31,13 +33,13 @@ export const EMPTY_DIFF_VIEW_SESSION: DiffViewSessionState = {
 const DiffViewSessionSchema = Schema.Struct({
   collapsedFileKeysByScopeKey: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   knownFileKeysByScopeKey: Schema.Record(Schema.String, Schema.Array(Schema.String)),
-  anchorByScopeKey: Schema.Record(Schema.String, Schema.String),
+  anchorByScopeKey: Schema.Record(Schema.String, CodeTop),
 });
 
 /** A panel's folds by `${scope}:${path}`, and the file each scope was scrolled to. */
 export interface PanelView {
   readonly collapsed: Readonly<Record<string, boolean>>;
-  readonly anchors: Readonly<Record<string, string>>;
+  readonly anchors: Readonly<Record<string, CodeTop>>;
 }
 
 /** What a panel saves: its folds and anchors, replacing what the session holds for it. */
@@ -62,7 +64,7 @@ export const panelViewOf = (session: DiffViewSessionState, panelKey: string): Pa
     const folded = new Set(session.collapsedFileKeysByScopeKey[scopeKey] ?? []);
     for (const path of known) collapsed[`${scope}:${path}`] = folded.has(path);
   }
-  const anchors: Record<string, string> = {};
+  const anchors: Record<string, CodeTop> = {};
   for (const [scopeKey, anchor] of Object.entries(session.anchorByScopeKey)) {
     if (scopeKey.startsWith(prefix)) anchors[scopeKey.slice(prefix.length)] = anchor;
   }

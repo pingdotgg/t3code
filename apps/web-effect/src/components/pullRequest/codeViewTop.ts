@@ -194,7 +194,12 @@ export const TrackCodeTop = Mount.makeStream(
         );
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
-            if (sameCodeTop(next.restore, given)) return;
+            // A place this reported coming back as the one to restore is where the list already is.
+            const echoed = sameCodeTop(next.restore, reported);
+            if (sameCodeTop(next.restore, given) || echoed) {
+              given = next.restore;
+              return;
+            }
             given = next.restore;
             restore = next.restore;
             lineFrames = 0;
