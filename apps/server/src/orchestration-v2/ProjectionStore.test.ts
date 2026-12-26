@@ -12218,7 +12218,82 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(awarenessThread.latestRunRequestedAt, requestedAt);
         assert.deepEqual(awarenessThread.limitRecovery, recovery);
         assert.equal(awarenessThread.latestRunProviderInstanceId, providerInstanceId);
-        assert.equal(awarenessThread.latestRunContinuationOfRunId, sourceRunId);
+        // A continuation with a new valid reset is not a refused continuation.
+        assert.isNull(awarenessThread.refusedContinuationOfRunId);
+        assert.isNull(awarenessThread.refusedContinuationRetryAt);
+
+        // A continuation refused with no later reset exposes its retry timestamp up to the 3-refusal cap.
+        let previousRunId = runId;
+        for (let refusal = 1; refusal <= 4; refusal += 1) {
+          const refusedRunId = RunId.make(`run:awareness-limit:refused-${refusal}`);
+          const refusedReqAt = DateTime.add(completedAt, { minutes: refusal * 10 });
+          const refusedDoneAt = DateTime.add(refusedReqAt, { minutes: 1 });
+          yield* store.apply(
+            runEvent(
+              `event:awareness-limit:refused-run-${refusal}`,
+              "run.created",
+              makeRun(threadId, refusedRunId, refusedReqAt, {
+                ordinal: refusal + 1,
+                userMessageId: MessageId.make(`message:awareness-limit:refused-${refusal}`),
+                rootNodeId,
+                status: "failed",
+                startedAt: refusedReqAt,
+                completedAt: refusedDoneAt,
+                usageLimitContinuationOfRunId: previousRunId,
+              }),
+              refusedDoneAt,
+            ),
+          );
+          yield* store.apply(
+            turnItemUpdatedEvent(
+              `event:awareness-limit:refused-error-${refusal}`,
+              makeTurnItem(
+                threadId,
+                TurnItemId.make(`item:awareness-limit:refused-error-${refusal}`),
+                refusedDoneAt,
+                {
+                  type: "error",
+                  runId: refusedRunId,
+                  nodeId: rootNodeId,
+                  ordinal: refusal + 1,
+                  status: "failed",
+                  title: "Usage limit reached",
+                  failure: {
+                    class: "usage_limit",
+                    message: "Claude API rate limit reached. Try again later.",
+                    resetAt: null,
+                    code: "usageLimitExceeded",
+                    retryable: null,
+                  },
+                },
+              ),
+            ),
+          );
+          const nextSnapshot = yield* store.getAgentAwarenessSnapshot(threadId);
+          const nextThread = nextSnapshot.threads[0]!;
+          const workerCandidates = yield* store.getLimitRecoveryCandidates({
+            threadId,
+            now: refusedDoneAt,
+            autoResume: true,
+            snooze: false,
+          });
+          if (refusal <= 3) {
+            assert.lengthOf(workerCandidates, 1);
+            assert.equal(
+              nextThread.refusedContinuationOfRunId,
+              workerCandidates[0]!.refusedContinuationOfRunId,
+            );
+            assert.equal(
+              nextThread.refusedContinuationRetryAt,
+              workerCandidates[0]!.usageLimitResetAt,
+            );
+          } else {
+            assert.lengthOf(workerCandidates, 0);
+            assert.isNull(nextThread.refusedContinuationOfRunId);
+            assert.isNull(nextThread.refusedContinuationRetryAt);
+          }
+          previousRunId = refusedRunId;
+        }
       }),
   );
 

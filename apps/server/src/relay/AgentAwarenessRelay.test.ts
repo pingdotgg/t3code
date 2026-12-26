@@ -48,7 +48,10 @@ import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.t
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 type TestAwarenessShell = OrchestrationV2ThreadShell &
-  Pick<AgentAwarenessThread, "latestRunProviderInstanceId" | "latestRunContinuationOfRunId">;
+  Pick<
+    AgentAwarenessThread,
+    "latestRunProviderInstanceId" | "refusedContinuationOfRunId" | "refusedContinuationRetryAt"
+  >;
 
 const THREAD_ID = ThreadId.make("relay-thread");
 const SECOND_THREAD_ID = ThreadId.make("relay-thread-2");
@@ -1295,7 +1298,6 @@ describe("AgentAwarenessRelay", () => {
         const sourceRunId = RunId.make("run-source");
         const continuationRunId = RunId.make("run-continuation");
         const previousResetAt = "2026-09-04T12:00:30.000Z";
-        const nextResetAt = "2026-09-04T12:30:00.000Z";
 
         yield* Ref.set(currentShell, shell({ latestRunId: continuationRunId }));
         yield* relay.publishThread(THREAD_ID);
@@ -1307,12 +1309,13 @@ describe("AgentAwarenessRelay", () => {
           shell({
             status: "failed",
             latestRunId: continuationRunId,
-            latestRunContinuationOfRunId: sourceRunId,
             latestRunProviderInstanceId: ProviderInstanceId.make("codex"),
+            refusedContinuationOfRunId: sourceRunId,
+            refusedContinuationRetryAt: "2026-09-04T12:03:00.000Z",
             latestRunCompletedAt: completedAt,
             updatedAt: completedAt,
             lastErrorClass: "usage_limit",
-            usageLimitResetAt: nextResetAt,
+            usageLimitResetAt: null,
             limitRecovery: {
               runId: sourceRunId,
               resetAt: previousResetAt,
@@ -1332,6 +1335,49 @@ describe("AgentAwarenessRelay", () => {
   );
 
   it.effect.each([
+    {
+      label: "continuation failure with a new valid reset when global recovery settings are off",
+      settings: { autoResumeLimitedThreads: false, snoozeLimitedThreads: false },
+      overrides: {
+        latestRunProviderInstanceId: ProviderInstanceId.make("codex"),
+        refusedContinuationOfRunId: null,
+        refusedContinuationRetryAt: null,
+        lastErrorClass: "usage_limit" as const,
+        usageLimitResetAt: "2026-09-04T12:30:00.000Z",
+        limitRecovery: {
+          runId: RunId.make("run-source"),
+          resetAt: "2026-09-04T12:00:30.000Z",
+          autoResume: true,
+          snooze: false,
+        },
+      },
+    },
+    {
+      label: "refused continuation failure when only snoozeLimitedThreads is enabled",
+      settings: { autoResumeLimitedThreads: false, snoozeLimitedThreads: true },
+      overrides: {
+        latestRunProviderInstanceId: ProviderInstanceId.make("codex"),
+        refusedContinuationOfRunId: RunId.make("run-source"),
+        refusedContinuationRetryAt: "2026-09-04T12:03:00.000Z",
+        lastErrorClass: "usage_limit" as const,
+        usageLimitResetAt: null,
+      },
+    },
+    {
+      label: "usage-limit failure on a departed handoff thread",
+      settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: true },
+      overrides: {
+        handoff: {
+          state: "departed" as const,
+          handoffId: "handoff-1",
+          environmentId: EnvironmentId.make("remote-env"),
+          label: "Remote",
+          threadId: ThreadId.make("remote-thread"),
+        },
+        lastErrorClass: "usage_limit" as const,
+        usageLimitResetAt: "2026-09-04T12:30:00.000Z",
+      },
+    },
     {
       label: "non-usage-limit provider error even when recovery settings are on",
       settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: true },

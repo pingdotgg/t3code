@@ -488,21 +488,38 @@ function suppressedUsageLimitFailure(
     }
   }
   if (
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.handoff?.state === "departed" ||
     thread.pendingRuntimeRequest !== null ||
     thread.latestRunStopRequested === true ||
     (thread.latestRunProviderInstanceId != null &&
-      thread.latestRunProviderInstanceId !== thread.providerInstanceId) ||
-    !hasValidProviderReset ||
-    nowMs - providerResetMs > MAX_OVERDUE_ARM_MS
+      thread.latestRunProviderInstanceId !== thread.providerInstanceId)
   ) {
     return false;
   }
-  const resumes =
+  if (hasValidProviderReset) {
+    if (nowMs - providerResetMs > MAX_OVERDUE_ARM_MS) {
+      return false;
+    }
+    return (
+      settings.autoResumeLimitedThreads ||
+      (settings.snoozeLimitedThreads && providerResetMs > nowMs)
+    );
+  }
+  // A continuation refused with no later reset (within the backoff cap) is retried when global
+  // auto-resume is on or when the retried run had per-thread auto-resume armed.
+  if (thread.refusedContinuationOfRunId == null || thread.refusedContinuationRetryAt == null) {
+    return false;
+  }
+  const retryMs = Date.parse(thread.refusedContinuationRetryAt);
+  if (!Number.isFinite(retryMs) || retryMs <= stoppedAtMs || nowMs - retryMs > MAX_OVERDUE_ARM_MS) {
+    return false;
+  }
+  return (
     settings.autoResumeLimitedThreads ||
-    (recovery?.autoResume === true &&
-      thread.latestRunContinuationOfRunId != null &&
-      recovery.runId === thread.latestRunContinuationOfRunId);
-  return resumes || (settings.snoozeLimitedThreads && providerResetMs > nowMs);
+    (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId)
+  );
 }
 
 function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number): boolean {
