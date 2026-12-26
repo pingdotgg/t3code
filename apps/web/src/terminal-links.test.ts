@@ -43,6 +43,7 @@ describe("extractTerminalLinks", () => {
     ["routes/$id.tsx", ["routes/$id.tsx"]],
     ["گزارش‌ها/界.md", ["گزارش‌ها/界.md"]],
     [String.raw`C:\repo\a.ts:3`, [String.raw`C:\repo\a.ts:3`]],
+    ["‘docs/team’s contents", ["docs/team"]],
   ])("finds the paths in %j", (line, paths) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);
   });
@@ -72,7 +73,13 @@ describe("extractTerminalLinks", () => {
       [String.raw`C:\My App\a.ts:3`, String.raw`C:\My`, String.raw`App\a.ts:3`],
     ],
     ["cp /bin/foo src/b.ts", ["/bin/foo src/b.ts", "/bin/foo", "src/b.ts"]],
-  ])("offers the spaced path in %j before the paths inside it", (line, paths) => {
+    ["docs/team’s-notes.md", ["docs/team’s-notes.md", "docs/team"]],
+    ["‘docs/team’s’ contents", ["docs/team’s", "docs/team"]],
+    ["src/team’s:12:3", ["src/team’s:12:3", "src/team"]],
+    ["‘docs/team’s-notes.md’s contents", ["docs/team’s-notes.md", "docs/team"]],
+    ["‘docs/team’s-notes.md’s:12:3", ["docs/team’s-notes.md:12:3", "docs/team"]],
+    ["‘src/a.ts’s:12:3", ["src/a.ts:12:3", "src/a.ts"]],
+  ])("offers the longest path in %j before the paths inside it", (line, paths) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);
   });
 
