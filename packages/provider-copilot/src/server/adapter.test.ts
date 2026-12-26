@@ -270,6 +270,33 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("a failed answer keeps its background agent and delivers the result", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              launchBackgroundAgent(session, message);
+              session.emit("session.error", { errorType: "query", message: "Overloaded" });
+              session.idle();
+            },
+          });
+          const { terminal } = yield* thread.turn("Launch and keep working");
+          assert.equal(terminal.status, "failed");
+          assert.isTrue(terminal.childTurnsContinue);
+          assert.equal(harness.subagents().at(-1)?.status, "running");
+          assert.notInclude(copilot.session.calls, "cancelTask:agent-1");
+          finishBackgroundAgent(copilot.session);
+          yield* harness.awaitEventOf(
+            "subagent.updated",
+            ({ subagent }) => subagent.status === "completed",
+          );
+          yield* (yield* ProviderContinuationRequests).take;
+          const wake = yield* thread.turn("", { createdBy: "agent", creationSource: "provider" });
+          assert.include(harness.assistantText(wake.turn), "two files");
+        }),
+      ),
+    );
+
     it.effect("keeps a background agent's approval open after the answer ends", () =>
       Effect.scoped(
         Effect.gen(function* () {
