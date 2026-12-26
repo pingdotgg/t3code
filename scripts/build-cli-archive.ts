@@ -279,6 +279,50 @@ const stageWebClient = Effect.fn("stageWebClient")(function* (source: string, ta
   }
 });
 
+const libatomicSource = Effect.fn("libatomicSource")(function* (source: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const realPath = yield* fs.realPath(source);
+  if (yield* fs.exists("/etc/arch-release")) {
+    const pkg = (yield* spawner.string(ChildProcess.make("pacman", ["-Qoq", realPath]))).trim();
+    const owner = yield* spawner.string(ChildProcess.make("pacman", ["-Q", pkg]));
+    const version = owner.trim().split(/\s+/)[1];
+    if (!version || (pkg !== "libatomic" && pkg !== "gcc-libs")) {
+      return yield* new CliArchiveInputMissingError({
+        inputPath: `pacman package for ${source}`,
+        hint: "Expected Arch Linux's libatomic or gcc-libs package.",
+      });
+    }
+    return [
+      `libatomic.so.1 is copied from Arch Linux ${pkg} ${version}.`,
+      `Source: https://gitlab.archlinux.org/archlinux/packaging/packages/gcc/-/tree/${encodeURIComponent(version)}`,
+    ].join("\n");
+  }
+  const owner = yield* spawner.string(ChildProcess.make("dpkg-query", ["-S", realPath]));
+  // Keep the arch qualifier so a second installed arch cannot add its own line.
+  const [, qualifiedPkg, pkg] = /^(([^:\s]+)(?::[^:\s]+)?): /.exec(owner) ?? [];
+  const versions = qualifiedPkg
+    ? yield* spawner.string(
+        ChildProcess.make("dpkg-query", [
+          "-W",
+          "-f=${Version} ${source:Package} ${source:Version}",
+          qualifiedPkg,
+        ]),
+      )
+    : "";
+  const [version, sourcePackage, sourceVersion] = versions.trim().split(" ");
+  if (!pkg || !version || !sourcePackage || !sourceVersion) {
+    return yield* new CliArchiveInputMissingError({
+      inputPath: `dpkg package for ${source}`,
+      hint: "The archive copies libatomic's license and source reference from its Ubuntu package.",
+    });
+  }
+  return [
+    `libatomic.so.1 is copied from the Ubuntu package ${pkg} ${version}.`,
+    `Source: https://launchpad.net/ubuntu/+source/${sourcePackage}/${sourceVersion}`,
+  ].join("\n");
+});
+
 /** Node links libatomic.so.1, which Ubuntu server and container images lack, so t3 carries its own. */
 const bundleLinuxLibatomic = Effect.fn("bundleLinuxLibatomic")(function* (input: {
   readonly repoRoot: string;
@@ -300,31 +344,7 @@ const bundleLinuxLibatomic = Effect.fn("bundleLinuxLibatomic")(function* (input:
   yield* fs.copyFile(source, path.join(input.contentDir, "lib/libatomic.so.1"));
 
   // libatomic is GPL-3.0-or-later WITH GCC-exception-3.1, so its terms and source travel with it.
-  const owner = yield* spawner.string(
-    ChildProcess.make("dpkg-query", ["-S", yield* fs.realPath(source)]),
-  );
-  // Keep the arch qualifier so a second installed arch cannot add its own line.
-  const [, qualifiedPkg, pkg] = /^(([^:\s]+)(?::[^:\s]+)?): /.exec(owner) ?? [];
-  const versions = qualifiedPkg
-    ? yield* spawner.string(
-        ChildProcess.make("dpkg-query", [
-          "-W",
-          "-f=${Version} ${source:Package} ${source:Version}",
-          qualifiedPkg,
-        ]),
-      )
-    : "";
-  const [version, sourcePackage, sourceVersion] = versions.trim().split(" ");
-  if (!pkg || !version || !sourcePackage || !sourceVersion) {
-    return yield* new CliArchiveInputMissingError({
-      inputPath: `dpkg package for ${source}`,
-      hint: "The archive copies libatomic's license and source reference from its Ubuntu package.",
-    });
-  }
-  const header = [
-    `libatomic.so.1 is copied from the Ubuntu package ${pkg} ${version}.`,
-    `Source: https://launchpad.net/ubuntu/+source/${sourcePackage}/${sourceVersion}`,
-  ].join("\n");
+  const header = yield* libatomicSource(source);
   // Vendored because CI runner images strip /usr/share/doc.
   const license = yield* fs.readFileString(
     path.join(input.repoRoot, "scripts/licenses/libatomic.LICENSE"),
@@ -455,7 +475,19 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
     )
     .map((entry) => path.join(input.contentDir, entry));
 
+  const crossSign = identity === "-" && (yield* HostProcess.Platform) !== "darwin";
   for (const target of [...libraries, input.executablePath]) {
+    if (crossSign) {
+      yield* runCommand(
+        ChildProcess.make("rcodesign", [
+          "sign",
+          ...(target === input.executablePath ? ["--entitlements-xml-file", entitlements] : []),
+          target,
+        ]),
+        `rcodesign ${path.relative(input.contentDir, target)}`,
+      );
+      continue;
+    }
     yield* runCommand(
       ChildProcess.make("codesign", [
         "--force",
@@ -574,11 +606,11 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
   const endpoint = Option.getOrUndefined(signing.endpoint);
   const accountName = Option.getOrUndefined(signing.accountName);
   const profile = Option.getOrUndefined(signing.certificateProfileName);
+  yield* stripStaleAuthenticodeEntry(executablePath);
   if (!endpoint || !accountName || !profile) {
     yield* Effect.log("[cli-archive] Windows signing disabled (missing Azure Trusted Signing).");
     return;
   }
-  yield* stripStaleAuthenticodeEntry(executablePath);
   if ((yield* HostProcess.Platform) !== "win32") {
     yield* signWithJsign([executablePath]);
     yield* Effect.log("[cli-archive] Signed t3.exe (Azure Trusted Signing via jsign).");
@@ -677,6 +709,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly arch: BuildArch;
   readonly version: string;
   readonly outputDir: string;
+  readonly executableDir: Option.Option<string>;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
@@ -684,12 +717,14 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   const path = yield* Path.Path;
   const repoRoot = yield* RepoRoot;
   const serverDir = path.join(repoRoot, "apps/server");
+  const executableDir = Option.getOrElse(input.executableDir, () =>
+    path.join(serverDir, "dist-exe"),
+  );
   const executableName = input.platform === "win" ? "t3.exe" : "t3";
   // tsdown suffixes cross-built executables; prefer the exact target over the plain host build.
   const targetKey = `${input.platform === "mac" ? "darwin" : input.platform}-${input.arch}`;
   const targetExecutable = path.join(
-    serverDir,
-    "dist-exe",
+    executableDir,
     `t3-${targetKey}${input.platform === "win" ? ".exe" : ""}`,
   );
   // The unsuffixed executable is valid only for the host platform and architecture.
@@ -698,7 +733,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   const builtExecutable = (yield* fs.exists(targetExecutable))
     ? targetExecutable
     : targetKey === hostKey
-      ? path.join(serverDir, "dist-exe", executableName)
+      ? path.join(executableDir, executableName)
       : targetExecutable;
   const webClient = path.join(serverDir, "dist/client");
   const resourceMonitorDir = Option.getOrElse(input.resourceMonitorDir, () =>
@@ -803,6 +838,10 @@ const command = Command.make(
       Flag.withDescription("Release version for the archive name."),
     ),
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("release-cli")),
+    executableDir: Flag.String("executable-dir").pipe(
+      Flag.withDescription("Directory produced by build-exe (defaults to apps/server/dist-exe)."),
+      Flag.optional,
+    ),
     resourceMonitorDir: Flag.String("resource-monitor-dir").pipe(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",

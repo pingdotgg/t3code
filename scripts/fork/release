@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/t3code/release"
+export PATH="$cache/tools/bin:$PWD/node_modules/.bin:$PATH:$cache/tools/llvm-mingw/bin"
+export TMPDIR="$cache"
+export pnpm_config_package_import_method=copy pnpm_config_prefer_offline=true
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+mkdir -p "$cache"
+exec node scripts/fork/release.ts "$@"

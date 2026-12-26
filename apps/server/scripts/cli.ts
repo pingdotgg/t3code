@@ -107,6 +107,12 @@ const buildExeCmd = Command.make(
   "build-exe",
   {
     verbose: Flag.Boolean("verbose").pipe(Flag.withDefault(false)),
+    outputDir: Flag.String("output-dir").pipe(
+      Flag.withDescription(
+        "Write the executable and bootstrap here (defaults to apps/server/dist-exe).",
+      ),
+      Flag.optional,
+    ),
     target: Flag.String("target").pipe(
       Flag.withDescription(
         "Cross-build for <platform>-<arch> in nodejs.org naming (for example darwin-x64); defaults to the host.",
@@ -123,15 +129,19 @@ const buildExeCmd = Command.make(
 
       yield* Effect.log("[cli] Building single-executable...");
       const target = Option.getOrUndefined(config.target);
+      const executableDir = Option.isSome(config.outputDir)
+        ? path.resolve(config.outputDir.value)
+        : "dist-exe";
       const spawnCommand = yield* resolveSpawnCommand("vp", ["pack"]);
       const cliAssetDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-asset-" });
       const pack = (packMode: "bundle" | "1") =>
         runCommand(
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             cwd: serverDir,
+            extendEnv: true,
             env: {
-              ...process.env,
               T3CODE_PACK_EXE: packMode,
+              T3CODE_PACK_EXE_DIR: executableDir,
               T3CODE_CLI_ASSET_DIR: cliAssetDir,
               T3CODE_PACK_EXE_TARGET: target ?? "",
             },
@@ -145,7 +155,7 @@ const buildExeCmd = Command.make(
       yield* pack("1");
 
       // Executables reject non-builtin imports even when bundling succeeds; inspect the emitted graph.
-      const bootstrapPath = path.join(serverDir, "dist-exe/bin.mjs");
+      const bootstrapPath = path.resolve(serverDir, executableDir, "bin.mjs");
       const cliModulePaths = Object.values(cliAssets(cliAssetDir));
       for (const bundlePath of [bootstrapPath, ...cliModulePaths]) {
         const specifiers = findEsmImportsOfExternalPackages(yield* fs.readFileString(bundlePath));
@@ -162,7 +172,7 @@ const buildExeCmd = Command.make(
         });
       }
       yield* Effect.log(
-        "[cli] Built dist-exe/t3 (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)",
+        `[cli] Built the executable in ${executableDir} (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)`,
       );
     }),
 ).pipe(

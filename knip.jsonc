@@ -35,6 +35,8 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        // The personal release launcher sets the host tool paths before starting Node.
+        "fork/release.ts",
         "generate-mobile-wrapped.ts",
         "knip-schemas.ts",
         "linux-after-pack.ts",

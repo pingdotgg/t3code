@@ -53,6 +53,7 @@ const packMode = process.env.T3CODE_PACK_EXE;
 const packBootstrap = packMode === "1";
 const packExecutable = packBootstrap || packMode === "bundle";
 const cliAssetDir = process.env.T3CODE_CLI_ASSET_DIR ?? "";
+const executableDir = process.env.T3CODE_PACK_EXE_DIR || "dist-exe";
 if (packExecutable && !cliAssetDir) throw new Error("Build the executable with build:exe.");
 const bundledOfficeEngines = new Set<string>();
 const SEA_TARGETS = {
@@ -153,11 +154,12 @@ export default mergeConfig(
         : packExecutable
           ? ["src/binMain.ts"]
           : ["src/bin.ts", "src/claude-history-worker.ts", "src/server.ts"],
-      outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
+      outDir: packBootstrap ? executableDir : packExecutable ? cliAssetDir : "dist",
       sourcemap: !packExecutable,
       // V8 keeps every loaded module's source resident.
       minify: true,
-      clean: true,
+      // A caller-supplied output directory can contain other targets' artifacts.
+      clean: !packBootstrap || executableDir === "dist-exe",
       outputOptions: {
         // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
         charset: "ascii",
@@ -169,7 +171,7 @@ export default mergeConfig(
         ? {
             exe: {
               fileName: "t3",
-              outDir: "dist-exe",
+              outDir: executableDir,
               ...(packExecutableTargets ? { targets: packExecutableTargets } : {}),
               // Node SEA useCodeCache breaks import(), which the server needs.
               seaConfig: {

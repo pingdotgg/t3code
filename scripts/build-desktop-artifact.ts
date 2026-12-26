@@ -66,7 +66,7 @@ import * as Flag from "effect/cli/Flag";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
+export const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.t3tools.t3code";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
@@ -1042,7 +1042,7 @@ export const MAC_FILE_EXCLUSIONS = [
   "!**/node_modules/node-pty/prebuilds/win32-*/**/*",
   "!**/node_modules/node-pty/third_party/conpty/**/*",
 ] as const;
-// Linux builds node-pty from source; its prebuilds target other platforms.
+// Keep the Linux N-API prebuild when packaging without an Electron rebuild.
 export const LINUX_FILE_EXCLUSIONS = [
   ...MAC_FILE_EXCLUSIONS,
   "!**/node_modules/node-pty/prebuilds/darwin-*/**/*",
@@ -1051,12 +1051,13 @@ export const LINUX_FILE_EXCLUSIONS = [
 // Native packages (node-pty, objc-js) ship prebuilds for both Darwin architectures; only universal
 // apps need both. macOS 27 warns that an arm64 app holding x64-only code won't open on macOS 28.
 export function resolveMacFileExclusions(arch?: typeof BuildArch.Type) {
+  const exclusions = [...MAC_FILE_EXCLUSIONS, "!**/node_modules/node-pty/prebuilds/linux-*/**/*"];
   if (arch === undefined || arch === "universal") {
-    return [...MAC_FILE_EXCLUSIONS];
+    return exclusions;
   }
 
   const unusedArch = arch === "arm64" ? "x64" : "arm64";
-  return [...MAC_FILE_EXCLUSIONS, `!**/node_modules/**/prebuilds/darwin-${unusedArch}/**/*`];
+  return [...exclusions, `!**/node_modules/**/prebuilds/darwin-${unusedArch}/**/*`];
 }
 // Large ASAR sidecars avoid NSIS extracting thousands of loose files during installs and updates.
 export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
@@ -1945,7 +1946,7 @@ export class DesktopBuildAlreadyRunningError extends Schema.TaggedError<DesktopB
   }
 }
 
-const withDesktopBuildLock = Effect.fn("withDesktopBuildLock")(function* <A, E, R>(
+export const withDesktopBuildLock = Effect.fn("withDesktopBuildLock")(function* <A, E, R>(
   repoRoot: string,
   build: Effect.Effect<A, E, R>,
 ) {
@@ -1977,10 +1978,11 @@ const withDesktopBuildLock = Effect.fn("withDesktopBuildLock")(function* <A, E, 
 
 // The artifact entry point holds the checkout lock through staging/packaging,
 // so it calls this implementation without reacquiring its own lock.
-const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(function* (
+export const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(function* (
   repoRoot: string,
   appVersion: string,
   verbose: boolean,
+  env: Record<string, string> = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -2006,7 +2008,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             cwd: repoRoot,
             shell: spawnCommand.shell,
-            env: { APP_VERSION: appVersion },
+            env: { ...env, APP_VERSION: appVersion },
             extendEnv: true,
           }),
           { label: "vp run build:desktop", verbose },
@@ -2068,6 +2070,7 @@ const rustTargetIsInstalled = Effect.fn("rustTargetIsInstalled")(function* (targ
 
 export const preflightLinuxDesktopBuild = Effect.fn("preflightLinuxDesktopBuild")(function* (
   arch: typeof BuildArch.Type = "x64",
+  iconsPrepared = false,
 ) {
   const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
     Config.withDefault(false),
@@ -2090,10 +2093,12 @@ export const preflightLinuxDesktopBuild = Effect.fn("preflightLinuxDesktopBuild"
         ChildProcess.make("pkg-config", ["--exists", "libsecret-1"]),
         "libsecret",
       ),
-      imagemagick: Effect.all([
-        desktopBuildProbeSucceeds(ChildProcess.make("magick", ["-version"]), "magick"),
-        desktopBuildProbeSucceeds(ChildProcess.make("convert", ["-version"]), "convert"),
-      ]).pipe(Effect.map(([magick, convert]) => magick || convert)),
+      imagemagick: iconsPrepared
+        ? Effect.succeed(true)
+        : Effect.all([
+            desktopBuildProbeSucceeds(ChildProcess.make("magick", ["-version"]), "magick"),
+            desktopBuildProbeSucceeds(ChildProcess.make("convert", ["-version"]), "convert"),
+          ]).pipe(Effect.map(([magick, convert]) => magick || convert)),
     },
     { concurrency: "unbounded" },
   );
@@ -2260,20 +2265,16 @@ const decodeNativeMarkerManifest = Schema.decodeUnknownOption(
 );
 
 const findStorePackageDirectory = Effect.fn("findStorePackageDirectory")(function* (
-  repoRoot: string,
+  storeDir: string,
+  entries: readonly string[],
   packageName: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const storeDir = path.join(repoRoot, "node_modules/.pnpm");
   const exists = (candidate: string) =>
     fs.exists(candidate).pipe(Effect.orElseSucceed(() => false));
-  if (!(yield* exists(storeDir))) return null;
 
   const flattened = `${packageName.replace("/", "+")}@`;
-  const entries = yield* fs
-    .readDirectory(storeDir)
-    .pipe(Effect.orElseSucceed(() => [] as string[]));
   for (const entry of entries) {
     if (!entry.startsWith(flattened)) continue;
     const candidate = path.join(storeDir, entry, "node_modules", packageName);
@@ -2442,6 +2443,7 @@ export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBund
 
 export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(function* (input: {
   readonly backend: "kde" | "hyprland";
+  readonly targetDir?: string;
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
   readonly arch: typeof BuildArch.Type;
@@ -2455,8 +2457,7 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
     Config.withDefault(false),
   );
   const binaryPath = path.join(
-    input.repoRoot,
-    `native/${input.backend}-snap-shot/target`,
+    input.targetDir ?? path.join(input.repoRoot, `native/${input.backend}-snap-shot/target`),
     rustTarget!,
     `release/t3-${input.backend}-snap-shot`,
   );
@@ -2469,6 +2470,7 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
       path.join(input.repoRoot, `native/${input.backend}-snap-shot/Cargo.toml`),
       "--target",
       rustTarget!,
+      ...(input.targetDir ? ["--target-dir", input.targetDir] : []),
     ]);
     yield* runCommand(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
@@ -2943,6 +2945,22 @@ export function resolveDesktopProductName(version: string): string {
     : (desktopPackageJson.productName ?? "T3 Code");
 }
 
+export function desktopDmgLayout(version: string) {
+  return {
+    // Finder caches DMG backgrounds by volume name; give each installer its own.
+    title: `${resolveDesktopProductName(version)} ${version} Installer`,
+    background: `dmg/dmg-background-${resolveDesktopUpdateChannel(version)}.png`,
+    // Bounds include Finder's 32px title bar. Keep that artwork strip clear.
+    window: { width: 640, height: 432 },
+    contents: [
+      { x: 166, y: 214, type: "file" },
+      { x: 474, y: 214, type: "link", path: "/Applications" },
+    ],
+    iconSize: 120,
+    iconTextSize: 12,
+  } as const;
+}
+
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   platform: typeof BuildPlatform.Type,
   target: string,
@@ -2959,6 +2977,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
   officeUnpack: readonly string[] = [],
+  crossPackage = false,
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
@@ -2971,7 +2990,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     electronFuses: {
       enableNodeCliInspectArguments: false,
       // Nothing signs an unsigned macOS build after the flip, which voids its ad hoc signature.
-      resetAdHocDarwinSignature: platform === "mac" && !signed,
+      resetAdHocDarwinSignature: platform === "mac" && !signed && !crossPackage,
     },
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -3084,22 +3103,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   }
 
   if (platform === "mac" && target === "dmg") {
-    buildConfig.dmg = {
-      // Finder caches DMG backgrounds by volume name; give each installer its own.
-      title: `${resolveDesktopProductName(version)} ${version} Installer`,
-      background: `dmg/dmg-background-${updateChannel}.png`,
-      window: {
-        width: 640,
-        // DMG bounds include Finder's 32px title bar; keep that artwork strip clear.
-        height: 432,
-      },
-      contents: [
-        { x: 166, y: 214, type: "file" },
-        { x: 474, y: 214, type: "link", path: "/Applications" },
-      ],
-      iconSize: 120,
-      iconTextSize: 12,
-    };
+    buildConfig.dmg = desktopDmgLayout(version);
   }
 
   if (platform === "linux") {
@@ -3109,7 +3113,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const repoRoot = yield* RepoRoot;
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
-      target: target === "AppImage" ? [target, "deb"] : [target],
+      target: target === "AppImage" && !crossPackage ? [target, "deb"] : [target],
       executableName: "t3code",
       icon: "icons",
       category: "Development",
@@ -3170,7 +3174,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // Smart App Control validates unpacked native libraries independently; sign them too.
       signExts: [".node", ".dll"],
       // Resource editing sets product icons even when code signing is disabled.
-      signAndEditExecutable: true,
+      signAndEditExecutable: !crossPackage,
     };
     if (signed && (yield* HostProcess.Platform) === "win32") {
       winConfig.azureSignOptions = yield* AzureTrustedSigningOptionsConfig;
@@ -3284,11 +3288,14 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
     }
     unpackGlobs.push(`**/${posixPath}`);
   }
+  // ASAR matches absolute filenames. Its unpack globstar skips dot directories such as ~/.cache.
+  const hiddenParents = input.sourceDir.split(path.sep).filter((part) => part.startsWith("."));
+  const unpackPrefix = "**/.*/".repeat(hiddenParents.length);
   yield* Effect.tryPromise({
     try: () =>
       createPackageWithOptions(input.sourceDir, input.asarPath, {
         dot: true,
-        unpack: `{${unpackGlobs.join(",")}}`,
+        unpack: `${unpackPrefix}{${unpackGlobs.join(",")}}`,
         // glob 13 (@electron/asar 4) resolves ignores against cwd; anchor them at the source.
         globOptions: {
           cwd: input.sourceDir,
@@ -3937,15 +3944,117 @@ export const validateLinuxPackagedPayload = Effect.fn(
   );
 });
 
-const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(function* (
+const desktopInputs = Effect.fn("desktopInputs")(function* (repoRoot: string) {
+  const path = yield* Path.Path;
+  return {
+    desktopDist: path.join(repoRoot, "apps/desktop/dist-electron"),
+    desktopResources: path.join(repoRoot, "apps/desktop/resources"),
+    serverDist: path.join(repoRoot, "apps/server/dist"),
+  };
+});
+
+export const prepareDesktopInputs = Effect.fn("prepareDesktopInputs")(function* (
+  repoRoot: string,
+  appVersion: string,
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const distDirs = yield* desktopInputs(repoRoot);
+  const bundledClientEntry = path.join(distDirs.serverDist, "client/index.html");
+  const requiredBuildInputs = [
+    { artifact: "desktop-dist", artifactPath: distDirs.desktopDist },
+    { artifact: "desktop-resources", artifactPath: distDirs.desktopResources },
+    { artifact: "server-dist", artifactPath: distDirs.serverDist },
+  ] as const;
+  for (const input of requiredBuildInputs) {
+    if (!(yield* fs.exists(input.artifactPath))) {
+      return yield* new MissingDesktopBuildInputError({
+        ...input,
+        buildCommand: "vp run build:desktop",
+      });
+    }
+  }
+
+  // Inlined native loaders resolve relative to the bundle and can silently fall back to slower JS; reject them.
+  {
+    // The bundle is minified, so its module paths survive only in the source maps.
+    const sourceMapNames = (yield* fs.readDirectory(distDirs.serverDist)).filter((entry) =>
+      entry.endsWith(".mjs.map"),
+    );
+    let totalModules = 0;
+    const inlined = new Set<string>();
+    const inlinedPackages = new Set<string>();
+    for (const sourceMapName of sourceMapNames) {
+      const sourceMap = yield* decodeServerSourceMap(
+        yield* fs.readFileString(path.join(distDirs.serverDist, sourceMapName)),
+      );
+      const scan = findInlinedExternalPackages(sourceMap.sources);
+      totalModules += scan.moduleCount;
+      for (const name of scan.inlined) inlined.add(name);
+      for (const name of scan.inlinedPackages) inlinedPackages.add(name);
+    }
+    if (inlined.size > 0) {
+      return yield* new InlinedExternalPackageError({
+        packages: [...inlined].sort(),
+      });
+    }
+    // Zero modules means the scan failed (no source maps), not that the bundle is clean.
+    if (totalModules === 0) {
+      return yield* new InlinedExternalPackageError({
+        packages: ["<no source-mapped modules found; the bundle scan needs updating>"],
+      });
+    }
+    const nativeInlined: string[] = [];
+    const storeDir = path.join(repoRoot, "node_modules/.pnpm");
+    const entries = yield* fs.readDirectory(storeDir).pipe(Effect.orElseSucceed(() => []));
+    for (const name of [...inlinedPackages].sort()) {
+      const packageDir = yield* findStorePackageDirectory(storeDir, entries, name);
+      if (packageDir === null) continue;
+      if (yield* hasNativeLoaderMarkers(packageDir)) nativeInlined.push(name);
+    }
+    if (nativeInlined.length > 0) {
+      return yield* new InlinedNativePackageError({ packages: nativeInlined });
+    }
+
+    if (!inlinedPackages.has(BUNDLE_SELF_CONTAINED_SENTINEL)) {
+      return yield* new ExternalizedBundleError({
+        sentinel: BUNDLE_SELF_CONTAINED_SENTINEL,
+        inlinedPackageCount: inlinedPackages.size,
+      });
+    }
+  }
+
+  if (!(yield* fs.exists(bundledClientEntry))) {
+    return yield* new MissingDesktopBuildInputError({
+      artifact: "bundled-server-client",
+      artifactPath: bundledClientEntry,
+      buildCommand: "vp run build:desktop",
+    });
+  }
+
+  const webAssetBrand = resolveDesktopWebAssetBrand(appVersion);
+  yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
+  yield* Effect.log(`[desktop-artifact] Applied ${webAssetBrand} web client branding.`);
+  yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
+});
+
+// A release holds the checkout lock across all packagers. Each gets its own native resources
+// and staging area, and the shared renderer must remain read-only once packaging starts.
+export const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(function* (
   options: ResolvedBuildOptions,
+  prepared?: {
+    readonly scratch: string;
+    readonly resources: string;
+    readonly nativeTargetDir: string;
+    readonly electronZip?: string;
+  },
 ) {
   const repoRoot = yield* RepoRoot;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const hostPlatform = yield* HostProcess.Platform;
   if (hostPlatform === "linux" && options.platform === "linux") {
-    yield* preflightLinuxDesktopBuild(options.arch);
+    yield* preflightLinuxDesktopBuild(options.arch, prepared !== undefined);
   }
   if (hostPlatform === "darwin" && options.platform === "mac") {
     yield* preflightMacDesktopBuild(options.arch);
@@ -4020,95 +4129,18 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
     prefix: `t3code-desktop-${options.platform}-stage-`,
+    ...(prepared ? { directory: prepared.scratch } : {}),
   });
 
   const stageAppDir = path.join(stageRoot, "app");
   const stageResourcesDir = path.join(stageAppDir, "apps/desktop/resources");
-  const distDirs = {
-    desktopDist: path.join(repoRoot, "apps/desktop/dist-electron"),
-    desktopResources: path.join(repoRoot, "apps/desktop/resources"),
-    serverDist: path.join(repoRoot, "apps/server/dist"),
-  };
-  const bundledClientEntry = path.join(distDirs.serverDist, "client/index.html");
-
+  const distDirs = yield* desktopInputs(repoRoot);
   if (!options.skipBuild) {
     yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
     yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose);
   }
 
-  const requiredBuildInputs = [
-    { artifact: "desktop-dist", artifactPath: distDirs.desktopDist },
-    { artifact: "desktop-resources", artifactPath: distDirs.desktopResources },
-    { artifact: "server-dist", artifactPath: distDirs.serverDist },
-  ] as const;
-  for (const input of requiredBuildInputs) {
-    if (!(yield* fs.exists(input.artifactPath))) {
-      return yield* new MissingDesktopBuildInputError({
-        ...input,
-        buildCommand: "vp run build:desktop",
-      });
-    }
-  }
-
-  // Inlined native loaders resolve relative to the bundle and can silently fall back to slower JS; reject them.
-  {
-    // The bundle is minified, so its module paths survive only in the source maps.
-    const sourceMapNames = (yield* fs.readDirectory(distDirs.serverDist)).filter((entry) =>
-      entry.endsWith(".mjs.map"),
-    );
-    let totalModules = 0;
-    const inlined = new Set<string>();
-    const inlinedPackages = new Set<string>();
-    for (const sourceMapName of sourceMapNames) {
-      const sourceMap = yield* decodeServerSourceMap(
-        yield* fs.readFileString(path.join(distDirs.serverDist, sourceMapName)),
-      );
-      const scan = findInlinedExternalPackages(sourceMap.sources);
-      totalModules += scan.moduleCount;
-      for (const name of scan.inlined) inlined.add(name);
-      for (const name of scan.inlinedPackages) inlinedPackages.add(name);
-    }
-    if (inlined.size > 0) {
-      return yield* new InlinedExternalPackageError({
-        packages: [...inlined].sort(),
-      });
-    }
-    // Zero modules means the scan failed (no source maps), not that the bundle is clean.
-    if (totalModules === 0) {
-      return yield* new InlinedExternalPackageError({
-        packages: ["<no source-mapped modules found; the bundle scan needs updating>"],
-      });
-    }
-    const nativeInlined: string[] = [];
-    for (const name of [...inlinedPackages].sort()) {
-      const packageDir = yield* findStorePackageDirectory(repoRoot, name);
-      if (packageDir === null) continue;
-      if (yield* hasNativeLoaderMarkers(packageDir)) nativeInlined.push(name);
-    }
-    if (nativeInlined.length > 0) {
-      return yield* new InlinedNativePackageError({ packages: nativeInlined });
-    }
-
-    if (!inlinedPackages.has(BUNDLE_SELF_CONTAINED_SENTINEL)) {
-      return yield* new ExternalizedBundleError({
-        sentinel: BUNDLE_SELF_CONTAINED_SENTINEL,
-        inlinedPackageCount: inlinedPackages.size,
-      });
-    }
-  }
-
-  if (!(yield* fs.exists(bundledClientEntry))) {
-    return yield* new MissingDesktopBuildInputError({
-      artifact: "bundled-server-client",
-      artifactPath: bundledClientEntry,
-      buildCommand: "vp run build:desktop",
-    });
-  }
-
-  const webAssetBrand = resolveDesktopWebAssetBrand(appVersion);
-  yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
-  yield* Effect.log(`[desktop-artifact] Applied ${webAssetBrand} web client branding.`);
-  yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
+  if (!prepared) yield* prepareDesktopInputs(repoRoot, appVersion);
 
   yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
   if (options.platform !== "win") {
@@ -4138,17 +4170,22 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform !== "win") {
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
-  yield* stageResourceMonitor({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
+  if (prepared) {
+    yield* fs.copy(prepared.resources, stageResourcesDir, { overwrite: true });
+  } else {
+    yield* stageResourceMonitor({
+      repoRoot,
+      stageResourcesDir,
+      platform: options.platform,
+      arch: options.arch,
+      verbose: options.verbose,
+    });
+  }
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({
         backend,
+        ...(prepared ? { targetDir: prepared.nativeTargetDir } : {}),
         repoRoot,
         stageResourcesDir,
         arch: options.arch,
@@ -4162,24 +4199,26 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
-  yield* stageAppleSpeech({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
+  if (!prepared)
+    yield* stageAppleSpeech({
+      repoRoot,
+      stageResourcesDir,
+      platform: options.platform,
+      arch: options.arch,
+      verbose: options.verbose,
+    });
 
-  yield* assertPlatformBuildResources(
-    options.platform,
-    stageResourcesDir,
-    {
-      macIconPng: path.join(repoRoot, iconAssets.macIconPng),
-      linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
-      windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
-    },
-    options.verbose,
-  );
+  if (!prepared || options.platform === "win")
+    yield* assertPlatformBuildResources(
+      options.platform,
+      stageResourcesDir,
+      {
+        macIconPng: path.join(repoRoot, iconAssets.macIconPng),
+        linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
+        windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
+      },
+      options.verbose,
+    );
 
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
@@ -4273,6 +4312,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
       options.platform === "mac" ? yield* macOfficeUnpackPatterns(repoRoot, stageAppDir) : [],
+      prepared !== undefined,
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -4280,12 +4320,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     },
   };
 
+  if (prepared) {
+    if (prepared.electronZip) stagePackageJson.build.electronDist = prepared.electronZip;
+    // Rebuilding N-API binaries on a rolling Linux host raises the AppImage's glibc floor.
+    stagePackageJson.build.npmRebuild = false;
+  }
   const stagePackageJsonString = yield* encodeJsonString(stagePackageJson);
   yield* fs.writeFileString(path.join(stageAppDir, "package.json"), `${stagePackageJsonString}\n`);
   const stageWorkspaceConfig = createStageWorkspaceConfig({
     platform: options.platform,
     arch: options.arch,
-    allowBuilds: workspaceAllowBuilds,
+    allowBuilds: prepared ? { ...workspaceAllowBuilds, "node-pty": false } : workspaceAllowBuilds,
     patchedDependencies: stagePatchedDependencies,
     overrides: resolvedOverrides,
   });

@@ -64,6 +64,68 @@ Start in a trusted checkout of [akshaynexus/t3code](https://github.com/akshaynex
 
 Only on a fresh machine without a T3 home or launcher, use `T3CODE_CHANNEL=nightly sh scripts/install.sh` to install the [official CLI](../user/install.md#command-line) into `~/.local/bin` with runtimes under `~/.t3/runtime/versions`. Unset inherited `T3CODE_VERSION`, `T3CODE_HOME`, `T3CODE_INSTALL_BIN_DIR` and `T3CODE_RELEASE_BASE_URL` first. Keep the [official Nightly AppImage](https://github.com/pingdotgg/t3code/releases?q=nightly) in a separate directory. For an official install on another track, follow [switching tracks](../user/updating.md#switch-between-stable-and-nightly).
 
+## Build a personal release on Linux x86-64
+
+Use a clean checkout with the dependencies installed. Pick a new `-fork.N` version for each release. From the repository root, run
+
+```sh
+scripts/fork/release --build-version 0.1.18-fork.2
+```
+
+The command runs up to four jobs at once. Desktop and CLI builds share one versioned web and server build and one set of native helpers per architecture. Android builds use a snapshot of the same commit. The command never installs the apps, restarts a service or publishes a GitHub release.
+
+Use `--dry-run` to see the plan. Repeat `--target` to build a subset. For example, on a busy machine you can limit the release to two parallel jobs.
+
+```sh
+scripts/fork/release --build-version 0.1.18-fork.3 --jobs 2 --target mac-arm64 --target linux-x64 --target android
+```
+
+| Target                                                         | Artifact                                                                     |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `mac-arm64`, `mac-x64`                                         | Mac disk image and standalone app for Apple silicon or Intel                 |
+| `linux-x64`                                                    | AppImage                                                                     |
+| `win-x64`                                                      | Portable unsigned Windows app in a ZIP                                       |
+| `cli-mac-arm64`, `cli-mac-x64`, `cli-linux-x64`, `cli-win-x64` | Standalone CLI with its web client, native dependencies and resource monitor |
+| `android`                                                      | Signed T3 Code Preview APK for ARM phones                                    |
+| `nitro-android`                                                | Separate Nitro trial APK for ARM64 and x86-64 Android                        |
+| `web`                                                          | Web client tarball                                                           |
+
+The output appears under `release/personal-<version>/` after every selected job succeeds. It includes the commit and target list in `BUILD.json`, this guide and `SHA256SUMS`. Run `sha256sum --check SHA256SUMS` in that directory to verify a copy. On failure, the command prints the staging directory with any completed files and the path to private build logs. A later build leaves previous releases intact.
+
+### Build tools and signing
+
+Use the pinned Node and pnpm versions in the root package manifest. The launcher looks for user-local tools under `${XDG_CACHE_HOME:-$HOME/.cache}/t3code/release/tools/bin` and on your PATH. Use an SSD for that cache if possible. Keep signing keys outside the checkout.
+
+- **Desktop and CLI** need Rust with Cargo, a C compiler, make, pkg-config, Git, tar, gzip, zip, unzip and GNU coreutils. Linux also needs libsecret development headers, libatomic and patchelf. On Windows targets install LLVM-MinGW and run `rustup target add x86_64-pc-windows-gnullvm`. The launcher also looks under `tools/llvm-mingw/bin` in the release cache.
+- **Mac** needs [rcodesign](https://github.com/indygreg/apple-platform-rs/tree/main/apple-codesign), the HFS+ formatter and checker from `hfsprogs`, GNU diffutils and [Mozilla’s dmg and hfsplus tools](https://github.com/mozilla/libdmg-hfsplus/tree/fa1f1561cad074f5bd75811d3914a4d6191679e1) on PATH. The Python packages below write the Finder layout. Apple signing credentials are unnecessary for local packaging.
+- **Android Preview** uses JDK 21, Android SDK 37, Build Tools 37.0.0, NDK 27.1.12297006 and CMake 3.22.1. Use the existing private `~/.t3-fork-signing/preview.p12` and `preview.pass` files. The signer must match the first personal Preview release so an update preserves app data. To override the time-based version code, set `T3_FORK_ANDROID_VERSION_CODE` to a larger value than the installed APK.
+- **Nitro Android** also needs Bun, JDK 17, Android platform 36 and NDK 29.0.14206865. Set `T3_FORK_NITRO_JAVA_HOME` and `T3_FORK_NITRO_ANDROID_SDK` for separate installations. Nitro uses the personal signing key and the existing `com.t3tools.nitrotrial` app ID. A Nitro install signed by another publisher cannot take this APK as an update. Keep the existing install if you need its local data.
+
+### Mac disk images and standalone apps
+
+Set up the Finder layout libraries once on the Linux build host.
+
+```sh
+tools="${XDG_CACHE_HOME:-$HOME/.cache}/t3code/release/tools"
+python3 -m venv "$tools/dmg-venv"
+"$tools/dmg-venv/bin/pip" install ds_store==1.3.2 mac_alias==2.2.2
+```
+
+For macOS 27 on Apple silicon choose `mac-arm64`. Transfer the `.dmg` to the Mac and open it. It includes the signed app, installation artwork, volume icon and a shortcut to Applications. Keep the original T3 Code installation when copying the app. The separate `.app` directory contains the same app. Copy it only with a tool that preserves executable permissions and symbolic links. Both builds use ad hoc signing and lack Apple notarization. macOS may ask you to approve the app in **System Settings → Privacy & Security** before first launch.
+
+### Apple native helpers
+
+For a source build install Swift, Clang, LLD, the Rust targets and a macOS 26 or newer SDK. To import a local Xcode archive once, use [xtool](https://github.com/xtool-org/xtool) through the same command.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+scripts/fork/release --build-version 0.1.18-fork.4 --xtool-sdk /path/to/Xcode.xip --target mac-arm64 --target mac-x64
+```
+
+The script discovers xtool’s Darwin Swift SDK on subsequent builds. Set `T3_FORK_MACOS_SDK` to select a specific macOS SDK directory, such as `MacOSX27.sdk` from [Xcode 27](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes). The SDK is used for Apple Speech and the resource monitor. Electron supplies the app runtime. The iOS client still requires Xcode on macOS.
+
+On a host without a complete SDK, keep the two original DMGs from [the first personal release](https://github.com/akshaynexus/t3code/releases/tag/personal-0.1.18-fork.1) in `release/personal-0.1.18-fork.1/` and install 7-Zip with DMG and HFS support. The fallback verifies each image checksum and compares the native sources with the original commit before extracting only the two helpers. If either source tree has changed, rebuild the helpers. To supply your own trusted binaries, point `T3_FORK_MACOS_HELPERS_ARM64` or `T3_FORK_MACOS_HELPERS_X64` at a directory containing `t3-apple-speech` and `t3-resource-monitor` for that architecture.
+
 ## Set up Linux once
 
 Choose **one** of the builds below. The [fork installer](../../scripts/fork/install.sh) creates a private `~/.t3-fork` and refuses to replace an existing directory or link. It starts the desktop with **Local environment** off and prevents first-launch installation of a global `t3`. Keep this directory off PATH. For a shorter command, define `t3fork() { "$HOME/.t3-fork/t3-fork" "$@"; }` in Bash.
