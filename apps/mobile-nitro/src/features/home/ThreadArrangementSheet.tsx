@@ -111,13 +111,15 @@ function ArrangementRow(props: {
   useEffect(() => {
     const view = viewRef.current;
     if (view === null) return;
-    if (dragging) {
-      view.animate(0.16, AnimationCurve.EaseOut, () => {
-        view.setTranslation(0, offset, 0);
-      });
-    } else {
+    if (!dragging) {
       view.setTranslation(0, offset, 0);
+      return;
     }
+    const animator = view.animate(0.16, AnimationCurve.EaseOut, () => {
+      view.setTranslation(0, offset, 0);
+    });
+    animator.startAnimation();
+    return () => animator.stopAnimation(true);
   }, [offset, dragging]);
 
   return (
