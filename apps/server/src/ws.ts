@@ -1250,6 +1250,7 @@ function projectFileFailureContext(
 
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
+// The archive handler encodes its own answers, so a kept one is not encoded again on every send.
 const archivedShellSnapshotRpc = Array.from(WsRpcGroup.requests.values()).find(
   (rpc) => rpc._tag === ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
 )!;
