@@ -1,9 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { FileDiffMetadata } from "@pierre/diffs";
-import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import {
   excerptRows,
   fileDiffRows,
+  guideDiffFiles,
   letterStopNotes,
   reviewGuideState,
   stepTourPosition,
@@ -24,7 +23,6 @@ import { Pressable } from "../../../ui/Pressable.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { ForgeChangeRequest, ForgeMarkdown } from "../../forge/ForgeMarkdown.tsx";
-import type { PullRequestDiffPage } from "../../review/pullRequestDiffPages.ts";
 import { pullRequestTarget, usePullRequestDiff } from "../pullRequestDiff.ts";
 import { usePullRequestPermissions } from "../pullRequestPermissions.ts";
 import { CardGroup, CardRow, ErrorText } from "../PullRequestUI.tsx";
@@ -38,22 +36,6 @@ const ATTENTION_LABELS = {
   risk: msg("A risk to judge"),
   accessibility: msg("An accessibility call"),
 } as const;
-
-function diffFilesByPath(pages: ReadonlyArray<PullRequestDiffPage>) {
-  const files = new Map<string, FileDiffMetadata>();
-  for (const page of pages) {
-    try {
-      for (const patch of parsePatchFiles(page.result.patch))
-        for (const file of patch.files) {
-          files.set(file.name, file);
-          if (file.prevName) files.set(file.prevName, file);
-        }
-    } catch {
-      // A page that does not parse leaves its excerpts on the "not in the loaded diff" note.
-    }
-  }
-  return files;
-}
 
 /** apps/mobile's PullRequestGuideStopScreen: one stop of the review guide's tour. */
 export function PullRequestGuideStopScreen() {
@@ -73,7 +55,7 @@ export function PullRequestGuideStopScreen() {
   const position = Math.max(0, Math.min(params.position, stopCount - 1));
   const stop = guide?.stops[position];
   const diff = usePullRequestDiff(params);
-  const files = useMemo(() => diffFilesByPath(diff.pages), [diff.pages]);
+  const files = useMemo(() => guideDiffFiles(diff.pages), [diff.pages]);
   const loadedPaths = new Set(
     diff.parsed.kind === "files" ? diff.parsed.files.map((file) => file.path) : [],
   );
