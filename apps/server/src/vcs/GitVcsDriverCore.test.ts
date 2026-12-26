@@ -2705,7 +2705,60 @@ it.effect.each([
   {
     name: "built-in SSH defaults",
     trustedConfig: [],
-    expected: ["ssh", "auto"],
+    expected: ["ssh -o AddKeysToAgent=no", "auto"],
+  },
+  {
+    name: "OpenSSH global configuration with AddKeysToAgent enabled",
+    trustedConfig: ["global", "core.sshcommand\nssh -o AddKeysToAgent=yes -F custom.conf"],
+    expected: ["ssh -o AddKeysToAgent=no -o AddKeysToAgent=yes -F custom.conf", "auto"],
+  },
+  {
+    name: "legacy OpenSSH path with apostrophes",
+    trustedConfig: [],
+    legacy: "/tmp/o'brien/ssh",
+    expected: ["'/tmp/o'\\''brien/ssh' -o AddKeysToAgent=no", "auto"],
+  },
+  {
+    name: "Windows OpenSSH executable path",
+    trustedConfig: [],
+    legacy: "C:/Windows/System32/OpenSSH/ssh.exe",
+    expected: ["C:/Windows/System32/OpenSSH/ssh.exe -o AddKeysToAgent=no", "auto"],
+  },
+  {
+    name: "quoted OpenSSH command path",
+    trustedConfig: [],
+    inherited: ["'/tmp/o'\\''brien/ssh' -F cfg", "SSH"],
+    expected: ["'/tmp/o'\\''brien/ssh' -o AddKeysToAgent=no -F cfg", "SSH"],
+  },
+  {
+    name: "OpenSSH command with leading env assignment",
+    trustedConfig: [],
+    inherited: ['FOO=1 BAR="a b" ssh -F cfg', "auto"],
+    expected: ['FOO=1 BAR="a b" ssh -o AddKeysToAgent=no -F cfg', "auto"],
+  },
+  {
+    name: "non-OpenSSH variant",
+    trustedConfig: ["global", "ssh.variant\nplink"],
+    expected: ["ssh", "plink"],
+  },
+  {
+    name: "shell-compound OpenSSH command",
+    trustedConfig: [],
+    inherited: ["ssh -F cfg && true", "auto"],
+    expected: ["ssh -F cfg && true", "auto"],
+  },
+  {
+    name: "parameter expansion in leading env assignment",
+    trustedConfig: [],
+    inherited: ["FOO=${BAR:- ssh } plink", "auto"],
+    expected: ["FOO=${BAR:- ssh } plink", "auto"],
+  },
+  {
+    name: "POSIX wrapper path containing a literal backslash",
+    trustedConfig: [],
+    platform: "linux" as const,
+    inherited: ["'/tmp/wrapper\\ssh' -F cfg", "auto"],
+    expected: ["'/tmp/wrapper\\ssh' -F cfg", "auto"],
   },
   {
     name: "a selected valueless SSH setting",
@@ -2747,8 +2800,10 @@ it.effect.each([
         }
         return delegate.spawn(command);
       });
+      const hostPlatform = yield* HostProcess.Platform;
       const driver = yield* makeGitVcsDriverCore().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(HostProcess.Platform, scenario.platform ?? hostPlatform),
       );
       const hostEnv = yield* HostProcess.Environment;
       yield* Effect.gen(function* () {
