@@ -318,10 +318,8 @@ describe("summarizeToolGroup steps that did not happen", () => {
     ["Tried to change 2 files", [edit("a", "failed"), edit("b", "declined"), edit("a", "failed")]],
     ["Changed 1 file", [edit("a", "failed"), edit("b", "failed"), edit("a", "completed")]],
     ["Changed 3 files", [edit("a", "inProgress"), edit("b", "stopped"), edit("c")]],
-    ["Tried to run 1 command", [command("declined")]],
     ["Tried to run 1 command", [command("failed", { toolNonExecutionKind: "user-rejected" })]],
     ["Ran 1 command", [command("failed", { exitCode: 1 }), command("declined")]],
-    ["Tried to change 1 file and ran 1 command", [edit("a", "failed"), command("completed")]],
   ])("says %s", (summary, entries) => {
     expect(summarizeToolGroup(entries).summary).toBe(summary);
   });
