@@ -44,7 +44,8 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { barColor } from "./usageProviders";
+import { PaceIcon, ResetCreditDialog, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -283,6 +284,16 @@ function SegmentPopover({
  * it currently describes.
  */
 type SegmentPayload = Omit<Parameters<typeof SegmentPopover>[0], "now" | "onRedeem" | "badgeText">;
+type UsageLimitTarget = { readonly accountKey: string; readonly windowId: string };
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    usageLimitTarget?: UsageLimitTarget;
+  }
+}
+
+const UsageTargetContext = createContext<UsageLimitTarget | undefined>(undefined);
+
 const SegmentPopoverContext = createContext<ReturnType<
   typeof PopoverCreateHandle<SegmentPayload>
 > | null>(null);
@@ -414,6 +425,10 @@ function SegmentTriggers({
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
   const pacePercent = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const target = use(UsageTargetContext);
+  const highlighted =
+    target?.windowId === window.id &&
+    (target.accountKey === account.key || account.mergedInstanceKeys?.includes(target.accountKey));
   const [segmentRef, paceMark] = usePaceMark(pacePercent);
   const fullHeightMarker = !showAccountName && pacePercent !== null;
   const m = useMessages();
@@ -456,7 +471,11 @@ function SegmentTriggers({
         openOnHover
         render={
           <button
-            ref={segmentRef}
+            ref={(node) => {
+              segmentRef(node);
+              if (node && highlighted) node.scrollIntoView({ block: "center", inline: "nearest" });
+            }}
+            data-usage-target={highlighted || undefined}
             type="button"
             style={{ gridColumn: index, gridRow: 1 }}
             aria-label={segmentLabel}
@@ -849,9 +868,11 @@ function PoolSection({
 }
 
 export function UsageLimitsPooled({
+  target,
   presentations,
   now,
 }: {
+  readonly target?: UsageLimitTarget | undefined;
   readonly presentations: LimitPresentations;
   readonly now: number;
 }) {
@@ -877,17 +898,19 @@ export function UsageLimitsPooled({
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
       ) : null}
-      <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection
-              pool={pool}
-              now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
-            />
-          </Fragment>
-        ))}
-      </SegmentPopoverContext>
+      <UsageTargetContext value={target}>
+        <SegmentPopoverContext value={segmentPopover}>
+          {pools.map((pool) => (
+            <Fragment key={pool.driver}>
+              <PoolSection
+                pool={pool}
+                now={now}
+                links={externalLinks.filter((link) => link.driver === pool.driver)}
+              />
+            </Fragment>
+          ))}
+        </SegmentPopoverContext>
+      </UsageTargetContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>
           payload ? (

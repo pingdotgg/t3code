@@ -14,7 +14,12 @@ import {
   providerUpdateChannelLags,
 } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { modelPickerUsage } from "@t3tools/client-runtime/model-picker-usage";
+import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { barColor, PROVIDER_PRESENTATION } from "../usage/usageProviders";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
   memo,
@@ -28,7 +33,7 @@ import {
 } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
-import { ModelPickerSidebar } from "./ModelPickerSidebar";
+import { ModelPickerSidebar, PickerUsage } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
 import {
@@ -59,6 +64,7 @@ import {
 } from "../../keybindings";
 import {
   useEnvironmentModelPreferences,
+  useClientSettings,
   useToggleEnvironmentModelFavorite,
 } from "~/hooks/useSettings";
 import { announce } from "~/lib/announce";
@@ -816,6 +822,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
+  const showUsage = useClientSettings((settings) => settings.modelPickerUsageEnabled);
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const usageByInstance = new Map(
+    showUsage
+      ? sidebarInstanceEntries.map(
+          (entry) =>
+            [entry.instanceId, modelPickerUsage(entry.snapshot, now, showUsed, messages)] as const,
+        )
+      : [],
+  );
+  const selectedUsage =
+    !isSearching && selectedEntry ? usageByInstance.get(selectedEntry.instanceId) : undefined;
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
@@ -999,6 +1018,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             onSelectInstance={handleSelectInstance}
             onFocusSearch={focusSearchInput}
             instanceEntries={sidebarInstanceEntries}
+            usageByInstance={usageByInstance}
             badgeTextByInstanceId={badgeTextByInstanceId}
             showFavorites
             {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
@@ -1158,6 +1178,50 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onTouchStart={(e) => e.stopPropagation()}
             />
 
+            {selectedEntry && selectedUsage?.length ? (
+              <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 px-3 py-1">
+                {selectedUsage.map((reading, index) => (
+                  <Link
+                    key={reading.id}
+                    to="/usage"
+                    state={{
+                      usageLimitTarget: {
+                        accountKey: `${props.environmentId}:${selectedEntry.instanceId}`,
+                        windowId: reading.id,
+                      },
+                    }}
+                    aria-label={[gt`Usage limits`, reading.description].join(", ")}
+                    onClick={() => {
+                      const preferences = readUsagePagePreferences();
+                      saveUsagePagePreferences({
+                        ...preferences,
+                        metric: "limits",
+                        hiddenProviders: preferences.hiddenProviders?.filter(
+                          (provider) =>
+                            PROVIDER_PRESENTATION[provider].driverKind !== selectedEntry.driverKind,
+                        ),
+                      });
+                      onRequestClose?.();
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm last:basis-4.5 hover:bg-muted focus-visible:bg-muted"
+                  >
+                    <PickerUsage
+                      reading={reading}
+                      color={
+                        normalizeProviderAccentColor(selectedEntry.accentColor) ??
+                        barColor(selectedEntry.driverKind)
+                      }
+                    />
+                    {index === selectedUsage.length - 1 && (
+                      <ChevronRightIcon
+                        className="size-3 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                    )}
+                  </Link>
+                ))}
+              </div>
+            ) : null}
             <ModelPickerList
               listRef={modelListRef}
               itemKeys={filteredItemKeys}

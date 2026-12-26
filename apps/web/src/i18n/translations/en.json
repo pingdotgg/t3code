@@ -1,4 +1,6 @@
 {
+  "92655ead5a022afa": "Usage limits in the model picker",
+  "10fc5a1bd23b2cd4": "Show each account’s limits and reset times when choosing a model.",
   "aba00bc39c08e837": ["Already added on ", ["environments"]],
   "6b938dd7b55e7e27": ["Not available on ", ["environments"]],
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",

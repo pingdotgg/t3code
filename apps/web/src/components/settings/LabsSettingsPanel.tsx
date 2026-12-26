@@ -49,6 +49,7 @@ export function LabsSettingsPanel() {
   return (
     <SettingsPageContainer banner={<LabsNotice />}>
       <SettingsSection id="beta" title={gt`Beta`}>
+        <ModelPickerUsageRow />
         <BoringSidebarRow />
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
@@ -92,6 +93,27 @@ function LabsNotice() {
         </Button>
       </AlertAction>
     </Alert>
+  );
+}
+
+function ModelPickerUsageRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("model-picker-usage")}
+      devicePreference
+      description={gt`Show each account’s limits and reset times when choosing a model.`}
+      control={
+        <Switch
+          checked={settings.modelPickerUsageEnabled}
+          onCheckedChange={(checked) => updateSettings({ modelPickerUsageEnabled: checked })}
+          aria-label={gt`Usage limits in the model picker`}
+        />
+      }
+    />
   );
 }
 

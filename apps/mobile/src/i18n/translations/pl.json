@@ -1,4 +1,7 @@
 {
+  "92655ead5a022afa": "Limity użycia w selektorze modeli",
+  "10fc5a1bd23b2cd4": "Pokazuj limity i czas do ich odnowienia dla każdego konta podczas wyboru modelu.",
+  "f5293dc1049d47c1": "Pole wiadomości",
   "50b334d6f70f8d11": "Oryginalne audio",
   "e5b62c3f63ffccc9": "Jeśli model obsługuje dźwięk, załącz nagranie zamiast je transkrybować.",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",

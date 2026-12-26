@@ -94,6 +94,13 @@ import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { mobilePreferencesAtom } from "../../state/preferences";
+import {
+  modelPickerUsage,
+  type ModelPickerUsage,
+} from "@t3tools/client-runtime/model-picker-usage";
+import { useNowMinuteMs } from "../../lib/clock";
+import { AccountSegment, PaceGap } from "../usage/UsageLimitsPooled";
+import { usageProviderKind, useProviderColors } from "../usage/usageProviders";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -312,6 +319,7 @@ export type ExistingThreadSettingsRouteParams = {
 };
 
 type ThreadSettingsSessionValue = {
+  readonly usageByInstance: ReadonlyMap<string, ModelPickerUsage>;
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -408,6 +416,19 @@ function ThreadSettingsSessionProvider(
   ]);
   // A favorite saved under an alias sits on its catalog row, in the catalog the rows come from.
   const catalogProviders = serverConfigForCwd(config, props.cwd)?.providers ?? [];
+  const now = useNowMinuteMs();
+  const showUsed =
+    AsyncResult.isSuccess(preferences) && preferences.value.usageLimitsShowUsed === true;
+  const showUsage =
+    AsyncResult.isSuccess(preferences) && preferences.value.modelPickerUsageEnabled === true;
+  const usageByInstance = new Map(
+    showUsage
+      ? catalogProviders.map(
+          (provider) =>
+            [provider.instanceId, modelPickerUsage(provider, now, showUsed, messages)] as const,
+        )
+      : [],
+  );
   const favoriteKeys = new Set(
     modelFavorites.map((favorite) =>
       modelFavoriteKey(favorite.provider, resolveModelFavoriteSlug(catalogProviders, favorite)),
@@ -579,6 +600,7 @@ function ThreadSettingsSessionProvider(
 
   const value = {
     environmentId,
+    usageByInstance,
     ...(providerInstanceId ? { providerInstanceId } : {}),
     providerGroups,
     runtimeMode: compatibleRuntimeMode,
@@ -961,11 +983,13 @@ function ModelRail() {
       >
         {choices.map(({ key, label, model }) => {
           const selected = session.rail === key;
+          const usage = session.usageByInstance.get(key);
           return (
             <Pressable
               key={key}
               accessibilityRole="tab"
               accessibilityLabel={label}
+              accessibilityHint={usage?.map((reading) => reading.description).join(", ")}
               accessibilityState={{ selected }}
               className={cn(
                 "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
@@ -1002,6 +1026,21 @@ function ModelRail() {
                   type="monochrome"
                 />
               )}
+              {usage?.length ? (
+                <View className="mt-1 gap-[2px]">
+                  {usage.map((reading) => (
+                    <View key={reading.label} className="h-[3px] w-6 rounded-full bg-foreground/15">
+                      <View
+                        className={cn(
+                          "h-full rounded-full",
+                          reading.low ? "bg-warning-foreground" : "bg-emerald-500",
+                        )}
+                        style={{ width: `${reading.percent}%` }}
+                      />
+                    </View>
+                  ))}
+                </View>
+              ) : null}
             </Pressable>
           );
         })}
@@ -1083,6 +1122,7 @@ function ThreadSettingsMainContent(props: {
   const reducedMotion = useReducedMotion();
   const reduceMotionEnabled = useReduceMotionEnabled();
   const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
+  const colors = useProviderColors();
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
   const [height, setHeight] = useState(0);
   const searching = session.searchQuery.trim().length > 0;
@@ -1104,29 +1144,67 @@ function ThreadSettingsMainContent(props: {
     const item = itemProps.item;
     if (item.kind === "header") {
       const model = item.group?.models[0];
+      const usage = item.group && session.usageByInstance.get(item.group.providerKey);
       return (
-        <View
-          accessibilityRole="header"
-          className="flex-row items-center gap-[6px] px-[14px] pt-[5px] pb-[6px]"
-        >
-          {model ? (
-            <ProviderIcon
-              provider={model.providerDriver}
-              iconUrl={model.providerIconUrl}
-              size={15}
-            />
-          ) : (
-            <SymbolView
-              name="star.fill"
-              size={13}
-              tintColorClassName="accent-foreground-muted"
-              type="monochrome"
-            />
-          )}
-          <Text className="shrink text-xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
-            {item.group?.providerLabel ??
-              gt({ context: "section heading for favorite models" })`Favorites`}
-          </Text>
+        <View>
+          <View
+            accessibilityRole="header"
+            className="flex-row items-center gap-[6px] px-[14px] pt-[5px] pb-[6px]"
+          >
+            {model ? (
+              <ProviderIcon
+                provider={model.providerDriver}
+                iconUrl={model.providerIconUrl}
+                size={15}
+              />
+            ) : (
+              <SymbolView
+                name="star.fill"
+                size={13}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+              />
+            )}
+            <Text
+              className="shrink text-xs font-t3-semibold text-foreground-muted"
+              numberOfLines={1}
+            >
+              {item.group?.providerLabel ??
+                gt({ context: "section heading for favorite models" })`Favorites`}
+            </Text>
+          </View>
+          {usage?.map((reading) => (
+            <View
+              key={reading.label}
+              accessible
+              accessibilityLabel={reading.description}
+              className="mx-[14px] mb-1 min-h-[22px] flex-row items-center gap-1.5 overflow-hidden rounded bg-foreground/5 px-1.5"
+            >
+              <PaceGap timeLeft={reading.pace} notched>
+                <AccountSegment
+                  remaining={reading.showUsed ? 100 - reading.percent : reading.percent}
+                  color={colors[usageProviderKind(model?.providerDriver ?? "") ?? "codex"]}
+                  refillPercent={reading.hatch}
+                />
+              </PaceGap>
+              <Text className="flex-1 text-[11px] text-foreground" numberOfLines={1}>
+                {reading.label}
+              </Text>
+              <Text
+                className={cn(
+                  "text-[11px] font-t3-semibold tabular-nums",
+                  reading.low ? "text-warning-foreground" : "text-foreground",
+                )}
+              >
+                {reading.value}
+              </Text>
+              {reading.refill ? (
+                <Text className="rounded-sm bg-grouped-card/85 px-1 text-[11px] text-foreground tabular-nums">
+                  {reading.refill}
+                </Text>
+              ) : null}
+            </View>
+          ))}
         </View>
       );
     }

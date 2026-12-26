@@ -1130,6 +1130,22 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
   }
 
+  [data-usage-target]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    animation: settings-search-target-pulse 650ms ease-in-out 2;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-usage-target]::after {
+      animation: none;
+      border: 2px solid var(--color-primary);
+    }
+  }
+
   [data-settings-page-scroll] div.settings-search-target-pulse,
   [data-settings-page-scroll] section.settings-search-target-pulse > div:first-child {
     animation: settings-search-target-pulse 650ms ease-in-out 2;

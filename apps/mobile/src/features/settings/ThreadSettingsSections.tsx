@@ -63,6 +63,15 @@ export function SettingsLabsRouteScreen() {
             onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
           />
         )}
+        <SettingsSection title={gt`Composer`}>
+          <SettingsSwitchRow
+            icon="chart.bar.xaxis"
+            label={gt`Usage limits in the model picker`}
+            subtitle={gt`Show each account’s limits and reset times when choosing a model.`}
+            value={preferences.value.modelPickerUsageEnabled === true}
+            onValueChange={(value) => void savePreferences({ modelPickerUsageEnabled: value })}
+          />
+        </SettingsSection>
         <View className="gap-3">
           <SettingsSection title={gt`Sidebar`}>
             <SettingsSwitchRow

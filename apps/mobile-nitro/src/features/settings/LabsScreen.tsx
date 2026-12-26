@@ -64,6 +64,7 @@ export function LabsScreen() {
   const m = useMessages();
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
+  const pickerUsage = useAtomValue(preferencesAtom, (prefs) => prefs.modelPickerUsageEnabled);
   const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
@@ -79,6 +80,17 @@ export function LabsScreen() {
   return (
     <SettingsPage>
       {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
+      <GroupedSection
+        key="composer"
+        title={m(msg("Composer"))}
+        footer={m(msg("Show each account’s limits and reset times when choosing a model."))}
+      >
+        <ToggleRow
+          title={m(msg("Usage limits in the model picker"))}
+          value={pickerUsage}
+          onChange={(value) => void savePreferences({ modelPickerUsageEnabled: value })}
+        />
+      </GroupedSection>
       <GroupedSection
         key="sidebar"
         title={m(msg("Sidebar"))}

@@ -54,6 +54,10 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+export function antigravityUsagePool(id: string) {
+  return /^(gemini|3p)-/.exec(id)?.[1];
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -107,7 +111,7 @@ export function exhaustedUsageWindow(
             : 1;
         const pools = new Set<string>();
         return limits.find(({ id }) => {
-          const pool = /^(gemini|3p)-/.exec(id)?.[1];
+          const pool = antigravityUsagePool(id);
           if (!pool) return true;
           pools.add(pool);
           return pools.size === requiredPools;
@@ -136,7 +140,7 @@ export function exhaustedUsageWindow(
       const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
       const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
       return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+        const pool = antigravityUsagePool(window.id);
         return (
           pool === undefined ||
           family === undefined ||
@@ -381,6 +385,7 @@ function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnaps
 }
 
 export interface LimitAccount {
+  readonly mergedInstanceKeys?: readonly string[];
   readonly key: string;
   readonly driver: ServerProvider["driver"];
   readonly displayName: string | null;
@@ -490,6 +495,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       ) ?? (previous.displayName === null ? next : previous);
     accounts.set(key, {
       ...previous,
+      ...(next.namedBy
+        ? { mergedInstanceKeys: [...(previous.mergedInstanceKeys ?? []), next.key] }
+        : {}),
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
       namedBy,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
