@@ -189,11 +189,14 @@ export function useThreadServerBrowserTabCount(input: {
   );
 }
 
-const { accessAtom: previewStreamAccessAtom, notBeforeAtom: previewStreamNotBeforeAtom } =
-  createPreviewStreamAccessAtoms({
-    runtime: connectionAtomRuntime,
-    preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
-  });
+const {
+  accessAtom: previewStreamAccessAtom,
+  notBeforeAtom: previewStreamNotBeforeAtom,
+  renewOnReconnect,
+} = createPreviewStreamAccessAtoms({
+  runtime: connectionAtomRuntime,
+  preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
+});
 
 /** Resolves fresh stream access once `delayMs` has passed. */
 function retryPreviewStreamAccess(environmentId: EnvironmentId, delayMs: number) {
@@ -208,5 +211,7 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
     error: query.error,
     refresh: query.refresh,
     retryAfter: (delayMs: number) => retryPreviewStreamAccess(environmentId, delayMs),
+    /** Resolves fresh stream access when the app next connects; returns the cancel. */
+    renewOnReconnect: () => renewOnReconnect(appAtomRegistry, environmentId),
   };
 }

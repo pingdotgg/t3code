@@ -60,6 +60,8 @@ type NativeStreamBridge = {
   readonly onUnauthorized: () => void;
   /** Asks for fresh access after a refusal, once `delayMs` has passed. */
   readonly onRefused: (delayMs: number) => void;
+  /** Asks for fresh access when the app next connects; returns the cancel. */
+  readonly onFailed: () => () => void;
   readonly onGone?: () => void;
   readonly onViewport?: (viewport: { readonly width: number; readonly height: number }) => void;
   /** The direction a drag scrolls the page, every few dozen pixels of it. */
@@ -132,12 +134,14 @@ const MAX_REFUSALS = 3;
 
 export function PreviewStreamWebView(
   props: Omit<PreviewStreamConfiguration, "access" | "labels"> &
-    Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
+    Omit<NativeStreamBridge, "onUnauthorized" | "onRefused" | "onFailed"> & {
       readonly environmentId: EnvironmentId;
       readonly paused?: boolean;
     },
 ) {
-  const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
+  const { access, error, refresh, retryAfter, renewOnReconnect } = usePreviewStreamAccess(
+    props.environmentId,
+  );
   const gt = useGT();
   if (access && !props.paused) {
     return (
@@ -146,6 +150,7 @@ export function PreviewStreamWebView(
         access={access}
         onUnauthorized={refresh}
         onRefused={retryAfter}
+        onFailed={renewOnReconnect}
       />
     );
   }
@@ -251,6 +256,7 @@ function PreviewStreamDocumentView({
   onControl,
   onPictureInPicture,
   onStreamingChange,
+  onFailed,
   onRetry,
   onStreaming,
   onRecoverProcess,
@@ -268,6 +274,7 @@ function PreviewStreamDocumentView({
   const messages = useMessages();
   const active = useRef(false);
   const failed = useRef(false);
+  const cancelRenewal = useRef<(() => void) | null>(null);
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<"connecting" | "streaming" | "error">("connecting");
   const [error, setError] = useState<string | null>(null);
@@ -320,6 +327,7 @@ function PreviewStreamDocumentView({
   const fail = (message: string) => {
     if (!active.current || failed.current) return;
     failed.current = true;
+    cancelRenewal.current = onFailed();
     clearBootstrapTimer();
     webView.current?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
     onStreamingChange?.(false);
@@ -347,6 +355,7 @@ function PreviewStreamDocumentView({
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
+      cancelRenewal.current?.();
       view?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
       streamEnded();
     };

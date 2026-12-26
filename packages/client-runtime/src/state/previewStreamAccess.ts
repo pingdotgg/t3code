@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { PreparedConnection } from "../connection/model.ts";
 import { PREVIEW_STREAM_BASE_PATH } from "../preview/serverBrowserStream.ts";
@@ -58,5 +59,20 @@ export function createPreviewStreamAccessAtoms<R, E>(input: {
       })
       .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
   );
-  return { accessAtom, notBeforeAtom };
+  /**
+   * Asks for new access once the app next connects, for a stream that failed and holds nothing
+   * worth keeping. Returns the cancel, to call when that stream ends.
+   */
+  const renewOnReconnect = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ): (() => void) => {
+    const stop = registry.subscribe(input.preparedConnectionAtom(environmentId), (prepared) => {
+      if (Option.isNone(prepared)) return;
+      stop();
+      registry.refresh(accessAtom(environmentId));
+    });
+    return stop;
+  };
+  return { accessAtom, notBeforeAtom, renewOnReconnect };
 }

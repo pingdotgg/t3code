@@ -32,7 +32,7 @@ function connection(httpBaseUrl: string): Option.Option<PreparedConnection> {
 it.effect("keeps a browser stream's access, and so its control, when the app reconnects", () =>
   Effect.gen(function* () {
     const prepared = Atom.make(connection("http://mac.local:3773"));
-    const { accessAtom } = createPreviewStreamAccessAtoms({
+    const { accessAtom, renewOnReconnect } = createPreviewStreamAccessAtoms({
       runtime: Atom.runtime(
         Layer.succeed(
           HttpClient.HttpClient,
@@ -59,6 +59,21 @@ it.effect("keeps a browser stream's access, and so its control, when the app rec
     registry.set(prepared, connection("http://mac.local:3773"));
     const refreshed = yield* settled;
     expect(refreshed).not.toBe(opened);
+
+    // A failed stream renews once, on the next connection, unless it ended first.
+    const reconnect = () => {
+      registry.set(prepared, Option.none());
+      registry.set(prepared, connection("http://mac.local:3773"));
+    };
+    renewOnReconnect(registry, environmentId)();
+    reconnect();
+    expect(yield* settled).toBe(refreshed);
+    renewOnReconnect(registry, environmentId);
+    reconnect();
+    const renewed = yield* settled;
+    expect(renewed).not.toBe(refreshed);
+    reconnect();
+    expect(yield* settled).toBe(renewed);
 
     registry.set(prepared, connection("http://100.64.0.1:3773"));
     expect((yield* settled).httpBase).toContain("100.64.0.1");

@@ -217,11 +217,14 @@ export function readEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): b
   return config !== null && !allowsPreviewTunnel(config);
 }
 
-const { accessAtom: previewStreamAccessAtom, notBeforeAtom: previewStreamNotBeforeAtom } =
-  createPreviewStreamAccessAtoms({
-    runtime: connectionAtomRuntime,
-    preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
-  });
+const {
+  accessAtom: previewStreamAccessAtom,
+  notBeforeAtom: previewStreamNotBeforeAtom,
+  renewOnReconnect,
+} = createPreviewStreamAccessAtoms({
+  runtime: connectionAtomRuntime,
+  preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
+});
 
 /** The stream's access for the environment, with its error text and ways to ask again. */
 export function usePreviewStreamAccess(environmentId: EnvironmentId) {
@@ -244,6 +247,8 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
     /** Resolves fresh stream access once `delayMs` has passed. */
     retryAfter: (delayMs: number) =>
       appAtomRegistry.set(previewStreamNotBeforeAtom(environmentId), Date.now() + delayMs),
+    /** Resolves fresh stream access when the app next connects; returns the cancel. */
+    renewOnReconnect: () => renewOnReconnect(appAtomRegistry, environmentId),
   };
 }
 
