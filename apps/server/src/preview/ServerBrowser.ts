@@ -3000,6 +3000,7 @@ const make = Effect.gen(function* () {
   const runOperation = async (
     request: PreviewAutomationRequest,
     deadlineMs: number,
+    signal: AbortSignal,
   ): Promise<unknown> => {
     const input = request.input;
     switch (request.operation) {
@@ -3251,7 +3252,7 @@ const make = Effect.gen(function* () {
             message: "A browser dialog is pending. Read preview_status.",
             reason: "dialogPending",
           });
-        return executeTabOperation(tab, request, deadlineMs);
+        return executeTabOperation(tab, request, deadlineMs, signal);
       });
     }
     const acting = tab.control.agent(
@@ -3267,7 +3268,7 @@ const make = Effect.gen(function* () {
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs);
+          return await executeTabOperation(tab, request, deadlineMs, signal);
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3287,6 +3288,7 @@ const make = Effect.gen(function* () {
     tab: ServerTab,
     request: PreviewAutomationRequest,
     deadlineMs: number,
+    signal: AbortSignal,
   ) => {
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
     // that wakes up, counts against it.
@@ -3447,37 +3449,45 @@ const make = Effect.gen(function* () {
       case "waitFor":
         return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
       case "recordingStart": {
-        const abort = new AbortController();
-        const started = await runPromise(
-          Effect.promise(() => startRecording(tab, abort.signal)).pipe(
-            Effect.timeoutOption(timeoutMs),
-          ),
-        );
-        // The recording can begin just as the time runs out; then the start succeeded.
-        const recording = Option.getOrElse(started, () =>
-          tab.recording?.crashed ? null : tab.recording,
-        );
-        if (!recording) {
-          abort.abort();
-          throw new ServerBrowserPage.ServerBrowserOperationError({
-            tag: "PreviewAutomationTimeoutError",
-            message: "The recording start timed out.",
-            detail: { reason: "The start was cancelled and will not record." },
-          });
-        }
+        const recording = await startRecording(tab, signal);
         return { tabId: tab.tabId, recording: true, startedAt: recording.startedAt };
       }
     }
   };
 
-  const handleRequest = (connectionId: string, request: PreviewAutomationRequest) =>
-    Effect.tryPromise({
-      try: () =>
-        runOperation(request, performance.now() + request.timeoutMs).finally(() =>
-          markUsed(request),
-        ),
+  const handleRequest = (connectionId: string, request: PreviewAutomationRequest) => {
+    let answer: unknown;
+    const perform = Effect.tryPromise({
+      try: async (signal) => {
+        try {
+          answer = await runOperation(request, performance.now() + request.timeoutMs, signal);
+          return answer;
+        } finally {
+          markUsed(request);
+        }
+      },
       catch: ServerBrowserPage.toOperationError,
-    }).pipe(
+    });
+    const outcome =
+      request.operation === "recordingStart"
+        ? perform.pipe(
+            // Running out of time aborts the start's signal, so it cannot record later.
+            Effect.timeoutOrElse({
+              duration: request.timeoutMs,
+              orElse: () =>
+                answer === undefined
+                  ? Effect.fail(
+                      new ServerBrowserPage.ServerBrowserOperationError({
+                        tag: "PreviewAutomationTimeoutError",
+                        message: "The recording start timed out.",
+                        detail: { reason: "The start was cancelled and will not record." },
+                      }),
+                    )
+                  : Effect.succeed(answer),
+            }),
+          )
+        : perform;
+    return outcome.pipe(
       Effect.match({
         onSuccess: (result) => ({ ok: true as const, result }),
         onFailure: (error) => ({
@@ -3499,6 +3509,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.ignore,
     );
+  };
 
   const mirrorManagerEvent = (event: PreviewEvent) =>
     Effect.promise(async () => {
