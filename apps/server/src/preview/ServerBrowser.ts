@@ -142,6 +142,10 @@ const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
 const SCREENCAST_MOTION_QUALITY = 50;
+// Motion that outlasts this without viewer input is ambient animation (an animated background,
+// a spinner): it keeps full resolution at a reduced frame rate instead of staying downscaled.
+const SCREENCAST_MOTION_MAX_MS = 1000;
+const SCREENCAST_AMBIENT_FRAME_STRIDE = 6;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
@@ -385,6 +389,8 @@ interface ViewerState {
   readonly resume: () => Promise<void>;
   paused: boolean;
   scrolledAt: number;
+  // Any viewer's scroll, drag or key press on the tab; ambient animation hands back every frame.
+  readonly interacted: () => void;
 
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -3637,6 +3643,13 @@ const make = Effect.gen(function* () {
   ) => {
     const message = asRecord(raw);
     if (!message) return;
+    if (
+      message.type === "wheel" ||
+      (message.type === "key" && message.action !== "up") ||
+      (message.type === "mouse" && (message.action !== "move" || num(message.buttons) !== 0))
+    ) {
+      for (const watching of tab.viewers) watching.interacted();
+    }
     const modifiers = modifiersOf(message);
     switch (message.type) {
       case "mouse": {
@@ -3903,6 +3916,9 @@ const make = Effect.gen(function* () {
       data.equals(lastFrameData);
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
+    let ambient = false;
+    let motionStartedAt = 0;
+    let interactedAt = 0;
     let streamPaused = input.paused === true;
     let streamGeneration = 0;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -3922,6 +3938,7 @@ const make = Effect.gen(function* () {
             quality: screencastScale < 1 ? Math.min(quality, SCREENCAST_MOTION_QUALITY) : quality,
             maxWidth: Math.max(1, Math.round(maxWidth * screencastScale)),
             maxHeight: Math.max(1, Math.round(maxHeight * screencastScale)),
+            ...(ambient ? { everyNthFrame: SCREENCAST_AMBIENT_FRAME_STRIDE } : {}),
           })
           .catch(Function.constVoid);
       });
@@ -3947,17 +3964,20 @@ const make = Effect.gen(function* () {
     const scheduleSettle = () => {
       if (viewerClosed || streamPaused) return;
       if (settleTimer !== null) clearTimeout(settleTimer);
+      // Ambient frames are sampled every Nth paint; a slow animation must not read as idle.
+      const settleMs = SCREENCAST_SETTLE_MS * (ambient ? SCREENCAST_AMBIENT_FRAME_STRIDE : 1);
       settleTimer = setTimeout(() => {
         settleTimer = null;
-        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
+        if (viewerClosed || streamPaused || (!motion && !ambient && !mayHaveDropped)) return;
         mayHaveDropped = false;
-        if (motion) {
+        if (motion || ambient) {
           motion = false;
+          ambient = false;
           recentFrames.length = 0;
           void startScreencast(1);
         }
         void pushStill(true);
-      }, SCREENCAST_SETTLE_MS);
+      }, settleMs);
     };
     const pushStill = async (crispRecovery: boolean) => {
       const requestedGeneration = liveFrameGeneration;
@@ -4094,6 +4114,16 @@ const make = Effect.gen(function* () {
       resume: () => startScreencast(screencastScale),
       paused: streamPaused,
       scrolledAt: 0,
+      interacted: () => {
+        interactedAt = Date.now();
+        if (!ambient) return;
+        ambient = false;
+        // Paints between the input and the restart may be skipped by the sampled stream.
+        mayHaveDropped = true;
+        recentFrames.length = 0;
+        void startScreencast(1);
+        scheduleSettle();
+      },
       requestedSize: null,
     };
     yield* Effect.acquireRelease(
@@ -4170,9 +4200,23 @@ const make = Effect.gen(function* () {
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
-      if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
+      if (!motion && !ambient && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
         motion = true;
+        motionStartedAt = arrivedAt;
         void startScreencast(0.5);
+      } else if (
+        motion &&
+        arrivedAt - motionStartedAt >= SCREENCAST_MOTION_MAX_MS &&
+        arrivedAt - interactedAt > SCREENCAST_SETTLE_MS &&
+        // A drag held still (edge autoscroll) sends no input but is still a gesture.
+        ![...tab.viewers].some((watching) => watching.pressedButtons.size > 0)
+      ) {
+        motion = false;
+        ambient = true;
+        // The arriving frame is still downscaled; ensure settle sends a crisp still if idle.
+        mayHaveDropped = true;
+        recentFrames.length = 0;
+        void startScreencast(1);
       } else if (
         motion &&
         recentFrames.length <= 2 &&
@@ -4216,6 +4260,7 @@ const make = Effect.gen(function* () {
             mayHaveDropped = false;
             recentFrames.length = 0;
             screencastScale = 1;
+            ambient = false;
             lastFrameData = null;
             const stopping = viewer.pause();
             const releasing =

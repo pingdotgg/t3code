@@ -1429,6 +1429,106 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("keeps ambient animation at full resolution with fewer frames until the page idles", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      yield* viewer.input({ type: "takeControl" });
+      session.send.mockClear();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const screencastCalls = () =>
+        session.send.mock.calls
+          .filter(([method]) => method === "Page.startScreencast")
+          .map(([, params]) => params);
+      const captured = () =>
+        session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot");
+      let sessionId = 0;
+      const animate = Effect.fn(function* (frames: number, intervalMs: number) {
+        for (let frame = 0; frame < frames; frame += 1) {
+          sessionId += 1;
+          session.emit("Page.screencastFrame", {
+            data: Buffer.from(`ambient-${sessionId}`).toString("base64"),
+            sessionId,
+            metadata: {},
+          });
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(intervalMs));
+        }
+      });
+
+      // A drag held still at an edge autoscrolls for longer than the ambient threshold.
+      yield* viewer.input({
+        type: "mouse",
+        action: "down",
+        button: "left",
+        x: 5,
+        y: 5,
+        buttons: 1,
+      });
+      yield* animate(40, 33);
+      expect(screencastCalls()).not.toContainEqual(expect.objectContaining({ everyNthFrame: 6 }));
+      yield* viewer.input({ type: "mouse", action: "up", button: "left", x: 5, y: 5, buttons: 0 });
+
+      // An animated background keeps repainting after the drag while nobody touches the page.
+      yield* animate(40, 33);
+
+      expect(screencastCalls()).toContainEqual({
+        format: "jpeg",
+        quality: 50,
+        maxWidth: 640,
+        maxHeight: 400,
+      });
+      expect(screencastCalls().at(-1)).toEqual({
+        format: "jpeg",
+        quality: 70,
+        maxWidth: 1280,
+        maxHeight: 800,
+        everyNthFrame: 6,
+      });
+
+      // A slower animation sampled every sixth paint is still animating, not idle.
+      const ambientStarts = screencastCalls().length;
+      yield* animate(8, 250);
+      expect(screencastCalls()).toHaveLength(ambientStarts);
+      expect(captured()).toBe(false);
+
+      // A wheel between samples gets every frame back at once and a crisp still if nothing paints.
+      yield* viewer.input({ type: "wheel", x: 5, y: 5, deltaX: 0, deltaY: 100 });
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+      expect(screencastCalls().at(-1)).toEqual({
+        format: "jpeg",
+        quality: 70,
+        maxWidth: 1280,
+        maxHeight: 800,
+      });
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      expect(captured()).toBe(true);
+
+      // The animation resumes untouched, goes ambient again, then stops.
+      session.send.mockClear();
+      yield* animate(40, 33);
+      expect(screencastCalls().at(-1)).toMatchObject({ everyNthFrame: 6 });
+
+      // The animation stops: the stream returns to every frame and sends a crisp still.
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1205));
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+      expect(screencastCalls().at(-1)).toEqual({
+        format: "jpeg",
+        quality: 70,
+        maxWidth: 1280,
+        maxHeight: 800,
+      });
+      expect(captured()).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("pushes a crisp still when motion exits on slowdown and the page goes idle", () =>
   Effect.scoped(
     Effect.gen(function* () {
