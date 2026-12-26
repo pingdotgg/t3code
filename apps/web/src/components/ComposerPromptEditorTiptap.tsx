@@ -2048,17 +2048,15 @@ function ComposerPromptEditorTiptapInner(
             selection instanceof AllSelection
               ? TextSelection.between(selection.$from, selection.$to)
               : selection;
-          const inputMatchesSelection =
-            (inputFrom === textSelection.from && inputTo === textSelection.to) ||
-            (selection instanceof AllSelection &&
-              inputFrom === selection.from &&
-              inputTo === selection.to);
           // Compose preedit updates replace a range even without a user selection.
+          // After Select All, a key press reports the document's range and a DOM edit the text's.
           if (
             !closer ||
             !(textSelection instanceof TextSelection) ||
             textSelection.empty ||
-            !inputMatchesSelection
+            ![selection, textSelection].some(
+              (range) => range.from === inputFrom && range.to === inputTo,
+            )
           ) {
             return false;
           }
