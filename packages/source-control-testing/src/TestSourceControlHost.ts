@@ -5,6 +5,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -59,7 +60,18 @@ export const layer = (
           guard && !guard(current) ? current : applyServerSettingsPatch(current, patch),
         );
       const host = SourceControlHost.SourceControlHost.of({
-        settings: { get: Ref.get(settings), getWithSecrets: () => Ref.get(settings), update },
+        settings: {
+          get: Ref.get(settings),
+          getStored: Ref.get(settings),
+          getWithSecrets: () => Ref.get(settings),
+          resolveSecret: (_, value) =>
+            Ref.get(settings).pipe(
+              Effect.flatMap(({ secretProviders }) =>
+                requireSettingsSecretLiteral(value, secretProviders),
+              ),
+            ),
+          update,
+        },
         process: {
           run:
             options.process?.run ??

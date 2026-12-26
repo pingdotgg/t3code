@@ -1,7 +1,11 @@
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
-import { appSignInTargetForRemote, sourceControlClients } from "./sourceControlClients.ts";
+import {
+  appSignInTargetForRemote,
+  sourceControlClients,
+  sourceControlTokenKey,
+} from "./sourceControlClients.ts";
 
 const parse = (url: string) => {
   const parsed = sourceControlClients.parseChangeRequestUrl(url);
@@ -242,6 +246,22 @@ describe("appSignInTargetForRemote", () => {
         host: "github.com",
         repository: "octocat/Hello-World",
       });
+    }
+  });
+});
+
+describe("sourceControlTokenKey", () => {
+  it("saves an Azure DevOps token under its organization even where URL.parse is missing", () => {
+    const { credentials } = sourceControlClients.find("azure-devops")!;
+    const parse = URL.parse;
+    Reflect.deleteProperty(URL, "parse");
+    try {
+      expect(sourceControlTokenKey(credentials!, "https://dev.azure.com/Acme/")).toBe(
+        "dev.azure.com/acme",
+      );
+      expect(sourceControlTokenKey(credentials!, "dev.azure.com")).toBe("");
+    } finally {
+      URL.parse = parse;
     }
   });
 });

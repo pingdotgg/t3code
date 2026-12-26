@@ -11,7 +11,7 @@ export const layer = Layer.unwrap(
     const serverSettings = yield* Settings.ServerSettingsService;
     return SecretResolverCore.layer({
       drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
-      secretProviders: serverSettings.getSettings.pipe(
+      secretProviders: (serverSettings.getStoredSettings ?? serverSettings.getSettings).pipe(
         Effect.map((settings) => settings.secretProviders),
         Effect.orElseSucceed((): ServerSettings["secretProviders"] => ({})),
       ),

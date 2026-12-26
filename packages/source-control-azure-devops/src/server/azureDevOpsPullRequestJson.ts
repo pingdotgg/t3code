@@ -59,9 +59,15 @@ const RawPullRequestSchema = Schema.Struct({
     Schema.NullOr(
       Schema.Struct({
         name: Schema.optional(Schema.NullOr(Schema.String)),
+        url: Schema.optional(Schema.NullOr(Schema.String)),
         webUrl: Schema.optional(Schema.NullOr(Schema.String)),
         project: Schema.optional(
-          Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+          Schema.NullOr(
+            Schema.Struct({
+              name: Schema.optional(Schema.NullOr(Schema.String)),
+              id: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+          ),
         ),
       }),
     ),
@@ -117,6 +123,26 @@ const RawViewerSchema = Schema.Struct({
   ),
 });
 
+const RawConnectionDataSchema = Schema.Struct({
+  authenticatedUser: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        properties: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              Account: Schema.optional(
+                Schema.NullOr(
+                  Schema.Struct({ $value: Schema.optional(Schema.NullOr(Schema.String)) }),
+                ),
+              ),
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
+});
+
 const RawPolicyEvaluationSchema = Schema.Struct({
   status: Schema.String,
   context: Schema.optional(
@@ -157,6 +183,9 @@ const RawPolicyEvaluationSchema = Schema.Struct({
 export interface AzureDevOpsRepositoryLocation {
   readonly project: string;
   readonly repository: string;
+  readonly projectId?: string;
+  /** The repository's REST URL, `…/_apis/git/repositories/{id}`, when Azure gave one. */
+  readonly apiUrl?: string;
 }
 
 export interface AzureDevOpsPullRequest {
@@ -222,13 +251,50 @@ function toMergeability(value: string | null | undefined): PullRequestMergeabili
   }
 }
 
+const isProjectId = Schema.is(Schema.String.check(Schema.isGUID()));
+
 function toLocation(
   raw: Pick<typeof RawPullRequestSchema.Type, "repository">,
 ): AzureDevOpsRepositoryLocation | null {
   const project = trimmed(raw.repository?.project?.name);
   const repository = trimmed(raw.repository?.name);
   if (project === null || repository === null) return null;
-  return { project, repository };
+  const apiUrl = repositoryApiUrl(trimmed(raw.repository?.url));
+  const projectId = raw.repository?.project?.id;
+  return {
+    project,
+    repository,
+    ...(apiUrl === null ? {} : { apiUrl }),
+    ...(isProjectId(projectId) ? { projectId } : {}),
+  };
+}
+
+/**
+ * True for an Azure DevOps Services URL: `https://dev.azure.com` or `https://{org}.visualstudio.com`
+ * on the default port, without credentials. Only these hosts are sent an Entra token.
+ */
+export function isAzureDevOpsServicesUrl(url: URL): boolean {
+  const host = url.hostname.toLowerCase();
+  return (
+    url.protocol === "https:" &&
+    url.port === "" &&
+    url.username === "" &&
+    url.password === "" &&
+    (host === "dev.azure.com" || /^[a-z0-9][a-z0-9-]*\.visualstudio\.com$/u.test(host))
+  );
+}
+
+/** The repository's REST URL, kept only when it is a plain Azure DevOps Services API URL. */
+function repositoryApiUrl(value: string | null): string | null {
+  if (value === null) return null;
+  const url = URL.parse(value);
+  return url !== null &&
+    isAzureDevOpsServicesUrl(url) &&
+    url.search === "" &&
+    url.hash === "" &&
+    /^\/[^?#]+\/_apis\/git\/repositories\/[^/]+$/u.test(url.pathname)
+    ? url.href
+    : null;
 }
 
 function toAutoMergeMethod(
@@ -298,9 +364,12 @@ const decodePullRequestCompletion = decodeJsonResult(RawPullRequestCompletionSch
 const decodeThreadPage = decodeJsonResult(RawThreadPageSchema);
 const decodeThreadEntry = Schema.decodeUnknownExit(RawThreadSchema);
 const decodeViewer = decodeJsonResult(RawViewerSchema);
+const decodeConnectionData = decodeJsonResult(RawConnectionDataSchema);
 const decodeLabelPage = decodeJsonResult(Schema.Struct({ value: Schema.Array(Schema.Unknown) }));
 const decodeLabelEntry = Schema.decodeUnknownExit(RawLabelSchema);
-const decodePolicyEvaluations = decodeJsonResult(Schema.Array(RawPolicyEvaluationSchema));
+const PolicyEvaluations = Schema.Array(RawPolicyEvaluationSchema);
+const decodePolicyEvaluations = decodeJsonResult(PolicyEvaluations);
+const decodeRestPolicyEvaluations = decodeJsonResult(Schema.Struct({ value: PolicyEvaluations }));
 
 type DecodeFailure = Cause.Cause<Schema.SchemaError>;
 
@@ -365,6 +434,19 @@ export function decodeViewerJson(raw: string): Result.Result<string | null, Deco
   const decoded = decodeViewer(raw);
   return Result.isSuccess(decoded)
     ? Result.succeed(trimmed(decoded.success.user?.name))
+    : Result.fail(decoded.failure);
+}
+
+/**
+ * The sign-in name of the account a token belongs to, from `_apis/connectionData`. It is the
+ * `uniqueName` pull requests name their author and reviewers by.
+ */
+export function decodeConnectionAccountJson(
+  raw: string,
+): Result.Result<string | null, DecodeFailure> {
+  const decoded = decodeConnectionData(raw);
+  return Result.isSuccess(decoded)
+    ? Result.succeed(trimmed(decoded.success.authenticatedUser?.properties?.Account?.$value))
     : Result.fail(decoded.failure);
 }
 
@@ -535,9 +617,11 @@ export interface AzureDevOpsPolicyCheckPage {
 /** Unlike the tolerant decoders above, one bad row fails the page: a lost required check reads as passed. */
 export function decodePolicyChecksJson(
   raw: string,
-  input: { readonly isDraft: boolean },
+  input: { readonly isDraft: boolean; readonly rest?: boolean },
 ): Result.Result<AzureDevOpsPolicyCheckPage, DecodeFailure> {
-  const decoded = decodePolicyEvaluations(raw);
+  const decoded = input.rest
+    ? Result.map(decodeRestPolicyEvaluations(raw), (page) => page.value)
+    : decodePolicyEvaluations(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   return Result.succeed({
     checks: decoded.success.flatMap((evaluation) => {

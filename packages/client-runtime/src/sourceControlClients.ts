@@ -4,6 +4,7 @@ import {
   readSourceControlHostSettings,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
+  type SourceControlHostCredentials,
 } from "@t3tools/source-control-core/shared/definition";
 import { PullRequestUnavailableError } from "@t3tools/contracts/pullRequest";
 import type { ServerSettings } from "@t3tools/contracts/settings";
@@ -58,6 +59,47 @@ export function readHostCredentialSettings(
   kind: string,
 ): HostCredentialSettings {
   return readSourceControlHostSettings(HostCredentialSettings, settings.sourceControlHosts[kind]);
+}
+
+/** The key a token form saves a typed host or organization under; "" when it names none. */
+export function sourceControlTokenKey(
+  credentials: Pick<SourceControlHostCredentials, "tokenKey">,
+  typed: string,
+): string {
+  const trimmed = typed.trim();
+  if (trimmed === "") return "";
+  return credentials.tokenKey === undefined
+    ? trimmed.toLowerCase()
+    : (credentials.tokenKey.normalize(trimmed) ?? "");
+}
+
+/** The token form's copy from a definition, translated for the forges that have translations. */
+export function sourceControlTokenFormText(
+  definition: Pick<SourceControlDefinition, "kind">,
+  credentials: SourceControlHostCredentials,
+  resolve: M,
+) {
+  if (definition.kind === "azure-devops") {
+    return {
+      tokenAccess: resolve(
+        msg(
+          "the Code (Read & write) scope in that organization. Add Work Items (Read) to view work items or Work Items (Read & write) to edit them",
+        ),
+      ),
+      savedTokenUse: resolve(
+        msg("Each organization signs in with its own token, in az and in direct reads."),
+      ),
+      keyLabel: resolve(msg("Organization")),
+    };
+  }
+  return {
+    tokenAccess:
+      definition.kind === "github"
+        ? resolve(msg("read and write access to pull requests and contents"))
+        : credentials.tokenAccess,
+    savedTokenUse: credentials.savedTokenUse,
+    keyLabel: credentials.tokenKey?.label,
+  };
 }
 
 /** A host's change request term where it opens a sentence: "Merge request merged". */

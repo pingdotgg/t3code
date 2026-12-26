@@ -10539,7 +10539,10 @@
   "027d70661a6fc7ac": "Genomsök Git- och värdintegrationer igen",
   "847dfcd39ed0f9a5": "Anslut en miljö för att granska dess versionshanteringsverktyg och värdintegrationer.",
   "f3cd1ab45268f350": "läs- och skrivåtkomst till pull requests och innehåll",
+  "368caec7623b43a4": "omfånget Kod (läs och skriv) i den organisationen. Lägg till Arbetsobjekt (läs) för att visa arbetsobjekt eller Arbetsobjekt (läs och skriv) för att redigera dem",
+  "b0cc33114344bb28": "Varje organisation autentiserar sig med sin egen token i az och vid direkta läsningar.",
   "eca00c837b4b287f": ["Token för ", ["host"]],
+  "e42b6d84d3fa8916": ["Känns inte igen. Prova ", ["example"], "."],
   "e35363e1e444e3b5": ["Ingen token sparad; servern använder ", ["envVar"], " eller ", ["cliName"], "-inloggningen."],
   "5b477f9fe68cfe61": ["Sparad för ", ["hosts"], "."],
   "915b8067988c0cf0": [
@@ -10560,6 +10563,7 @@
     { "i": 7, "v": "v" },
     "."
   ],
+  "4b4fc3d36f352bef": ["En token som sparas här har företräde framför ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " och inloggningen i ", { "t": "code", "i": 3, "c": { "i": 4, "v": "v" } }, ". ", { "i": 5, "v": "v" }, " Ge token ", { "i": 6, "v": "v" }, "."],
   "c3b322e041dd88da": "Skapa en token",
   "ded875ce84c22d60": "Token",
   "64f07bc30640ed5c": "Commit-meddelanden och titlar och beskrivningar för pull requests följer varje projekts historik.",

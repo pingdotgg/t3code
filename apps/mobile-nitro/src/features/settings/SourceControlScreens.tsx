@@ -17,6 +17,8 @@ import {
   sourceControlHostSettingsFields,
   sourceControlProviderReady,
   sourceControlProviderSummary,
+  sourceControlTokenFormText,
+  sourceControlTokenKey,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
@@ -632,11 +634,11 @@ function SourceControlTokenForm(props: {
   const m = useMessages();
   const { definition, credentials } = props;
   const { environmentId } = props.environment;
-  // Translates the GitHub definition's English `tokenAccess`, as apps/mobile does.
-  const tokenAccess =
-    definition.kind === "github"
-      ? m(msg("read and write access to pull requests and contents"))
-      : credentials.tokenAccess;
+  const { tokenAccess, savedTokenUse, keyLabel } = sourceControlTokenFormText(
+    definition,
+    credentials,
+    m,
+  );
   const { tokens } = readHostCredentialSettings(
     props.environment.serverConfig.settings,
     definition.kind,
@@ -645,7 +647,9 @@ function SourceControlTokenForm(props: {
   const [host, setHost] = useState(defaultHost);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const target = host.trim().toLowerCase();
+  const target = sourceControlTokenKey(credentials, host);
+  const unrecognized = host.trim() !== "" && target === "";
+  const keyExample = credentials.tokenKey?.placeholder ?? defaultHost;
   const saved = hasSecret(tokens[target]);
   const savedHosts = Object.entries(tokens)
     .filter(([, value]) => hasSecret(value))
@@ -682,14 +686,18 @@ function SourceControlTokenForm(props: {
       <GroupedSection title={props.title}>
         <TextBlock
           lines={[
-            m(
-              msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`,
-            ),
+            savedTokenUse === undefined
+              ? m(
+                  msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`,
+                )
+              : m(
+                  msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login. ${{ use: savedTokenUse }} Give it ${{ access: tokenAccess }}.`,
+                ),
           ]}
         />
         <LabeledField
-          label={m(msg({ context: "source control host name field" })`Host`)}
-          placeholder={defaultHost}
+          label={keyLabel ?? m(msg({ context: "source control host name field" })`Host`)}
+          placeholder={keyExample}
           defaultValue={defaultHost}
           onChange={setHost}
         />
@@ -721,11 +729,13 @@ function SourceControlTokenForm(props: {
       <Note>
         {saving
           ? m(msg("Saving…"))
-          : savedHosts.length === 0
-            ? m(
-                msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
-              )
-            : m(msg`Saved for ${{ hosts: savedHosts.join(", ") }}.`)}
+          : unrecognized
+            ? m(msg`Not recognized. Try ${{ example: keyExample }}.`)
+            : savedHosts.length === 0
+              ? m(
+                  msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
+                )
+              : m(msg`Saved for ${{ hosts: savedHosts.join(", ") }}.`)}
       </Note>
       {failure ? <Note tone="danger">{failure}</Note> : null}
     </>

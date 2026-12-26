@@ -18,11 +18,13 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/server/driver";
@@ -36,6 +38,7 @@ import {
   PullRequestProviderError,
   type ProviderChangeRequest,
   type PullRequestProviderApi,
+  PullRequestCheckoutRemote,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
@@ -1438,6 +1441,522 @@ it.effect("keeps two hosts of one provider kind as two accounts", () =>
       "github.acme.dev",
       "github.com",
     ]);
+  }),
+);
+
+it.effect("keeps scoped Azure viewers separate from the host viewer", () =>
+  Effect.gen(function* () {
+    const remotes = {
+      acme: "https://dev.azure.com/acme/p/_git/web",
+      globex: "https://dev.azure.com/globex/p/_git/web",
+      unscoped: "http://dev.azure.com/legacy/p/_git/web",
+    };
+    const viewerFor: Record<string, string> = {
+      "/acme": "ana@acme.dev",
+      "/globex": "gus@globex.dev",
+      "/legacy": "legacy@dev.example",
+    };
+    const listedAs: Record<string, string> = {};
+    const usedRemotes: Record<string, string | undefined> = {};
+    const azure = SourceControlProviderKind.make("azure-devops");
+    let globexUnavailable = false;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "acme",
+          workspaceRoot: "/acme",
+          repository: "acme/p/web",
+          remoteUrl: remotes.acme,
+          provider: azure,
+          host: "dev.azure.com",
+        }),
+        project({
+          id: "p2",
+          title: "globex",
+          workspaceRoot: "/globex",
+          repository: "globex/p/web",
+          remoteUrl: remotes.globex,
+          provider: azure,
+          host: "dev.azure.com",
+        }),
+        project({
+          id: "p3",
+          title: "legacy",
+          workspaceRoot: "/legacy",
+          repository: "legacy/p/web",
+          remoteUrl: remotes.unscoped,
+          provider: azure,
+          host: "dev.azure.com",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(azure, {
+          ...keyedByCanonicalKey,
+          viewerScope: ({ remoteUrl }) => {
+            const url = new URL(remoteUrl);
+            return url.protocol === "https:" ? (url.pathname.split("/")[1] ?? null) : null;
+          },
+          getViewer: ({ cwd, remoteUrl }) =>
+            Effect.suspend(() => {
+              usedRemotes[cwd] = remoteUrl;
+              return globexUnavailable && cwd === "/globex"
+                ? Effect.fail(
+                    new PullRequestProviderError({
+                      provider: azure,
+                      operation: "getViewer",
+                      reason: "failed",
+                      detail: "Viewer unavailable",
+                    }),
+                  )
+                : Effect.succeed(viewerFor[cwd] ?? "unknown");
+            }),
+          getChangeRequest: () =>
+            Effect.gen(function* () {
+              assert.equal(yield* PullRequestCheckoutRemote, remotes.acme);
+              return hostedChangeRequest("Acme detail");
+            }),
+          listChangeRequests: (input) =>
+            Effect.gen(function* () {
+              assert.equal(yield* PullRequestCheckoutRemote, usedRemotes[input.cwd]);
+              listedAs[input.cwd] = input.viewer;
+              return {
+                items: [
+                  {
+                    ...changeRequest(1, "2026-07-02T00:00:00Z"),
+                    author: { login: input.viewer, name: null, avatarUrl: null },
+                  },
+                ],
+                truncated: input.cursor === undefined,
+                continues: true,
+              };
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open", involvement: "authored" });
+
+    assert.deepStrictEqual(listedAs, viewerFor);
+    assert.deepStrictEqual(usedRemotes, {
+      "/acme": remotes.acme,
+      "/globex": remotes.globex,
+      "/legacy": remotes.unscoped,
+    });
+    assert.equal(result.viewers["dev.azure.com"], "legacy@dev.example");
+    assert.deepStrictEqual(result.repositoryViewers, {
+      "dev.azure.com/acme/p/web": "ana@acme.dev",
+      "dev.azure.com/globex/p/web": "gus@globex.dev",
+      "dev.azure.com/legacy/p/web": "legacy@dev.example",
+    });
+    assert.deepStrictEqual(
+      result.entries.map((entry) => [entry.projectTitle, entry.viewer]).toSorted(),
+      [
+        ["acme", "ana@acme.dev"],
+        ["globex", "gus@globex.dev"],
+        ["legacy", undefined],
+      ],
+    );
+    assert.strictEqual(result.providers.length, 1);
+    assert.isTrue(result.providers[0]!.configured);
+    const row = result.entries.find((entry) => entry.projectTitle === "acme")!;
+    const detail = yield* service.detail({
+      projectId: row.projectId,
+      repository: row.repository,
+      number: row.number,
+    });
+    assert.equal(detail.body, "Acme detail");
+
+    globexUnavailable = true;
+    yield* TestClock.adjust("11 minutes");
+    const next = yield* service.list({
+      state: "open",
+      involvement: "authored",
+      cursors: result.nextCursors,
+    });
+    const [cursor] = Object.keys(next.nextCursors);
+    assert.deepStrictEqual(
+      next.errors.map(({ projectId }) => projectId),
+      ["p2"],
+    );
+    assert.deepStrictEqual(Object.values(next.repositoryViewers ?? {}).toSorted(), [
+      "ana@acme.dev",
+      "legacy@dev.example",
+    ]);
+    assert.lengthOf(Object.keys(next.nextCursors), 1);
+    assert.isDefined(cursor);
+    assert.strictEqual(next.nextCursors[cursor!], result.nextCursors[cursor!]);
+  }),
+);
+
+it.effect("lists Azure PRs while the saved token account is unknown", () =>
+  Effect.gen(function* () {
+    const azure = SourceControlProviderKind.make("azure-devops");
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "Acme",
+          workspaceRoot: "/acme",
+          repository: "acme/p/web",
+          provider: azure,
+          host: "dev.azure.com",
+        }),
+        project({
+          id: "p2",
+          title: "Globex",
+          workspaceRoot: "/globex",
+          repository: "globex/p/web",
+          provider: azure,
+          host: "dev.azure.com",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(azure, {
+          ...keyedByCanonicalKey,
+          viewerScope: ({ remoteUrl }) => new URL(remoteUrl).pathname.split("/")[1] ?? null,
+          getViewer: ({ cwd }) => Effect.succeed(cwd === "/acme" ? "octocat" : null),
+          listChangeRequests: ({ cwd, viewer }) => {
+            if (cwd === "/globex") assert.strictEqual(viewer, "");
+            return Effect.succeed({
+              items: cwd === "/acme" ? [] : [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: true,
+            });
+          },
+        }),
+      ],
+    });
+    const result = yield* service.list({ state: "open" });
+    assert.deepStrictEqual(result.repositoryViewers, {
+      "dev.azure.com/acme/p/web": "octocat",
+      "dev.azure.com/globex/p/web": null,
+    });
+    assert.deepStrictEqual(
+      result.entries.map(({ projectId, viewer, viewerUnavailable }) => ({
+        projectId,
+        viewer,
+        viewerUnavailable,
+      })),
+      [{ projectId: ProjectId.make("p2"), viewer: undefined, viewerUnavailable: true }],
+    );
+    const authored = yield* service.list({ state: "open", involvement: "authored" });
+    assert.lengthOf(authored.entries, 0);
+    assert.deepStrictEqual(
+      authored.errors.map(({ projectId }) => projectId),
+      ["p2"],
+    );
+  }),
+);
+
+it.effect.each(["named", "unnamed", "failed"] as const)(
+  "looks for a viewer across checkouts in one Azure organization when the outcome is %s",
+  (outcome) =>
+    Effect.gen(function* () {
+      const azure = SourceControlProviderKind.make("azure-devops");
+      const lookups: string[] = [];
+      const reads: string[] = [];
+      const service = yield* makeService({
+        projects: ["first", "second"].map((name) =>
+          project({
+            id: name,
+            title: name,
+            workspaceRoot: `/${name}`,
+            repository: `acme/project/${name}`,
+            host: "dev.azure.com",
+            provider: azure,
+          }),
+        ),
+        providers: [
+          fakePullRequestProvider(azure, {
+            ...keyedByCanonicalKey,
+            viewerScope: () => "acme",
+            getViewer: ({ cwd }) =>
+              Effect.suspend(() => {
+                lookups.push(cwd);
+                if (outcome !== "failed" && cwd === "/first") return Effect.succeed(null);
+                if (outcome === "named") return Effect.succeed("octocat");
+                return Effect.fail(
+                  new PullRequestProviderError({
+                    provider: azure,
+                    operation: "getViewer",
+                    reason: "failed",
+                    detail: `Could not read ${cwd}`,
+                  }),
+                );
+              }),
+            listChangeRequests: ({ viewer }) =>
+              Effect.sync(() => {
+                reads.push(viewer);
+                return {
+                  items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                  truncated: false,
+                  continues: true,
+                };
+              }),
+          }),
+        ],
+      });
+      if (outcome === "failed") {
+        const error = yield* Effect.flip(service.list({ state: "open" }));
+        assert.instanceOf(error, PullRequestOperationError);
+        if (error._tag === "PullRequestOperationError") assert.include(error.detail, "/second");
+        assert.deepStrictEqual(reads, []);
+      } else {
+        const result = yield* service.list({
+          state: "open",
+          ...(outcome === "named" ? { involvement: "authored", filters: { author: "@me" } } : {}),
+        });
+        assert.lengthOf(result.entries, 2);
+        assert.deepStrictEqual(reads, outcome === "named" ? ["octocat", "octocat"] : ["", ""]);
+        assert.deepStrictEqual(
+          result.entries.map(({ viewerUnavailable }) => viewerUnavailable === true),
+          outcome === "named" ? [false, false] : [true, true],
+        );
+      }
+      assert.deepStrictEqual(lookups, ["/first", "/second"]);
+    }),
+);
+
+// Wait for the refresh event to confirm that credential invalidation has finished.
+const settingsFeed = Effect.gen(function* () {
+  const changes = yield* Queue.unbounded<ServerSettings>();
+  const acks = yield* Queue.unbounded<void>();
+  const stream = Stream.fromPull(
+    Effect.succeed(
+      Queue.offer(acks, undefined).pipe(
+        Effect.andThen(Queue.take(changes)),
+        Effect.map((settings) => [settings] as const),
+      ),
+    ),
+  );
+  const offer = (settings: ServerSettings) => Queue.offer(changes, settings);
+  const ready = Queue.take(acks);
+  return { stream, ready, offer };
+});
+
+const awaitCredentialRefresh = (service: Effect.Success<ReturnType<typeof makeService>>) =>
+  service.subscribeRefreshEvents.pipe(
+    Stream.filter((event) => event.reason === "invalidate"),
+    Stream.runHead,
+  );
+
+const withToken = (token: string): ServerSettings => ({
+  ...DEFAULT_SERVER_SETTINGS,
+  sourceControlHosts: { github: { tokens: { "github.com": token } } },
+});
+
+it.effect.each(["token", "provider"] as const)(
+  "resolves the viewer again after a %s changes",
+  (kind) =>
+    Effect.gen(function* () {
+      const feed = yield* settingsFeed;
+      let viewerCalls = 0;
+      const service = yield* makeService({
+        settingsChanges: feed.stream,
+        projects: [
+          project({ id: "p1", title: "cloud", workspaceRoot: "/cloud", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getViewer: () => Effect.sync(() => `viewer-${++viewerCalls}`),
+            listChangeRequests: () =>
+              Effect.succeed({ items: [], truncated: false, continues: true }),
+          }),
+        ],
+      });
+      yield* feed.ready;
+
+      assert.deepStrictEqual((yield* service.list({ state: "open" })).viewers, {
+        "github.com": "viewer-1",
+      });
+      // An unrelated settings change keeps the viewer.
+      yield* feed.offer(DEFAULT_SERVER_SETTINGS);
+      assert.deepStrictEqual((yield* service.list({ state: "open", limit: 5 })).viewers, {
+        "github.com": "viewer-1",
+      });
+      yield* feed.offer(
+        kind === "token"
+          ? withToken("new-token")
+          : {
+              ...DEFAULT_SERVER_SETTINGS,
+              secretProviders: {
+                homelab: { kind: "onepassword", config: { account: "other-account" } },
+              } as ServerSettings["secretProviders"],
+            },
+      );
+      yield* awaitCredentialRefresh(service);
+      assert.deepStrictEqual((yield* service.list({ state: "open", limit: 6 })).viewers, {
+        "github.com": "viewer-2",
+      });
+    }),
+);
+
+it.effect("captures credential changes between subscription and the initial snapshot", () =>
+  Effect.gen(function* () {
+    const changes = yield* PubSub.unbounded<ServerSettings>();
+    const invalidated = yield* Deferred.make<void>();
+    let subscribed = false;
+    const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+      forgetChangeRequestReads: () => Deferred.succeed(invalidated, undefined).pipe(Effect.asVoid),
+    });
+    yield* makeService({
+      projects: [],
+      providers: [provider],
+      settingsChanges: Stream.fromPubSub(changes),
+      subscribeSettings: PubSub.subscribe(changes).pipe(
+        Effect.map((subscription) => {
+          subscribed = true;
+          return Stream.fromSubscription(subscription);
+        }),
+      ),
+      settingsRead: Effect.gen(function* () {
+        assert.isTrue(subscribed);
+        yield* PubSub.publish(changes, withToken("changed-during-initial-read"));
+        return DEFAULT_SERVER_SETTINGS;
+      }),
+    });
+    yield* Deferred.await(invalidated);
+  }),
+);
+
+it.effect("keeps a viewer lookup started before a token change out of the cache", () =>
+  Effect.gen(function* () {
+    const feed = yield* settingsFeed;
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let viewerCalls = 0;
+    const service = yield* makeService({
+      settingsChanges: feed.stream,
+      projects: [
+        project({ id: "p1", title: "cloud", workspaceRoot: "/cloud", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getViewer: () =>
+            Effect.gen(function* () {
+              const call = ++viewerCalls;
+              if (call === 1) {
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(release);
+              }
+              return `viewer-${call}`;
+            }),
+          listChangeRequests: () =>
+            Effect.succeed({ items: [], truncated: false, continues: true }),
+        }),
+      ],
+    });
+
+    yield* feed.ready;
+    const first = yield* Effect.forkChild(service.list({ state: "open" }));
+    yield* Deferred.await(started);
+    yield* feed.offer(withToken("new-token"));
+    yield* awaitCredentialRefresh(service);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(first);
+
+    assert.deepStrictEqual((yield* service.list({ state: "open", limit: 5 })).viewers, {
+      "github.com": "viewer-2",
+    });
+  }),
+);
+
+it.effect("reads a pull request again after a saved token changes", () =>
+  Effect.gen(function* () {
+    const feed = yield* settingsFeed;
+    let reads = 0;
+    const service = yield* makeService({
+      settingsChanges: feed.stream,
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return hostedChangeRequest(`read ${reads}`);
+            }),
+        }),
+      ],
+    });
+    yield* feed.ready;
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+
+    yield* service.detail(ref);
+    yield* service.detail(ref);
+    assert.strictEqual(reads, 1);
+    yield* feed.offer(withToken("new-token"));
+    yield* awaitCredentialRefresh(service);
+    yield* service.detail(ref);
+    assert.strictEqual(reads, 2);
+  }),
+);
+
+it.effect("keeps a read made while a token change is clearing caches out of the new keys", () =>
+  Effect.gen(function* () {
+    const feed = yield* settingsFeed;
+    const clearing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let phase = "before";
+    const service = yield* makeService({
+      settingsChanges: feed.stream,
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.sync(() => hostedChangeRequest(phase)),
+          forgetChangeRequestReads: (scope) =>
+            scope === undefined
+              ? Deferred.succeed(clearing, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+        }),
+      ],
+    });
+    yield* feed.ready;
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+
+    yield* service.detail(ref);
+    yield* feed.offer(withToken("new-token"));
+    yield* Deferred.await(clearing);
+    phase = "during";
+    yield* service.detail(ref);
+    phase = "after";
+    yield* Deferred.succeed(release, undefined);
+    yield* awaitCredentialRefresh(service);
+
+    assert.strictEqual((yield* service.detail(ref)).body, "after");
+  }),
+);
+
+it.effect("clears stored reads after a token change without listing projects", () =>
+  Effect.gen(function* () {
+    const feed = yield* settingsFeed;
+    let reads = 0;
+    let projectListReads = 0;
+    const service = yield* makeService({
+      settingsChanges: feed.stream,
+      onListShells: () => projectListReads++,
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() => ({ ...hostedChangeRequest(""), title: `read ${++reads}` })),
+        }),
+      ],
+    });
+    yield* feed.ready;
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const strictRef = { ...ref, allowStale: false };
+
+    assert.strictEqual((yield* service.summary(strictRef)).title, "read 1");
+    assert.strictEqual((yield* service.summary(strictRef)).title, "read 1");
+    assert.strictEqual(reads, 1);
+    const readsBeforeChange = projectListReads;
+    yield* feed.offer(withToken("new-token"));
+    yield* awaitCredentialRefresh(service);
+    assert.strictEqual(projectListReads, readsBeforeChange);
+    assert.strictEqual((yield* service.summary(ref)).title, "read 2");
+    assert.strictEqual((yield* service.summary(strictRef)).title, "read 2");
+    assert.strictEqual(reads, 2);
   }),
 );
 

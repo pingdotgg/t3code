@@ -7,6 +7,8 @@ import {
   sourceControlHostSettingsFields,
   sourceControlProviderReady,
   sourceControlProviderSummary,
+  sourceControlTokenFormText,
+  sourceControlTokenKey,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
   type SourceControlHostSettings,
@@ -153,11 +155,11 @@ export function SourceControlTokenForm(props: {
   const gt = useGT();
   const { definition, credentials } = props;
   const { environmentId } = props.environment;
-  // Translates the GitHub definition's English `tokenAccess`, as the web settings do.
-  const tokenAccess =
-    definition.kind === "github"
-      ? gt`read and write access to pull requests and contents`
-      : credentials.tokenAccess;
+  const { tokenAccess, savedTokenUse, keyLabel } = sourceControlTokenFormText(
+    definition,
+    credentials,
+    m,
+  );
   const { tokens } = readHostCredentialSettings(
     props.environment.serverConfig.settings,
     definition.kind,
@@ -170,7 +172,9 @@ export function SourceControlTokenForm(props: {
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const target = host.trim().toLowerCase();
+  const target = sourceControlTokenKey(credentials, host);
+  const unrecognized = host.trim() !== "" && target === "";
+  const keyExample = credentials.tokenKey?.placeholder ?? defaultHost;
   const saved = hasToken(tokens[target]);
   const savedHosts = Object.entries(tokens)
     .filter(([, value]) => hasToken(value))
@@ -201,14 +205,16 @@ export function SourceControlTokenForm(props: {
   return (
     <View className="gap-3 p-4">
       <Text className="text-xs leading-relaxed text-foreground-muted">
-        {gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`}
+        {savedTokenUse === undefined
+          ? gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`
+          : gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login. ${{ use: savedTokenUse }} Give it ${{ access: tokenAccess }}.`}
       </Text>
       <ConnectionFormField
-        label={gt({ context: "source control host name field" })`Host`}
+        label={keyLabel ?? gt({ context: "source control host name field" })`Host`}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
-        placeholder={defaultHost}
+        placeholder={keyExample}
         editable={!locked}
         value={host}
         onChangeText={setHost}
@@ -228,9 +234,11 @@ export function SourceControlTokenForm(props: {
         editable={!locked}
       />
       <Text className="text-xs text-foreground-muted">
-        {savedHosts.length === 0
-          ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
-          : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
+        {unrecognized
+          ? gt`Not recognized. Try ${{ example: keyExample }}.`
+          : savedHosts.length === 0
+            ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+            : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
       </Text>
       {failure ? (
         <Text selectable className="text-xs text-danger-foreground">

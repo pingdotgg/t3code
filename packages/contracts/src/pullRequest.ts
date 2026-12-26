@@ -379,6 +379,8 @@ export const PullRequestListEntry = Schema.Struct({
   viewer: Schema.optional(TrimmedNonEmptyString),
   provider: SourceControlProviderKind,
   host: TrimmedNonEmptyString,
+  /** The provider could authenticate but could not name this row's viewer. */
+  viewerUnavailable: Schema.optional(Schema.Literal(true)),
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   repository: TrimmedNonEmptyString,
@@ -458,6 +460,10 @@ export const PullRequestListResult = Schema.Struct({
    * record values.
    */
   viewers: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
+  /** Account for each answered canonical repository on hosts with scoped credentials. */
+  repositoryViewers: Schema.optional(
+    Schema.Record(TrimmedNonEmptyString, Schema.NullOr(TrimmedNonEmptyString)),
+  ),
   providers: Schema.Array(PullRequestProviderSummary),
   /** Re-sort after appending: one repository's older slice may outrank another's existing rows. */
   entries: Schema.Array(PullRequestListEntry),
@@ -1105,6 +1111,10 @@ export const PullRequestUnavailableReason = Schema.Literals([
 ]);
 export type PullRequestUnavailableReason = typeof PullRequestUnavailableReason.Type;
 
+/** Whether an author filter names the signed-in viewer, as `me` or `@me`. */
+export const isPullRequestViewerAuthorFilter = (author: string): boolean =>
+  /^@?me$/i.test(author.trim());
+
 /**
  * `author:me` names whoever is signed in to the host being read, GitHub's `@me` spelled either
  * way. A host's own search would answer it, but the page and the server both re-check an author
@@ -1116,7 +1126,7 @@ export function resolvePullRequestAuthorFilter(
   viewer: string | null | undefined,
 ): string {
   const trimmed = author.trim();
-  if (!/^@?me$/i.test(trimmed)) return trimmed;
+  if (!isPullRequestViewerAuthorFilter(trimmed)) return trimmed;
   return viewer === null || viewer === undefined || viewer.trim().length === 0 ? trimmed : viewer;
 }
 

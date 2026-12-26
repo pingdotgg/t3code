@@ -98,6 +98,40 @@ describe("visible pull request line-count targets", () => {
   });
 });
 
+describe("pull request involvement filtering", () => {
+  it("uses the account a row was read as over its host's viewer", () => {
+    const azure = SourceControlProviderKind.make("azure-devops");
+    const rows = [
+      entry({
+        number: 1,
+        provider: azure,
+        host: "dev.azure.com",
+        viewer: "ana@acme.dev",
+        author: { login: "ana@acme.dev", name: null, avatarUrl: null },
+      }),
+      entry({
+        number: 2,
+        provider: azure,
+        host: "dev.azure.com",
+        viewer: "gus@globex.dev",
+        author: { login: "ana@acme.dev", name: null, avatarUrl: null },
+      }),
+      entry({
+        number: 3,
+        provider: azure,
+        host: "dev.azure.com",
+        viewerUnavailable: true,
+        author: { login: "ana@acme.dev", name: null, avatarUrl: null },
+      }),
+    ];
+    expect(
+      filterPullRequestsByInvolvement(rows, { "dev.azure.com": "ana@acme.dev" }, "authored").map(
+        (item) => item.number,
+      ),
+    ).toEqual([1]);
+  });
+});
+
 describe("matchesPullRequestFilters", () => {
   it.each([["passing", [1, 4]]] as const)(
     "narrows rows by checks:%s and keeps unknown check state",

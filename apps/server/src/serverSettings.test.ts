@@ -19,6 +19,7 @@ import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1774,6 +1775,106 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("rejects malformed stored settings after loading them into the cache", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(config.settingsPath, '{"sourceControlHosts":');
+      // Other readers can still use defaults, but credential readers must see the parse failure.
+      yield* serverSettings.getSettings;
+      const error = yield* Effect.flip(serverSettings.getStoredSettings!);
+      assert.equal(error.operation, "read-file");
+      assert.equal(error.settingsPath, config.settingsPath);
+      assert.instanceOf(error.cause, Error);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("reads cold stored settings without consulting the secret store", () => {
+    const cause = new ServerSecretStore.SecretStoreReadError({
+      resource: "source-control-token",
+      cause: PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "readFile",
+        pathOrDescriptor: "source-control-token",
+        description: "Secret backend unavailable.",
+      }),
+    });
+    const globexSlot = {
+      kind: "azure-devops",
+      field: "tokens",
+      serverHost: "dev.azure.com/globex",
+    } as const;
+    const globexSecret = sourceControlHostSecretName(globexSlot);
+    const secretReads: string[] = [];
+    const getSecret = (name: string) =>
+      Effect.suspend(() => {
+        secretReads.push(name);
+        return name === globexSecret
+          ? Effect.succeedSome(new TextEncoder().encode("globex-pat"))
+          : Effect.fail(cause);
+      });
+    const layerSecretStore = Layer.effect(
+      ServerSecretStore.ServerSecretStore,
+      Effect.map(Effect.service(ServerSecretStore.ServerSecretStore), (store) =>
+        ServerSecretStore.ServerSecretStore.of({ ...store, get: getSecret }),
+      ),
+    ).pipe(Layer.provide(ServerSecretStore.layer));
+    const layerSettings = ServerSettingsModule.layer.pipe(
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provide(layerSecretStore),
+      Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+      Layer.provideMerge(
+        Layer.fresh(
+          ServerConfig.layerTest(process.cwd(), {
+            prefix: "t3code-server-settings-stored-test-",
+          }),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const tokens = {
+        "dev.azure.com/acme": SECRET_REDACTED,
+        "dev.azure.com/globex": SECRET_REDACTED,
+      };
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          mcpServers: {
+            tracker: {
+              transport: {
+                type: "stdio",
+                command: "tracker-mcp",
+                env: [{ name: "TOKEN", value: "", sensitive: true, valueRedacted: true }],
+              },
+            },
+          },
+          sourceControlHosts: {
+            "azure-devops": { tokens },
+          },
+        }),
+      );
+
+      const stored = yield* serverSettings.getStoredSettings!;
+      assert.deepEqual(stored.sourceControlHosts["azure-devops"], { tokens });
+      assert.deepEqual(secretReads, []);
+      const globex = yield* serverSettings.readSourceControlSecret!(globexSlot);
+      assert.equal(globex, "globex-pat");
+      assert.deepEqual(secretReads, [globexSecret]);
+      const acmeKey = "dev.azure.com/acme";
+      const unreadable = yield* Effect.flip(
+        serverSettings.readSourceControlSecret!({ ...globexSlot, serverHost: acmeKey }),
+      );
+      assert.strictEqual(unreadable.cause, cause);
+      const materialized = yield* Effect.flip(serverSettings.getSettings);
+      assert.equal(materialized.operation, "read-secret");
+    }).pipe(Effect.provide(layerSettings));
+  });
+
   it.effect("moves the retired bitbucket and github keys and their secrets on load", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -1808,6 +1909,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isTrue(Option.isNone(yield* secrets.get("bitbucket-access-token")));
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
+
+  it.effect(
+    "moves a hand-edited source control token into the secret store when settings load",
+    () =>
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fileSystem.writeFileString(
+          serverConfig.settingsPath,
+          JSON.stringify({
+            sourceControlHosts: {
+              bitbucket: { accessToken: "hand-edited-token" },
+              "azure-devops": {
+                tokens: {
+                  "dev.azure.com/acme": "acme-pat",
+                  "dev.azure.com/globex": 42,
+                  "dev.azure.com/initech": { provider: "incomplete" },
+                },
+              },
+            },
+          }),
+        );
+
+        const loaded = yield* serverSettings.getSettings;
+
+        assert.equal(loaded.sourceControlHosts.bitbucket?.accessToken, "hand-edited-token");
+        assert.deepEqual(loaded.sourceControlHosts["azure-devops"]?.tokens, {
+          "dev.azure.com/acme": "acme-pat",
+          "dev.azure.com/globex": 42,
+          "dev.azure.com/initech": { provider: "incomplete" },
+        });
+        const persisted = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+        assert.deepEqual(persisted.sourceControlHosts["azure-devops"].tokens, {
+          "dev.azure.com/acme": SECRET_REDACTED,
+          "dev.azure.com/globex": 42,
+          "dev.azure.com/initech": { provider: "incomplete" },
+        });
+        assert.notInclude(
+          yield* fileSystem.readFileString(serverConfig.settingsPath),
+          "hand-edited-token",
+        );
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("rolls back provider secret changes when the settings file commit fails", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1884,6 +2030,74 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           "apiKey",
           "config-kept",
         );
+      }).pipe(Effect.provide(layerSettings));
+    }),
+  );
+
+  it.effect("does not hand out a source-control token that a failing save rolls back", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const slot = {
+        kind: "azure-devops",
+        field: "tokens",
+        serverHost: "dev.azure.com/acme",
+      } as const;
+      const tokenRead = yield* Deferred.make<void>();
+      let settingsPathToFail: string | undefined;
+      let duringCommit: Effect.Effect<unknown> = Effect.void;
+      let reading = false;
+      const layerSettings = layerServerSettings().pipe(
+        Layer.provideMerge(
+          Layer.succeed(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fileSystem,
+              readFile: (path) =>
+                fileSystem
+                  .readFile(path)
+                  .pipe(
+                    Effect.tap(() =>
+                      reading ? Deferred.succeed(tokenRead, undefined) : Effect.void,
+                    ),
+                  ),
+              rename: (fromPath, toPath) =>
+                toPath === settingsPathToFail
+                  ? duringCommit.pipe(
+                      Effect.andThen(
+                        Effect.fail(
+                          PlatformError.systemError({
+                            _tag: "PermissionDenied",
+                            module: "FileSystem",
+                            method: "rename",
+                          }),
+                        ),
+                      ),
+                    )
+                  : fileSystem.rename(fromPath, toPath),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const save = (token: string) =>
+          serverSettings.updateSettings({
+            sourceControlHosts: { "azure-devops": { tokens: { [slot.serverHost]: token } } },
+          });
+        yield* save("kept-pat");
+        settingsPathToFail = (yield* ServerConfig.ServerConfig).settingsPath;
+        const read = yield* Deferred.make<Fiber.Fiber<string>>();
+        duringCommit = Effect.suspend(() => {
+          reading = true;
+          return serverSettings.readSourceControlSecret!(slot);
+        }).pipe(
+          Effect.orDie,
+          Effect.forkDetach({ startImmediately: true }),
+          Effect.flatMap((fiber) => Deferred.succeed(read, fiber)),
+          Effect.andThen(Deferred.await(tokenRead)),
+        );
+        assert.equal((yield* Effect.result(save("rejected-pat")))._tag, "Failure");
+        assert.equal(yield* Fiber.join(yield* Deferred.await(read)), "kept-pat");
       }).pipe(Effect.provide(layerSettings));
     }),
   );
@@ -2676,8 +2890,7 @@ it.effect("publishes edits made before the restored settings watch is registered
                       Stream.concat(Stream.never),
                     );
                   }
-                  if (directory !== active) return fs.watch(directory, options);
-                  if (yield* Deferred.isDone(replaced)) {
+                  if (directory === active && (yield* Deferred.isDone(replaced))) {
                     yield* Deferred.succeed(registering, undefined);
                     yield* Deferred.await(allowRegistration);
                   }

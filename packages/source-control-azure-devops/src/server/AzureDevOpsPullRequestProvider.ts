@@ -4,9 +4,11 @@ import {
   type PullRequestViewerPermissions,
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 
@@ -24,6 +26,7 @@ import {
   type AzureDevOpsFileTexts,
 } from "./azureDevOpsDiff.ts";
 import {
+  PullRequestCheckoutRemote,
   PullRequestProviderError,
   type PullRequestProviderFailure,
   type ProviderChangeRequest,
@@ -41,6 +44,7 @@ import type {
   AzureDevOpsRepositoryLocation,
 } from "./azureDevOpsPullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
+import { azureDevOpsOrganizationKey } from "../shared/organization.ts";
 
 /** A file the blob batch missed pays for two Python startups. */
 const DIFF_FILE_CONCURRENCY = 4;
@@ -139,10 +143,23 @@ function azureDevOpsProviderFailure(
 ): PullRequestProviderFailure {
   if (error._tag === "AzureDevOpsCliUnavailableError") return { reason: "missing-tool" };
   if (error._tag === "AzureDevOpsCliAuthenticationError") return { reason: "unauthenticated" };
+  // Not "unauthenticated": that shows the az login requirement, and signing in to az cannot read
+  // the saved token. Its own detail says to fix the secret provider.
+  if (error._tag === "AzureDevOpsSavedTokenUnreadableError") return { reason: "failed" };
   if (error._tag === "AzureDevOpsCliRateLimitError") return { reason: "rate-limited" };
+  if (error._tag === "AzureDevOpsRestRateLimitError") {
+    return {
+      reason: "rate-limited",
+      ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+    };
+  }
   if (error._tag === "AzureDevOpsPullRequestNotFoundError") return { reason: "not-found" };
   return { reason: "failed" };
 }
+
+/** Throttling fails even a read the page can do without, so polling pauses. */
+const isNotRateLimit = (error: AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError) =>
+  azureDevOpsProviderFailure(error).reason !== "rate-limited";
 
 function toChangeRequest(pullRequest: AzureDevOpsPullRequest): ProviderChangeRequest {
   return {
@@ -214,7 +231,13 @@ export const make = Effect.gen(function* () {
 
   const EMPTY_DIFF_SLICE: ProviderDiffSlice = { patch: "", truncated: false, nextCursor: null };
 
-  // PR locations are immutable; every pull request read records one so later reads can skip it.
+  // PR locations are immutable; caching avoids full PR reads for viewed-file checks. Keys hold the
+  // checkout's remote, so one pointed at another organization cannot reuse the old one's location,
+  // REST URL, or iterations. The repository passed in is a bare name and does not tell them apart.
+  const pullRequestKey = (input: { readonly cwd: string; readonly number: number }) =>
+    Effect.map(PullRequestCheckoutRemote, (remote) =>
+      JSON.stringify([remote ?? null, input.cwd, input.number]),
+    );
   const locations = new Map<string, AzureDevOpsRepositoryLocation>();
   // A pushed iteration never changes, so neither do its commits nor its change list.
   const knownIterations = new Map<string, ReadonlyArray<AzureDevOpsIteration>>();
@@ -230,8 +253,7 @@ export const make = Effect.gen(function* () {
   >();
 
   const readPullRequest = (input: { readonly cwd: string; readonly number: number }) =>
-    Effect.suspend(() => {
-      const key = `${input.cwd} ${input.number}`;
+    Effect.flatMap(pullRequestKey(input), (key) => {
       const pending = Deferred.makeUnsafe<
         AzureDevOpsRepositoryLocation | null,
         AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
@@ -257,24 +279,34 @@ export const make = Effect.gen(function* () {
     });
 
   const locationOf = (input: { readonly cwd: string; readonly number: number }) =>
-    Effect.suspend(() => {
-      const key = `${input.cwd} ${input.number}`;
+    Effect.flatMap(pullRequestKey(input), (key) => {
       const held = recall(locations, key);
       if (held !== undefined) return Effect.succeed(held);
       const ownRead = readPullRequest(input).pipe(
         Effect.map((pullRequest) => pullRequest.location),
       );
       const pending = pendingLocations.get(key);
-      // A read that failed or was interrupted under another request is retried here.
+      // A read that failed or was interrupted under another request is retried here, unless Azure
+      // asked for a pause.
       return pending === undefined
         ? ownRead
-        : Deferred.await(pending).pipe(Effect.catchCause(() => ownRead));
+        : Deferred.await(pending).pipe(
+            Effect.catchCauseIf(
+              (cause) =>
+                Option.match(Cause.findErrorOption(cause), {
+                  onNone: () => true,
+                  onSome: isNotRateLimit,
+                }),
+              () => ownRead,
+            ),
+          );
     });
 
   const readPolicies = (input: { readonly cwd: string }, pullRequest: AzureDevOpsPullRequest) =>
     cli.readPolicies({
       cwd: input.cwd,
       number: pullRequest.number,
+      location: pullRequest.location,
       isDraft: pullRequest.isDraft,
     });
 
@@ -286,7 +318,7 @@ export const make = Effect.gen(function* () {
   }) {
     const location = yield* locationOf(input);
     if (location === null) return null;
-    const key = `${input.cwd} ${input.number}`;
+    const key = yield* pullRequestKey(input);
     const held = recall(knownIterations, key);
     if (
       input.iterationId !== undefined &&
@@ -308,17 +340,20 @@ export const make = Effect.gen(function* () {
     readonly location: AzureDevOpsRepositoryLocation;
     readonly number: number;
     readonly iterationId: number;
-  }) => {
-    const key = `${input.cwd} ${input.number} ${input.iterationId}`;
-    const held = recall(iterationChanges, key);
-    return held !== undefined
-      ? Effect.succeed(held)
-      : cli
-          .listIterationChanges(input)
-          .pipe(
-            Effect.map((listed) => remember(iterationChanges, CHANGES_CACHE_CAPACITY, key, listed)),
-          );
-  };
+  }) =>
+    Effect.flatMap(pullRequestKey(input), (pullRequest) => {
+      const key = `${pullRequest} ${input.iterationId}`;
+      const held = recall(iterationChanges, key);
+      return held !== undefined
+        ? Effect.succeed(held)
+        : cli
+            .listIterationChanges(input)
+            .pipe(
+              Effect.map((listed) =>
+                remember(iterationChanges, CHANGES_CACHE_CAPACITY, key, listed),
+              ),
+            );
+    });
 
   const EMPTY_ITEM: AzureDevOpsItemContent = { contents: "", isBinary: false };
 
@@ -384,9 +419,16 @@ export const make = Effect.gen(function* () {
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
     // The bare repository name repeats across an organization; the project path does not.
     repositoryKey: ({ canonicalKey }) => canonicalKey,
+    // Each organization can sign in with its own saved token, so each has its own viewer.
+    viewerScope: ({ remoteUrl }) => azureDevOpsOrganizationKey(remoteUrl),
 
     getViewer: (input) =>
-      cli.getViewer({ cwd: input.cwd }).pipe(Effect.mapError(fail("getViewer"))),
+      cli
+        .getViewer({
+          cwd: input.cwd,
+          ...(input.remoteUrl === undefined ? {} : { remoteUrl: input.remoteUrl }),
+        })
+        .pipe(Effect.mapError(fail("getViewer"))),
 
     listChangeRequests: (input) =>
       cli
@@ -443,7 +485,7 @@ export const make = Effect.gen(function* () {
         // Undefined keeps the last known state; null would claim no checks exist.
         const checksState = yield* readPolicies(input, pullRequest).pipe(
           Effect.map(({ checks }) => rollupCheckStatuses(checks.map((check) => check.status))),
-          Effect.orElseSucceed(() => undefined),
+          Effect.catchIf(isNotRateLimit, () => Effect.undefined),
         );
         return {
           ...toSummary(pullRequest),
@@ -461,7 +503,7 @@ export const make = Effect.gen(function* () {
           location === null
             ? Effect.succeed({ headSha: undefined, changedFiles: 0 })
             : cli.listIterations({ cwd: input.cwd, location, number: input.number }).pipe(
-                Effect.orElseSucceed(() => []),
+                Effect.catchIf(isNotRateLimit, () => Effect.succeed([])),
                 Effect.flatMap((iterations) => {
                   // The trial merge's lastMergeSourceCommit can lag behind a new source push.
                   const headSha = iterations.at(-1)?.headCommit;
@@ -472,7 +514,9 @@ export const make = Effect.gen(function* () {
                     iterations,
                   }).pipe(
                     Effect.map((listed) => ({ headSha, changedFiles: listed.changes.length })),
-                    Effect.orElseSucceed(() => ({ headSha, changedFiles: 0 })),
+                    Effect.catchIf(isNotRateLimit, () =>
+                      Effect.succeed({ headSha, changedFiles: 0 }),
+                    ),
                   );
                 }),
               );
@@ -481,13 +525,12 @@ export const make = Effect.gen(function* () {
             ? Effect.succeed(pullRequest.labels)
             : cli
                 .listLabels({ cwd: input.cwd, location, number: input.number })
-                .pipe(Effect.orElseSucceed(() => pullRequest.labels));
+                .pipe(Effect.catchIf(isNotRateLimit, () => Effect.succeed(pullRequest.labels)));
+        const readKnownPolicies = readPolicies(input, pullRequest).pipe(
+          Effect.catchIf(isNotRateLimit, () => Effect.undefined),
+        );
         const [{ headSha, changedFiles }, policies, labels] = yield* Effect.all(
-          [
-            readIterationsAndChanges,
-            readPolicies(input, pullRequest).pipe(Effect.orElseSucceed(() => undefined)),
-            readLabels,
-          ],
+          [readIterationsAndChanges, readKnownPolicies, readLabels],
           { concurrency: 3 },
         );
         // Unread policies hide nothing: Azure still refuses a merge type its policy forbids.
@@ -533,7 +576,10 @@ export const make = Effect.gen(function* () {
                 })
                 .pipe(
                   Effect.map((comments) => ({ comments, truncated: false })),
-                  Effect.orElseSucceed(() => ({ comments: [], truncated: true })),
+                  Effect.catchIf(isNotRateLimit, () =>
+                    Effect.succeed({ comments: [], truncated: true }),
+                  ),
+                  Effect.mapError(fail("getChangeRequestActivity")),
                 )
           ).pipe(
             Effect.map((conversation): ProviderChangeRequestActivity => ({
