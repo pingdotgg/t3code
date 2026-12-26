@@ -627,6 +627,46 @@ describe("Spec: Thread Stop & Held Queues", () => {
     );
   });
 
+  it.effect.each([
+    { name: "keeps Force stop while a child survives", childSurvives: true },
+    { name: "records the Stop's result when nothing is left", childSurvives: false },
+  ])("[#66245] an unconfirmed Stop of a failed run $name", ({ childSurvives }) => {
+    const t1 = Thread.ref(`stop-failed-unconfirmed-${childSurvives}`);
+    const child = Thread.ref(`stop-failed-unconfirmed-child-${childSurvives}`);
+    return story(
+      Story.runningTurn(t1, "delegate natively"),
+      Story.emit(Provider.nativeChild(t1, { child, status: "running" })),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.emit(
+        Provider.turnFailed(t1, { message: "root failed", childTurnsContinue: childSurvives }),
+      ),
+      Story.fail(
+        Provider.interruptTurn,
+        (call) =>
+          new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+            driver: call.driver,
+            providerThreadId: call.providerThreadId,
+            providerTurnId: call.providerTurnId,
+            timeoutMs: 10_000,
+          }),
+      ),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.subagents[0]?.status, childSurvives ? "running" : "failed");
+        const request = p.turnItems.find((item) => item.type === "run_interrupt_request");
+        assert.equal(
+          request?.type === "run_interrupt_request" && request.unresponsiveAt !== undefined,
+          childSurvives,
+        );
+        assert.equal(
+          p.turnItems.some((item) => item.type === "run_interrupt_result"),
+          !childSurvives,
+        );
+      }),
+    );
+  });
+
   const claudeStory = Story.make({
     name: "thread-stop-claude",
     providers: { claudeAgent: { driver: "claudeAgent" } },

@@ -16524,6 +16524,112 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* closePendingLinkRequests({ ...input, threadId: thread.id });
   });
 
+  /**
+   * A run that fails while a Stop is pending ends without the Stop's result. Records it once none
+   * of the run's work is left, so work that outlives the run keeps its Force stop.
+   */
+  const answerFailedRunStop = Effect.fn("Orchestrator.answerFailedRunStop")(function* (input: {
+    readonly command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "thread.background-work.settle" | "thread.interrupt.unresponsive" }
+    >;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "thread" | "runs" | "subagents" | "turnItems" | "providerThreads"
+    >;
+    readonly run: OrchestrationV2Run;
+    readonly now: DateTime.Utc;
+  }) {
+    const { command, projection, run, now } = input;
+    if (run.status !== "failed") return false;
+    const emitted = yield* Ref.get(input.events);
+    const settledItems = new Map(
+      emitted.flatMap((event) =>
+        event.type === "turn-item.updated" ? [[event.payload.id, event.payload] as const] : [],
+      ),
+    );
+    const settledThreads = new Map(
+      emitted.flatMap((event) =>
+        event.type === "provider-thread.updated"
+          ? [[event.payload.id, event.payload] as const]
+          : [],
+      ),
+    );
+    const settledSubagents = new Map(
+      emitted.flatMap((event) =>
+        event.type === "subagent.updated" ? [[event.payload.id, event.payload] as const] : [],
+      ),
+    );
+    const liveRunIds = new Set(projection.runs.filter(isLiveRun).map((other) => other.id));
+    const remaining = derivePendingBackgroundWork({
+      latestRun: run,
+      hasActiveRun: false,
+      runs: projection.runs,
+      activeProviderThreadId: projection.thread.activeProviderThreadId,
+      providerThreads: projection.providerThreads.map(
+        (thread) => settledThreads.get(thread.id) ?? thread,
+      ),
+      turnItems: projection.turnItems.flatMap((item) =>
+        item.runId !== null && liveRunIds.has(item.runId)
+          ? []
+          : [settledItems.get(item.id) ?? item],
+      ),
+    });
+    if (
+      remaining.length > 0 ||
+      projection.subagents.some(
+        (task) =>
+          task.runId === run.id &&
+          task.origin === "provider_native" &&
+          isOrchestrationV2WorkActive((settledSubagents.get(task.id) ?? task).status),
+      )
+    )
+      return false;
+    const { turnItems, nodes } = yield* loadProjectionForCommand(command, ["turnItems", "nodes"], {
+      turnItemTypes: ["run_interrupt_request", "run_interrupt_result", "error"],
+      turnItemRunIds: [run.id],
+      nodeIds: run.rootNodeId === null ? [] : [run.rootNodeId],
+    });
+    const stored = turnItems.filter((item) => item.status !== "cancelled");
+    const request = stored.find((item) => item.type === "run_interrupt_request");
+    const rootNode = nodes.find((node) => node.id === run.rootNodeId);
+    const providerThread = projection.providerThreads.find(
+      (thread) => thread.id === run.providerThreadId,
+    );
+    if (
+      request?.type !== "run_interrupt_request" ||
+      rootNode === undefined ||
+      providerThread === undefined ||
+      stored.some((item) => item.type === "run_interrupt_result") ||
+      // A Stop stored after the failure was for background work, not for this run.
+      !stored.some((item) => item.type === "error" && item.ordinal > request.ordinal)
+    )
+      return false;
+    yield* emit(
+      input.events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      runId: run.id,
+      nodeId: rootNode.id,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: makeInterruptResultTurnItem({
+        idAllocator,
+        run,
+        rootNode,
+        providerThread,
+        reason:
+          (command.type === "thread.background-work.settle" ? command.reason : undefined) ??
+          request.message,
+        completedAt: now,
+      }),
+    });
+    return true;
+  });
+
   const dispatchInterruptUnresponsive = Effect.fn("Orchestrator.dispatchInterruptUnresponsive")(
     function* (
       command: Extract<
@@ -16547,6 +16653,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       // A settled run still counts: Stop may have targeted its background work.
       if (run === undefined) return;
+      if (run.status === "failed") {
+        const work = yield* loadProjectionForCommand(
+          command,
+          ["subagents", "turnItems", "providerThreads"],
+          {
+            turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+            turnItemStatuses: ["pending", "running", "waiting"],
+          },
+        );
+        const now = yield* DateTime.now;
+        const projection = { ...work, runs };
+        if (yield* answerFailedRunStop({ command, events, projection, run, now })) return;
+      }
       const { turnItems } = yield* projectionStore
         .getThreadRecords(command.threadId, ["turnItems"], {
           turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
@@ -16700,8 +16819,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now,
         });
       }
+      const answerStop = answerFailedRunStop({
+        command,
+        events,
+        projection: { ...projection, runs },
+        run: stoppedRun,
+        now,
+      });
       // A new turn may have started since Stop; its work is not this Stop's.
       if (runs.some((run) => run.id !== stoppedRun.id && isLiveRun(run))) {
+        yield* answerStop;
         return;
       }
       const { nodes } = yield* loadProjectionForCommand(command, ["nodes"], {
@@ -16718,6 +16845,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         keepDelegatedTasks: command.keepDelegatedTasks === true,
         now,
       });
+      yield* answerStop;
       return cancellation;
     },
   );

@@ -1045,11 +1045,9 @@ const layerBase: Layer.Layer<
                 SELECT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_turn_items
                   WHERE thread_id = ${input.threadId} AND turn_item_id = ${requestId}
-                    AND status <> 'cancelled'
                 ) AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_turn_items
                   WHERE thread_id = ${input.threadId} AND turn_item_id = ${resultId}
-                    AND status <> 'cancelled'
                 ) AS pending
               `;
               if (pending[0]?.pending === 1) {
