@@ -8,6 +8,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -15,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import * as ServerConfig from "../../../config.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -1048,6 +1050,55 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
         modelSelection: fallbackModel,
       });
       expect(launched[0]?.modelSelection).toEqual(fallbackModel);
+    }),
+  ),
+);
+
+it.effect("an agent starts a project in the default folder, or in the last one named", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { built, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+      });
+      const fs = Context.get(built, FileSystem.FileSystem);
+      const path = Context.get(built, Path.Path);
+      const { baseDir } = Context.get(built, ServerConfig.ServerConfig);
+      const parentDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-picked-folder-" });
+      const create = (args: {
+        readonly parentDirectory?: string;
+        readonly workspaceRoot?: string;
+      }) =>
+        call("t3_project_create", { title: "Pinball Stats", ...args }).pipe(
+          Effect.map((results) => results.at(-1)?.result),
+        );
+
+      expect(yield* create({})).toMatchObject({
+        workspaceRoot: path.join(baseDir, "projects", "pinball-stats"),
+      });
+      expect(yield* create({ parentDirectory })).toMatchObject({
+        title: "Pinball Stats",
+        workspaceRoot: path.join(yield* fs.realPath(parentDirectory), "pinball-stats"),
+      });
+      expect(yield* create({})).toMatchObject({
+        workspaceRoot: path.join(yield* fs.realPath(parentDirectory), "pinball-stats-2"),
+      });
+
+      const missing = path.join(baseDir, "missing");
+      expect(yield* create({ parentDirectory: missing })).toMatchObject({
+        code: "orchestration_error",
+        message: expect.stringContaining(missing),
+      });
+      expect(yield* fs.exists(missing)).toBe(false);
+
+      expect(yield* create({ parentDirectory, workspaceRoot: parentDirectory })).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("not both"),
+      });
+      expect((yield* fs.readDirectory(parentDirectory)).toSorted()).toEqual([
+        "pinball-stats",
+        "pinball-stats-2",
+      ]);
     }),
   ),
 );

@@ -957,6 +957,32 @@ it.effect("brings a repository to a linked environment, only through full access
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("sends a new project's folder only to a linked environment that uses it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, b } = yield* setupLinked("full-access");
+      const create = a.call("thread:laptop-full", "t3_project_create", {
+        environmentId: box.environmentId,
+        title: "Pinball Stats",
+        parentDirectory: "/box/missing",
+      });
+
+      // A server from before the field can drop it and create the project in its default folder.
+      yield* Ref.set(b.bearers, []);
+      const older = failureOf(yield* create);
+      expect(older).toMatchObject({ code: "invalid_request" });
+      expect(older.message).toContain("Box is too old for parentDirectory");
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+
+      yield* Ref.set(b.descriptor, {
+        ...box,
+        capabilities: { ...box.capabilities, newProjectParentDirectory: true },
+      });
+      expect(failureOf(yield* create).message).toContain("/box/missing");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("runs any tool that takes a linked environment there", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -6,6 +6,7 @@ import { createModelSelection } from "./model.ts";
 import {
   clearProjectSettingsOverrides,
   hasProjectSettingsOverrides,
+  namedProjectId,
   resolveNewThreadEnvMode,
   resolveProjectSettings,
   resolveSendEnvMode,
@@ -211,6 +212,7 @@ describe("resolveNewThreadEnvMode", () => {
     null,
   );
   const newProject = {
+    projectId,
     projectSettings: worktreeEnvironment,
     workspaceRoot: "/data/projects/pinball-stats",
     newProjectsRoot: "/data/projects/",
@@ -226,6 +228,14 @@ describe("resolveNewThreadEnvMode", () => {
         newProjectsRoot: "c:/data/projects",
       }),
     ).toBe("local");
+  });
+
+  it("tells a project T3 created in a chosen folder from the repos already there", () => {
+    const existing = { ...newProject, workspaceRoot: "/code/pinball-stats" };
+    const created = { ...existing, projectId: namedProjectId("1") };
+    expect(resolveNewThreadEnvMode(existing)).toBe("worktree");
+    expect(resolveNewThreadEnvMode(created)).toBe("local");
+    expect(resolveNewThreadEnvMode({ ...created, projectHasThreads: true })).toBe("worktree");
   });
 
   it("keeps the configured default once the project has a thread or is not a new project", () => {

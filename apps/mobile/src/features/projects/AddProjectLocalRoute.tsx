@@ -3,6 +3,7 @@ import { AddProjectLocalFolderScreen, type WorkspaceFolderTarget } from "./AddPr
 
 type AddProjectLocalRouteParams = {
   readonly environmentId?: string | string[];
+  readonly newProjectParent?: string | string[];
 };
 
 export function AddProjectLocalRoute({

@@ -187,6 +187,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectCloneTracking: Schema.optionalKey(Schema.Boolean),
   /** Server keeps `pinned` and `archived` from project.update. Older servers drop them. */
   projectOrganization: Schema.optionalKey(Schema.Boolean),
+  /** Honors `parentDirectory` for a new project; older servers can drop it and use `newProjectsRoot`. */
+  newProjectParentDirectory: Schema.optionalKey(Schema.Boolean),
   threadWorkspaceMoves: Schema.optionalKey(Schema.Boolean),
   /** Server answers projects.listIgnoredFiles. */
   ignoredFileListing: Schema.optionalKey(Schema.Boolean),

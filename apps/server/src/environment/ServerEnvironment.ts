@@ -297,6 +297,7 @@ export const make = Effect.gen(function* () {
       environmentName: true,
       projectCloneTracking: true,
       projectOrganization: true,
+      newProjectParentDirectory: true,
       ignoredFileListing: true,
       ignoredFileSearch: true,
       base64FileTransfer: true,

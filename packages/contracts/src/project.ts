@@ -587,6 +587,8 @@ export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 
 export const ProjectCreateNewInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  /** Existing folder to create the project in, instead of `newProjectsRoot`. Send only when advertised. */
+  parentDirectory: Schema.optionalKey(NonBlankString),
 });
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
 

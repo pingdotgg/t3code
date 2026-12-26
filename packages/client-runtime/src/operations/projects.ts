@@ -19,11 +19,13 @@ import {
   isAbsolutePath,
   isExplicitRelativePath,
   isHostPath,
+  isWslSharePath,
   newProjectFolderName,
 } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import * as Arr from "effect/Array";
+import type * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
@@ -36,9 +38,12 @@ import {
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isUnsupportedWindowsProjectPath,
+  isWindowsPlatform,
   resolveProjectPathForDispatch,
+  withTrailingPathSeparator,
 } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
+import type { AtomCommandResult } from "../state/runtime.ts";
 import { readHostCredentialSettings, sourceControlClients } from "../sourceControlClients.ts";
 import type { SourceControlDefinition } from "../sourceControlClients.ts";
 import { mSource, msg } from "gt-i18n";
@@ -386,7 +391,64 @@ export function getCloneDestinationPath(
 }
 
 export function getNewProjectPathPreview(newProjectsRoot: string, name: string): string {
-  return getCloneDestinationPath(newProjectsRoot, newProjectFolderName(name));
+  return `${withTrailingPathSeparator(newProjectsRoot)}${newProjectFolderName(name)}`;
+}
+
+/** Asks `createNew`'s permission check whether projects may go in a picked folder. */
+export const PICKED_NEW_PROJECT_PARENT = { parentDirectory: "/" } as const;
+
+/**
+ * A folder chosen for New project, as the path to browse it by. Unlike `resolveAddProjectPath`, the
+ * folder's name is kept exactly, and a bare `code` is refused: the server would look for it in its
+ * own working directory.
+ */
+export function resolveNewProjectParent(
+  input: { readonly rawPath: string; readonly platform: string },
+  resolve: M = mSource,
+): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string } {
+  const trimmed = input.rawPath.trim();
+  // Only Windows drops a space that ends a name; elsewhere `demo ` and `demo` are two folders.
+  const path =
+    trimmed === "~" || isWindowsPlatform(input.platform) ? trimmed : input.rawPath.trimStart();
+  const problem =
+    path.length === 0
+      ? msg("Enter a project path.")
+      : path !== "~" && !isHostPath(path)
+        ? msg("Relative paths require an active project in this environment.")
+        : isUnsupportedWindowsProjectPath(path, input.platform)
+          ? msg("Windows-style paths are only supported on Windows environments.")
+          : isWindowsPlatform(input.platform) && isWslSharePath(path)
+            ? msg("This folder is inside WSL. Create the project on the WSL environment instead.")
+            : null;
+  if (problem !== null) return { ok: false, error: resolve(problem) };
+  // Outside Windows a backslash is part of a name, so it says nothing about the separator.
+  return {
+    ok: true,
+    path: isWindowsPlatform(input.platform)
+      ? withTrailingPathSeparator(path)
+      : `${path.replace(/\/+$/, "")}/`,
+  };
+}
+
+/** Hands `onPicked` a typed or browsed New project folder as its host names it. Resolves to why it could not, else null. */
+export async function pickNewProjectParent<E>(
+  input: {
+    readonly rawPath: string;
+    readonly platform: string;
+    readonly browse: (
+      partialPath: string,
+    ) => Promise<AtomCommandResult<{ readonly parentPath: string }, E>>;
+    readonly describeFailure: (cause: Cause.Cause<E>) => string;
+    readonly onPicked: (parentDirectory: string) => void;
+  },
+  resolve: M = mSource,
+): Promise<string | null> {
+  const typed = resolveNewProjectParent(input, resolve);
+  if (!typed.ok) return typed.error;
+  const folder = await input.browse(typed.path);
+  if (folder._tag === "Failure") return input.describeFailure(folder.cause);
+  input.onPicked(folder.value.parentPath);
+  return null;
 }
 
 export interface NewProjectPublishTarget {

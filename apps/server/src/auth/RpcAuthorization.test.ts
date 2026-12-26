@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -11,6 +12,7 @@ import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   mcpClientScopes,
+  type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
 import {
   EnvironmentId,
@@ -895,6 +897,52 @@ describe("thread context authorization", () => {
       }),
   );
 });
+
+it.effect("requires each file, repository and settings grant to use a chosen folder", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.projectsCreateNew> =>
+          tag !== WS_METHODS.projectsCreateNew,
+      ),
+    );
+    const createWith = (
+      scopes: ReadonlyArray<AuthEnvironmentScope>,
+      input: { readonly name: string; readonly parentDirectory?: string },
+    ) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.flatMap((client) => client[WS_METHODS.projectsCreateNew](input)),
+        Effect.provide(
+          Layer.merge(
+            group.toLayerHandler(WS_METHODS.projectsCreateNew, () =>
+              Effect.succeed({ projectId: ProjectId.make("project"), workspaceRoot: "/srv/app" }),
+            ),
+            RpcAuthorization.layer(scopes),
+          ),
+        ),
+      );
+    const chosen = { name: "App", parentDirectory: "/srv" };
+    const grants = [
+      AuthOrchestrationOperateScope,
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+      AuthSourceControlWriteScope,
+      AuthSettingsWriteScope,
+    ];
+
+    yield* createWith([AuthOrchestrationOperateScope], { name: "App" });
+    yield* createWith(grants, chosen);
+    for (const missing of grants) {
+      const error = yield* createWith(
+        grants.filter((scope) => scope !== missing),
+        chosen,
+      ).pipe(Effect.flip);
+      expect(error).toMatchObject({ message: expect.stringContaining(missing) });
+    }
+  }),
+);
 
 it.effect("separates host file URLs from readable attachment URLs", () =>
   Effect.gen(function* () {

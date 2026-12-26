@@ -56,8 +56,18 @@ export type AddProjectRoutes = {
     /** Folder below the repository root the cloned project opens at. */
     readonly subdirectory?: string;
   };
-  AddProjectLocal: { readonly environmentId: EnvironmentId };
-  AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
+  AddProjectLocal: {
+    readonly environmentId: EnvironmentId;
+    /** Picks where New project creates, starting in this folder ("" for the usual start). */
+    readonly newProjectParent?: string;
+  };
+  AddProjectNew:
+    | {
+        readonly environmentId?: EnvironmentId;
+        /** Folder just picked for `environmentId`; without one the project goes in the last one used. */
+        readonly newProjectParent?: string;
+      }
+    | undefined;
 };
 
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */

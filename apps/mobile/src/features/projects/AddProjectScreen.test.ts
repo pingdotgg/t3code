@@ -34,6 +34,7 @@ const state = vi.hoisted(() => ({
   lookupRepository: vi.fn(),
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
   newProjectsRoot: null as string | null,
+  browsed: [] as string[],
   waitForProject: vi.fn(),
   dispatch: vi.fn(),
   alert: vi.fn(),
@@ -79,6 +80,7 @@ vi.mock("@react-navigation/native", () => ({
   useRoute: () => state.navigationState?.routes[state.navigationState.index],
   useNavigation: () => ({
     dispatch: state.dispatch,
+    isFocused: () => true,
     getState: () =>
       state.navigationState ?? {
         index: 4,
@@ -94,6 +96,7 @@ vi.mock("@react-navigation/native", () => ({
   CommonActions: { reset: (input: unknown) => input },
   StackActions: {
     push: (name: string, params: unknown) => ({ type: "PUSH", payload: { name, params } }),
+    popTo: (name: string, params: unknown) => ({ type: "POP_TO", payload: { name, params } }),
   },
 }));
 vi.mock("react-native-safe-area-context", () => ({
@@ -144,7 +147,7 @@ vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unkno
 vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
 vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
 vi.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
-// Only filesystem.browse of `~` answers, with the host's home as its parentPath.
+// filesystem.browse answers for `~`, with the host's home as its parentPath, and for `/srv/`.
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner:
     () =>
@@ -152,9 +155,12 @@ vi.mock("../../state/use-atom-query-runner", () => ({
       input?.repository
         ? state.lookupRepository(input.repository)
         : Promise.resolve(
-            input?.partialPath === "~"
-              ? AsyncResult.success({ parentPath: "/home/tester", entries: [] })
-              : undefined,
+            input?.partialPath?.startsWith("/srv/")
+              ? (state.browsed.push(input.partialPath),
+                AsyncResult.success({ parentPath: input.partialPath.slice(0, -1), entries: [] }))
+              : input?.partialPath === "~"
+                ? AsyncResult.success({ parentPath: "/home/tester", entries: [] })
+                : undefined,
           ),
 }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
@@ -490,4 +496,36 @@ describe("local project navigation", () => {
       expect(navigation.getState().routes).toEqual([navigation.home]);
     },
   );
+});
+
+function findPathInput(node: ReactNode): ((path: string) => void) | null {
+  if (Array.isArray(node)) {
+    return node.reduce((found, child) => found ?? findPathInput(child), null);
+  }
+  if (!isValidElement<{ onChangeText?: (path: string) => void; children?: ReactNode }>(node)) {
+    return null;
+  }
+  return node.props.onChangeText ?? findPathInput(node.props.children);
+}
+
+it("hands the exact project location typed back to New project", async () => {
+  state.navigationState = undefined;
+  state.scopes = new Set([AuthOrchestrationOperateScope]);
+  state.dispatch.mockReset();
+  let screen: ReactNode;
+  renderScreen(() => {
+    screen = AddProjectLocalFolderScreen({ environmentId: "environment", newProjectParent: "" });
+    return screen;
+  });
+  act(() => findPathInput(screen)!("/srv/demo\\"));
+  await act(async () => findAction(screen, "Use folder")!());
+
+  expect(state.browsed).toEqual(["/srv/demo\\/"]);
+  expect(state.dispatch.mock.lastCall![0]).toMatchObject({
+    type: "POP_TO",
+    payload: {
+      name: "AddProjectNew",
+      params: { environmentId: "environment", newProjectParent: "/srv/demo\\" },
+    },
+  });
 });

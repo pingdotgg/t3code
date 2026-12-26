@@ -217,6 +217,11 @@ export function ensureBrowseDirectoryPath(currentPath: string): string {
   return `${trimmed}${preferredPathSeparator(trimmed)}`;
 }
 
+/** Unlike `ensureBrowseDirectoryPath`, keeps a picked folder whose name ends in a space. */
+export function withTrailingPathSeparator(path: string): string {
+  return hasTrailingPathSeparator(path) ? path : `${path}${preferredPathSeparator(path)}`;
+}
+
 export function getBrowseParentPath(currentPath: string): string | null {
   const trimmed = normalizeProjectPathForDispatch(currentPath);
   const absolutePath = splitAbsolutePath(trimmed);

@@ -962,7 +962,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     }),
   ),
   t3_project_create: McpToolAccess.writesEnvironment(
-    ({ workspaceRoot, ...input }) =>
+    ({ workspaceRoot, parentDirectory, ...input }) =>
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
@@ -976,12 +976,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
               message:
-                "A project started from its title takes only a title; set scripts or defaultModelSelection afterwards with t3_project_update.",
+                "A project started from its title takes only a title; set scripts or defaultModelSelection afterwards with t3_project_update. It also takes parentDirectory.",
             });
           const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const { newProjectParentDirectory } = yield* ServerSettings.ServerSettingsService.pipe(
+            Effect.flatMap((settings) => settings.getSettings),
+            Effect.mapError(unavailable),
+          );
+          const parent = parentDirectory ?? newProjectParentDirectory;
           const created = yield* folders
             .createNamedProject({
               name: input.title,
+              ...(parent === "" ? {} : { parentDirectory: parent }),
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
             })
             .pipe(
@@ -1006,6 +1012,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
         }
+        if (parentDirectory !== undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Pass workspaceRoot to register that folder, or parentDirectory to start a new project inside it, not both.",
+          });
         if (input.defaultModelSelection !== undefined && input.defaultModelSelection !== null)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",

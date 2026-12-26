@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { resolvePastedPath } from "@t3tools/shared/path";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   type SourceControlDiscoveryResult,
   SourceControlProviderKind,
@@ -13,8 +16,11 @@ import {
   getCloneDirectoryLeafName,
   getCloneDirectoryName,
   getCloneDirectoryPath,
+  getNewProjectPathPreview,
   type KnownSourceControlHosts,
   normalizePastedCloneUrl,
+  pickNewProjectParent,
+  resolveNewProjectParent,
   resolveAddProjectEnvironment,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
@@ -348,6 +354,55 @@ describe("add project shared logic", () => {
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
     );
+  });
+});
+
+describe("New project location", () => {
+  it("previews the folder the server creates, keeping the picked folder's exact name", () => {
+    expect(getNewProjectPathPreview("/srv/code", "My App")).toBe("/srv/code/my-app");
+    expect(getNewProjectPathPreview("/srv/code/", "My App")).toBe("/srv/code/my-app");
+    expect(getNewProjectPathPreview("/srv/code ", "My App")).toBe("/srv/code /my-app");
+    expect(getNewProjectPathPreview("C:\\code", "My App")).toBe("C:\\code\\my-app");
+  });
+
+  it("browses the exact folder typed and refuses one the server would guess at", () => {
+    const parent = (rawPath: string, platform = "Linux") => {
+      const resolved = resolveNewProjectParent({ rawPath, platform });
+      return resolved.ok ? resolved.path : null;
+    };
+    expect(parent("~")).toBe("~/");
+    expect(parent(" /srv/code")).toBe("/srv/code/");
+    expect(parent(resolvePastedPath("~/", "'/srv/demo '"))).toBe("/srv/demo /");
+    expect(parent(" C:\\code ", "Win32")).toBe("C:\\code\\");
+    expect(parent("~/demo\\/")).toBe("~/demo\\/");
+    expect(parent("~/foo\\bar")).toBe("~/foo\\bar/");
+    expect(parent("~/demo\\")).toBe("~/demo\\/");
+    expect(parent("~/demo /")).toBe("~/demo /");
+    expect(parent("C:\\code", "Win32")).toBe("C:\\code\\");
+    for (const refused of ["", "code", "./code", "../code", "C:\\code"]) {
+      expect(parent(refused), refused).toBeNull();
+    }
+    expect(parent("\\\\wsl.localhost\\Ubuntu\\home\\me", "Win32")).toBeNull();
+    expect(parent("\\\\server\\share", "Win32")).toBe("\\\\server\\share\\");
+  });
+
+  it("picks the folder its host names", async () => {
+    const picked: string[] = [];
+    const pick = (rawPath: string) =>
+      pickNewProjectParent({
+        rawPath,
+        platform: "Linux",
+        browse: async (path) =>
+          path === "/missing/"
+            ? AsyncResult.failure(Cause.fail("Folder not found"))
+            : AsyncResult.success({ parentPath: path.replace("~", "/home/me").slice(0, -1) }),
+        describeFailure: (cause) => String(Cause.squash(cause)),
+        onPicked: (parentDirectory) => picked.push(parentDirectory),
+      });
+    expect(await pick("~/demo\\/")).toBeNull();
+    expect(await pick("code")).toContain("Relative paths");
+    expect(await pick("/missing")).toBe("Folder not found");
+    expect(picked).toEqual(["/home/me/demo\\"]);
   });
 });
 
