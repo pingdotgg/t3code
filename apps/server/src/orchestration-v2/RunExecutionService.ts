@@ -31,6 +31,7 @@ import {
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -83,7 +84,7 @@ export interface ProviderEventRoutingState {
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
   readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
-  readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, OrchestrationV2Run["id"]>;
+  readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, InheritedBackgroundTurnItemRoute>;
   readonly rootProviderTurnId: ProviderTurnId | null;
 }
 
@@ -97,6 +98,7 @@ export interface ProviderEventRouteIdentity {
 export interface InheritedBackgroundTurnItemRoute {
   readonly id: TurnItemId;
   readonly runId: OrchestrationV2Run["id"];
+  readonly nodeId: NodeId | null;
 }
 
 type ProviderTerminalEvent = Extract<
@@ -164,7 +166,7 @@ export function selectInheritedBackgroundTurnItems(input: {
     settledPriorRunIds.has(turnItem.runId) &&
     backgroundCapableTurnItemTypes.has(turnItem.type) &&
     !isSettledTurnItemStatus(turnItem.status)
-      ? [{ id: turnItem.id, runId: turnItem.runId }]
+      ? [{ id: turnItem.id, runId: turnItem.runId, nodeId: turnItem.nodeId }]
       : [],
   );
 }
@@ -419,7 +421,7 @@ export function makeProviderEventRoutingState(input: {
         ? new Map()
         : new Map([[input.providerTurnId, input.identity.providerThreadId]]),
     inheritedBackgroundTurnItems: new Map(
-      (input.inheritedBackgroundTurnItems ?? []).map((item) => [item.id, item.runId]),
+      (input.inheritedBackgroundTurnItems ?? []).map((item) => [item.id, item]),
     ),
     rootProviderTurnId: input.providerTurnId,
   };
@@ -511,6 +513,7 @@ export function routeProviderEvent(
         event.appThread.lineage.parentThreadId !== null &&
         ownsThread(event.appThread.lineage.parentThreadId) &&
         (!state.rootTurnEnded ||
+          event.runId === input.runId ||
           state.workflowMemberParents.get(event.appThread.id) ===
             event.appThread.lineage.parentThreadId);
       if (!isOwnedSubagent) {
@@ -552,7 +555,12 @@ export function routeProviderEvent(
         ownsRun(event.node.runId) ||
         ownsChildThread(event.node.threadId) ||
         ((event.node.kind === "todo_list" || event.node.kind === "plan") &&
-          adoptsEarlierPlan(event.node.threadId));
+          adoptsEarlierPlan(event.node.threadId)) ||
+        // Adapters send an item's node before the item, whose settlement ends this route.
+        (event.node.threadId === input.threadId &&
+          state.inheritedBackgroundTurnItems
+            .values()
+            .some((item) => item.nodeId === event.node.id && item.runId === event.node.runId));
       if (!belongs || event.node.providerThreadId === null) {
         return [belongs, state];
       }
@@ -621,7 +629,7 @@ export function routeProviderEvent(
       ) {
         return [true, state];
       }
-      const inheritedRunId = state.inheritedBackgroundTurnItems.get(event.turnItem.id);
+      const inheritedRunId = state.inheritedBackgroundTurnItems.get(event.turnItem.id)?.runId;
       const isInheritedBackgroundItem =
         event.turnItem.threadId === input.threadId &&
         event.turnItem.runId !== null &&
@@ -704,6 +712,23 @@ function hasUniqueViolation(cause: Cause.Cause<unknown>): boolean {
   return false;
 }
 
+// SQLite's primary codes for BUSY, LOCKED, NOMEM, READONLY, IOERR, FULL and CANTOPEN: the storage
+// refused the write, not the row, so the same write can succeed later.
+const STORAGE_UNAVAILABLE_CODES: ReadonlySet<number> = new Set([5, 6, 7, 8, 10, 13, 14]);
+
+function isStorageUnavailable(cause: Cause.Cause<unknown>): boolean {
+  const seen = new Set<unknown>();
+  let value: unknown = Cause.squash(cause);
+  while (Predicate.isObject(value) && !seen.has(value)) {
+    seen.add(value);
+    // Extended result codes keep the primary code in their low byte.
+    if (typeof value.errcode === "number" && STORAGE_UNAVAILABLE_CODES.has(value.errcode & 0xff))
+      return true;
+    value = value.cause;
+  }
+  return false;
+}
+
 export const RunExecutionServiceV2Error = Schema.Union([
   RunExecutionStartError,
   RunExecutionIngestError,
@@ -770,6 +795,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterError
   >;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
+  /** Joins the write that stores the provider's turn, which then waits until the prompt is taken. */
+  readonly onPromptAccepted?: Effect.Effect<
+    void,
+    EventSink.EventSinkV2Error | IdAllocator.IdAllocatorV2Error | ProjectionStoreV2Error
+  >;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
 }
@@ -1498,6 +1528,7 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        const promptAccepted = yield* Deferred.make<boolean>();
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
@@ -2056,8 +2087,42 @@ export const layer: Layer.Layer<
           return { event, accepted };
         });
         const timedRetries = new Map<string, number>();
+        const eventArrivals = yield* Queue.sliding<void>(1);
+        // From the first held write on, later events of this stream can be stale when stored too.
+        let writesDelayed = false;
+        // A finalized run can no longer be failed, and ending its consumer would strand the
+        // children it still tracks. Hold the stream on a write that can succeed later, so order is
+        // kept, and pass over one that never can.
+        const outliveFailedWrite = <E, R>(
+          write: Effect.Effect<number, E, R>,
+          retryDelayMs = 1_000,
+        ): Effect.Effect<number, E, R> =>
+          write.pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.gen(function* () {
+                  if (!(yield* Ref.get(rootRunFinalized))) return yield* Effect.failCause(cause);
+                  const retrying = isStorageUnavailable(cause);
+                  // One warning per held write: repeating it would flood the same full disk.
+                  if (!retrying || retryDelayMs === 1_000) {
+                    yield* Effect.logWarning(
+                      "orchestration V2 provider event write failed after its run ended",
+                      { runId: input.run.id, retrying, cause },
+                    );
+                  }
+                  if (!retrying) return 0;
+                  writesDelayed = true;
+                  yield* Effect.raceFirst(
+                    Effect.sleep(Duration.millis(retryDelayMs)),
+                    Queue.take(eventArrivals),
+                  );
+                  return yield* outliveFailedWrite(write, Math.min(retryDelayMs * 2, 30_000));
+                }),
+            ),
+          );
         // Per-event ingestion avoids adding a span for every provider snapshot.
-        const ingestDelivered = Effect.fnUntraced(function* (
+        const storeDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
           deliveredEvent: ProviderAdapter.ProviderAdapterEvent,
         ) {
@@ -2097,6 +2162,7 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(writesDelayed ? { keepLaterEnd: true } : {}),
             ...(isRootProviderThreadUpdate
               ? rootTerminalAlreadySeen
                 ? {
@@ -2153,6 +2219,8 @@ export const layer: Layer.Layer<
           }
           return storedEvents.length;
         });
+        const ingestDelivered = (...events: Parameters<typeof storeDelivered>) =>
+          outliveFailedWrite(storeDelivered(...events));
         // Routing can mark the turn ended before its final checkpoint commits. Keep the
         // snapshot available to the failed-run transaction until ingestion succeeds.
         let flushingUsage: OrchestrationV2ProviderTurn | undefined;
@@ -2306,14 +2374,22 @@ export const layer: Layer.Layer<
           const shouldStartProviderTurn = input.shouldStartProviderTurn;
           if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
             rootTurnOwnershipChecked = true;
+            const { onPromptAccepted } = input;
+            // Some providers report the turn before a send that can still be refused.
+            if (onPromptAccepted && !(yield* Deferred.await(promptAccepted))) return;
             // Stop plans under this lock from stored turns. Storing the first turn and rechecking
             // the attempt under it means Stop either saw the turn or already settled the run.
+            const storeTurn = Effect.all([
+              ingestDelivered(event, deliveredEvent),
+              shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
+            ]);
             const [stored, owned] = yield* threadCommands.withLock(
               input.run.threadId,
-              Effect.all([
-                ingestDelivered(event, deliveredEvent),
-                shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
-              ]),
+              onPromptAccepted === undefined
+                ? storeTurn
+                : eventSink.withProviderBatch(
+                    Effect.tap(storeTurn, ([, owned]) => (owned ? onPromptAccepted : Effect.void)),
+                  ),
             );
             storedEventCount = stored;
             if (!owned) {
@@ -2357,11 +2433,13 @@ export const layer: Layer.Layer<
             event.turnItem.streaming &&
             !reservedHeldTurnItemIds.has(event.turnItem.id)
           ) {
-            yield* turnItemPositions.allocate({
-              threadId: event.turnItem.threadId,
-              turnItemId: event.turnItem.id,
-              runId: event.turnItem.runId,
-            });
+            yield* outliveFailedWrite(
+              turnItemPositions.allocate({
+                threadId: event.turnItem.threadId,
+                turnItemId: event.turnItem.id,
+                runId: event.turnItem.runId,
+              }),
+            );
             reservedHeldTurnItemIds.add(event.turnItem.id);
           }
           if (event.type === "provider_thread.updated") {
@@ -2405,6 +2483,7 @@ export const layer: Layer.Layer<
           .consumeProviderEvents(
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
+              Stream.tap(() => Queue.offer(eventArrivals, undefined)),
               Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
@@ -2809,6 +2888,13 @@ export const layer: Layer.Layer<
                     ),
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          // An interrupted send may have arrived, so only an error counts as a refusal.
+          Effect.onExit((exit) =>
+            Deferred.succeed(
+              promptAccepted,
+              Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause),
+            ),
+          ),
           Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.

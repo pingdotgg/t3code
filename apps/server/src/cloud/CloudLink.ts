@@ -426,7 +426,11 @@ type ManagedTunnelRecoveryProofInput = {
       readonly tunnelId: string;
       readonly origin: RelayManagedEndpointOrigin;
     }
-  | { readonly action: "recover"; readonly origin: RelayManagedEndpointOrigin }
+  | {
+      readonly action: "recover";
+      readonly origin: RelayManagedEndpointOrigin;
+      readonly dnsMissing: boolean;
+    }
 );
 
 export type CloudLinkError =
@@ -587,6 +591,7 @@ export class CloudLink extends Context.Service<
       options?: {
         readonly retryRuntimeFailures?: boolean;
         readonly onRelayRequest?: Effect.Effect<void>;
+        readonly dnsMissing?: boolean;
       },
     ) => Effect.Effect<boolean, CloudLinkBackgroundError>;
     readonly startManagedTunnelIfOriginConfirmed: (
@@ -1176,7 +1181,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             tunnelId: input.tunnelId,
             origin: input.origin,
           }
-        : { ...claims, action: "recover" as const, origin: input.origin };
+        : {
+            ...claims,
+            action: "recover" as const,
+            origin: input.origin,
+            ...(input.dnsMissing ? { dnsMissing: true } : {}),
+          };
 
     return yield* signingKey
       .sign({
@@ -1483,6 +1493,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     options?: {
       readonly retryRuntimeFailures?: boolean;
       readonly onRelayRequest?: Effect.Effect<void>;
+      readonly dnsMissing?: boolean;
     },
   ) {
     const [runtimeConfig, relayUrl, cloudUserId, environmentCredential] = yield* Effect.all([
@@ -1527,6 +1538,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       cloudUserId: cloudUserIdValue,
       relayUrl: relayUrlValue,
       origin,
+      dnsMissing: options?.dnsMissing === true,
     });
     const credential = bytesToString(environmentCredential.value);
     if (options?.onRelayRequest !== undefined) {
@@ -1821,6 +1833,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           cloudUserId,
           relayUrl: connection.url,
           origin,
+          dnsMissing: false,
         });
         return yield* client.server
           .setTunnel({
