@@ -16,6 +16,7 @@ import {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Dialog from "../../components/ui/Dialog";
+import { WorkspacePreparationProvider } from "./thread-work-log";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
@@ -1951,14 +1952,16 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <McpServerIconsProvider environmentId={props.environmentId}>
-                  {props.selectedThreadFeed !== undefined ? (
-                    <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
-                  ) : (
-                    <ThreadTimelineFeed
-                      {...feedProps}
-                      pendingCreationMessage={props.pendingCreationMessage ?? null}
-                    />
-                  )}
+                  <WorkspacePreparationProvider threadRef={props.selectedThreadDetailRef}>
+                    {props.selectedThreadFeed !== undefined ? (
+                      <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
+                    ) : (
+                      <ThreadTimelineFeed
+                        {...feedProps}
+                        pendingCreationMessage={props.pendingCreationMessage ?? null}
+                      />
+                    )}
+                  </WorkspacePreparationProvider>
                 </McpServerIconsProvider>
               </ColumnWidth>
             </WorkspaceMutationIdProvider>

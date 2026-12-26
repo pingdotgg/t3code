@@ -1,6 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -13,9 +19,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -1133,6 +1143,145 @@ it.live(
             assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+const mcpClientScope: McpInvocationContext.McpInvocationScope = {
+  environmentId: EnvironmentId.make("launch-test"),
+  requestNamespace: "client:launch-test",
+  thread: undefined,
+  client: { sessionId: "launch-test", label: "Claude Code", access: "full-access" },
+  issuedAt: 0,
+  capabilities: new Set(["orchestration"]),
+};
+const mcpClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "launch-test", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "launch-test", version: "1" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+it.live.each(["failed", "running"] as const)(
+  "[#46321] a %s worktree setup goes on in the project folder",
+  (setup) =>
+    withGitRepo("launch-work-locally-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const failed = setup !== "running";
+        if (failed) {
+          yield* git.execute({
+            operation: "launch-test",
+            cwd: repo,
+            args: ["remote", "add", "origin", `${repo}-missing`],
+          });
+        } else {
+          // The hook keeps the checkout running until the setup is cancelled.
+          const hook = `${repo}/.git/hooks/post-checkout`;
+          yield* fs.writeFileString(hook, "#!/bin/sh\nexec sleep 30\n");
+          yield* fs.chmod(hook, 0o755);
+        }
+        const fixture = makeLaunchFixture({ workspaceRoot: repo });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const setups = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const { threadId } = yield* launches.launch(
+            launchInput({
+              command: "launch:work-locally",
+              message: "Start",
+              workspace: {
+                type: "worktree",
+                baseRef: "main",
+                startFromOrigin: failed,
+              },
+            }),
+          );
+          yield* failed
+            ? preparationSettled(threadId)
+            : setups.stream({ threadId }).pipe(
+                Stream.filter(
+                  (snapshot) =>
+                    snapshot?.stages.some(
+                      (stage) => stage.id === "checkout" && stage.status === "running",
+                    ) === true,
+                ),
+                Stream.runHead,
+              );
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("send:held"),
+            threadId,
+            messageId: MessageId.make("held"),
+            text: "Then this",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            deliveryIntent: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const { runs } = yield* threads.getThreadProjection(threadId);
+          assert.equal(runs[0]?.status, failed ? "failed" : "preparing");
+          const held = runs.slice(1);
+          assert.lengthOf(held, 1);
+          assert.equal(held[0]?.status, "queued");
+          assert.equal(held[0]?.queueHeld === true, failed);
+          const press = (command: string, workLocally: boolean) =>
+            launches.retryPreparation({
+              commandId: CommandId.make(command),
+              threadId,
+              runId: runs[0]!.id,
+              workLocally,
+            });
+
+          // An agent's tool makes the same choice as a client's button.
+          const pressed = yield* (yield* McpServer.McpServer)
+            .callTool({ name: "t3_queue", arguments: { action: "work_locally", threadId } })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, mcpClientScope),
+              Effect.provideService(McpSchema.McpServerClient, mcpClient),
+            );
+          assert.isFalse(pressed.isError === true, JSON.stringify(pressed.content));
+          const { sequence } = pressed.structuredContent as { readonly sequence: number };
+          // Another device's late press finds nothing left to prepare.
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(press("retry-late", false))));
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(press("local-late", true))));
+
+          yield* threads.streamStoredEventsFrom({ threadId, afterSequence: sequence }).pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "starting",
+            ),
+            Stream.runHead,
+          );
+          const settled = yield* threads.getThreadProjection(threadId);
+          assert.isNull(settled.thread.worktreePath);
+          assert.equal(settled.thread.branch, "main");
+          assert.lengthOf(settled.runs, runs.length);
+          assert.equal(settled.runs[0]?.status, "starting");
+          assert.isTrue(
+            settled.runs.slice(1).every((run) => run.status === "queued" && run.queueHeld !== true),
+          );
+          assert.isNull(yield* setups.get(threadId));
+          const worktrees = yield* git.execute({
+            operation: "launch-test",
+            cwd: repo,
+            args: ["worktree", "list", "--porcelain"],
+          });
+          assert.lengthOf(worktrees.stdout.match(/^worktree /gm) ?? [], 1);
+        }).pipe(
+          Effect.provide(
+            McpHttpServer.layerThreadToolkit.pipe(
+              Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+              Layer.provideMerge(fixture.layer),
+            ),
+          ),
+        );
       }),
     ),
 );

@@ -16,13 +16,13 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
-import { selectRetryableWorkspacePreparationRunIds } from "./threadSelections";
 import {
   holdWorktreeSetupSnapshot,
   resolveVisibleWorktreeSetup,
   resolveWorktreeSetupProgress,
   type HeldWorktreeSetup,
 } from "../ChatView.logic";
+import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 
 // Share in-flight preparation retries across ChatView instances.
@@ -42,6 +42,7 @@ export function useWorktreeSetup(input: {
   readonly localPreparing: boolean;
   readonly sendQueuesBehindSetup: boolean;
   readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
+  readonly supportsWorkLocally: boolean;
 }) {
   const {
     routeThreadRef,
@@ -54,6 +55,7 @@ export function useWorktreeSetup(input: {
     localPreparing,
     sendQueuesBehindSetup,
     userMessages,
+    supportsWorkLocally,
   } = input;
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup, {
     reportFailure: false,
@@ -72,10 +74,7 @@ export function useWorktreeSetup(input: {
   const started = startedSetup !== null && startedSetup.ownerKey === ownerKey;
   const target = started ? startedSetup : routeThreadRef;
   const runPreparing = activityRun?.status === "preparing";
-  const retryableRunIdsKey = useThreadStructureValue(
-    threadDetailRef,
-    selectRetryableWorkspacePreparationRunIds,
-  );
+  const preparationActions = useThreadStructureValue(threadDetailRef, workspacePreparationActions);
   // Stop settles the run before checkout cleanup publishes the final setup snapshot.
   const snapshotQuery = useEnvironmentQuery(
     started ||
@@ -84,7 +83,7 @@ export function useWorktreeSetup(input: {
         (localPreparing ||
           runPreparing ||
           activeThread.worktreePath !== null ||
-          retryableRunIdsKey !== ""))
+          preparationActions.retryRunIds.length > 0))
       ? vcsEnvironment.worktreeSetup({
           environmentId: target.environmentId,
           input: { threadId: target.threadId },
@@ -128,17 +127,6 @@ export function useWorktreeSetup(input: {
     (worktreeSetup !== null
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
       : isPreparingWorktree);
-
-  const [retryableRunIds, setRetryableRunIds] = useState({
-    key: retryableRunIdsKey,
-    ids: new Set(retryableRunIdsKey === "" ? [] : (retryableRunIdsKey.split("\n") as RunId[])),
-  });
-  if (retryableRunIds.key !== retryableRunIdsKey) {
-    setRetryableRunIds({
-      key: retryableRunIdsKey,
-      ids: new Set(retryableRunIdsKey === "" ? [] : (retryableRunIdsKey.split("\n") as RunId[])),
-    });
-  }
 
   const begin = useStableCallback(
     (
@@ -187,12 +175,12 @@ export function useWorktreeSetup(input: {
     });
     return result._tag === "Success" && result.value.cancelled;
   });
-  const retryPreparation = useStableCallback((runId: RunId) => {
+  const retryPreparation = useStableCallback((runId: RunId, workLocally?: boolean) => {
     if (!threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
     retryingWorkspacePreparationRunIds.add(runId);
     void retryWorkspacePreparation({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, runId },
+      input: { threadId: threadRef.threadId, runId, workLocally: workLocally === true },
     }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });
   // Failed bootstrap deletes threads and terminals; expose terminals only for active threads.
@@ -209,7 +197,8 @@ export function useWorktreeSetup(input: {
     worktreeSetup,
     isPreparingWorktree,
     blocksSend,
-    retryableRunIds: retryableRunIds.ids,
+    retryableRunIds: new Set(preparationActions.retryRunIds),
+    workLocallyRunId: supportsWorkLocally ? preparationActions.workLocallyRunId : null,
     begin,
     cancel,
     retryPreparation,

@@ -53,6 +53,7 @@ import {
   CircleAlertIcon,
   ExternalLinkIcon,
   XIcon,
+  LaptopIcon,
   RotateCcwIcon,
 } from "lucide-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -413,7 +414,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const gt = useGT();
   const m = useMessages();
   const { threadRef, onImageExpand, timestampFormat } = ctx;
-  const { retryableWorkspacePreparationRunIds, onRetryWorkspacePreparation } = ctx;
+  const {
+    retryableWorkspacePreparationRunIds,
+    onRetryWorkspacePreparation,
+    workLocallyRunId,
+    onWorktreeSetupWorkLocally,
+  } = ctx;
   const threadTarget = useThreadReadTarget(
     workEntry,
     ctx.activeThreadEnvironmentId,
@@ -573,7 +579,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           </div>
         ) : null}
         {retryRunId !== null && onRetryWorkspacePreparation ? (
-          <div className="ms-7.5 pb-1">
+          <div className="ms-7.5 flex flex-wrap gap-2 pb-1">
             <Button
               type="button"
               size="xs"
@@ -583,6 +589,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <RotateCcwIcon aria-hidden />
               <T>Retry</T>
             </Button>
+            {retryRunId === workLocallyRunId && onWorktreeSetupWorkLocally ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={onWorktreeSetupWorkLocally}
+              >
+                <LaptopIcon aria-hidden />
+                <T>Work locally</T>
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </WorkLogRow>

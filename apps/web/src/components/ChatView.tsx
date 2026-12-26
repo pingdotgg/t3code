@@ -1987,6 +1987,7 @@ export default function ChatView(props: ChatViewProps) {
     isPreparingWorktree,
     blocksSend: worktreeSetupBlocksSend,
     retryableRunIds: retryableWorkspacePreparationRunIds,
+    workLocallyRunId,
     begin: beginWorktreeSetup,
     cancel: cancelWorktreeSetup,
     retryPreparation: onRetryWorkspacePreparationStable,
@@ -2003,6 +2004,7 @@ export default function ChatView(props: ChatViewProps) {
     sendQueuesBehindSetup,
     // Include optimistic sends to retire the row before the server echo.
     userMessages: timelineMessages.filter((message) => message.role === "user"),
+    supportsWorkLocally: serverConfig?.environment.capabilities.worktreeSetupWorkLocally === true,
   });
   const onCancelWorktreeSetupStable = useStableCallback(() => void cancelWorktreeSetup());
   const [dockedDraftHeroThreadKey, setDockedDraftHeroThreadKey] = useState<string | null>(null);
@@ -3741,6 +3743,10 @@ export default function ChatView(props: ChatViewProps) {
   });
 
   const onWorktreeSetupWorkLocally = () => {
+    if (workLocallyRunId !== null) {
+      onRetryWorkspacePreparationStable(workLocallyRunId, true);
+      return;
+    }
     if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
       return;
     }
@@ -4366,7 +4372,8 @@ export default function ChatView(props: ChatViewProps) {
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
-                  {...(draftId
+                  workLocallyRunId={workLocallyRunId}
+                  {...(draftId || workLocallyRunId !== null
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}

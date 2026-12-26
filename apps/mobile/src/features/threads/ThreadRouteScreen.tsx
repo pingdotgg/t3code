@@ -121,10 +121,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
-import type {
-  ThreadStructure,
-  ThreadStructureVisibleTurnItem,
-} from "@t3tools/client-runtime/state/models";
+import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -135,7 +132,7 @@ import {
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
@@ -179,10 +176,6 @@ import {
 
 const selectHasDeferredTurnWork = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
   rows.some((row) => row.item.deferredWork?.deferredTurn === true);
-
-const selectRetryablePreparation = (structure: ThreadStructure | null) =>
-  structure !== null &&
-  workspacePreparationRetryRunIds(structure.runs, structure.turnItems).size > 0;
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -768,9 +761,9 @@ function ThreadRouteContent(
     AuthTerminalOperateScope,
   );
   const selectedThreadDetail = useSelectedThreadOutline()?.projection ?? null;
-  const retryablePreparation = useThreadStructureValue(
+  const preparationActions = useThreadStructureValue(
     selectedThreadDetailRef,
-    selectRetryablePreparation,
+    workspacePreparationActions,
   );
   const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
@@ -1337,7 +1330,7 @@ function ThreadRouteContent(
       (selectedThreadCreation?.message.creation?.workspaceMode === "worktree" &&
         selectedThreadCreation.outcome == null),
     hasWorktree: selectedThread?.worktreePath != null,
-    retryablePreparation,
+    retryablePreparation: preparationActions.retryRunIds.length > 0,
     runs: selectedThreadDetail?.runs ?? [],
     userMessages: [
       ...(selectedThreadDetail?.messages ?? []).flatMap((message) =>
@@ -1465,6 +1458,27 @@ function ThreadRouteContent(
       }),
     );
   };
+  const retryPreparation = useAtomCommand(
+    threadEnvironment.retryWorkspacePreparation,
+    "work locally",
+  );
+  const localRunId =
+    routeEnvironmentRuntime?.serverConfig?.environment.capabilities.worktreeSetupWorkLocally ===
+    true
+      ? preparationActions.workLocallyRunId
+      : null;
+  // Without a run the server can move (its checkout exists, or the server is older), the message
+  // starts over in a new local thread.
+  const workLocally =
+    selectedThread && localRunId !== null
+      ? () =>
+          void retryPreparation({
+            environmentId: selectedThread.environmentId,
+            input: { threadId: selectedThread.id, runId: localRunId, workLocally: true },
+          })
+      : setupMessage && selectedThreadProject
+        ? handleWorkLocally
+        : null;
   const creationState = ((): ThreadDetailScreenProps["creationState"] => {
     if (selectedThreadCreation === null) {
       return awaitingBootstrapTurn
@@ -1724,7 +1738,7 @@ function ThreadRouteContent(
                 snapshot: worktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
                 onCancel: () => void handleCancelWorktreeSetup(),
-                onWorkLocally: setupMessage && selectedThreadProject ? handleWorkLocally : null,
+                onWorkLocally: workLocally,
               }
             : null
         }

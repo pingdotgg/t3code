@@ -158,7 +158,11 @@ export function syncWorktreeSetupDetails(props: WorktreeSetupCardProps | null) {
     uikit().dismissSheet();
     return;
   }
-  if (props.snapshot !== current.snapshot || props.turnStarted !== current.turnStarted) {
+  if (
+    props.snapshot !== current.snapshot ||
+    props.turnStarted !== current.turnStarted ||
+    props.onWorkLocally !== current.onWorkLocally
+  ) {
     appAtomRegistry.set(detailsAtom, { ...props, session: current.session });
   }
 }

@@ -174,6 +174,7 @@ export interface ThreadLaunchPreparationInput {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  readonly workLocally?: boolean | undefined;
 }
 
 export interface ThreadLaunchResult {
@@ -1993,7 +1994,7 @@ const make = Effect.gen(function* () {
     "ThreadLaunchService.retryPreparation",
   )(function* (input) {
     const retry = yield* setupTracker.trackWorkspaceRetry(input.threadId);
-    const { runs } = yield* threads
+    const { thread, runs } = yield* threads
       .getThreadRecords(input.threadId, ["runs"], { runIds: [input.runId] })
       .pipe(
         Effect.mapError(
@@ -2001,9 +2002,25 @@ const make = Effect.gen(function* () {
             new Orchestrator.OrchestratorProjectionError({ threadId: input.threadId, cause }),
         ),
       );
-    // The interrupted preparation can still be removing its checkout.
-    if (runs[0]?.status === "interrupted")
-      yield* Effect.raceFirst(setupTracker.awaitWorkspaceRelease(input.threadId), retry.awaitStop);
+    const run = runs[0];
+    const stopsSetup =
+      input.workLocally === true &&
+      run?.status === "preparing" &&
+      run.workspacePreparation?.type === "worktree" &&
+      thread.worktreePath === null;
+    // Another device's Retry can register its setup only after this press.
+    const cancelSetup = setupTracker.stream({ threadId: input.threadId }).pipe(
+      Stream.filter((setup) => setup?.phase === "running"),
+      Stream.runForEach(() => setupTracker.cancel(input.threadId)),
+      Effect.andThen(Effect.never),
+    );
+    // The ended preparation can still be removing its checkout.
+    if (stopsSetup || run?.status === "interrupted")
+      yield* Effect.raceAllFirst([
+        setupTracker.awaitWorkspaceRelease(input.threadId),
+        retry.awaitStop,
+        ...(stopsSetup ? [cancelSetup] : []),
+      ]);
     return yield* Effect.gen(function* () {
       const dispatched = yield* threads
         .dispatch({
@@ -2011,8 +2028,10 @@ const make = Effect.gen(function* () {
           commandId: input.commandId,
           threadId: input.threadId,
           runId: input.runId,
+          ...(input.workLocally === true ? { workLocally: true } : {}),
         })
         .pipe(Effect.provideService(WorktreeSetupTracker.WorkspaceRetryStopped, retry.isStopped));
+      if (input.workLocally === true) yield* setupTracker.forget(input.threadId);
       yield* prepareRun(input);
       return dispatched;
     }).pipe(Effect.uninterruptible);

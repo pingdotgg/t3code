@@ -47,7 +47,7 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -307,10 +307,7 @@ const sameHistoryRow = (
 const sameWorktreeSetupRow = (
   left: { readonly data: Rows["worktreeSetup"] },
   right: { readonly data: Rows["worktreeSetup"] },
-) =>
-  left.data.setup?.snapshot === right.data.setup?.snapshot &&
-  left.data.setup?.turnStarted === right.data.setup?.turnStarted &&
-  left.data.chipCarried === right.data.chipCarried;
+) => left.data.setup === right.data.setup && left.data.chipCarried === right.data.chipCarried;
 
 const samePendingGuestRow = (
   left: { readonly data: Rows["pendingGuest"] },
@@ -1576,9 +1573,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const items = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
   );
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
-    "windows";
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const windowsHost = serverConfig?.environment.platform.os === "windows";
   const windowsDrivePaths = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,
@@ -1681,18 +1677,19 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     setHeldEntry(listsMessage ? null : outboxEntry);
   }
   const pendingEntry = listsMessage ? null : (outboxEntry ?? heldEntry);
-  const retryablePreparation = useMemo(
-    () =>
-      projection !== null &&
-      workspacePreparationRetryRunIds(projection.runs, projection.turnItems).size > 0,
-    [projection],
+  const preparationActions = useAtomValue(
+    environmentThreadDetails.structureValueAtom(threadRef, workspacePreparationActions),
   );
+  const localRunId =
+    serverConfig?.environment.capabilities.worktreeSetupWorkLocally === true
+      ? preparationActions.workLocallyRunId
+      : null;
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
     preparing: latestRun?.status === "preparing" || shellPreparing,
     hasWorktree,
-    retryablePreparation,
+    retryablePreparation: preparationActions.retryRunIds.length > 0,
     runs: projection?.runs ?? [],
     userMessages,
   });
@@ -1711,9 +1708,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
                 { environmentId, input: { threadId } },
                 { reportFailure: false },
               ),
-            onWorkLocally: null,
+            onWorkLocally:
+              localRunId === null
+                ? null
+                : () =>
+                    void runAtomCommand(
+                      appAtomRegistry,
+                      threadEnvironment.retryWorkspacePreparation,
+                      { environmentId, input: { threadId, runId: localRunId, workLocally: true } },
+                    ),
           },
-    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
+    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId, localRunId],
   );
   const preparingWorktree =
     worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);
@@ -2142,8 +2147,19 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           environmentId,
           input: { threadId },
         }),
+      preparationActions,
     }),
-    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      openAgents,
+      preparationActions,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(
