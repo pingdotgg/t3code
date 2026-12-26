@@ -215,13 +215,13 @@ it.live(
         document
           .querySelector('[aria-label="Toggle thread details panel"]')
           ?.getAttribute("aria-pressed");
-      const before = details();
-      expect(before).toMatch(/^(true|false)$/);
+      // The card opens inline once the canvas is measured, after the timeline draws.
+      yield* step(() => expect.poll(details, SETUP).toBe("true"));
 
       yield* step(() => userEvent.dblClick(words()!.parentElement!));
       expect(document.getSelection()?.toString()).toBe("clamp");
       pressMod(document.body, "e");
-      yield* step(() => expect.poll(details).toBe(before === "true" ? "false" : "true"));
+      yield* step(() => expect.poll(details).toBe("false"));
     }).pipe(
       Effect.provide(
         makeBrowserApp({
