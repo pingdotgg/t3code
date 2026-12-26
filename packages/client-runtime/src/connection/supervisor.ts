@@ -1060,16 +1060,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
       Effect.uninterruptible,
     );
-  // Closing a socket mid-handshake can take a second. Once the live socket answers,
-  // let its attempt own that cleanup without holding up the resume probe.
-  const cancelLosingReplacement = Effect.gen(function* () {
-    const losing = replacement;
-    if (losing === undefined || upgradeConnected()) return;
+  // Closing a socket can take a second. Let the live attempt own that cleanup
+  // without holding up its resume probe.
+  const discardReplacement = Effect.gen(function* () {
+    const discarded = replacement;
+    if (discarded === undefined) return;
     replacement = undefined;
-    yield* closeReplacement(losing).pipe(
+    yield* closeReplacement(discarded).pipe(
       Effect.forkScoped({ startImmediately: true, uninterruptible: true }),
     );
   }).pipe(Effect.uninterruptible);
+  const cancelLosingReplacement = Effect.suspend(() =>
+    upgradeConnected() ? Effect.void : discardReplacement,
+  );
   const keepOrClearLease = Effect.suspend(() => (replacementReady ? Effect.void : clearLease));
   const dropReplacement = Effect.suspend(() => {
     const running = replacement;
@@ -1454,9 +1457,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
         if (probeEvent._tag === "ReplacementReady") {
           if (!(yield* isUsableRoute(probeEvent.routeId))) {
-            // Redial beside the live socket. It may still answer even if a new connection fails.
-            yield* dropReplacement;
-            yield* startReplacement;
+            // The live socket may still answer, so only a resume dials again beside it.
+            const upgraded = upgradeConnected();
+            yield* discardReplacement;
+            if (!upgraded) yield* startReplacement;
             continue;
           }
           yield* stopSilentSocketCheck;
