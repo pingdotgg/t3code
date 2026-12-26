@@ -1,4 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { mobilePairingAddress } from "@t3tools/client-runtime/mobile-pairing";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useMessages, T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { ListRow } from "../../components/ui/ListRow";
@@ -7,6 +9,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAuth } from "@clerk/expo";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Haptics from "expo-haptics";
+import * as Network from "expo-network";
 import {
   StackActions,
   useIsFocused,
@@ -16,7 +19,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, View } from "react-native";
+import { Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -26,6 +29,8 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
+import { reachesEnvironment } from "../../connection/onboarding";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
@@ -101,6 +106,9 @@ function PairingForm({
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
+  const [tailscaleChoice, setTailscaleChoice] = useState<boolean | null>(null);
+  const address = mobilePairingAddress(hostInput);
+  const tailscale = tailscaleChoice ?? address?.suggestTailscale ?? false;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -124,7 +132,7 @@ function PairingForm({
   }, []);
   const [scannerLocked, setScannerLocked] = useState(false);
   const showSignIn = account === "signed-out" || account === "loading";
-  const signInFirst = showSignIn && !routeFor && !routePairingUrl;
+  const signInFirst = showSignIn && !routeFor && !routePairingUrl && !tailscale;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
   const cameraActive = cameraPermission?.granted === true && screenFocused && !scannerPaused;
@@ -143,6 +151,8 @@ function PairingForm({
     if (pairing.code) {
       setHostInput(pairing.host);
       setCodeInput(pairing.code);
+      setTailscaleChoice((choice) => (choice === true ? true : null));
+      setScannerPaused(true);
     } else {
       setHostInput(value);
     }
@@ -183,6 +193,8 @@ function PairingForm({
       const { host, code } = parsePairingUrl(pairingUrl);
       setHostInput(host);
       setCodeInput(code);
+      setTailscaleChoice((choice) => (choice === true ? true : null));
+      clearError();
       onChangeConnectionPairingUrl(pairingUrl);
       setScannerPaused(true);
       setScannerLocked(false);
@@ -275,8 +287,22 @@ function PairingForm({
       >
         <View collapsable={false} className="gap-6.5">
           {signInFirst ? signIn : null}
+          {tailscale ? (
+            <TailscaleSetup onClose={() => setTailscaleChoice(false)} />
+          ) : (
+            <Button
+              fullWidth
+              icon="point.3.connected.trianglepath.dotted"
+              label={gt`Connect with ${{ product: "Tailscale" }}`}
+              onPress={() => {
+                setScannerPaused(true);
+                setTailscaleChoice(true);
+              }}
+            />
+          )}
           <PairingScanCard
-            compact={signInFirst}
+            compact={signInFirst || tailscale}
+            tailscale={tailscale}
             cameraActive={cameraActive}
             onScan={handleQrScan}
             onScanPress={() => void handleScanPress()}
@@ -284,7 +310,9 @@ function PairingForm({
 
           <View collapsable={false} className="gap-2">
             <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
-              {gt`Or enter the address and code`}
+              {tailscale
+                ? gt`Paste a pairing link or enter the address and code`
+                : gt`Or enter the address and code`}
             </Text>
             <View
               collapsable={false}
@@ -296,7 +324,7 @@ function PairingForm({
               <PairingInputRow
                 label={gt`Address`}
                 keyboardType="url"
-                placeholder="192.168.1.100:3773"
+                placeholder={tailscale ? "https://desktop.example.ts.net" : "192.168.1.100:3773"}
                 value={hostInput}
                 onChangeText={handleHostChange}
               />
@@ -312,18 +340,30 @@ function PairingForm({
                 }}
               />
             </View>
-            <Text
-              accessibilityLiveRegion="polite"
-              className={cn(
-                "px-4 text-sm leading-normal",
-                pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
-              )}
-            >
-              {pairingConnectionError ??
-                (linked
-                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                  : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
-            </Text>
+            {pairingConnectionError || linked || !tailscale ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                className={cn(
+                  "px-4 text-sm leading-normal",
+                  pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
+                )}
+              >
+                {pairingConnectionError ??
+                  (linked
+                    ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                    : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
+              </Text>
+            ) : null}
+            {tailscale && address ? (
+              <TailscaleActions
+                key={address.origin}
+                origin={address.origin}
+                routeFor={routeFor}
+                disabled={connecting}
+                hasCode={codeInput.trim() !== ""}
+                onConnect={() => void handleSubmit()}
+              />
+            ) : null}
           </View>
 
           {account === "signed-in" ? <T3ConnectSection /> : null}
@@ -334,6 +374,97 @@ function PairingForm({
   );
 }
 
+function TailscaleSetup({ onClose }: { readonly onClose: () => void }) {
+  const gt = useGT();
+  const state: Network.NetworkState & { readonly pathId?: string } = Network.useNetworkState();
+  const hint =
+    Platform.OS !== "android" || state.isConnected !== true
+      ? gt`Connect this device and your computer to the same tailnet.`
+      : state.pathId || state.type === Network.NetworkStateType.VPN
+        ? gt`VPN detected. Check that both devices are on the same tailnet.`
+        : gt`No VPN detected. Turn on ${{ product: "Tailscale" }} on this device and your computer.`;
+  return (
+    <View className="gap-1 rounded-[26px] bg-grouped-card px-4 pb-4 pt-2">
+      <View className="flex-row items-center gap-3">
+        <SymbolView
+          name="point.3.connected.trianglepath.dotted"
+          size={22}
+          tintColorClassName="accent-icon"
+        />
+        <Text className="flex-1 font-t3-medium text-base">Tailscale</Text>
+        <Button size="compact" tone="text" label={gt`Hide`} onPress={onClose} />
+      </View>
+      <Text
+        accessibilityLiveRegion="polite"
+        className="text-sm leading-normal text-foreground-muted"
+      >
+        {hint}
+      </Text>
+    </View>
+  );
+}
+
+function TailscaleActions(props: {
+  readonly origin: string;
+  readonly routeFor: EnvironmentId | undefined;
+  readonly disabled: boolean;
+  readonly hasCode: boolean;
+  readonly onConnect: () => void;
+}) {
+  const gt = useGT();
+  const [check, setCheck] = useState<"checking" | "reachable" | "unreachable" | null>(null);
+  const checkAddress = async () => {
+    setCheck("checking");
+    const result = await runAtomCommand(appAtomRegistry, reachesEnvironment, {
+      host: props.origin,
+      environmentId: props.routeFor ?? null,
+    });
+    setCheck(result._tag === "Success" && result.value ? "reachable" : "unreachable");
+  };
+  return (
+    <View className="gap-2">
+      {check === "reachable" || check === "unreachable" ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          className="px-4 text-sm leading-normal text-foreground-muted"
+        >
+          {check === "reachable"
+            ? gt`${{ product: "T3 Code" }} answered at this address.`
+            : gt`Couldn’t verify this computer. Check the address and ${{ product: "Tailscale" }} on both devices.`}
+        </Text>
+      ) : null}
+      <View className="flex-row gap-2">
+        <View className="flex-1">
+          <Button
+            fullWidth
+            disabled={props.disabled}
+            loading={check === "checking"}
+            label={
+              check === null
+                ? gt`Check address`
+                : check === "checking"
+                  ? gt`Checking…`
+                  : gt`Check again`
+            }
+            onPress={() => void checkAddress()}
+          />
+        </View>
+        {props.hasCode ? (
+          <View className="flex-1">
+            <Button
+              fullWidth
+              tone="primary"
+              disabled={props.disabled}
+              label={gt`Connect`}
+              onPress={props.onConnect}
+            />
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 const SCAN_CARD_HEIGHT = 250;
 const SCAN_RETICLE_SIZE = 150;
 const SCAN_RETICLE_TOP = 36;
@@ -341,13 +472,18 @@ const SCAN_RETICLE_RADIUS = 28;
 
 function PairingScanCard(props: {
   readonly compact: boolean;
+  readonly tailscale: boolean;
   readonly cameraActive: boolean;
   readonly onScan: (result: { readonly data: string }) => void;
   readonly onScanPress: () => void;
 }) {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
-  const hint = gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
+  const hint = props.tailscale
+    ? props.cameraActive
+      ? gt`Scan the QR code on your computer.`
+      : gt`On your computer, open Settings → Sharing & access → ${{ feature: "Tailscale HTTPS" }} or run ${{ command: "t3 pair --tailscale" }}.`
+    : gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
   if (props.compact && !props.cameraActive) {
     return (
       <View className="overflow-hidden rounded-[26px] border-continuous">

@@ -1,4 +1,5 @@
-import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import { mobilePairingAddress } from "@t3tools/client-runtime/mobile-pairing";
+import { buildPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
@@ -45,6 +46,17 @@ describe("extractPairingUrlFromQrPayload", () => {
 });
 
 describe("parsePairingUrl", () => {
+  it("treats a pasted mobile link like a scan and keeps its code out of the address check", () => {
+    const link = buildPairingAppLink("https://desktop.example.ts.net:8443/#token=one-time-code");
+    const pasted = parsePairingUrl(link);
+    expect(pasted).toEqual(parsePairingUrl(extractPairingUrlFromQrPayload(link)));
+    expect(pasted.code).toBe("one-time-code");
+    expect(mobilePairingAddress(pasted.host)).toEqual({
+      origin: "https://desktop.example.ts.net:8443",
+      suggestTailscale: true,
+    });
+  });
+
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(
@@ -54,5 +66,29 @@ describe("parsePairingUrl", () => {
       host: "https://desktop.tailnet.ts.net",
       code: "pairing-token",
     });
+  });
+});
+
+describe("mobilePairingAddress", () => {
+  it("suggests setup for a possible VPN address and preserves the protocol used for pairing", () => {
+    for (const host of ["100.101.102.103:3773", "[fd7a:115c:a1e0::1]:3773", "pc.tail.ts.net"]) {
+      expect(mobilePairingAddress(host)).toEqual({
+        origin: new URL(buildPairingUrl(host, "test")).origin,
+        suggestTailscale: true,
+      });
+    }
+    expect(mobilePairingAddress("pc.ts.net.example.org")?.suggestTailscale).toBe(false);
+    expect(mobilePairingAddress("100.128.0.1")?.suggestTailscale).toBe(false);
+  });
+
+  it("never passes credentials or query destinations to reachability checks", () => {
+    expect(mobilePairingAddress("https://user:secret@desktop.example.ts.net")).toBeNull();
+    expect(mobilePairingAddress("file:///secret")).toBeNull();
+    expect(mobilePairingAddress("https://pc.ts.net/pair?host=other&token=test#token=test")).toEqual(
+      {
+        origin: "https://pc.ts.net",
+        suggestTailscale: true,
+      },
+    );
   });
 });

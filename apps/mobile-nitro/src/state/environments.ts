@@ -66,7 +66,7 @@ export const connectExpectedPairingUrl = createRuntimeCommand(connectionAtomRunt
 
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:connection:reaches-environment",
-  execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
+  execute: (input: ConnectionOnboarding.PairingAddressCheck) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.reaches(input)),
     ),

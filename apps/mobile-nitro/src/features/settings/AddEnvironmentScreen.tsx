@@ -1,18 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
+import { mobilePairingAddress } from "@t3tools/client-runtime/mobile-pairing";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Platform } from "nitro-ui-core";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
+import { currentNetworkPath, onNetworkPathChange } from "../../platform/deviceSignals.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { connectPairingUrl, environmentPresentations } from "../../state/environments.ts";
+import {
+  connectPairingUrl,
+  environmentPresentations,
+  reachesEnvironment,
+} from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -55,6 +62,9 @@ export function AddEnvironmentScreen() {
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
+  const [tailscaleChoice, setTailscaleChoice] = useState<boolean | null>(null);
+  const address = mobilePairingAddress(host);
+  const tailscale = tailscaleChoice ?? address?.suggestTailscale ?? false;
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -63,7 +73,7 @@ export function AddEnvironmentScreen() {
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const loaded = useAtomValue(cloudAccountLoadedAtom);
   const showSignIn = !signedIn && params?.mode !== "direct";
-  const signInFirst = showSignIn && !linkedPairingUrl;
+  const signInFirst = showSignIn && !linkedPairingUrl && !tailscale;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
   const connectDisabled = connecting || host.trim() === "";
@@ -71,6 +81,8 @@ export function AddEnvironmentScreen() {
   const fill = (next: { readonly host: string; readonly code: string }) => {
     setHost(next.host);
     setCode(next.code);
+    setTailscaleChoice((choice) => (choice === true ? true : null));
+    setScannerPaused(true);
     setFieldsKey((key) => key + 1);
   };
   // A second link over the open form replaces its params; refill from it.
@@ -110,7 +122,6 @@ export function AddEnvironmentScreen() {
     if (scannerPaused) return;
     try {
       fill(parsePairingUrl(extractPairingUrlFromQrPayload(data)));
-      setScannerPaused(true);
       setError(null);
     } catch (scanError) {
       setScannerPaused(true);
@@ -146,7 +157,13 @@ export function AddEnvironmentScreen() {
   const light = theme.appearance === "light";
   const overlay = light ? "rgba(0, 0, 0, 0.7)" : "rgba(255, 255, 255, 0.8)";
 
-  const scanHint = m(msg`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`);
+  const scanHint = tailscale
+    ? cameraActive
+      ? m(msg("Scan the QR code on your computer."))
+      : m(
+          msg`On your computer, open Settings → Sharing & access → ${{ feature: "Tailscale HTTPS" }} or run ${{ command: "t3 pair --tailscale" }}.`,
+        )
+    : m(msg`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`);
   const signIn = showSignIn ? (
     <View key="sign-in" layout={{ gap: 8 }}>
       <Button
@@ -195,12 +212,27 @@ export function AddEnvironmentScreen() {
         background={theme.screen}
       >
         {signInFirst ? signIn : null}
-        {signInFirst && !cameraActive ? (
+        {tailscale ? (
+          <TailscaleSetup key="tailscale" onClose={() => setTailscaleChoice(false)} />
+        ) : (
+          <Button
+            key="tailscale"
+            fullWidth
+            icon="point.3.connected.trianglepath.dotted"
+            label={m(msg`Connect with ${{ product: "Tailscale" }}`)}
+            onPress={() => {
+              setScannerPaused(true);
+              setTailscaleChoice(true);
+            }}
+          />
+        )}
+        {(signInFirst || tailscale) && !cameraActive ? (
           <GroupedSection key="scan">
             <GroupedRow
               icon="qrcode.viewfinder"
               title={m(msg("Scan QR code"))}
               subtitle={scanHint}
+              subtitleLines={0}
               onPress={() => void scanPress()}
               chevron
             />
@@ -263,7 +295,9 @@ export function AddEnvironmentScreen() {
             color={theme.secondary}
             layout={{ paddingLeft: 16 }}
           >
-            {m(msg("Or enter the address and code"))}
+            {tailscale
+              ? m(msg("Paste a pairing link or enter the address and code"))
+              : m(msg("Or enter the address and code"))}
           </Text>
           <View
             layout={{ overflow: "hidden", borderWidth: 1 }}
@@ -276,7 +310,7 @@ export function AddEnvironmentScreen() {
             <FieldRow
               key={`host:${fieldsKey}`}
               label={m(msg("Address"))}
-              placeholder="192.168.1.100:3773"
+              placeholder={tailscale ? "https://desktop.example.ts.net" : "192.168.1.100:3773"}
               defaultValue={host}
               onChange={onHostChange}
             />
@@ -292,25 +326,137 @@ export function AddEnvironmentScreen() {
               }}
             />
           </View>
-          <Text
-            fontSize={14}
-            lineHeight={20}
-            color={error === null ? theme.secondary : theme.danger}
-            numberOfLines={0}
-            layout={{ paddingLeft: 16, paddingRight: 16 }}
-          >
-            {error ??
-              m(
-                msg(
-                  "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
-                ),
-              )}
-          </Text>
+          {error || !tailscale ? (
+            <Text
+              fontSize={14}
+              lineHeight={20}
+              color={error === null ? theme.secondary : theme.danger}
+              numberOfLines={0}
+              layout={{ paddingLeft: 16, paddingRight: 16 }}
+            >
+              {error ??
+                m(
+                  msg(
+                    "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
+                  ),
+                )}
+            </Text>
+          ) : null}
+          {tailscale && address ? (
+            <TailscaleActions
+              key={address.origin}
+              origin={address.origin}
+              disabled={connecting}
+              hasCode={code.trim() !== ""}
+              onConnect={submit}
+            />
+          ) : null}
         </View>
 
         {signedIn ? <T3ConnectSection key="connect" /> : null}
         {!signInFirst ? signIn : null}
       </ScrollPage>
+    </View>
+  );
+}
+
+function androidVpnDetected() {
+  const path = currentNetworkPath();
+  return Platform.OS === "android" && path.status === "online" ? path.kind.includes(":") : null;
+}
+
+function TailscaleSetup({ onClose }: { readonly onClose: () => void }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const vpn = useSyncExternalStore(onNetworkPathChange, androidVpnDetected);
+  const hint =
+    vpn === null
+      ? m(msg("Connect this device and your computer to the same tailnet."))
+      : vpn
+        ? m(msg("VPN detected. Check that both devices are on the same tailnet."))
+        : m(
+            msg`No VPN detected. Turn on ${{ product: "Tailscale" }} on this device and your computer.`,
+          );
+  return (
+    <View
+      layout={{ gap: 4, paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 16 }}
+      style={{ background: theme.groupedCard, cornerRadius: 26 }}
+    >
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <Icon name="point.3.connected.trianglepath.dotted" size={22} color={theme.foreground} />
+        <Text fontWeight="medium" fontSize={16} color={theme.foreground} layout={{ flex: 1 }}>
+          Tailscale
+        </Text>
+        <Button compact tone="text" label={m(msg("Hide"))} onPress={onClose} />
+      </View>
+      <Text fontSize={14} lineHeight={20} numberOfLines={0} color={theme.secondary}>
+        {hint}
+      </Text>
+    </View>
+  );
+}
+
+function TailscaleActions(props: {
+  readonly origin: string;
+  readonly disabled: boolean;
+  readonly hasCode: boolean;
+  readonly onConnect: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const [check, setCheck] = useState<"checking" | "reachable" | "unreachable" | null>(null);
+  const checkAddress = async () => {
+    setCheck("checking");
+    const result = await runAtomCommand(appAtomRegistry, reachesEnvironment, {
+      host: props.origin,
+      environmentId: null,
+    });
+    setCheck(result._tag === "Success" && result.value ? "reachable" : "unreachable");
+  };
+  return (
+    <View layout={{ gap: 8 }}>
+      {check === "reachable" || check === "unreachable" ? (
+        <Text
+          fontSize={14}
+          lineHeight={20}
+          numberOfLines={0}
+          color={theme.secondary}
+          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        >
+          {check === "reachable"
+            ? m(msg`${{ product: "T3 Code" }} answered at this address.`)
+            : m(
+                msg`Couldn’t verify this computer. Check the address and ${{ product: "Tailscale" }} on both devices.`,
+              )}
+        </Text>
+      ) : null}
+      <View layout={{ flexDirection: "row", gap: 8 }}>
+        <View layout={{ flex: 1 }}>
+          <Button
+            fullWidth
+            disabled={props.disabled || check === "checking"}
+            label={
+              check === null
+                ? m(msg("Check address"))
+                : check === "checking"
+                  ? m(msg("Checking…"))
+                  : m(msg("Check again"))
+            }
+            onPress={() => void checkAddress()}
+          />
+        </View>
+        {props.hasCode ? (
+          <View layout={{ flex: 1 }}>
+            <Button
+              fullWidth
+              tone="primary"
+              disabled={props.disabled}
+              label={m(msg("Connect"))}
+              onPress={props.onConnect}
+            />
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }
