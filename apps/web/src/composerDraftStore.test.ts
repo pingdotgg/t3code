@@ -59,6 +59,8 @@ function toSelections(
   }
   return result;
 }
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   clearAllComposerDraftHistory,
@@ -89,6 +91,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "./composerDraftStore";
+import { getPendingKeys, usePendingKeys } from "./components/chat/pendingKeys";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import {
   addPreparingComposerImages,
@@ -1549,6 +1552,16 @@ it("takes an unsent draft along when its thread moves to another machine", async
     hidden: false,
   };
   addPreparingComposerImages(composerTargetKey(here), [preparing]);
+  const pastedKey = { id: 1, name: "OPENAI_API_KEY", value: "sk-test", text: "sk-test" };
+  const owner = composerTargetKey(here);
+  let updateKeys!: ReturnType<typeof usePendingKeys>[1];
+  renderToStaticMarkup(
+    createElement(() => {
+      updateKeys = usePendingKeys(owner, owner)[1];
+      return null;
+    }),
+  );
+  updateKeys(() => [pastedKey]);
   expect(store.getComposerDraft(here)?.prompt).toBe("Half-written message");
 
   registry.set(shellAtom, {
@@ -1561,6 +1574,8 @@ it("takes an unsent draft along when its thread moves to another machine", async
   await Promise.resolve();
   expect(getPreparingComposerImages(composerTargetKey(here))).toEqual([]);
   expect(getPreparingComposerImages(composerTargetKey(there))).toEqual([preparing]);
+  expect(getPendingKeys(composerTargetKey(there))).toEqual([pastedKey]);
+  expect(getPendingKeys(composerTargetKey(here))).toEqual([]);
 });
 
 describe("composerDraftStore draft promotion", () => {
