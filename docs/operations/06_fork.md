@@ -1,0 +1,176 @@
+# Run the akshaynexus fork alongside Nightly
+
+Keep the official installation in place. The fork gets its own T3 home, launcher, systemd user unit and Android app. Try the new clients with your existing server first if you want your current threads. Switching servers creates a separate environment with its own history, sessions, settings and scheduled tasks. Nothing syncs the two databases.
+
+| Choose    | Fork                                        | Official Nightly                                        |
+| --------- | ------------------------------------------- | ------------------------------------------------------- |
+| Linux CLI | `~/.t3-fork/t3-fork`                        | Your existing `t3`                                      |
+| Server    | `t3code-fork.service` on loopback port 4773 | Existing `t3code.service` or the desktop's local server |
+| Desktop   | `~/.t3-fork/t3-fork desktop`                | Open the installed Nightly app normally                 |
+| Android   | **T3 Code Preview**                         | Open the original Play or Play-signed beta app          |
+
+**To switch back**, finish active work, quit the fork from its tray menu, run `systemctl --user stop t3code-fork.service` if you started it, and open the original apps. If you enabled the fork at login, use `systemctl --user disable --now t3code-fork.service` instead. If you deliberately stopped the official unit, restart it with `systemctl --user start t3code.service`. Both installations retain their data. To return to the fork, start its unit again and launch the fork clients.
+
+## Before building
+
+Use a terminal outside either T3 server, as your regular user. Check `type -a t3`, `t3 --version`, `systemctl --user is-active t3code.service` and `systemctl --user is-enabled t3code.service`. A desktop-only installation may have no unit. Record the original launcher, version, service state and T3 home (default `~/.t3`). Check the unit's `T3CODE_HOME` with `systemctl --user cat t3code.service` if customized. Leave its `service.env`, runtime, credentials and `userdata/statev2.sqlite` in place. Never symlink or copy live state into the fork.
+
+Start in a trusted checkout of [akshaynexus/t3code](https://github.com/akshaynexus/t3code). Run commands from its root in Bash. Follow [first checkout](./00_development.md#first-checkout) for Vite+ and the pinned Node version, then run `vp i`. For optional T3 Connect, use the public values from [the example](../../.env.example) in the repo-root `.env` or `.env.local` **before building**. On a fresh clone with neither file, `cp -n .env.example .env` works. Keep existing files and secrets private. Local pairing works without Connect.
+
+Only on a fresh machine without a T3 home or launcher, use `T3CODE_CHANNEL=nightly sh scripts/install.sh` to install the [official CLI](../user/install.md#command-line) into `~/.local/bin` with runtimes under `~/.t3/runtime/versions`. Unset inherited `T3CODE_VERSION`, `T3CODE_HOME`, `T3CODE_INSTALL_BIN_DIR` and `T3CODE_RELEASE_BASE_URL` first. Keep the [official Nightly AppImage](https://github.com/pingdotgg/t3code/releases?q=nightly) in a separate directory. For an official install on another track, follow [switching tracks](../user/updating.md#switch-between-stable-and-nightly).
+
+## Set up Linux once
+
+Choose **one** of the builds below. The [fork installer](../../scripts/fork/install.sh) creates a private `~/.t3-fork` and refuses to replace an existing directory or link. It starts the desktop with **Local environment** off and prevents first-launch installation of a global `t3`. Keep this directory off PATH. For a shorter command, define `t3fork() { "$HOME/.t3-fork/t3-fork" "$@"; }` in Bash.
+
+The examples include `--with-service`, which writes the [fork unit](../../scripts/fork/t3code-fork.service) without starting or enabling it. Omit the flag for a client-only install or a foreground server. Before using it, check `systemctl --user cat t3code-fork.service`. If a unit or override already exists, inspect it and stop if it belongs to another setup.
+
+### Desktop and bundled CLI
+
+Install the [Linux build prerequisites](./00_development.md#linux-appimage-prerequisites). Build into a fresh folder so a stale AppImage cannot be selected. For ARM64, replace the build line with `vp run dist:desktop:artifact --platform linux --target AppImage --arch arm64 --output-dir "$out"`.
+
+```bash
+(
+  set -eu
+  mkdir -p release
+  out=$(mktemp -d "$PWD/release/fork.XXXXXXXX")
+  vp run dist:desktop:linux --output-dir "$out"
+  scripts/fork/install.sh --with-service "$out"/*.AppImage
+  ~/.t3-fork/t3-fork desktop
+)
+```
+
+Always launch through [the wrapper](../../scripts/fork/t3-fork). It sets `T3CODE_HOME`, gives Electron private XDG config, data and cache directories, and disables automatic desktop updates. The packaged app writes its own `~/.t3-fork/bin/t3` on launch, even with **Local environment** off. Wait for the window to open and use another terminal to run `~/.t3-fork/t3-fork --version`. Keep `~/.t3-fork/Fork.AppImage` in place. Skip the generated `.deb`, **Install t3** and **Add to PATH**. Opening the raw AppImage can use the official home.
+
+For client-only changes, pair with the running Nightly host using its matching CLI, e.g. `t3 pair --base-dir "$HOME/.t3"` for the default home. Paste the **Pairing URL** in the fork's **Settings → Environments**. Skip starting a fork server. This gives the new UI access to the original projects and history. Commands you send there still affect that host. Keep the versions protocol-compatible and avoid the combined **Update** action. To move an individual idle thread between two running environments, review the [handoff behavior](../user/remote-access.md#continue-a-thread-on-another-machine) first.
+
+### Headless CLI without Electron
+
+Use a dedicated checkout that stays in place. The bundle needs its web assets, native packages and pinned Node runtime. Check that `node --version` matches `engines.node` in the root manifest.
+
+```bash
+(
+  set -eu
+  vp run --filter t3 build
+  scripts/fork/install.sh --with-service --headless
+  ~/.t3-fork/t3-fork --version
+)
+```
+
+The installer links `~/.t3-fork/node` to the current Node executable and `~/.t3-fork/server` to `apps/server/dist`. Stop the fork before changing this checkout, reinstalling dependencies or rebuilding. Refresh the Node link when the pin changes.
+
+## Start the fork server
+
+Check `ss -ltn 'sport = :4773'` for a free port. For a foreground trial, run `~/.t3-fork/t3-fork serve` and stop it with Ctrl-C before starting the unit. Keep pairing output private. Use `T3_FORK_PORT=4774 ~/.t3-fork/t3-fork serve` for another free port.
+
+After installing with `--with-service`, reload the user units. Verify that the printed unit runs `%h/.t3-fork/t3-fork serve` and has no unexpected overrides.
+
+```bash
+systemctl --user daemon-reload
+systemctl --user cat t3code-fork.service
+```
+
+```bash
+systemctl --user start t3code-fork.service
+systemctl --user status t3code-fork.service
+~/.t3-fork/t3-fork pair
+```
+
+- Wait for startup before pairing. Use one fresh link per client and a separate browser profile because cookies can cross ports. Name the fork with `~/.t3-fork/t3-fork environment name "Fork"`. Verify the selected environment before running an agent. The two hosts can still edit the same files and use the same provider accounts.
+- To start at login, run `systemctl --user enable t3code-fork.service`. See [lingering](../user/background-service.md#troubleshooting) for unattended operation. Use `systemctl --user edit t3code-fork.service` to add `Environment=T3_FORK_PORT=4774` under `[Service]`, then restart the fork unit. Check `journalctl --user -u t3code-fork.service -n 30` for errors. The unit discards stdout because foreground `serve` prints a credential.
+- Manage this unit with `systemctl --user`. The official `t3 service install` uses a single unit per user and can fetch an official runtime by version. The fork runs `serve` directly, bypassing the managed updater and `service.env`. The wrapper rejects `up`, bare `connect`, `service`, `install`, `uninstall`, `update` and home overrides. Never point Nightly at fork data or vice versa, even if version strings match.
+- Keep **Local environment** off when using the fork service. If a desktop reports the home is in use, stop only that home's server, open the fork and turn off **Settings → Environments → Local environment**, then start the unit and pair. Quit the other desktop completely if links or global shortcuts open the wrong app.
+
+### Reach the server from Android
+
+A loopback pairing URL works only on the host. With Connect configured at build time, run `~/.t3-fork/t3-fork connect link`, complete sign-in and run `systemctl --user restart t3code-fork.service`. Check `~/.t3-fork/t3-fork connect status` and sign in on the phone. Use `~/.t3-fork/t3-fork connect unlink` to disconnect just this host.
+
+Alternatively, follow [Tailscale HTTPS setup](../user/remote-access.md#tailscale-https), check `tailscale serve status` and choose an unused HTTPS port. With both devices on your tailnet, run `~/.t3-fork/t3-fork pair --tailscale --tailscale-serve-port 8443`. Scan the QR **inside the intended app**. The route persists. Remove only this mapping with `tailscale serve --https=8443 --set-path=/ off` before reusing the port. Leave Nightly's existing mapping alone.
+
+## Install the Android fork beside the original
+
+Use the [Expo app](../../apps/mobile/README.md) and its [preview variant](../../apps/mobile/app.config.ts), `com.t3tools.t3code.preview`. The Play app and the Play-signed APK attached to some nightlies use `com.t3tools.t3code`. Keep that app installed. A local production build has a conflicting ID and different signing key.
+
+For a self-contained APK, use JDK 17, Android SDK and platform/build tools on PATH, with `ANDROID_HOME` set. Build in a disposable checkout after `vp i` and optional public Connect setup. Expo generates the native project and can edit manifests. Start without an existing `apps/mobile/android` directory. Keep both variables set through Gradle so the APK uses your bundled JS and skips upstream OTA updates.
+
+```bash
+(
+  set -eu
+  cd apps/mobile
+  test ! -e android && test ! -L android || exit 1
+  export APP_VARIANT=preview T3CODE_MOBILE_UPDATES_ENABLED=0
+  vp exec expo prebuild --platform android --no-install
+  cd android
+  ./gradlew :app:assembleRelease
+)
+```
+
+Use your own key from the first install. Generate it **once** outside Git and back it up privately. Let the tools prompt for the password. Keep the same key on rebuilds so Android can preserve your data.
+
+```bash
+(
+  set -eu
+  umask 077
+  mkdir "$HOME/.t3-fork-signing"
+  keytool -genkeypair -keystore "$HOME/.t3-fork-signing/preview.jks" \
+    -alias preview -keyalg RSA -keysize 3072 -validity 10000
+)
+```
+
+Select the intended device from `adb devices` and replace `SERIAL`. This signs a separate copy with your key, checks the package, and stops if Preview is already installed. Put the SDK's command-line tools (`apkanalyzer`) and build tools (`apksigner`) on PATH.
+
+```bash
+(
+  set -euo pipefail
+  serial=SERIAL
+  dir=apps/mobile/android/app/build/outputs/apk/release
+  apk="$dir/fork.apk"
+  id=com.t3tools.t3code.preview
+  apksigner sign --ks "$HOME/.t3-fork-signing/preview.jks" --out "$apk" "$dir/app-release.apk"
+  test "$(apkanalyzer manifest application-id "$apk")" = "$id"
+  apksigner verify --print-certs "$apk"
+  packages=$(adb -s "$serial" shell pm list packages -u | tr -d '\r')
+  grep -Fxq 'package:android' <<< "$packages"
+  if grep -Fxq "package:$id" <<< "$packages"; then echo "Preview already installed"; exit 1; fi
+  adb -s "$serial" install "$apk"
+)
+```
+
+For later Preview builds, repeat the signing and verification steps, check the certificate fingerprint against your first install and use `adb -s SERIAL install -r apps/mobile/android/app/build/outputs/apk/release/fork.apk` with an equal or higher version code. If the signer differs, stop. Never uninstall the original or clear app storage to work around a signature or downgrade error. Pair Preview separately. Sign-in methods and push notifications can require package-specific OAuth or Firebase configuration. Direct pairing works independently. To return, open the original app and select the original host.
+
+- For Expo development with Metro, use `vp run mobile:install android SERIAL` then `(cd apps/mobile && vp run dev:client)` for the separate `.dev` app. Check for an existing dev install first.
+- [Nitro Android](../../apps/mobile-nitro/android/app/build.gradle.kts) uses `com.t3tools.nitrotrial` for both debug and release. A locally signed Nitro app conflicts with the official Nitro nightly. Use a separate emulator or device for it. The [Android build action](../../.github/actions/build-nitro-android/action.yml) runs `vp run --filter @t3tools/mobile-nitro prepare:native`, then `(cd apps/mobile-nitro/android && ./gradlew :app:assembleRelease)`. Its APK is under `apps/mobile-nitro/android/app/build/outputs/apk/release/`.
+
+## Merge upstream and refresh the fork
+
+Keep `origin` on `akshaynexus/t3code`. Verify with `git remote -v` and check `git status --short` is empty. Add upstream **once**, only if missing, with `git remote add upstream https://github.com/pingdotgg/t3code.git`. Verify both URLs before proceeding. Use an integration branch so a bad merge leaves fork `main` intact.
+
+```bash
+git switch main &&
+git pull --ff-only origin main &&
+git fetch --no-tags upstream main &&
+git log --oneline --left-right HEAD...upstream/main &&
+git switch -c "sync/upstream-$(date +%Y%m%d-%H%M%S)" &&
+git merge --no-ff upstream/main
+```
+
+Stop on errors. Resolve conflicts file by file, keeping fork behavior while picking up upstream migrations, contracts and native changes. Review the lockfile and workflows. Use `git add <resolved-files>` and `git merge --continue` or cancel an unfinished merge with `git merge --abort`. Do not force-push or publish release tags.
+
+Run `vp i`, `vp run check:changed` and focused tests. Build and smoke-test the clients and server from the same revision. Check the environment name, open a thread, exercise an approval, reconnect Android, then verify Nightly still opens its original environment. When ready, fast-forward fork main and push only to your fork.
+
+```bash
+sync_branch=$(git branch --show-current) &&
+[[ "$sync_branch" == sync/upstream-* ]] &&
+git switch main &&
+git merge --ff-only "$sync_branch" &&
+git push origin main
+```
+
+## Upgrade and recover
+
+1. Finish active work, quit the fork, stop its unit and disconnect automatic SSH relaunchers. For headless builds, do this **before** changing the serving checkout. Record its commit with `git rev-parse HEAD`.
+2. Back up the **stopped** fork privately, including credentials, attachments, SQLite sidecars and the prior AppImage. Run `(umask 077 && backup=$(mktemp -d "$HOME/fork-backup.XXXXXXXX") && cp -a "$HOME/.t3-fork" "$backup/" && echo "$backup")`. Check the copy before proceeding. A backup of a headless installation contains links to the checkout, so keep the matching source revision too.
+3. Refresh the wrapper with `install -m 700 scripts/fork/t3-fork "$HOME/.t3-fork/t3-fork"`. For desktop, repeat the build block, replacing the `scripts/fork/install.sh` line with `install -m 700 "$out"/*.AppImage "$HOME/.t3-fork/Fork.AppImage"`. For headless, run `vp run --filter t3 build` in the dedicated checkout. Verify `~/.t3-fork/t3-fork --version` and start the fork unit.
+4. If a migration causes trouble, switch to untouched Nightly. To restore the fork, stop it fully, move the failed home aside and restore the complete backup with its matching build. Changes since the snapshot remain in the set-aside home. Never merge SQLite files or force a downgrade.
+
+These instructions cover private builds. Review [TRADEMARK.md](../../TRADEMARK.md) and [the release runbook](./03_release.md) before distributing anything.

@@ -1,0 +1,18 @@
+[Unit]
+Description=Local fork of T3 Code
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+WorkingDirectory=%h
+ExecStart=%h/.t3-fork/t3-fork serve
+KillMode=mixed
+Restart=on-failure
+RestartSec=5
+# Foreground serve prints a one-time pairing credential on stdout.
+StandardOutput=null
+StandardError=journal
+
+[Install]
+WantedBy=default.target
