@@ -6012,19 +6012,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         );
       const blocker = blockingRequestExists
-        ? "is waiting on an approval or question. Answer it before settling."
+        ? "This thread is waiting on an approval or question. Answer it before settling."
         : runningRunExists
-          ? "is still running. Stop it before settling."
+          ? "This thread is still running. Stop it before settling."
           : queuedMessageExists
-            ? "has a queued message. Send it or remove it from the queue before settling."
+            ? "This thread has a queued message. Send it or remove it from the queue before settling."
             : awaitedSessionWorkExists
-              ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
+              ? "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead."
               : null;
       if (blocker !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} ${blocker}`,
+          cause: blocker,
         });
       }
 
