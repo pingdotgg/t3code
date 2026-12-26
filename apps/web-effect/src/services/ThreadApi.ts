@@ -1138,13 +1138,22 @@ const make = Effect.gen(function* () {
         );
         return structure.pipe(
           Stream.switchMap((projection) =>
-            Stream.zipLatestAll(shellThreads, remoteShellsOf(projection), hiddenTags).pipe(
-              Stream.map(([list, remote, tags]) =>
+            Stream.zipLatestAll(
+              shellThreads,
+              remoteShellsOf(projection),
+              hiddenTags,
+              // Only a settled family read proves a settled child missing from the shells is gone.
+              hasSettledDelegatedChild(projection)
+                ? familyRows(ref.environmentId, threadId, true)
+                : Stream.succeed(null),
+            ).pipe(
+              Stream.map(([list, remote, tags, family]) =>
                 deriveThreadRelations(
                   projection,
                   list,
                   remote,
                   hiddenThreadIds(ref.environmentId, list, tags),
+                  family?.read === "settled" && list.length > 0,
                 ),
               ),
             ),

@@ -117,6 +117,11 @@ export const LineageRow = Schema.Struct({
   agent: Schema.NullOr(AgentTiming),
   /** A task delegated to a linked environment, whose thread lives there ("on <label>"). */
   remote: Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
+  /**
+   * A finished subagent whose thread is missing from complete child shells: deleted, or archived
+   * since they were read. The title lookup tells them apart; a deleted one leaves.
+   */
+  unconfirmed: Schema.optional(Schema.Boolean),
 });
 export type LineageRow = typeof LineageRow.Type;
 
@@ -273,12 +278,17 @@ function relationshipShells(
   return threads.filter((thread) => named.has(thread.id) || parentOf(thread) === threadId);
 }
 
-/** `hidden`: the threads the environment's tag filter hides (see `hiddenThreadIds`), null while off. */
+/**
+ * `hidden`: the threads the environment's tag filter hides (see `hiddenThreadIds`), null while
+ * off. `childShellsComplete`: a settled family read backs `shells`, so a finished subagent missing
+ * from them may be gone.
+ */
 export function deriveThreadRelations(
   projection: OrchestrationV2ThreadProjection,
   shells: ReadonlyArray<OrchestrationV2ThreadShell> = [],
   remoteShells: ReadonlyMap<string, RemoteShell> = new Map(),
   hidden: ReadonlySet<string> | null = null,
+  childShellsComplete = false,
 ): ThreadRelations {
   const links = projection.thread.pullRequests ?? [];
   const current = resolveThreadCurrentPullRequestLink(links);
@@ -338,7 +348,14 @@ export function deriveThreadRelations(
     const runtime = agent === undefined ? undefined : projectedSubagentsToRuntime([agent])[0];
     const child = threads.find((thread) => thread.id === row.threadId);
     const title = subagentTitles.get(row.threadId) ?? shellTitles.get(row.threadId) ?? null;
+    const unconfirmed =
+      childShellsComplete &&
+      row.edge.kind === "subagent" &&
+      !isParent &&
+      isFinishedAgentStatus(row.edge.status) &&
+      graph.nodes.get(row.threadId)?.missing === true;
     return {
+      ...(unconfirmed ? { unconfirmed } : {}),
       threadId: row.threadId,
       title:
         group?.workflow.workflowName ??
@@ -514,11 +531,16 @@ export const lineageWithTitles = (
   titles: ReadonlyMap<string, string>,
   pending: boolean,
 ): ThreadRelations =>
-  relations.lineage.every((row) => row.title !== null)
+  relations.lineage.every((row) => row.title !== null && row.unconfirmed !== true)
     ? relations
     : {
         ...relations,
         lineage: relations.lineage.flatMap((row) => {
+          if (row.unconfirmed === true) {
+            const found = titles.get(row.threadId);
+            if (found === "") return [];
+            return [{ ...row, title: row.title ?? found ?? null }];
+          }
           if (row.title !== null || row.remote !== null) return [row];
           const found = titles.get(row.threadId);
           if (row.kind === "subagent") return [{ ...row, title: found || null }];
@@ -530,7 +552,7 @@ export const lineageWithTitles = (
 /** Rows whose titles the projection lacks, for one `getThreadTitles` lookup; remote ones aside. */
 export const untitledLineage = (relations: ThreadRelations) =>
   relations.lineage.flatMap((row) =>
-    row.title === null && row.remote === null ? [row.threadId] : [],
+    (row.title === null && row.remote === null) || row.unconfirmed === true ? [row.threadId] : [],
   );
 
 export const ContextWindow = Schema.Struct({
