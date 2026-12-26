@@ -106,7 +106,7 @@ function KeepRunningInTrayRow() {
           {settings.keepRunningInTray && !hasDesktopNotifications(mode) ? (
             <Button
               size="xs"
-              variant="secondary"
+              variant="outline"
               disabled={requesting}
               onClick={() =>
                 void setMode(

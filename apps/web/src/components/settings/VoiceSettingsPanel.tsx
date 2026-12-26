@@ -1132,6 +1132,7 @@ function SpeechModelSummaryRow({
         ) : model.state === "downloadable" ? (
           <Button
             size="sm"
+            variant="outline"
             disabled={controlsDisabled}
             onClick={() =>
               void run(

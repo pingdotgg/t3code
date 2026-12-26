@@ -315,6 +315,7 @@ function RetentionControl({
       ) : null}
       {drafting ? (
         <Button
+          variant="outline"
           size="sm"
           disabled={!applicable}
           aria-label={gt`Apply ${{ label }}`}
