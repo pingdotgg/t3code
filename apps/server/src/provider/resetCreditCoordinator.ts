@@ -13,6 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 interface AccountRedemptionState {
   readonly lock: Semaphore.Semaphore;
   readonly pendingKey: Ref.Ref<string | null>;
+  readonly redemptions: Ref.Ref<number>;
 }
 
 export class ResetCreditCoordinator extends Context.Service<
@@ -24,6 +25,8 @@ export class ResetCreditCoordinator extends Context.Service<
       consume: (idempotencyKey: string) => Effect.Effect<ProviderConsumeResetCreditOutcome, E, R>,
       isSettled?: (error: E) => boolean,
     ) => Effect.Effect<ProviderConsumeResetCreditOutcome, E | PlatformError.PlatformError, R>;
+    /** Changes when a redemption shows that credits read before it are out of date. */
+    readonly redemptions: (accountKey: string) => Effect.Effect<number>;
   }
 >()("t3/provider/resetCreditCoordinator") {}
 
@@ -39,6 +42,7 @@ export const make = Effect.gen(function* () {
     const candidate = {
       lock: yield* Semaphore.make(1),
       pendingKey: yield* Ref.make<string | null>(null),
+      redemptions: yield* Ref.make(0),
     };
     return yield* Ref.modify(statesRef, (states) => {
       const current = states.get(accountKey);
@@ -64,12 +68,21 @@ export const make = Effect.gen(function* () {
           ),
         );
         yield* Ref.set(state.pendingKey, null);
+        if (outcome !== "nothingToReset") yield* Ref.update(state.redemptions, (n) => n + 1);
         return outcome;
       }),
     );
   });
 
-  return { redeem } satisfies ResetCreditCoordinator["Service"];
+  const redemptions: ResetCreditCoordinator["Service"]["redemptions"] = (accountKey) =>
+    Ref.get(statesRef).pipe(
+      Effect.flatMap((states) => {
+        const state = states.get(accountKey);
+        return state ? Ref.get(state.redemptions) : Effect.succeed(0);
+      }),
+    );
+
+  return { redeem, redemptions } satisfies ResetCreditCoordinator["Service"];
 });
 
 type UsageSnapshot = Pick<ServerProvider, "usageLimits">;
