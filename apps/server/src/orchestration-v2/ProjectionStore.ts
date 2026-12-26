@@ -4012,7 +4012,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ),
               );
               const payload = parseEncodedPayload(payloadJson);
-              writes.push(sql`
+              const insert = sql`
               INSERT INTO orchestration_v2_projection_provider_threads (
                 provider_thread_id,
                 thread_id,
@@ -4027,7 +4027,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at,
                 payload_json
               )
-              VALUES (
+              SELECT
                 ${event.payload.id},
                 ${event.payload.appThreadId},
                 ${event.payload.ownerNodeId},
@@ -4040,21 +4040,39 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.lastRunOrdinal},
                 ${stringField(payload, "updatedAt")},
                 ${payloadJson}
-              )
-              ON CONFLICT(provider_thread_id)
-              DO UPDATE SET
-                thread_id = excluded.thread_id,
-                owner_node_id = excluded.owner_node_id,
-                provider = excluded.provider,
-                driver = excluded.driver,
-                provider_instance_id = excluded.provider_instance_id,
-                provider_session_id = excluded.provider_session_id,
-                status = excluded.status,
-                first_run_ordinal = excluded.first_run_ordinal,
-                last_run_ordinal = excluded.last_run_ordinal,
-                updated_at = excluded.updated_at,
-                payload_json = excluded.payload_json
-            `);
+            `;
+              // As for nodes, an update that keeps the row's IDs leaves their indexes alone.
+              writes.push(
+                sql`${insert}
+                ON CONFLICT(provider_thread_id) DO UPDATE SET
+                  status = excluded.status,
+                  first_run_ordinal = excluded.first_run_ordinal,
+                  last_run_ordinal = excluded.last_run_ordinal,
+                  updated_at = excluded.updated_at,
+                  payload_json = excluded.payload_json
+                WHERE thread_id IS excluded.thread_id
+                  AND owner_node_id IS excluded.owner_node_id
+                  AND provider IS excluded.provider
+                  AND driver IS excluded.driver
+                  AND provider_instance_id IS excluded.provider_instance_id
+                  AND provider_session_id IS excluded.provider_session_id
+                `,
+                sql`${insert}
+                WHERE changes() = 0
+                ON CONFLICT(provider_thread_id) DO UPDATE SET
+                  thread_id = excluded.thread_id,
+                  owner_node_id = excluded.owner_node_id,
+                  provider = excluded.provider,
+                  driver = excluded.driver,
+                  provider_instance_id = excluded.provider_instance_id,
+                  provider_session_id = excluded.provider_session_id,
+                  status = excluded.status,
+                  first_run_ordinal = excluded.first_run_ordinal,
+                  last_run_ordinal = excluded.last_run_ordinal,
+                  updated_at = excluded.updated_at,
+                  payload_json = excluded.payload_json
+                `,
+              );
               if (
                 event.payload.appThreadId !== null &&
                 !isQueuedProviderThreadPlaceholder(event.payload)
@@ -4112,7 +4130,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     );
               const payloadJson = encoded ?? (yield* encodeProviderTurnPayload(providerTurn));
               const payload = parseEncodedPayload(payloadJson);
-              writes.push(sql`
+              const insert = sql`
               INSERT INTO orchestration_v2_projection_provider_turns (
                 provider_turn_id,
                 thread_id,
@@ -4125,7 +4143,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 completed_at,
                 payload_json
               )
-              VALUES (
+              SELECT
                 ${event.payload.id},
                 ${event.threadId},
                 ${providerTurn.providerThreadId},
@@ -4136,19 +4154,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${nullableStringField(payload, "startedAt")},
                 ${nullableStringField(payload, "completedAt")},
                 ${encoded === undefined ? payloadJson : insertedPayload}
-              )
-              ON CONFLICT(provider_turn_id)
-              DO UPDATE SET
-                thread_id = excluded.thread_id,
-                provider_thread_id = excluded.provider_thread_id,
-                node_id = excluded.node_id,
-                run_attempt_id = excluded.run_attempt_id,
-                ordinal = excluded.ordinal,
-                status = excluded.status,
-                started_at = excluded.started_at,
-                completed_at = excluded.completed_at,
-                payload_json = excluded.payload_json
-            `);
+            `;
+              // As for nodes. A running turn mostly reports token usage, which changes only the payload.
+              writes.push(
+                sql`${insert}
+                ON CONFLICT(provider_turn_id) DO UPDATE SET
+                  started_at = excluded.started_at,
+                  completed_at = excluded.completed_at,
+                  payload_json = excluded.payload_json
+                WHERE thread_id IS excluded.thread_id
+                  AND provider_thread_id IS excluded.provider_thread_id
+                  AND node_id IS excluded.node_id
+                  AND run_attempt_id IS excluded.run_attempt_id
+                  AND ordinal IS excluded.ordinal
+                  AND status IS excluded.status
+                `,
+                sql`${insert}
+                WHERE changes() = 0
+                ON CONFLICT(provider_turn_id) DO UPDATE SET
+                  thread_id = excluded.thread_id,
+                  provider_thread_id = excluded.provider_thread_id,
+                  node_id = excluded.node_id,
+                  run_attempt_id = excluded.run_attempt_id,
+                  ordinal = excluded.ordinal,
+                  status = excluded.status,
+                  started_at = excluded.started_at,
+                  completed_at = excluded.completed_at,
+                  payload_json = excluded.payload_json
+                `,
+              );
               break;
             }
             case "runtime-request.updated": {

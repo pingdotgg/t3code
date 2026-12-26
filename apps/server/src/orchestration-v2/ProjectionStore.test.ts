@@ -28,6 +28,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
@@ -5219,6 +5220,131 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       const compacted = yield* projectionStore.getThreadProjection(threadId);
       assert.isUndefined(compacted.providerTurns[0]?.tokenUsage);
+    }),
+  );
+
+  it.effect("provider updates name indexed columns only when one of them changes", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const createdAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+      const updatedAt = DateTime.makeUnsafe("2026-12-01T00:05:00.000Z");
+      const threadId = ThreadId.make("thread:provider-index-writes");
+      const providerThread = makeProviderThread(
+        threadId,
+        ProviderThreadId.make("provider-thread:provider-index-writes"),
+        createdAt,
+      );
+      const providerTurn = {
+        id: ProviderTurnId.make("provider-turn:provider-index-writes"),
+        providerThreadId: providerThread.id,
+        nodeId: NodeId.make("node:provider-index-writes"),
+        runAttemptId: null,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running" as const,
+        startedAt: createdAt,
+        completedAt: null,
+      };
+      let events = 0;
+      const nextEvent = () => ({
+        id: EventId.make(`event:provider-index-writes:${events++}`),
+        threadId,
+        driver: providerThread.driver,
+        occurredAt: updatedAt,
+      });
+      const applyThread = (changes: Partial<typeof providerThread>) =>
+        store.apply({
+          ...nextEvent(),
+          type: "provider-thread.updated",
+          payload: { ...providerThread, updatedAt, ...changes },
+        });
+      const applyTurn = (changes: Partial<OrchestrationV2ProviderTurn>) =>
+        store.apply({
+          ...nextEvent(),
+          type: "provider-turn.updated",
+          payload: { ...providerTurn, ...changes },
+        });
+      yield* store.apply(
+        threadCreatedEvent("event:provider-index-writes:thread", makeThread(threadId, createdAt)),
+      );
+      yield* applyThread({ updatedAt: createdAt });
+      yield* applyTurn({});
+
+      // SQLite fires UPDATE OF, and rewrites a column's indexes, whenever SET names the column.
+      yield* Effect.acquireRelease(
+        Effect.all([
+          sql`CREATE TEMP TABLE indexed_updates (source TEXT)`,
+          sql`
+            CREATE TEMP TRIGGER provider_thread_indexed_update
+            AFTER UPDATE OF thread_id, owner_node_id, driver, provider_instance_id, provider_session_id
+            ON main.orchestration_v2_projection_provider_threads
+            BEGIN INSERT INTO indexed_updates VALUES ('thread'); END
+          `,
+          sql`
+            CREATE TEMP TRIGGER provider_turn_indexed_update
+            AFTER UPDATE OF thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status
+            ON main.orchestration_v2_projection_provider_turns
+            BEGIN INSERT INTO indexed_updates VALUES ('turn'); END
+          `,
+        ]),
+        () =>
+          Effect.all([
+            sql`DROP TRIGGER provider_thread_indexed_update`,
+            sql`DROP TRIGGER provider_turn_indexed_update`,
+            sql`DROP TABLE indexed_updates`,
+          ]).pipe(Effect.orDie),
+      );
+      const indexedUpdates = sql<{ readonly source: string }>`
+        SELECT source FROM indexed_updates ORDER BY rowid
+      `.pipe(Effect.map((rows) => rows.map(({ source }) => source)));
+
+      const tokenUsage = {
+        usedTokens: 12_000,
+        maxTokens: 200_000,
+        inputTokens: 11_000,
+        outputTokens: 1_000,
+        updatedAt: DateTime.formatIso(updatedAt),
+      };
+      yield* applyThread({ status: "active", lastRunOrdinal: 2 });
+      yield* applyTurn({ tokenUsage });
+      assert.deepStrictEqual(yield* indexedUpdates, []);
+      const reported = yield* store.getThreadProjection(threadId);
+      assert.strictEqual(reported.providerThreads[0]?.status, "active");
+      assert.strictEqual(reported.providerThreads[0]?.lastRunOrdinal, 2);
+      assert.deepEqual(reported.providerTurns[0]?.tokenUsage, tokenUsage);
+
+      // A late session or attempt, or a settled turn, still reaches the indexed columns.
+      const providerSessionId = ProviderSessionId.make("provider-session:provider-index-writes");
+      const runAttemptId = RunAttemptId.make("run-attempt:provider-index-writes");
+      yield* applyThread({ providerSessionId });
+      yield* applyTurn({ runAttemptId, tokenUsage });
+      yield* applyTurn({
+        runAttemptId,
+        status: "completed",
+        completedAt: updatedAt,
+        tokenUsage,
+      });
+      assert.deepStrictEqual(yield* indexedUpdates, ["thread", "turn", "turn"]);
+      assert.deepStrictEqual(
+        yield* sql`
+          SELECT threads.provider_session_id, threads.status AS thread_status, threads.updated_at,
+            turns.run_attempt_id, turns.status AS turn_status, turns.completed_at
+          FROM orchestration_v2_projection_provider_threads AS threads
+          JOIN orchestration_v2_projection_provider_turns AS turns USING (provider_thread_id)
+          WHERE provider_thread_id = ${providerThread.id}
+        `,
+        [
+          {
+            provider_session_id: providerSessionId,
+            thread_status: "idle",
+            updated_at: DateTime.formatIso(updatedAt),
+            run_attempt_id: runAttemptId,
+            turn_status: "completed",
+            completed_at: DateTime.formatIso(updatedAt),
+          },
+        ],
+      );
     }),
   );
 
