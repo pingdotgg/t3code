@@ -121,11 +121,6 @@ export function chatAttachmentStableKey(
   return `${messageId}:${index}:${digest}`;
 }
 
-/** Named by content, so a rewritten file gets a new id and an unchanged one keeps its copy. */
-export function viewedImageStableKey(bytes: Uint8Array): string {
-  return `viewed-image:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`;
-}
-
 export function parseThreadSegmentFromAttachmentId(attachmentId: string): string | null {
   const normalizedId = normalizeAttachmentRelativePath(attachmentId);
   if (!normalizedId || normalizedId.includes("/") || normalizedId.includes(".")) {

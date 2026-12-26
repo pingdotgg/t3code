@@ -230,8 +230,12 @@ describe("workEntriesViewedImages", () => {
   });
 
   it("keeps the pictures apart when a file changed between two Reads of it", () => {
-    const reread = (id: string, viewedImageSnapshotId: string): WorkLogPresentationEntry => ({
-      ...read(id, "/repo/a.png", "completed"),
+    const reread = (
+      id: string,
+      viewedImageSnapshotId: string,
+      path = "/repo/a.png",
+    ): WorkLogPresentationEntry => ({
+      ...read(id, path, "completed"),
       structuredPayload: {
         id: TurnItemId.make(id),
         threadId: ThreadId.make("thread"),
@@ -257,15 +261,19 @@ describe("workEntriesViewedImages", () => {
       reread("first", "thread-red"),
       reread("unchanged", "thread-red"),
       reread("second", "thread-blue"),
+      reread("same picture, other file", "thread-blue", "/repo/b.png"),
       read("running", "/repo/a.png", "inProgress"),
     ]);
     expect(
-      images.map(
-        (image) =>
-          resolveViewedImageAsset(image, { threadId: ThreadId.make("thread") })?.resource
-            .snapshotId,
-      ),
-    ).toEqual(["thread-red", "thread-blue"]);
+      images.map((image) => {
+        const asset = resolveViewedImageAsset(image, { threadId: ThreadId.make("thread") });
+        return [asset?.resource.path, asset?.resource.snapshotId];
+      }),
+    ).toEqual([
+      ["/repo/a.png", "thread-red"],
+      ["/repo/a.png", "thread-blue"],
+      ["/repo/b.png", "thread-blue"],
+    ]);
   });
 });
 

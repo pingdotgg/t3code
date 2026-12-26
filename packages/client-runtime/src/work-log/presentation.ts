@@ -669,8 +669,9 @@ export function workEntryViewedImage(entry: WorkLogPresentationEntry): ViewedIma
   if (path === null) return null;
   const item = entry.structuredPayload?.type === "dynamic_tool" ? entry.structuredPayload : null;
   return {
-    // Reads of one path show different pictures when the file changed between them.
-    key: item?.viewedImageSnapshotId ?? path,
+    // Reads of one path show different pictures when the file changed between them, and two paths
+    // can name the same picture.
+    key: item?.viewedImageSnapshotId ? `${path}\n${item.viewedImageSnapshotId}` : path,
     path,
     pending: false,
     ...(item?.viewedImageSnapshotId ? { snapshotId: item.viewedImageSnapshotId } : {}),
@@ -687,7 +688,7 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
 }
 
 export interface ViewedImage {
-  /** Identifies the picture, where `path` only names the file it came from. */
+  /** Identifies the picture and its file, where `path` alone can have shown several pictures. */
   readonly key: string;
   readonly path: string;
   /** The server's copy of the picture. Without one, the image shows the file as it is now. */

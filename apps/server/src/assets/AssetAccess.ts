@@ -68,6 +68,7 @@ import {
   realPathWithoutNativeResolver,
   type OpenMediaFile,
 } from "./MediaFile.ts";
+import * as ViewedImageSnapshots from "./ViewedImageSnapshots.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -643,13 +644,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     case "media-file": {
       const { snapshotId } = input.resource;
       const snapshotPath =
-        // Only a file attachment's id names an extension, and those can be documents.
-        snapshotId === undefined || parseAttachmentFileExtension(snapshotId) !== null
+        snapshotId === undefined
           ? null
-          : resolveAttachmentPathById({
-              attachmentsDir: (yield* ServerConfig.ServerConfig).attachmentsDir,
-              attachmentId: snapshotId,
-            });
+          : yield* (yield* ViewedImageSnapshots.ViewedImageSnapshots).resolve(
+              snapshotId,
+              input.resource.path,
+            );
       if (snapshotId !== undefined && snapshotPath !== null) {
         fileName = `${path.parse(input.resource.path).name}${path.extname(snapshotPath)}`;
         claims = {

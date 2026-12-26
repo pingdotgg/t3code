@@ -48,7 +48,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
-import { snapshotViewedImage } from "./ViewedImageSnapshot.ts";
+import * as ViewedImageSnapshots from "./ViewedImageSnapshots.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -225,6 +225,8 @@ const layerTest = Layer.mergeAll(
     Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
   ),
   WorkspacePreviewRevisions.layer,
+  // Not the orchestrator's memoized instance, which keeps copies under another base directory.
+  Layer.fresh(ViewedImageSnapshots.layer).pipe(Layer.provide(layerConfig)),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
@@ -777,15 +779,17 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       yield* fs.symlink(stateFile, icon);
       const secretImage = path.join(config.secretsDir, "example.png");
       yield* fs.writeFile(secretImage, screenshotPng);
+      const snapshots = yield* ViewedImageSnapshots.ViewedImageSnapshots;
       for (const viewedPath of [icon, secretImage]) {
-        const copied = yield* snapshotViewedImage({
+        const kept = yield* snapshots.keep({
           threadId,
+          itemId: TurnItemId.make("item-1"),
           viewedPath,
           output: [{ type: "image", mimeType: "image/png", data: btoa("private picture") }],
           startedAt: null,
           workspaceRoot: root,
         });
-        expect(copied).toBeUndefined();
+        expect(yield* snapshots.resolve(kept!.snapshotId!, viewedPath)).toBeNull();
       }
       yield* fs.writeFileString(path.join(config.baseDir, "page.html"), '<img src="icon.png">');
       const page = yield* issueAssetUrl({
@@ -885,9 +889,11 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         const threadId = ThreadId.make("thread-1");
         const beforeTheWrite = "2000-01-01T00:00:00.000Z";
         const afterTheWrite = "2100-01-01T00:00:00.000Z";
-        const read = (startedAt: string, received?: string) =>
-          snapshotViewedImage({
+        const snapshots = yield* ViewedImageSnapshots.ViewedImageSnapshots;
+        const read = Effect.fnUntraced(function* (startedAt: string, received?: string) {
+          const kept = yield* snapshots.keep({
             threadId,
+            itemId: TurnItemId.make("item-1"),
             viewedPath: "shot.png",
             output:
               received === undefined
@@ -896,6 +902,10 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
             startedAt: DateTime.makeUnsafe(startedAt),
             workspaceRoot: root,
           });
+          // Waits for the background copy, as a client's request for the picture does.
+          expect(yield* snapshots.resolve(kept!.snapshotId!, filePath)).not.toBeNull();
+          return kept!.snapshotId!;
+        });
 
         yield* fs.writeFileString(filePath, "first");
         const first = yield* read(afterTheWrite, "first, shrunk for the model");
@@ -912,7 +922,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         const served = yield* Effect.forEach([first, second, third], (snapshotId) =>
           Effect.gen(function* () {
             const issued = yield* issueAssetUrl({
-              resource: { _tag: "media-file", threadId, path: filePath, snapshotId: snapshotId! },
+              resource: { _tag: "media-file", threadId, path: filePath, snapshotId },
             });
             const [token, name] = issued.relativeUrl
               .slice(ASSET_ROUTE_PREFIX.length + 1)
