@@ -65,7 +65,7 @@ export function PairingLinkDetails(props: {
     useAtomValue(createdPairingLinksAtom).find(
       (created) => created.environmentId === environmentId && created.id === link.id,
     )?.credential ?? null;
-  const { canRead, error } = useEnvironmentAccess(environmentId);
+  const { connected, canRead, error } = useEnvironmentAccess(environmentId);
   const options = usePairingShareOptions(environmentId, credential);
   const [optionId, setOptionId] = useState<string | null>(null);
   const option = credential === null ? null : selectPairingShareOption(options, optionId, null);
@@ -124,7 +124,7 @@ export function PairingLinkDetails(props: {
           credential === null
             ? m(msg("The code is only shown on the device that made it."))
             : m(msg("Works once, for one device.")),
-          ...(canRead && error === null
+          ...(connected && canRead && error === null
             ? []
             : [m(msg("It may have been used already. This connection can't tell."))]),
         ].join(" ")}

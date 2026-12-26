@@ -102,8 +102,13 @@ interface HostAssignment {
   readonly clientId: ClientConnection["clientId"];
   readonly connectionId: ClientConnection["connectionId"];
   readonly queue: ClientConnection["queue"];
-  readonly tabId?: PreviewTabId;
+  readonly tabId?: PreviewTabId | undefined;
+  /** An answer that only reports a tab is outdated when its request is older than this. */
   readonly tabSequence?: number;
+  /** Newest request where the agent opened or named the tab itself. */
+  readonly pickSequence?: number;
+  /** Closed or missing tabs; requests older than the number cannot bring them back. */
+  readonly goneTabs?: ReadonlyMap<PreviewTabId, number>;
 }
 
 interface PreviewAutomationRequestErrorContext {
@@ -585,15 +590,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         assigned !== undefined &&
         assigned.connectionId === connection.connectionId &&
         assigned.queue === connection.queue;
-      assignments.set(assignmentKey, {
-        clientId: connection.clientId,
-        connectionId: connection.connectionId,
-        queue: connection.queue,
-        ...(canReuseAssignedTab && assigned.tabId !== undefined ? { tabId: assigned.tabId } : {}),
-        ...(canReuseAssignedTab && assigned.tabSequence !== undefined
-          ? { tabSequence: assigned.tabSequence }
-          : {}),
-      });
+      if (!canReuseAssignedTab) {
+        assignments.set(assignmentKey, {
+          clientId: connection.clientId,
+          connectionId: connection.connectionId,
+          queue: connection.queue,
+        });
+      }
 
       const requestSequence = current.requestSequence;
       const requestId = `preview-${requestSequence}`;
@@ -689,55 +692,71 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       });
     });
     const assignmentKey = hostAssignmentKey(input.scope);
-    const rememberCurrentTab = (tabId: PreviewTabId | null, replacing?: PreviewTabId) =>
+    const updateAssignment = (
+      update: (assignment: HostAssignment, nextSequence: number) => HostAssignment,
+    ) =>
       SynchronizedRef.update(state, (current) => {
         const assignment = current.assignments.get(assignmentKey);
         if (
           !assignment ||
           assignment.connectionId !== connection.connectionId ||
-          assignment.queue !== connection.queue ||
-          (assignment.tabSequence ?? -1) > requestSequence ||
-          (replacing !== undefined && assignment.tabId !== replacing)
+          assignment.queue !== connection.queue
         ) {
           return current;
         }
-        const { tabId: _tabId, ...withoutTabId } = assignment;
         const assignments = new Map(current.assignments);
-        assignments.set(assignmentKey, {
-          ...withoutTabId,
-          ...(tabId === null ? {} : { tabId }),
-          tabSequence: requestSequence,
-        });
+        assignments.set(assignmentKey, update(assignment, current.requestSequence));
         return { ...current, assignments };
       });
+    // The newest pick wins in any answer order; it also outdates every report asked before it landed.
+    const rememberCurrentTab = (tabId: PreviewTabId | null) =>
+      updateAssignment((assignment, nextSequence) => {
+        const isPick =
+          tabId !== null &&
+          (input.operation === "open" ||
+            (input.tabId !== undefined && input.operation !== "status"));
+        const newest = isPick ? assignment.pickSequence : assignment.tabSequence;
+        const goneAt = tabId === null ? undefined : assignment.goneTabs?.get(tabId);
+        if (Math.max(newest ?? 0, goneAt ?? 0) > requestSequence) return assignment;
+        return {
+          ...assignment,
+          tabId: tabId ?? undefined,
+          ...(isPick
+            ? { tabSequence: nextSequence, pickSequence: requestSequence }
+            : { tabSequence: requestSequence }),
+        };
+      });
+    const forgetTab = (tabId: PreviewTabId) =>
+      updateAssignment((assignment, nextSequence) => ({
+        ...assignment,
+        goneTabs: new Map(assignment.goneTabs).set(tabId, nextSequence),
+        ...(assignment.tabId === tabId ? { tabId: undefined } : {}),
+      }));
     const result = yield* awaitResponse().pipe(
       Effect.ensuring(removePending),
       Effect.catchTags({
-        PreviewAutomationTabNotFoundError: (error) => {
-          if (input.tabId !== undefined || error.tabId === undefined) return Effect.fail(error);
-          // The tab came from the assignment, so neither name it nor keep targeting it.
+        PreviewAutomationTabNotFoundError: Effect.fnUntraced(function* (error) {
+          if (error.tabId === undefined) return yield* error;
+          if (input.updateCurrentTab !== false) yield* forgetTab(error.tabId);
+          if (input.tabId !== undefined) return yield* error;
+          // The tab came from the assignment, so do not name it.
           const { tabId: _tabId, ...fields } = error;
-          const implicitError = new PreviewAutomationTabNotFoundError({
-            ...fields,
-            cause: error.cause,
-          });
-          return input.updateCurrentTab === false
-            ? Effect.fail(implicitError)
-            : rememberCurrentTab(null, error.tabId).pipe(
-                Effect.andThen(Effect.fail(implicitError)),
-              );
-        },
+          return yield* new PreviewAutomationTabNotFoundError({ ...fields, cause: error.cause });
+        }),
       }),
     );
     if (input.updateCurrentTab === false) return result;
-    if (input.operation === "close") {
-      // A closed tab never becomes current; closing the current one leaves none.
-      if (requestContext.tabId !== undefined) yield* rememberCurrentTab(null, requestContext.tabId);
-      return result;
-    }
     const responseTabId = readResultTabId(result);
     const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
-    if (resultTabId !== undefined) yield* rememberCurrentTab(resultTabId);
+    if (
+      requestContext.tabId !== undefined &&
+      (input.operation === "close" || responseTabId === null)
+    ) {
+      // The tab is gone: it never becomes current again, and if it was current, none is.
+      yield* forgetTab(requestContext.tabId);
+    } else if (input.operation !== "close" && resultTabId !== undefined) {
+      yield* rememberCurrentTab(resultTabId);
+    }
     return result;
   });
 
