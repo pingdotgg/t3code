@@ -86,14 +86,16 @@ type Runtime = Pick<
   "initialize" | "authenticate" | "start" | "handleElicitation" | "logout"
 >;
 
+type AuthSpawn = AcpSessionRuntime.AcpSpawnInput & { readonly cwd: string };
+
 export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
-  readonly cwd: string;
+  readonly cwd: Effect.Effect<string>;
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
   readonly makeRuntime?: (
-    spawn: AcpSessionRuntime.AcpSpawnInput,
+    spawn: AuthSpawn,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
 }) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
@@ -118,13 +120,16 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       try: module,
       catch: (cause) => failure(operation, "Could not load the ACP runtime.", cause),
     });
-  const resolve = catalog
-    .resolve(options.settings, options.cwd, options.environment)
-    .pipe(
-      Effect.mapError((cause) =>
-        failure("start", "Could not prepare the selected ACP agent.", cause),
-      ),
-    );
+  const resolve = options.cwd.pipe(
+    Effect.flatMap((cwd) =>
+      catalog
+        .resolve(options.settings, cwd, options.environment)
+        .pipe(Effect.map((resolved) => ({ ...resolved, spawn: { ...resolved.spawn, cwd } }))),
+    ),
+    Effect.mapError((cause) =>
+      failure("start", "Could not prepare the selected ACP agent.", cause),
+    ),
+  );
   const makeRuntime =
     options.makeRuntime ??
     ((spawn) =>
@@ -136,7 +141,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         const context = yield* Layer.build(
           AcpRuntime.layer({
             spawn,
-            cwd: options.cwd,
+            cwd: spawn.cwd,
             authenticateOnAuthRequired: false,
             clientCapabilities: {
               auth: { terminal: Option.isSome(pty) },
@@ -222,7 +227,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     : discoverMethods;
 
   const runTerminal = Effect.fnUntraced(function* (
-    resolved: AcpRegistrySupport.ResolvedAcpRegistryAgent,
+    resolved: { readonly spawn: AuthSpawn },
     method: Extract<AcpSchema.AuthMethod, { readonly type: "terminal" }>,
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
@@ -237,7 +242,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       .spawn({
         shell: resolved.spawn.command,
         args: [...resolved.spawn.args, ...(method.args ?? [])],
-        cwd: options.cwd,
+        cwd: resolved.spawn.cwd,
         cols: 80,
         rows: 24,
         env: { ...options.environment, ...resolved.spawn.env, ...method.env },

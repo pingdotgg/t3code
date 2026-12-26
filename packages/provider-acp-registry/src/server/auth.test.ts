@@ -84,7 +84,7 @@ const makeHarness = (
     const controller = yield* makeAcpRegistryAuth({
       instanceId: providerInstanceId,
       settings,
-      cwd: "/workspace",
+      cwd: Effect.succeed("/workspace"),
       environment: { PATH: "/tools", OVERRIDE: "base" },
       onChanged: (value) =>
         Effect.sync(() => {

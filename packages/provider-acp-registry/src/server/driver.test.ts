@@ -10,6 +10,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -26,6 +27,7 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   AcpRegistryDriver,
+  acpRegistryProbeDirectory,
   applyAcpRegistryLiveConfiguration,
   buildCheckedAcpRegistrySnapshot,
   acpRegistryProbeTtlMs,
@@ -739,6 +741,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
               };
             }),
         }),
+        Effect.provideService(HostProcess.HomeDirectory, host.paths.cwd),
       );
       const modelSlugs = instance.snapshot.streamChanges.pipe(
         Stream.map((snapshot) => snapshot.models.map((model) => model.slug)),
@@ -776,6 +779,30 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       expect([...launchDirectories]).toEqual([
         path.join(host.paths.providerStatusCacheDir, "acp-registry-status-probe"),
       ]);
+    }),
+  );
+
+  it.effect("probes from the server's directory when a saved command needs it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-probe-home-" });
+      const project = path.join(home, "project");
+      const cacheDirectory = path.join(home, "caches");
+      yield* fileSystem.writeFileString(path.join(home, "agent.js"), "");
+      const probeFrom = (serverDirectory: string, commandArgs: ReadonlyArray<string>) =>
+        acpRegistryProbeDirectory({
+          settings: decodeSettings({ source: "local", commandPath: "node", commandArgs }),
+          serverDirectory,
+          homeDirectory: home,
+          cacheDirectory,
+        });
+
+      expect(yield* probeFrom(project, ["./agent.js"])).toBe(project);
+      expect(yield* probeFrom(home, ["./agent.js"])).toBe(home);
+      expect(yield* probeFrom(home, ["acp"])).toBe(
+        path.join(cacheDirectory, "acp-registry-status-probe"),
+      );
     }),
   );
 
