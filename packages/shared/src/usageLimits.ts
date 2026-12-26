@@ -432,6 +432,10 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
+/** Kept credits can be older than the usage windows they arrive with. */
+const creditsCheckedAt = (limits: ServerProviderUsageLimits) =>
+  Date.parse(limits.resetCredits?.checkedAt ?? limits.checkedAt);
+
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
@@ -450,8 +454,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const previousCredit = creditSources.get(key);
     if (
       next.limits.resetCredits &&
-      (!previousCredit ||
-        Date.parse(next.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
+      (!previousCredit || creditsCheckedAt(next.limits) > creditsCheckedAt(previousCredit.limits))
     ) {
       creditSources.set(key, next);
     }
@@ -1248,7 +1251,7 @@ export function collectProviderUsageLimits(
     const credits =
       snapshot.limits.resetCredits &&
       (!previousCredit ||
-        Date.parse(snapshot.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
+        creditsCheckedAt(snapshot.limits) > creditsCheckedAt(previousCredit.limits))
         ? snapshot
         : (previousCredit ?? null);
     nativeByAccount.set(key, {
@@ -1281,15 +1284,13 @@ export function collectProviderUsageLimits(
           !limitsNotice(account.usageLimits),
       )
       .sort(
-        (a, b) =>
-          Date.parse(b.account.usageLimits.checkedAt) - Date.parse(a.account.usageLimits.checkedAt),
+        (a, b) => creditsCheckedAt(b.account.usageLimits) - creditsCheckedAt(a.account.usageLimits),
       )[0];
     const hubCreditId = hubCredits?.account.usageLimits.resetCredits?.nextCreditId;
     const showHubCredits =
       hubCredits &&
       (!credits ||
-        Date.parse(hubCredits.account.usageLimits.checkedAt) >
-          Date.parse(credits.limits.checkedAt));
+        creditsCheckedAt(hubCredits.account.usageLimits) > creditsCheckedAt(credits.limits));
     const shownCredits = showHubCredits
       ? hubCredits.account.usageLimits.resetCredits
       : credits?.limits.resetCredits;

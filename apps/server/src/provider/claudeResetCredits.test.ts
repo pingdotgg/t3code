@@ -120,6 +120,7 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
       };
       let answer = { status: 200, body: credits as unknown };
       let requests = 0;
+      let checkedAt: string | undefined;
       const client = HttpClient.make((request) => {
         requests += 1;
         return Effect.succeed(
@@ -132,6 +133,7 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
       const makeRead = ClaudeResetCredits.makeClaudeResetCreditsReader("login").pipe(
         Effect.map((readCredits) =>
           readCredits(configDir, "2.1.0").pipe(
+            Effect.tap((result) => Effect.sync(() => (checkedAt = result?.checkedAt))),
             Effect.map((result) => result?.nextCreditId),
             Effect.provideService(HostProcess.Platform, "linux"),
             Effect.provideService(HttpClient.HttpClient, client),
@@ -152,6 +154,7 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
       expect(requests).toBe(3);
       yield* TestClock.adjust("1 minute");
       expect(yield* read).toBe("grant_a");
+      expect(checkedAt).toBe("2026-09-22T12:00:00.000Z");
       expect(requests).toBe(4);
 
       // Another login neither sees these credits nor waits for this login's limit.

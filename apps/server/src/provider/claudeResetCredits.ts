@@ -246,13 +246,14 @@ const requestCreditBlock = Effect.fn("claudeResetCredits.requestCreditBlock")(fu
     yield* HttpClientResponse.filterStatusOk(response),
   );
   return { _tag: "read", block: body.cedar_ember } as const;
-}, Effect.timeout("10 seconds"));
+}, Effect.timeout("9 seconds"));
 
 interface KnownCredits {
   readonly token: string;
   readonly redemptions: number;
   /** Claude's raw answer, so grants still expire while it is reused. */
   readonly block: unknown;
+  readonly checkedAtMs: number;
   readonly retryAtMs: number;
 }
 
@@ -275,10 +276,12 @@ export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsRea
       const stillKnown = (previous: KnownCredits | undefined): KnownCredits =>
         previous?.token === token && previous.redemptions === redemptions
           ? previous
-          : { token, redemptions, block: undefined, retryAtMs: 0 };
+          : { token, redemptions, block: undefined, checkedAtMs: 0, retryAtMs: 0 };
 
       let current = stillKnown(yield* Ref.get(known));
-      if ((yield* Clock.currentTimeMillis) >= current.retryAtMs) {
+      // Claude may answer with the balance from before a redemption made during the request.
+      const askedAtMs = yield* Clock.currentTimeMillis;
+      if (askedAtMs >= current.retryAtMs) {
         const answer = yield* requestCreditBlock(token, version).pipe(
           Effect.orElseSucceed(() => undefined),
         );
@@ -288,17 +291,23 @@ export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsRea
         current = yield* Ref.modify(known, (latest) => {
           let next = stillKnown(latest);
           if (answer?._tag === "read") {
-            next = { ...next, block: answer.block, retryAtMs: 0 };
+            next = { ...next, block: answer.block, checkedAtMs: askedAtMs, retryAtMs: 0 };
           } else if (answer?._tag === "rateLimited") {
             next = { ...next, retryAtMs: nowMs + rateLimitWaitMs(answer.retryAfter, nowMs) };
           }
           return [next, next];
         });
       }
-      return claudeResetCreditsToContract(current.block, yield* Clock.currentTimeMillis);
+      const credits = claudeResetCreditsToContract(current.block, yield* Clock.currentTimeMillis);
+      return (
+        credits && {
+          ...credits,
+          checkedAt: DateTime.formatIso(DateTime.makeUnsafe(current.checkedAtMs)),
+        }
+      );
     },
     // Longer than the request's own timeout, which keeps the last credits.
-    Effect.timeout("15 seconds"),
+    Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
 });

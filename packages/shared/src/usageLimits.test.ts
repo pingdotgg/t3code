@@ -463,6 +463,26 @@ describe("pools", () => {
     const [account] = collectLimitAccounts(input);
     expect(account?.limits.resetCredits?.availableCount).toBe(2);
     expect(account?.redeem).toEqual({ environmentId: "env-b", input: { instanceId: "codex" } });
+
+    // Newer windows that carry credits kept from before the other environment's read.
+    const kept = {
+      ...fresh,
+      usageLimits: {
+        ...fresh.usageLimits,
+        resetCredits: { availableCount: 2, checkedAt: "2026-09-03T10:00:00.000Z" },
+      },
+    };
+    const spent = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [stale] } }],
+        [
+          EnvironmentId.make("env-b"),
+          { entry: { target: { label: "Desktop" } }, serverConfig: { providers: [kept] } },
+        ],
+      ]),
+    )[0];
+    expect(spent?.limits.resetCredits?.availableCount).toBe(0);
+    expect(spent?.redeem).toEqual({ environmentId: "env-a", input: { instanceId: "codex" } });
   });
 
   it("keeps one email in two workspaces apart while merging each workspace's duplicates", () => {
