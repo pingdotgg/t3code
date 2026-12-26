@@ -1,10 +1,13 @@
 import {
+  expandGithubEmojiAliases,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import { markdownTaskMarkerOffset } from "@t3tools/shared/markdownTaskList";
 import type { ReactNode } from "react";
 import { View } from "react-native";
+import { msg, useMessages } from "gt-react-native";
+import { MarkdownDetailsFold } from "../threads/MarkdownDetailsFold";
 import { useProject } from "../../state/entities";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import {
@@ -191,6 +194,25 @@ function PullRequestBodySegmentView(props: {
   const { segment, onTaskListChange } = props;
   const autolinks = useContext(AutolinksContext);
   const githubEmoji = useContext(GithubEmojiContext);
+  const m = useMessages();
+  if (segment.kind === "details") {
+    return (
+      <MarkdownDetailsFold
+        initiallyOpen={segment.open}
+        summary={
+          segment.summary === undefined
+            ? m(msg({ context: "fallback summary of a collapsed section" })`Details`)
+            : githubEmoji
+              ? expandGithubEmojiAliases(segment.summary)
+              : segment.summary
+        }
+      >
+        {segment.segments.map((child) => (
+          <PullRequestBodySegmentView key={child.id} {...props} segment={child} />
+        ))}
+      </MarkdownDetailsFold>
+    );
+  }
   if (segment.kind === "markdown") {
     const prose = nativePullRequestMarkdown(segment.text, autolinks, githubEmoji);
     return (

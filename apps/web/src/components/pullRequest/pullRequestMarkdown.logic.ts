@@ -30,7 +30,11 @@ const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
  */
 export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
   const segments = splitBody(body, markdownReferenceDefinitions);
-  if ((segments.length < 2 && segments[0]?.kind !== "table") || !body.includes("[^"))
+  if (
+    segments.length === 0 ||
+    (segments.length === 1 && segments[0]?.kind === "markdown") ||
+    !body.includes("[^")
+  )
     return segments;
   const labels = markdownFootnoteLabels(body);
   if (labels.length === 0) return segments;
@@ -61,12 +65,14 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
     lineIsMarkdown.set(lineStart, isMarkdown);
     return isMarkdown;
   };
-  const inReadingOrder = (segment: BodySegment): ReadonlyArray<BodySegment> =>
-    segment.kind === "table"
-      ? segment.rows
-          .flat()
-          .flatMap((cell) => cell.segments.filter(readAsMarkdown).flatMap(inReadingOrder))
-      : [segment];
+  const inReadingOrder = (segment: BodySegment): ReadonlyArray<BodySegment> => {
+    if (segment.kind === "details") return segment.segments.flatMap(inReadingOrder);
+    if (segment.kind === "table")
+      return segment.rows
+        .flat()
+        .flatMap((cell) => cell.segments.filter(readAsMarkdown).flatMap(inReadingOrder));
+    return [segment];
+  };
   const cited: string[] = [];
   const withStubs = new Map<BodySegment, PullRequestBodySegment>();
   let added = 0;
@@ -108,15 +114,17 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
     });
   }
   if (cited.length === 0) return segments;
-  const stubbed = (segment: BodySegment): PullRequestBodySegment =>
-    segment.kind === "table"
-      ? {
-          ...segment,
-          rows: segment.rows.map((cells) =>
-            cells.map((cell) => ({ ...cell, segments: cell.segments.map(stubbed) })),
-          ),
-        }
-      : (withStubs.get(segment) ?? segment);
+  const stubbed = (segment: BodySegment): PullRequestBodySegment => {
+    if (segment.kind === "details") return { ...segment, segments: segment.segments.map(stubbed) };
+    if (segment.kind === "table")
+      return {
+        ...segment,
+        rows: segment.rows.map((cells) =>
+          cells.map((cell) => ({ ...cell, segments: cell.segments.map(stubbed) })),
+        ),
+      };
+    return withStubs.get(segment) ?? segment;
+  };
   return [
     ...segments.map(stubbed),
     { id: "footnotes", kind: "markdown", text: body, sourceOffset: 0, footnotes: "only" },

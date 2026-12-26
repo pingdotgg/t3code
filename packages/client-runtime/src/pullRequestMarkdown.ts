@@ -1,5 +1,9 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
-import { blankMarkdownCode, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import {
+  blankMarkdownCode,
+  decodeMarkdownString,
+  markdownLinkDestinationScanner,
+} from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
@@ -28,7 +32,24 @@ export type PullRequestBodySegment =
       readonly id: string;
       readonly kind: "table";
       readonly rows: ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "details";
+      readonly summary?: string;
+      readonly summaryHtml?: string;
+      readonly open: boolean;
+      readonly segments: ReadonlyArray<PullRequestBodySegment>;
     };
+
+/** A task toggle keeps its disclosure open; replacing the disclosure resets it. */
+export function pullRequestDetailsKey(
+  segment: Extract<PullRequestBodySegment, { kind: "details" }>,
+): string {
+  return JSON.stringify(segment, (key, value: unknown) =>
+    key === "text" && typeof value === "string" ? value.replace(/\[[ xX]\]/gu, "[ ]") : value,
+  );
+}
 
 type PullRequestBodyTableCell = {
   readonly header: boolean;
@@ -61,6 +82,12 @@ const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
 const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
 const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
 const HTML_PRE_END_PATTERN = /<\/pre>/iu;
+const DETAILS_START_PATTERN =
+  /^ {0,3}<details(?:[ \t]+open(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s>]+))?)?[ \t]*>(?:[ \t]*<summary>([^\r\n]*?)<\/summary>)?[ \t]*\r?$/iu;
+const DETAILS_STRUCTURE_START_PATTERN =
+  /^ {0,3}<details(?=[ \t>])(?:[^<>"'\r\n]|"[^"\r\n]*"|'[^'\r\n]*')*>/iu;
+const DETAILS_END_PATTERN = /^ {0,3}<\/details>[ \t]*\r?$/iu;
+const DETAILS_SUMMARY_PATTERN = /^ {0,3}<summary>([^\r\n]*?)<\/summary>[ \t]*\r?$/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
@@ -277,6 +304,132 @@ function attachmentFromLine(
   return label ? { url, media, label } : { url, media };
 }
 
+/** Find a complete, standalone details block, leaving fenced examples untouched. */
+function detailsAt(
+  lines: ReadonlyArray<string>,
+  start: number,
+  flowLine: ReturnType<typeof markdownFlowLineLookup>,
+) {
+  const opening = DETAILS_START_PATTERN.exec(lines[start]!);
+  if (opening === null) return null;
+  let depth = 1;
+  let overflow = false;
+  let fence:
+    | { readonly marker: string; readonly itemIndent: number; readonly flushLeft: boolean }
+    | undefined;
+  let comment = false;
+  let pre = false;
+  for (let end = start + 1; end < lines.length; end += 1) {
+    const line = lines[end]!;
+    if (fence !== undefined) {
+      if (fence.itemIndent > 0 && line.trim() && indentColumns(line) < fence.itemIndent) {
+        fence = undefined;
+      } else {
+        if (
+          !fence.flushLeft &&
+          INDENTED_FENCE_CLOSE_PATTERN.test(line) &&
+          flowLine(end + 1) === "code-end"
+        ) {
+          fence = undefined;
+          continue;
+        }
+        const marker =
+          fence.itemIndent === 0
+            ? INDENTED_CODE_PATTERN.test(line)
+              ? null
+              : FENCE_PATTERN.exec(line)
+            : indentColumns(line) <= fence.itemIndent + 3
+              ? FENCE_PATTERN.exec(line.trimStart())
+              : null;
+        if (
+          marker !== null &&
+          !LIST_ITEM_PATTERN.test(line.trimStart()) &&
+          marker[1]?.[0] === fence.marker[0] &&
+          marker[1]!.length >= fence.marker.length &&
+          !marker[2]!.trim()
+        )
+          fence = undefined;
+        continue;
+      }
+    }
+    if (comment) {
+      comment = !line.includes("-->");
+      continue;
+    }
+    if (pre) {
+      pre = !HTML_PRE_END_PATTERN.test(line);
+      continue;
+    }
+    if (HTML_COMMENT_START_PATTERN.test(line)) {
+      comment = !line.includes("-->");
+      continue;
+    }
+    if (HTML_PRE_START_PATTERN.test(line)) {
+      pre = !HTML_PRE_END_PATTERN.test(line);
+      continue;
+    }
+    const marker = INDENTED_CODE_PATTERN.test(line) ? null : FENCE_PATTERN.exec(line);
+    if (marker !== null && !(marker[1]![0] === "`" && marker[2]!.includes("`"))) {
+      const ordered = LIST_ITEM_PATTERN.exec(line)?.[1];
+      const canBeProse = ordered !== undefined && ordered !== "1";
+      const canBeNested = !line.startsWith(marker[1]!);
+      const kind = canBeProse || canBeNested ? flowLine(end + 1) : undefined;
+      if ((canBeProse && (kind === "paragraph" || kind === "inline-code")) || kind === "code-end")
+        continue;
+      fence = {
+        marker: marker[1]!,
+        itemIndent: LIST_ITEM_PATTERN.test(line) ? line.indexOf(marker[1]!) : 0,
+        flushLeft: line.startsWith(marker[1]!),
+      };
+      continue;
+    }
+    if (DETAILS_STRUCTURE_START_PATTERN.test(line) && !/<\/details[ \t]*>/iu.test(line)) {
+      // Bound recursive rendering for deeply nested, untrusted descriptions.
+      if (++depth > 32) overflow = true;
+    } else if (DETAILS_END_PATTERN.test(line) && --depth === 0) {
+      let contentStart = start + 1;
+      let summary = opening[1];
+      let supported = !overflow;
+      if (summary === undefined) {
+        while (contentStart < end && BLANK_LINE_PATTERN.test(lines[contentStart]!))
+          contentStart += 1;
+        summary = DETAILS_SUMMARY_PATTERN.exec(lines[contentStart] ?? "")?.[1];
+        supported &&=
+          summary !== undefined || !/^ {0,3}<summary\b/iu.test(lines[contentStart] ?? "");
+        if (summary !== undefined) contentStart += 1;
+      }
+      const tag = opening[0].slice(0, opening[0].indexOf(">") + 1);
+      const tags = summary?.match(/<[^<>]*>/gu) ?? [];
+      const summaryHtml = tags.length > 0;
+      supported &&= tags.every((tag) => /^<\/?(?:b|strong|i|em|s|del|code|sub|sup)>$/iu.test(tag));
+      return {
+        end,
+        contentStart,
+        // Native labels need plain text. Keep the original markup for the web renderer.
+        summary:
+          summary === undefined
+            ? undefined
+            : decodeMarkdownString(summary.replace(/<[^<>]*>/gu, "").replace(/\\/gu, "\\\\")),
+        summaryHtml: summaryHtml ? summary : undefined,
+        supported,
+        open: /\sopen(?:\s|=|>)/iu.test(tag),
+      };
+    }
+  }
+  return overflow ? { end: lines.length - 1, supported: false as const } : null;
+}
+
+function containsAttachment(segments: ReadonlyArray<PullRequestBodySegment>): boolean {
+  return segments.some((segment) =>
+    segment.kind === "attachment"
+      ? true
+      : segment.kind === "details"
+        ? containsAttachment(segment.segments)
+        : segment.kind === "table" &&
+          segment.rows.some((row) => row.some((cell) => containsAttachment(cell.segments))),
+  );
+}
+
 export function makePullRequestMediaKindAtom(
   fetchMedia: (
     url: string,
@@ -381,9 +534,7 @@ function mediaTableAt(
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
   const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, resolveUrl);
-  const hasMedia = rows?.some((cells) =>
-    cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
-  );
+  const hasMedia = rows?.some((cells) => cells.some((cell) => containsAttachment(cell.segments)));
   return { end, rows: hasMedia ? rows : null };
 }
 
@@ -396,6 +547,12 @@ function withDefinitions(
   definitions: string,
 ): PullRequestBodySegment {
   if (segment.kind === "attachment") return segment;
+  if (segment.kind === "details") {
+    return {
+      ...segment,
+      segments: segment.segments.map((inner) => withDefinitions(inner, definitions)),
+    };
+  }
   if (segment.kind === "table") {
     return {
       ...segment,
@@ -429,6 +586,7 @@ function segmentsWithReferences(segments: ReadonlyArray<PullRequestBodySegment>)
   let count = 0;
   for (const segment of segments) {
     if (segment.kind === "markdown") count += segment.text.includes("[") ? 1 : 0;
+    else if (segment.kind === "details") count += segmentsWithReferences(segment.segments);
     else if (segment.kind === "table") {
       for (const cells of segment.rows)
         for (const cell of cells) count += segmentsWithReferences(cell.segments);
@@ -509,9 +667,11 @@ function splitBodyAt(
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
+  let detailsFlowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   // A lookup of its own, so settling a comment never spends the parse budget of the checks above.
   let commentLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
+  let detailsScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
@@ -619,6 +779,53 @@ function splitBodyAt(
       openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
       continue;
+    }
+
+    if (index > detailsScannedThrough && DETAILS_START_PATTERN.test(line)) {
+      const details = detailsAt(lines, index, (lineNumber) =>
+        (detailsFlowLine ??= markdownFlowLineLookup(body))(lineNumber),
+      );
+      if (details === null) {
+        // A later complete block can still be extracted. The depth limit bounds retries.
+        detailsScannedThrough = index;
+      } else if (!details.supported) {
+        // Keep unsupported or over-depth folds and their contents together as Markdown.
+        // Splitting their children would detach media from the enclosing fold.
+        for (; index < details.end; index += 1) {
+          markdown.push(lines[index]!);
+          lineStart += lines[index]!.length + 1;
+        }
+        markdown.push(lines[index]!);
+        continue;
+      } else {
+        const contentOffset =
+          lineStart +
+          lines.slice(index, details.contentStart).reduce((n, part) => n + part.length + 1, 0);
+        const children = splitBodyAt(
+          lines.slice(details.contentStart, details.end).join("\n"),
+          contentOffset,
+          resolveUrl,
+        );
+        if (containsAttachment(children)) {
+          flushMarkdown();
+          segments.push({
+            id: `details:${segments.length}`,
+            kind: "details",
+            ...(details.summary === undefined ? {} : { summary: details.summary }),
+            ...(details.summaryHtml ? { summaryHtml: details.summaryHtml } : {}),
+            open: details.open,
+            segments: children,
+          });
+          for (; index < details.end; index += 1) lineStart += lines[index]!.length + 1;
+          continue;
+        }
+        for (; index < details.end; index += 1) {
+          markdown.push(lines[index]!);
+          lineStart += lines[index]!.length + 1;
+        }
+        markdown.push(lines[index]!);
+        continue;
+      }
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {

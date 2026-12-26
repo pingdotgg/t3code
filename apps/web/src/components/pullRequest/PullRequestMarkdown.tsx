@@ -2,7 +2,11 @@ import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon, PaperclipIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
-import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  expandGithubEmojiAliases,
+  makePullRequestMediaKindAtom,
+  pullRequestDetailsKey,
+} from "@t3tools/client-runtime/pull-request-markdown";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -16,6 +20,7 @@ import { PULL_REQUESTS_PANEL_REF } from "~/rightPanelStore";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { markdownImageSource } from "../chat/ChatMarkdownMedia";
+import { MarkdownDetails } from "../chat/MarkdownDetails";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
   pullRequestFootnoteExtensions,
@@ -112,6 +117,45 @@ function PullRequestBodySegmentView({
   const context = useContext(PullRequestMarkdownContext);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const repository = context?.repository ?? undefined;
+  if (segment.kind === "details") {
+    // Task changes should keep this section open while replacement sections get a fresh state.
+    return (
+      <MarkdownDetails key={pullRequestDetailsKey(segment)} open={segment.open}>
+        {segment.summary === undefined ? null : (
+          <summary>
+            {segment.summaryHtml ? (
+              <ChatMarkdown
+                text={segment.summaryHtml}
+                {...(context
+                  ? { extensions: { githubEmoji: context.extensions.githubEmoji ?? false } }
+                  : {})}
+                cwd={cwd}
+                environmentId={environmentId}
+                inline
+              />
+            ) : context?.extensions.githubEmoji ? (
+              expandGithubEmojiAliases(segment.summary)
+            ) : (
+              segment.summary
+            )}
+          </summary>
+        )}
+        <div className="space-y-3">
+          {segment.segments.map((child) => (
+            <PullRequestBodySegmentView
+              key={child.id}
+              segment={child}
+              cwd={cwd}
+              environmentId={environmentId}
+              threadRef={threadRef}
+              lineBreaks={lineBreaks}
+              onTaskListChange={onTaskListChange}
+            />
+          ))}
+        </div>
+      </MarkdownDetails>
+    );
+  }
   if (segment.kind === "table") {
     return (
       <div className="space-y-3">

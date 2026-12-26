@@ -39,6 +39,302 @@ const split = (body: string) =>
   });
 
 describe("pull request body segmentation", () => {
+  it("keeps video attachments inside a details section", () => {
+    const body = [
+      "Before",
+      "",
+      "<details open>",
+      "<summary>Videos</summary>",
+      "",
+      "First caption",
+      "",
+      "https://example.com/first.mp4",
+      "",
+      '<video src="https://example.com/second.mp4"></video>',
+      "",
+      "</details>",
+      "",
+      "After",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "details", "markdown"]);
+    const details = segments[1];
+    expect(details?.kind === "details" && details.summary).toBe("Videos");
+    expect(details?.kind === "details" && details.open).toBe(true);
+    expect(details?.kind === "details" && details.segments.map((segment) => segment.kind)).toEqual([
+      "markdown",
+      "attachment",
+      "attachment",
+    ]);
+  });
+
+  it.each([
+    ["<details><summary>Videos</summary>", "Videos"],
+    ["<details>\n<summary>Before & after</summary>", "Before & after"],
+    ["<details>\n<summary>Before &amp; after</summary>", "Before & after"],
+    ["<details>\n<summary>Latency &lt; 1s \\ :rocket:</summary>", "Latency < 1s \\ :rocket:"],
+  ])("keeps media inside details opened as %j", (opening, summary) => {
+    const segments = split(`${opening}\n\nCaption\n\nhttps://example.com/a.mp4\n\n</details>`);
+    expect(segments).toMatchObject([
+      {
+        kind: "details",
+        summary,
+        open: false,
+        segments: [{ kind: "markdown" }, { kind: "attachment" }],
+      },
+    ]);
+  });
+
+  it("preserves nested details and source offsets with CRLF and shared references", () => {
+    const body = [
+      "<details>",
+      "<summary>Outer</summary>",
+      "",
+      "<details open>",
+      "<summary>Inner</summary>",
+      "",
+      "- [ ] Check [reference][ref]",
+      "",
+      "https://example.com/demo.mp4",
+      "",
+      "</details>",
+      "</details>",
+      "",
+      "[ref]: https://example.com/target",
+    ].join("\r\n");
+    const outer = split(body)[0];
+    expect(outer?.kind === "details" && outer.summary).toBe("Outer");
+    const inner = outer?.kind === "details" ? outer.segments[0] : undefined;
+    expect(inner?.kind === "details" && inner.summary).toBe("Inner");
+    const prose = inner?.kind === "details" ? inner.segments[0] : undefined;
+    expect(prose?.kind).toBe("markdown");
+    if (prose?.kind !== "markdown") throw new Error("Missing details prose");
+    expect(prose.text).toContain("[ref]: https://example.com/target");
+    expect(prose.sourceOffset + prose.text.indexOf("- [ ] Check")).toBe(
+      body.indexOf("- [ ] Check"),
+    );
+  });
+
+  it("keeps outer media inside details when a nested summary contains HTML", () => {
+    const body = [
+      "<details>",
+      "<summary>Outer</summary>",
+      "",
+      "<details><summary><b>Inner</b></summary>",
+      "",
+      "https://example.com/inner.mp4",
+      "",
+      "</details>",
+      "",
+      "https://example.com/outer.mp4",
+      "",
+      "</details>",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["details"]);
+    const outer = segments[0];
+    expect(outer?.kind === "details" && outer.segments).toContainEqual(
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/outer.mp4" }),
+    );
+  });
+
+  it.each([
+    ["<details>", "<summary><b>Outer</b></summary>"],
+    ["<details><summary><b>Outer</b></summary>"],
+  ])("keeps nested media inside a formatted summary opened as %j", (...opening) => {
+    const body = [
+      ...opening,
+      "",
+      "<details>",
+      "<summary>Inner</summary>",
+      "",
+      "https://example.com/inner.mp4",
+      "",
+      "</details>",
+      "",
+      "</details>",
+      "",
+      "https://example.com/outside.mp4",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments).toMatchObject([
+      {
+        kind: "details",
+        summary: "Outer",
+        summaryHtml: "<b>Outer</b>",
+        segments: [
+          {
+            kind: "details",
+            summary: "Inner",
+            segments: [
+              expect.objectContaining({ kind: "attachment", url: "https://example.com/inner.mp4" }),
+            ],
+          },
+        ],
+      },
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/outside.mp4" }),
+    ]);
+  });
+
+  it("provides decoded text for native summary labels", () => {
+    expect(
+      split(
+        "<details>\n<summary><b>A &amp; B</b></summary>\n\nhttps://example.com/a.mp4\n\n</details>",
+      )[0],
+    ).toMatchObject({
+      kind: "details",
+      summary: "A & B",
+      summaryHtml: "<b>A &amp; B</b>",
+    });
+  });
+
+  it("keeps over-depth media in Markdown and extracts later siblings", () => {
+    const fold =
+      "<details>\n".repeat(33) + "\nhttps://example.com/a.mp4\n\n" + "</details>\n".repeat(33);
+    expect(split(fold + "\nhttps://example.com/b.mp4")).toMatchObject([
+      { kind: "markdown" },
+      { kind: "attachment", url: "https://example.com/b.mp4" },
+    ]);
+  });
+
+  it("keeps unsupported summaries and their nested content together", () => {
+    const fold = [
+      "<details>",
+      '<summary><a href="https://example.com">Outer</a></summary>',
+      "",
+      "https://example.com/inside.mp4",
+      "",
+      "</details>",
+    ].join("\n");
+    const segments = split(fold + "\n\nhttps://example.com/outside.mp4");
+    expect(segments).toMatchObject([
+      { kind: "markdown", text: expect.stringContaining(fold) },
+      { kind: "attachment", url: "https://example.com/outside.mp4" },
+    ]);
+  });
+
+  it("keeps videos inside details after a list-continuation fence closes", () => {
+    const body = [
+      "<details>",
+      "<summary>Demo</summary>",
+      "",
+      "- List",
+      "",
+      "  ```md",
+      "  example",
+      "    ```",
+      "",
+      "https://example.com/real.mp4",
+      "</details>",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["details"]);
+    const details = segments[0];
+    if (details?.kind !== "details") throw new Error("Missing details");
+    expect(details.segments).toContainEqual(
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/real.mp4" }),
+    );
+  });
+
+  it("keeps a complete details block after an unclosed opener", () => {
+    const body = [
+      "<details>",
+      "<summary>Outer</summary>",
+      "",
+      "Unclosed",
+      "",
+      "<details>",
+      "<summary>Inner</summary>",
+      "",
+      "https://example.com/real.mp4",
+      "</details>",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "details"]);
+    const details = segments[1];
+    if (details?.kind !== "details") throw new Error("Missing details");
+    expect(details.summary).toBe("Inner");
+    expect(details.segments).toContainEqual(
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/real.mp4" }),
+    );
+  });
+
+  it("ends details at a numbered paragraph's apparent fence", () => {
+    const body = [
+      "<details>",
+      "<summary>Videos</summary>",
+      "",
+      "https://example.com/inside.mp4",
+      "",
+      "Paragraph",
+      "2. ```html",
+      "   </details>",
+      "",
+      "https://example.com/outside.mp4",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["details", "attachment"]);
+    const details = segments[0];
+    if (details?.kind !== "details") throw new Error("Missing details");
+    expect(details.segments).toContainEqual(
+      expect.objectContaining({ kind: "attachment", url: "https://example.com/inside.mp4" }),
+    );
+    expect(segments[1]).toMatchObject({
+      kind: "attachment",
+      url: "https://example.com/outside.mp4",
+    });
+  });
+
+  it("leaves details without media and fenced examples unchanged", () => {
+    const body = "<details>\n<summary>Notes</summary>\n\n```html\n</details>\n```\n\n</details>";
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+    ]);
+    const example =
+      "```html\n<details>\n<summary>Videos</summary>\nhttps://example.com/a.mp4\n</details>\n```";
+    expect(split(example)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: example, sourceOffset: 0 },
+    ]);
+  });
+
+  it.each([
+    ["HTML comment", ["<!--", "</details>", "https://example.com/example.mp4", "-->"]],
+    ["list fence", ["- ```html", "  </details>", "  https://example.com/example.mp4", "  ```"]],
+    ["numbered list fence", ["1. ```html", "   </details>", "   ```"]],
+    ["tab-indented fence", ["```html", "\t```", "</details>", "```"]],
+    ["indented fence example", ["\t```", "ordinary text"]],
+  ] as const)("ignores closing tags inside %s while finding the end of details", (_, example) => {
+    const body = [
+      "<details>",
+      "<summary>Videos</summary>",
+      "",
+      ...example,
+      "",
+      "https://example.com/real.mp4",
+      "",
+      "</details>",
+    ].join("\n");
+    const segments = split(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["details"]);
+    const details = segments[0];
+    if (details?.kind !== "details") throw new Error("Missing details");
+    expect(details.segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment"]);
+    expect(details.segments[0]).toMatchObject({ kind: "markdown" });
+    expect(details.segments[1]).toMatchObject({
+      kind: "attachment",
+      url: "https://example.com/real.mp4",
+    });
+  });
+
+  it("handles deeply nested details without overflowing the stack", () => {
+    const body = [
+      ...Array<string>(100).fill("<details>"),
+      "https://example.com/demo.mp4",
+      ...Array<string>(100).fill("</details>"),
+    ].join("\n");
+    expect(() => split(body)).not.toThrow();
+  });
+
   it("lifts a GitHub upload without guessing its type and keeps the prose around it", () => {
     expect(
       split(
@@ -508,6 +804,13 @@ describe("media tables", () => {
       ],
       [[`attachment:${before}`], [`attachment:${after}`]],
     ]);
+    const folded = split(
+      `<table>\n<tr><td>Before</td><td>After</td></tr>\n<tr><td>\n<details>\n<summary>Demo</summary>\n\n${before}\n\n</details>\n</td><td>Pending</td></tr>\n</table>`,
+    );
+    expect(folded.map((segment) => segment.kind)).toEqual(["table"]);
+    const foldedTable = folded[0]!;
+    if (foldedTable.kind !== "table") throw new Error("expected a table segment");
+    expect(foldedTable.rows[1]![0]!.segments.map((segment) => segment.kind)).toEqual(["details"]);
   });
 });
 
@@ -591,6 +894,19 @@ describe("change request media urls", () => {
     ).toMatchObject([
       { kind: "attachment", media: "video", label: "clip", url: project + upload("clip.mp4") },
       { kind: "markdown", text: `![shot](${upload("shot.png")})` },
+    ]);
+    const folded = ["<details>", "<summary>Demo</summary>", "", body, "", "</details>"].join("\n");
+    expect(
+      splitPullRequestBody(
+        folded,
+        () => [],
+        (url) => resolveChangeRequestMediaUrl(url, changeRequest),
+      ),
+    ).toMatchObject([
+      {
+        kind: "details",
+        segments: [{ kind: "attachment", url: project + upload("clip.mp4") }, { kind: "markdown" }],
+      },
     ]);
     expect(splitPullRequestBody(body, () => [])).toMatchObject([{ kind: "markdown", text: body }]);
   });

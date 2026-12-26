@@ -4,6 +4,7 @@ import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference"
 import {
   expandGithubEmojiAliasesInMarkdown,
   makePullRequestMediaKindAtom,
+  pullRequestDetailsKey,
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
@@ -33,6 +34,7 @@ import { useAssetUrlState } from "../../state/assets.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
@@ -285,6 +287,8 @@ function collectGalleryItems(
     for (const seg of list) {
       if (seg.kind === "attachment" && seg.media !== "video") {
         add(seg.url, seg.label);
+      } else if (seg.kind === "details") {
+        visit(seg.segments);
       } else if (seg.kind === "table") {
         for (const row of seg.rows) {
           for (const cell of row) visit(cell.segments);
@@ -294,6 +298,38 @@ function collectGalleryItems(
   };
   visit(segments);
   return { items, indexByUrl };
+}
+
+const DETAILS_FALLBACK_SUMMARY = msg({
+  context: "fallback summary of a collapsed section",
+})`Details`;
+
+function ForgeDetails(props: {
+  readonly open: boolean;
+  readonly summary: string | undefined;
+  readonly children: React.ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(props.open);
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <View layout={{ gap: 8 }}>
+      <Pressable
+        onPress={() => setExpanded((value) => !value)}
+        layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}
+      >
+        <Icon
+          name={expanded ? "chevron.down" : "chevron.right"}
+          size={12}
+          color={theme.iconSubtle}
+        />
+        <Text fontSize={14} color={theme.primary} iosRenderer="label">
+          {props.summary ?? m(DETAILS_FALLBACK_SUMMARY)}
+        </Text>
+      </Pressable>
+      {expanded ? props.children : null}
+    </View>
+  );
 }
 
 /**
@@ -363,6 +399,17 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
 
   const renderSegments = (list: ReadonlyArray<PullRequestBodySegment>) =>
     list.map((segment) => {
+      if (segment.kind === "details") {
+        return (
+          <ForgeDetails
+            key={pullRequestDetailsKey(segment)}
+            open={segment.open}
+            summary={segment.summary}
+          >
+            {renderSegments(segment.segments)}
+          </ForgeDetails>
+        );
+      }
       if (segment.kind === "markdown") {
         return (
           <Markdown
