@@ -317,6 +317,7 @@ it.effect.each([
     pushHead: false,
   },
   { head: "fork/web", base: "unavailable", fork: "unavailable", mergeability: "conflicting" },
+  { head: "fork/web", base: "write", fork: "rate-limited", mergeability: "conflicting" },
   { head: "fork/web", base: "write", fork: "none", mergeability: "mergeable", forkRead: false },
 ] as const)(
   "reports push access to a $mergeability pull request from $head as $pushHead ($base, $fork)",
@@ -345,9 +346,19 @@ it.effect.each([
             getMergeability: () => Effect.succeed(mergeability),
             listChecks: () => Effect.succeed([]),
             getRepositoryPermission: ({ repository }) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
                 read.push(repository);
-                return repository === "acme/web" ? base : fork;
+                const answer = repository === "acme/web" ? base : fork;
+                return answer === "rate-limited"
+                  ? Effect.fail(
+                      new BitbucketApi.BitbucketResponseError({
+                        operation: "request",
+                        status: 429,
+                        responseBodyLength: 0,
+                        retryAt: 120_000,
+                      }),
+                    )
+                  : Effect.succeed(answer);
               }),
           }),
         ),

@@ -344,15 +344,16 @@ export const make = Effect.gen(function* () {
               const head = pullRequest.headRepositoryNameWithOwner;
               // Only resolving conflicts asks who may push to a fork, so the fork's permission
               // is read for an open conflicting pull request from one and for nothing else.
-              const fork: Effect.Effect<
-                RepositoryPermission | null | undefined,
-                BitbucketPullRequestApi.BitbucketPullRequestApiError
-              > =
+              // Any failure, a rate limit included, leaves the answer unknown: the detail is
+              // already read, and the API layer has recorded the host's retry window.
+              const fork: Effect.Effect<RepositoryPermission | null | undefined> =
                 head !== null &&
                 !sameRepository(pullRequest) &&
                 pullRequest.state === "open" &&
                 mergeability === "conflicting"
-                  ? recoverRead(api.getRepositoryPermission({ repository: head }), null)
+                  ? api
+                      .getRepositoryPermission({ repository: head })
+                      .pipe(Effect.orElseSucceed(() => null))
                   : Effect.undefined;
               return Effect.map(fork, (answer) => [...read, answer] as const);
             }),
