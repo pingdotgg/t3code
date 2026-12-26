@@ -722,6 +722,7 @@ export class VoiceInputController {
           }));
       } catch (error) {
         if (this.isCurrent(operationToken)) {
+          let failure = transcriptionFailure(error);
           if (
             this.dependencies.retryFailedRecording &&
             errorCode(error) !== "preparation-failed" &&
@@ -733,8 +734,10 @@ export class VoiceInputController {
               ownerKey: capturedDraft.ownerKey,
               transcription,
             };
+            // Clients offer "Record again" without this code, though the audio is still here.
+            failure = { code: "transcription-failed", ...failure };
           }
-          this.setFailure(transcriptionFailure(error), "retry");
+          this.setFailure(failure, "retry");
         }
         return;
       }

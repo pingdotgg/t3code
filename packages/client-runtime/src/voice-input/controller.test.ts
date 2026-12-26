@@ -228,7 +228,9 @@ describe("environment voice input", () => {
     };
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
-      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(
+        new VoiceTranscriptionError({ code: "unavailable", message: "Speech is turned off." }),
+      )
       .mockResolvedValueOnce("kept text");
     const harness = createHarness({
       retryFailedRecording: true,
@@ -243,7 +245,12 @@ describe("environment voice input", () => {
     });
     await harness.controller.start();
     await harness.controller.stop();
-    expect(harness.controller.currentState.phase).toBe("error");
+    // The refusal's reason, with the code that offers Retry rather than Record again.
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Speech is turned off.",
+      errorCode: "transcription-failed",
+    });
     expect(harness.deleted).toEqual([]);
     await harness.controller.start();
     expect(harness.commits[0]?.text).toBe("hello kept text");
