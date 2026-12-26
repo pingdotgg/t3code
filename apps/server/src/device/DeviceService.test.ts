@@ -1524,7 +1524,7 @@ describe("agent session release on close", () => {
           booted: true,
           physical: false,
         };
-        const { service, devices } = yield* fixture(
+        const { service, devices, closedSessions } = yield* fixture(
           Effect.void,
           undefined,
           false,
@@ -1552,6 +1552,18 @@ describe("agent session release on close", () => {
         expect(devices[0]?.booted).toBe(false);
         expect(Exit.isSuccess(exit)).toBe(true);
         expect((yield* service.state).sessions).toEqual([]);
+
+        // The session left behind still holds the device, so the next thread to open it ends it.
+        devices[0] = simulator;
+        yield* service.open({
+          threadId: ThreadId.make("next"),
+          deviceId: simulator.id,
+          platform: "ios",
+        });
+        const left = yield* agentDeviceSession(threadId, LOCAL_DEVICE_HOST_ID, simulator.id).pipe(
+          Effect.provide(NodeCrypto.layer),
+        );
+        expect(closedSessions).toMatchObject([{ params: { command: "close", session: left } }]);
       }),
   );
 

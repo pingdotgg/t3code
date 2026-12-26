@@ -52,6 +52,9 @@ const PREVIEW_TIMEOUT = Duration.seconds(20);
 const decodeServeSimApi = Schema.decodeUnknownEffect(
   Schema.Struct({ device: Schema.NonEmptyString }),
 );
+const ServeSimGrid = Schema.Struct({
+  devices: Schema.Array(Schema.Struct({ device: Schema.String, state: Schema.String })),
+});
 const decodeServeEmuApi = Schema.decodeUnknownEffect(
   Schema.Struct({ serial: Schema.NonEmptyString }),
 );
@@ -759,6 +762,29 @@ export const make = Effect.fn("EasDeviceHost.make")(function* (config: EasDevice
                 }),
             ),
           ),
+      }),
+    simulatorIsOff: (deviceId) =>
+      Option.match(sessionFor(deviceId), {
+        onNone: () => Effect.succeed(false),
+        onSome: (session) =>
+          http
+            .execute(
+              HttpClientRequest.get(`${session.preview.origin}/grid/api`).pipe(
+                HttpClientRequest.bearerToken(Redacted.value(session.preview.token)),
+              ),
+            )
+            .pipe(
+              Effect.flatMap(HttpClientResponse.filterStatusOk),
+              Effect.flatMap(HttpClientResponse.schemaBodyJson(ServeSimGrid)),
+              Effect.scoped,
+              Effect.timeout(PREVIEW_TIMEOUT),
+              Effect.map(({ devices }) =>
+                devices.some(
+                  (device) => device.device === session.remoteDeviceId && device.state !== "Booted",
+                ),
+              ),
+              Effect.orElseSucceed(() => false),
+            ),
       }),
     screenshot: (device) =>
       Option.match(sessionFor(device.id), {

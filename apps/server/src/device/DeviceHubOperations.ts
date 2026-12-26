@@ -659,6 +659,19 @@ export const makeDeviceHubOperations = (options: {
     },
   );
 
+  const simulatorIsOff = Effect.fn("DeviceHubOperations.simulatorIsOff")(function* (udid: string) {
+    return yield* hubJson(
+      HttpClientRequest.get(`${origin}/api/devices`),
+      HubDeviceList,
+      "read simulator state",
+    ).pipe(
+      Effect.map(
+        ({ simulators }) => simulators.find((device) => device.id === udid)?.booted === false,
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
   const defaultDisplayScreenshot = Effect.fn("DeviceHubOperations.defaultDisplayScreenshot")(
     function* (udid: string) {
       const capture = yield* run("sh", ["-c", DEFAULT_DISPLAY_SCREENSHOT, "sh", udid], {
@@ -712,5 +725,5 @@ export const makeDeviceHubOperations = (options: {
       );
 
   // serve-sim's start boots a simulator that is off and waits for its boot to finish.
-  return { list, boot, attach, shutdown, screenshot, fixedIdPlatforms: ["ios"] };
+  return { list, boot, attach, shutdown, simulatorIsOff, screenshot, fixedIdPlatforms: ["ios"] };
 };

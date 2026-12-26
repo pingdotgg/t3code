@@ -321,6 +321,7 @@ interface BoundLauncher {
   readonly launcher: string;
   readonly hostId: DeviceHostId;
   readonly deviceId: DeviceId;
+  readonly platform: DevicePlatform;
 }
 
 export interface AgentDeviceLaunchers {
@@ -402,21 +403,62 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const boundLaunchers = new Map<string, BoundLauncher>();
   /** Launchers on a session the host leases to every thread; the host ends it, not a retiring thread. */
   const hostSessionLaunchers = new Set<string>();
+  /** Agent-device sessions left on simulators that were off, still holding their device. */
+  const unreleasedSessions = new Map<string, { hostId: DeviceHostId; deviceId: DeviceId }>();
+  // agent-device boots a simulator that is off to close the session's app, so that session waits
+  // for the device's next open.
+  const releaseAgentSession = Effect.fn("DeviceService.releaseAgentSession")(function* (
+    ready: DeviceHost.DeviceHostReady,
+    session: string,
+    { hostId, deviceId, platform }: Pick<DeviceSession, "hostId" | "deviceId" | "platform">,
+  ) {
+    if (!ready.releaseAgentSession) return;
+    if (
+      platform === "ios" &&
+      (yield* ready.devices.simulatorIsOff?.(deviceId) ?? Effect.succeed(false))
+    ) {
+      unreleasedSessions.set(session, { hostId, deviceId });
+      return;
+    }
+    yield* ready.releaseAgentSession(session, deviceId);
+    unreleasedSessions.delete(session);
+  });
+  const releaseLeftSessions = Effect.fn("DeviceService.releaseLeftSessions")(function* (
+    opened: DeviceSession,
+  ) {
+    const left = [...unreleasedSessions].filter(
+      ([, device]) => device.hostId === opened.hostId && device.deviceId === opened.deviceId,
+    );
+    if (left.length === 0) return;
+    const own = yield* agentDeviceSession(opened.threadId, opened.hostId, opened.deviceId).pipe(
+      Effect.provideService(Digest.Digest, digest),
+    );
+    const ready = yield* hosts.get(opened.hostId)?.current ?? Effect.succeed(null);
+    for (const [session] of left) {
+      unreleasedSessions.delete(session);
+      // The reopening thread takes its own session up again.
+      if (session === own || !ready) continue;
+      yield* releaseAgentSession(ready, session, opened).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not end the agent-device session", { session, cause }),
+        ),
+      );
+    }
+  });
   // The daemon connection the server already holds ends a session without spawning the CLI, which
   // is left for hosts that have none now.
   const releaseLauncher = Effect.fn("DeviceService.releaseLauncher")(function* (
     session: string,
-    { launcher, hostId, deviceId }: BoundLauncher,
+    bound: BoundLauncher,
   ) {
-    const ready = yield* hosts.get(hostId)?.current ?? Effect.succeed(null);
+    const { launcher } = bound;
+    const ready = yield* hosts.get(bound.hostId)?.current ?? Effect.succeed(null);
     if (!ready?.releaseAgentSession) return yield* launchers?.release?.(launcher) ?? Effect.void;
-    yield* ready
-      .releaseAgentSession(session, deviceId)
-      .pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not end the agent-device session", { launcher, cause }),
-        ),
-      );
+    yield* releaseAgentSession(ready, session, bound).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not end the agent-device session", { launcher, cause }),
+      ),
+    );
   });
   // Binding and pruning read sessions under the lock, so neither acts on a session list the other has outdated.
   // A retired session's agent-device session ends before its launcher goes, and a reopen of the same
@@ -1151,6 +1193,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               hostLabel: host.label,
               reason: "Host configuration changed. Retry the operation.",
             });
+          yield* releaseLeftSessions(session);
           yield* publish((current) => {
             const replaced = current.sessions.find(
               (existing) =>
@@ -1267,7 +1310,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 session.hostId,
                 session.deviceId,
               ).pipe(Effect.provideService(Digest.Digest, digest));
-              yield* ready.releaseAgentSession(name, session.deviceId);
+              yield* releaseAgentSession(ready, name, session);
             }
           }
           if (input.shutdown) {
@@ -1414,7 +1457,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           const name = yield* agentDeviceSession(claim.threadId, claim.hostId, claim.deviceId).pipe(
             Effect.provideService(Digest.Digest, digest),
           );
-          yield* ready.releaseAgentSession(name, claim.deviceId);
+          yield* releaseAgentSession(ready, name, claim);
         }
         yield* publish((current) => ({
           ...current,
@@ -1621,20 +1664,19 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         return yield* launcherLock.withPermit(
           Effect.gen(function* () {
             const { state } = yield* SynchronizedRef.get(stateRef);
-            if (
-              !state.sessions.some(
-                (live) =>
-                  live.threadId === target.threadId &&
-                  live.hostId === target.hostId &&
-                  live.deviceId === target.deviceId,
-              )
-            )
-              return Option.none();
+            const live = state.sessions.find(
+              (live) =>
+                live.threadId === target.threadId &&
+                live.hostId === target.hostId &&
+                live.deviceId === target.deviceId,
+            );
+            if (!live) return Option.none();
             const launcher = yield* launchers.bind({ session, targetArgs });
             boundLaunchers.set(session, {
               launcher,
               hostId: target.hostId,
               deviceId: target.deviceId,
+              platform: live.platform,
             });
             return Option.some(launcher);
           }),

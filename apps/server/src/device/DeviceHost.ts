@@ -131,6 +131,8 @@ export interface DeviceOperations {
     readonly id: string;
     readonly platform: DevicePlatform;
   }) => Effect.Effect<void, DeviceOperationError>;
+  /** Reads an iOS simulator's power state now; one that cannot be read counts as on. */
+  readonly simulatorIsOff?: (deviceId: string) => Effect.Effect<boolean>;
   readonly screenshot: (device: HostDevice) => Effect.Effect<Uint8Array, DeviceOperationError>;
   /**
    * For hosts that run one agent-device daemon per device instead of one per
