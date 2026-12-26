@@ -1,3 +1,6 @@
+import { machineSwitchDraftBlocker } from "@t3tools/client-runtime/secret-request";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { composerDraftsAtom } from "../../state/composerDrafts.ts";
 import { connectedEnvironmentIdsAtom } from "../../state/threadList.ts";
 import { handoffDestinations } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
@@ -63,7 +66,12 @@ export function ThreadHandoffSheet() {
   const shell = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
   const waitsForWork = shell !== null && threadMoveWaitsForWork(shell);
   const connected = useAtomValue(connectedEnvironmentIdsAtom);
-  const blocked = outboxWaiting || waitsForWork || !connected.includes(environmentId);
+  const draftKey = scopedThreadKey({ environmentId, threadId });
+  const draftBlocker = useAtomValue(composerDraftsAtom, (drafts) =>
+    waitForPrompt ? machineSwitchDraftBlocker(drafts[draftKey]?.text ?? "", m) : null,
+  );
+  const blocked =
+    draftBlocker !== null || outboxWaiting || waitsForWork || !connected.includes(environmentId);
   const { presentation, summary } = useConnectionSummary(environmentId);
   const hostLabel = presentation?.entry.target.label;
   const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
@@ -142,6 +150,11 @@ export function ThreadHandoffSheet() {
       {waitsForWork ? (
         <Text fontSize={14} color={theme.secondary}>
           {m(msg("This thread is still working. Stop it or let it finish, then move it."))}
+        </Text>
+      ) : null}
+      {draftBlocker !== null ? (
+        <Text fontSize={14} color={theme.danger}>
+          {draftBlocker}
         </Text>
       ) : null}
       {outboxWaiting ? (

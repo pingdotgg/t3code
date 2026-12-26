@@ -1,3 +1,5 @@
+import { machineSwitchDraftBlocker } from "@t3tools/client-runtime/secret-request";
+import { composerDraftsAtom } from "../../state/use-composer-drafts";
 import { useAtomValue } from "@effect/atom-react";
 import { handoffDestinations } from "@t3tools/client-runtime/connection";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -66,7 +68,12 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const shell = useThreadShell({ environmentId, threadId });
   const waitsForWork = shell !== null && threadMoveWaitsForWork(shell);
   const connected = useAtomValue(connectedEnvironmentIdsAtom);
-  const blocked = outboxWaiting || waitsForWork || !connected.includes(environmentId);
+  const draftKey = scopedThreadKey(environmentId, threadId);
+  const draftBlocker = useAtomValue(composerDraftsAtom, (drafts) =>
+    waitForPrompt ? machineSwitchDraftBlocker(drafts[draftKey]?.text ?? "", m) : null,
+  );
+  const blocked =
+    draftBlocker !== null || outboxWaiting || waitsForWork || !connected.includes(environmentId);
   const { presentation, summary } = useConnectionSummary(environmentId);
   const hostLabel = presentation?.entry.target.label;
   const close = () => navigation.goBack();
@@ -139,6 +146,11 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
       {waitsForWork ? (
         <Text accessibilityRole="alert" className="pt-2 text-sm text-foreground-secondary">
           <T>This thread is still working. Stop it or let it finish, then move it.</T>
+        </Text>
+      ) : null}
+      {draftBlocker !== null ? (
+        <Text accessibilityRole="alert" className="pt-2 text-sm text-danger-foreground">
+          {draftBlocker}
         </Text>
       ) : null}
       {outboxWaiting ? (

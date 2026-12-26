@@ -1718,7 +1718,9 @@ export function AddProjectDestinationScreen(props: {
         );
         return;
       }
-      const blocker = handoff.waitForPrompt ? readWaitingMoveBlocker(environment, m) : null;
+      const blocker = handoff.waitForPrompt
+        ? readWaitingMoveBlocker(handoff, environment.environmentId, m)
+        : null;
       if (blocker !== null) {
         setError(`${gt`Could not move to ${{ machine: environment.label }}`}\n${blocker}`);
         return;

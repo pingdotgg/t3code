@@ -1,3 +1,5 @@
+import { machineSwitchDraftBlocker } from "@t3tools/client-runtime/secret-request";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { handoffDestinations, waitingMoveBlocker } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -134,12 +136,16 @@ function ThreadHandoffDialog({
       );
     // Cloning the project there first can take minutes, so read both machines again now.
     const blocker = waitForPrompt
-      ? waitingMoveBlocker(
+      ? (machineSwitchDraftBlocker(
+          useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "",
+          m,
+        ) ??
+        waitingMoveBlocker(
           chosen.environmentId,
           readConnectedEnvironmentIds(),
           appAtomRegistry.get(promptableEnvironmentIdsAtom),
           m,
-        )
+        ))
       : null;
     if (blocker !== null) {
       fail(blocker);

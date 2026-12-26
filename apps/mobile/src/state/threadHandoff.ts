@@ -1,3 +1,7 @@
+import { machineSwitchDraftBlocker } from "@t3tools/client-runtime/secret-request";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { getComposerDraftSnapshot } from "./use-composer-drafts";
 import { useAtomValue } from "@effect/atom-react";
 import { waitingMoveBlocker } from "@t3tools/client-runtime/connection";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -27,14 +31,19 @@ export const writableEnvironmentIdsAtom = Atom.make((get) =>
 
 /** Why a move that waits for the next message cannot go to `target` right now, or null. */
 export function readWaitingMoveBlocker(
-  target: { readonly environmentId: EnvironmentId; readonly label: string },
+  source: ScopedThreadRef,
+  target: EnvironmentId,
   m: M,
 ): string | null {
-  return waitingMoveBlocker(
-    target.environmentId,
-    appAtomRegistry.get(connectedEnvironmentIdsAtom),
-    appAtomRegistry.get(writableEnvironmentIdsAtom),
-    m,
+  const draft = getComposerDraftSnapshot(scopedThreadKey(source));
+  return (
+    machineSwitchDraftBlocker(draft.text, m) ??
+    waitingMoveBlocker(
+      target,
+      appAtomRegistry.get(connectedEnvironmentIdsAtom),
+      appAtomRegistry.get(writableEnvironmentIdsAtom),
+      m,
+    )
   );
 }
 

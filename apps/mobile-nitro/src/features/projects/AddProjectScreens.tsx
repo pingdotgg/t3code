@@ -747,7 +747,9 @@ export function AddProjectDestinationScreen() {
     setError(null);
     const finishHandoff = async (projectId: ProjectId) => {
       if (!handoff || !navigation.isFocused()) return;
-      const blocker = handoff.waitForPrompt ? readWaitingMoveBlocker(environment, mNow) : null;
+      const blocker = handoff.waitForPrompt
+        ? readWaitingMoveBlocker(handoff, environment.environmentId, mNow)
+        : null;
       if (blocker !== null) {
         setError(`${mNow(msg`Could not move to ${{ machine: environment.label }}`)}\n${blocker}`);
         return;

@@ -651,6 +651,13 @@ export function pastedSecretReferenceFiles(text: string) {
   }));
 }
 
+/** A protected paste points to a file that stays on the source machine. */
+export function machineSwitchDraftBlocker(text: string, resolve: M): string | null {
+  return pastedSecretReferenceFiles(text).length > 0
+    ? resolve(msg("Remove the saved key reference from your draft before switching machines."))
+    : null;
+}
+
 /**
  * A sent message's display copy: each saved-key reference becomes a `secret` context link named
  * by its key, whose id indexes `secrets`. Only display copies change; the prompt keeps the path.
