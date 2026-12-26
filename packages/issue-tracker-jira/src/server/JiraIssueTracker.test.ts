@@ -126,6 +126,31 @@ const listInput = {
 } as const;
 
 describe("JiraIssueTracker", () => {
+  it("parses every link a Jira site gives for an issue", () => {
+    for (const path of [
+      "/browse/ENG-7?focusedCommentId=c9",
+      "/jira/browse/ENG-7",
+      "/jira/software/c/projects/ENG/issues/ENG-7",
+      "/jira/servicedesk/projects/ENG/queues/custom/12/ENG-7",
+      "/jira/software/projects/ENG/boards/3?selectedIssue=ENG-7",
+    ]) {
+      const url = `https://acme.atlassian.net${path}`;
+      expect(JiraIssueTracker.parseJiraIssueUrl(new URL(url)), url).toEqual({
+        host: "atlassian.net",
+        workspace: "acme.atlassian.net",
+        scope: "ENG",
+        key: "ENG-7",
+      });
+    }
+    for (const url of [
+      "https://atlassian.net.example.com/browse/ENG-7",
+      "https://acme.atlassian.net/jira/software/c/projects/ENG/boards/3",
+      "https://acme.atlassian.net/wiki/spaces/ENG/pages/1?selectedIssue=ENG-7",
+    ]) {
+      expect(JiraIssueTracker.parseJiraIssueUrl(new URL(url)), url).toBeNull();
+    }
+  });
+
   it.effect("vets a credential against its own site before anything is stored", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira(
