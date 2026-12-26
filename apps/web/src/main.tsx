@@ -1,3 +1,4 @@
+import "./browserPolyfills";
 import "./i18n/initializeI18n";
 import React from "react";
 import ReactDOM from "react-dom/client";

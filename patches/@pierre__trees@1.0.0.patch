@@ -60,3 +60,18 @@ index b986a3c8568d68901f134d391d532fdb2a7b209e..f91b7438bf5291e0471907416a271f0a
  		const firstIsLarger = firstHalfMessage.length >= secondHalfMessage.length;
  		const firstCanBeSimple = priority === "equal" && !firstIsLarger;
  		const secondCanBeSimple = priority === "equal" && firstIsLarger;
+diff --git a/dist/path-store/src/canonical.js b/dist/path-store/src/canonical.js
+index 1299bb259f0884e1d879ed2b479b1829f956e005..6251b9895d1fca5fad99176479c60e2198d78f8d 100644
+--- a/dist/path-store/src/canonical.js
++++ b/dist/path-store/src/canonical.js
+@@ -174,7 +174,9 @@ function findNodeIdBySegments(state, segments, requireDirectory) {
+ 	for (const segment of segments) {
+ 		const segmentId = state.snapshot.segmentTable.idByValue.get(segment);
+ 		if (segmentId === void 0) return null;
+-		const currentIndex = getDirectoryIndex(state, currentNodeId);
++		// Backport of @pierre/trees 1.2.0: nothing can sit below a file.
++		const currentIndex = state.snapshot.directories.get(currentNodeId);
++		if (currentIndex == null) return null;
+ 		const nextNodeId = ensureChildIdByNameId(state.snapshot.nodes, currentIndex).get(segmentId);
+ 		if (nextNodeId === void 0) return null;
+ 		currentNodeId = nextNodeId;

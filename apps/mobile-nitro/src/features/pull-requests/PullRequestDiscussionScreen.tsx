@@ -17,11 +17,11 @@ import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.t
 import { appAtomRegistry } from "../../state/registry.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
@@ -155,7 +155,6 @@ export function PullRequestDiscussionScreen() {
     ).values(),
   ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
   const canReply = permissions.canReply && thread !== undefined;
-  const [nowMs] = useState(() => Date.now());
   const loadError =
     activityResult._tag === "Failure" && activity === null
       ? formatQueryError(activityResult.cause)
@@ -239,9 +238,7 @@ export function PullRequestDiscussionScreen() {
             >
               {comment.author?.login ?? m(msg("Unknown author"))}
             </Text>
-            <Text fontSize={11} color={theme.secondary}>
-              {formatCompactRelativeTime(comment.createdAt, m, nowMs)}
-            </Text>
+            <RelativeTimeText timestamp={comment.createdAt} fontSize={11} color={theme.secondary} />
           </View>
           <ForgeMarkdown text={comment.body} />
           <CommentFooter
