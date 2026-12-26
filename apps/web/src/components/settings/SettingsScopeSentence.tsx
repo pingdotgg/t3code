@@ -65,6 +65,7 @@ import {
   settingsScopeProjectMachines,
 } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
+import { SETTINGS_TARGET_SUPPORT } from "./settingsTargetSupport";
 import { useRenderedSettingsPathname } from "./useRenderedSettingsPathname";
 
 export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
@@ -129,6 +130,10 @@ export function SettingsScopePicker() {
 /** What a narrowed scope means for the values on the page. */
 function ScopeEffect({ scope }: { readonly scope: ResolvedSettingsScope }) {
   const gt = useGT();
+  const { connectedEnvironments } = useSettingsScope();
+  const sharesTextGenerators = connectedEnvironments.some(
+    SETTINGS_TARGET_SUPPORT["text-generators"].on,
+  );
   const { kind } = scope;
   const pathname = useRenderedSettingsPathname();
   const projectScoped = kind === "project" || kind === "checkout";
@@ -144,6 +149,8 @@ function ScopeEffect({ scope }: { readonly scope: ResolvedSettingsScope }) {
     <span className="min-w-0 text-xs text-muted-foreground @lg/settings-page:ps-1">
       {projectScoped && pathname === "/settings/providers" ? (
         <T>Only turning a provider on or off is kept for this project.</T>
+      ) : projectScoped && pathname === "/settings/threads" && sharesTextGenerators ? (
+        <T>Changes here apply only to this project, except text generators.</T>
       ) : projectScoped ? (
         <T>Changes here apply only to this project.</T>
       ) : (

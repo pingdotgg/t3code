@@ -149,15 +149,16 @@ function ProjectList({ query, setQuery }: { query: string; setQuery: (value: str
   const groups = projectScopeMenuGroups(allGroups, search);
   const term = foldSearchText(query.trim());
   const matches = term
-    ? groups.filter(
-        (group) =>
-          foldSearchText(group.displayName).includes(term) ||
-          group.memberProjects.some(
-            (member) =>
-              (search.machine === undefined || member.environmentId === search.machine) &&
-              foldSearchText(member.workspaceRoot).includes(term),
-          ),
-      )
+    ? groups.filter((group) => {
+        const members = group.memberProjects.filter(
+          (member) => search.machine === undefined || member.environmentId === search.machine,
+        );
+        return [
+          group.displayName,
+          scopeProjectSettingsGroup(group, members).displayName,
+          ...members.map((member) => member.workspaceRoot),
+        ].some((text) => foldSearchText(text).includes(term));
+      })
     : groups;
   const ordered = [
     ...matches.filter((group) => group.pinned && !group.archived),

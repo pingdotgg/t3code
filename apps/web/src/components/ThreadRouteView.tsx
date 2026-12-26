@@ -20,6 +20,7 @@ import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { cn } from "~/lib/utils";
 import { isElectron } from "../env";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
@@ -81,7 +82,7 @@ export function useThreadLoadFailure(
  * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
  * layout, since an element only survives a route swap when the same parent renders it. Draft
  * promotion runs in the draft store; this only follows the redirect it leaves behind.
- * `background` keeps the thread mounted, inert and in place under Settings or Usage.
+ * `background` keeps the thread mounted, inert and out of sight while Settings is open.
  */
 export function ThreadRouteView({
   target,
@@ -278,7 +279,12 @@ export function ThreadRouteView({
 
   return (
     <SidebarInset
-      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
+      className={cn(
+        "h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh",
+        background && "invisible",
+      )}
+      // Parts of the timeline set their own visibility, which opacity still covers.
+      style={background ? { opacity: 0 } : undefined}
       inert={background}
     >
       <BackgroundThreadContext value={background}>

@@ -752,13 +752,7 @@ function WhenClauseControl({
         className={variant === "field" ? "w-full" : undefined}
         aria-label={editLabel}
       >
-        <span
-          className={
-            variant === "field" ? "truncate" : "min-w-0 @min-[42rem]/shortcut-row:truncate"
-          }
-        >
-          {words}
-        </span>
+        <span className={variant === "field" ? "truncate" : "min-w-0"}>{words}</span>
         {variant === "inline" ? (
           <ChevronDownIcon
             aria-hidden

@@ -1,7 +1,8 @@
-import { type ReactNode, useDeferredValue, useLayoutEffect, useState } from "react";
+import { type ReactNode, use, useDeferredValue, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
 import { usePortalContainer } from "../ui/portal-container";
+import { HiddenThreadContext } from "./backgroundThread";
 
 type ComposerCommandMenuPosition = {
   bottom: number;
@@ -25,7 +26,8 @@ export function DeferredComposerCommandMenuLayer({
   ...props
 }: Parameters<typeof ComposerCommandMenuLayer>[0] & { open: boolean }) {
   const mounted = useDeferredValue(open, false);
-  return open && mounted ? <ComposerCommandMenuLayer {...props} /> : null;
+  const hiddenThread = use(HiddenThreadContext);
+  return open && mounted && !hiddenThread ? <ComposerCommandMenuLayer {...props} /> : null;
 }
 
 export function ComposerCommandMenuLayer(props: {

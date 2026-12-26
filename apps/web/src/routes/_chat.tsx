@@ -5,15 +5,22 @@ import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIn
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
-import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
-  const target = useThreadRouteTarget();
+  const { shownTarget, settingsOpen } = useShownThreadRouteTarget();
   return (
     <>
-      {target?.kind === "server" ? <ThreadLinkPrompt threadRef={target.threadRef} /> : null}
-      {target ? <ThreadRouteView target={target} /> : <Outlet />}
+      {shownTarget?.kind === "server" && !settingsOpen ? (
+        <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
+      ) : null}
+      {/* One cell for both, so a thread kept under Settings holds its size and scroll. Settings
+          comes first because the window chrome reads the first page surface. */}
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] *:col-start-1 *:row-start-1">
+        {settingsOpen || !shownTarget ? <Outlet /> : null}
+        {shownTarget ? <ThreadRouteView target={shownTarget} background={settingsOpen} /> : null}
+      </div>
       <GlobalVoiceInputIndicator />
     </>
   );
