@@ -359,28 +359,34 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           isManagedSettingPath(settings.managedPolicy, "eagerMcpServers")
         )
           return yield* invalid("A policy sets which servers start with every session.");
-        if (projectId !== undefined) {
-          yield* requireProject(projectId);
-          const entry =
-            server === null
-              ? null
-              : yield* projectServerEntry(
-                  server,
-                  current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
-                  current.mcpServers[name],
-                  caller?.projectId,
-                );
-          const saved = yield* settings
-            .updateProjectMcpServer(projectId, name, entry)
-            .pipe(Effect.mapError(unavailable));
-          return mcpServersView(saved, projectId);
-        }
-        const config =
-          server === null
-            ? null
-            : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
+        if (projectId !== undefined) yield* requireProject(projectId);
+        const save =
+          projectId !== undefined
+            ? {
+                threadId: scope.thread?.threadId,
+                projectId,
+                name,
+                config:
+                  server === null
+                    ? null
+                    : yield* projectServerEntry(
+                        server,
+                        current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
+                        current.mcpServers[name],
+                        caller?.projectId,
+                      ),
+              }
+            : {
+                threadId: scope.thread?.threadId,
+                name,
+                config:
+                  server === null
+                    ? null
+                    : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId),
+                eager: server?.eager,
+              };
         const saved = yield* (yield* McpSignIn.McpSignIn)
-          .saveServer({ threadId: scope.thread?.threadId, name, config, eager: server?.eager })
+          .saveServer(save)
           .pipe(
             Effect.mapError((error) =>
               error._tag === "ProviderMcpSignInError"
@@ -388,7 +394,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 : unavailable(),
             ),
           );
-        return mcpServersView(saved, undefined);
+        return mcpServersView(saved, projectId);
       });
       return yield* scope.thread === undefined
         ? update
