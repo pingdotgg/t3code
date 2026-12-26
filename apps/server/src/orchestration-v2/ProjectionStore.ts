@@ -6438,7 +6438,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       SELECT run_id FROM orchestration_v2_projection_runs
                       WHERE thread_id = ${threadId}
                         AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-                    ) AND status IN ('pending', 'running')`
+                    ) AND status IN ('pending', 'running', 'superseded')`
                   : sql``
               }
               ${filter?.stopRunIds === undefined || selectedRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(selectedRunIds)}))`}
@@ -6843,12 +6843,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : sql`AND provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnThreadIds)}))`
               }
               ${
-                filter?.archiveWorkOnly === true
-                  ? sql`AND run_attempt_id IN (
-                      SELECT attempt_id FROM orchestration_v2_projection_run_attempts
-                      WHERE thread_id = ${threadId} AND status IN ('pending', 'running')
-                    ) AND status IN ('pending', 'running')`
-                  : sql``
+                filter?.archiveWorkOnly === true ? sql`AND status IN ('pending', 'running')` : sql``
               }
               ${
                 filter?.runningProviderTurnsOnly === true

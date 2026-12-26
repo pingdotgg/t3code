@@ -7253,9 +7253,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const cancelledRunByAttemptId = new Map<RunAttemptId, OrchestrationV2Run>();
       for (const attempt of archive.attempts) {
         const run = cancelledRuns.get(attempt.runId);
-        if (run === undefined || (attempt.status !== "pending" && attempt.status !== "running"))
-          continue;
+        if (run === undefined) continue;
         cancelledRunByAttemptId.set(attempt.id, run);
+        if (attempt.status !== "pending" && attempt.status !== "running") continue;
         yield* emitEvent({
           type: "run-attempt.updated",
           threadId: command.threadId,
@@ -7300,25 +7300,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       for (const providerTurn of archive.providerTurns) {
+        if (providerTurn.status !== "pending" && providerTurn.status !== "running") {
+          continue;
+        }
         const run =
           providerTurn.runAttemptId === null
             ? undefined
             : cancelledRunByAttemptId.get(providerTurn.runAttemptId);
-        if (
-          run === undefined ||
-          (providerTurn.status !== "pending" && providerTurn.status !== "running")
-        ) {
-          continue;
-        }
         if (providerTurn.status === "running") {
           cancelledRunningProviderTurns.push(providerTurn);
         }
         yield* emitEvent({
           type: "provider-turn.updated",
           threadId: command.threadId,
-          runId: run.id,
+          ...(run === undefined ? {} : { runId: run.id }),
           nodeId: providerTurn.nodeId,
-          providerInstanceId: run.providerInstanceId,
+          providerInstanceId: run?.providerInstanceId ?? thread.providerInstanceId,
           occurredAt: now,
           payload: { ...providerTurn, status: "cancelled", completedAt: now },
         });
