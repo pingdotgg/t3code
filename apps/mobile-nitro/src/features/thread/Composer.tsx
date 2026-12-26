@@ -640,6 +640,10 @@ export const Composer = memo(function Composer(props: {
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
+  const splitExpandedRef = useRef(splitExpanded);
+  useLayoutEffect(() => {
+    splitExpandedRef.current = splitExpanded;
+  }, [splitExpanded]);
   const barLine = useBarLineBeside();
   const chromePosture = useIOSChromePosture();
   const usesLargeControls =
@@ -1389,7 +1393,8 @@ export const Composer = memo(function Composer(props: {
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
     if (readComposerDraft(draftKey).text === typed) clearDraft();
-    editor.current?.blur();
+    // A split layout keeps the keyboard up for the next message; a side chat opens another thread.
+    if (sideChat || !splitExpandedRef.current) editor.current?.blur();
     if (sideChat) {
       const reviewComments = takeReviewComments(
         props.threadRef,
