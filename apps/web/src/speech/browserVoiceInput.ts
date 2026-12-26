@@ -51,11 +51,16 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (failure: VoiceInputFailure) => void;
 }) {
+  let takeOptions: SpeechTranscriptionOptions;
   return createBrowserPcmCapture(
     input,
-    async (options, canStream, recording, loseStream) => {
-      const onStatus = input.getStatusListener?.();
-      const recordingOptions = input.getTranscriptionOptions();
+    async (options, canStream, recording, loseStream, again) => {
+      // A listener told of a refusal cancels, which would delete a finished take instead of keeping
+      // it for Retry.
+      const onStatus = again ? undefined : input.getStatusListener?.();
+      // A take keeps the preferences it was started with.
+      if (!again) takeOptions = input.getTranscriptionOptions();
+      const recordingOptions = takeOptions;
       const streamingEnabled = input.getStreamingEnabled();
       const transcribeRecording = async (
         uri: string,

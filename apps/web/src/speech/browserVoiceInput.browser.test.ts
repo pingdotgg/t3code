@@ -203,15 +203,36 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
 it("keeps capturing when the host can't be reached and checks it again before sending", async () => {
   using microphone = capture();
   const onError = vi.fn();
-  const prepare = vi
-    .fn()
-    .mockRejectedValueOnce(new Error("network lost"))
-    .mockResolvedValueOnce({ locale: "en", transcribe: async () => "hello" });
-  const platform = createBrowserPcmCapture(
-    { getMicrophoneId: () => "", onLevel() {}, onError },
-    prepare,
-    () => true,
-  );
+  const onStatus = vi.fn();
+  const statuses = [
+    () => Promise.reject(new TypeError("network lost")),
+    async () => Response.json({ supported: false, reason: "Speech is turned off." }),
+    async () => Response.json(status),
+  ];
+  const languages: string[] = [];
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url === `${prepared.httpBaseUrl}/api/voice/status`) return statuses.shift()!();
+    if (request.url === `${prepared.httpBaseUrl}/api/voice/transcribe`) {
+      const body = decodeSpeechPcmRequest(new Uint8Array(await request.arrayBuffer()));
+      languages.push(body.options.speechLanguage);
+      return Response.json({ text: "hello" });
+    }
+    return fetch(input, init);
+  });
+  let speechLanguage = "fr";
+  const platform = createBrowserVoiceInputPlatform({
+    getPrepared: () => prepared,
+    hasAudioConsent: () => true,
+    getStatusListener: () => onStatus,
+    getStreamingEnabled: () => false,
+    getTranscriptionOptions: () => ({ ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage }),
+    getMicrophoneId: () => "",
+    onLevel() {},
+    onText() {},
+    onError,
+  });
   const abort = new AbortController();
   const transcription = await platform.transcriber.prepare({ signal: abort.signal });
   await platform.recorder.prepareToRecordAsync();
@@ -219,11 +240,14 @@ it("keeps capturing when the host can't be reached and checks it again before se
   microphone.feed(new Float32Array([0.1]));
   await platform.recorder.stop();
   const uri = platform.recorder.uri!;
+  speechLanguage = "en";
   const retry = { signal: new AbortController().signal };
+  await expect(transcription.transcribe(uri, retry)).rejects.toMatchObject({ code: "unavailable" });
   await expect(transcription.transcribe(uri, retry)).resolves.toBe("hello");
+  expect(languages).toEqual(["fr"]);
+  // Reporting the refusal would cancel the dictation and delete the take.
+  expect(onStatus).not.toHaveBeenCalled();
   expect(onError).not.toHaveBeenCalled();
-  expect(prepare).toHaveBeenCalledTimes(2);
-  expect(prepare.mock.lastCall![0]).toBe(retry);
   platform.deleteRecording(uri);
 });
 

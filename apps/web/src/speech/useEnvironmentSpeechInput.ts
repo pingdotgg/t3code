@@ -321,6 +321,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const latestSetupRef = useRef(setup);
   const latest = {
     input,
+    prepared,
     cleanupPrepared,
     session,
     destinationSession,
@@ -687,7 +688,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       !latestRef.current.input.environmentUnavailable;
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
       if (!stillCurrent()) return;
-      setStatus({ prepared, value: latestStatus });
+      // A reconnect keeps the session but probes again; this older answer must not replace that one.
+      if (latestRef.current.prepared === prepared) setStatus({ prepared, value: latestStatus });
       if (!latestStatus.supported) {
         destinationSession.cancel();
         toastManager.add({

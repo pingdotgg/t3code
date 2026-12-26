@@ -38,6 +38,8 @@ export function createBrowserPcmCapture(
     recording: Promise<void>,
     /** The live stream failed; the kept audio is transcribed as a recording instead. */
     loseStream: () => void,
+    /** True when preparing again for a take whose first preparation failed. */
+    again: boolean,
   ) => Promise<PreparedBrowserTranscription>,
   /** A failure that only means "not now": capture goes on, and `transcribe` prepares again. */
   canPrepareLater: (cause: unknown) => boolean = () => false,
@@ -266,9 +268,9 @@ export function createBrowserPcmCapture(
           feed = undefined;
         };
         let destination: PreparedBrowserTranscription | undefined;
-        const begin = (request: VoiceTranscriptionOptions) =>
-          prepare(request, canStream, recording.promise, loseStream);
-        const pending = begin(options)
+        const begin = (request: VoiceTranscriptionOptions, again: boolean) =>
+          prepare(request, canStream, recording.promise, loseStream, again);
+        const pending = begin(options, false)
           .then((prepared) => {
             options.signal.throwIfAborted();
             destination = prepared;
@@ -300,7 +302,7 @@ export function createBrowserPcmCapture(
             return streaming;
           },
           async transcribe(uri, transcriptionOptions) {
-            const prepared = (await pending) ?? (await begin(transcriptionOptions));
+            const prepared = (await pending) ?? (await begin(transcriptionOptions, true));
             destination = prepared;
             return prepared.transcribe(uri, transcriptionOptions);
           },

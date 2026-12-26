@@ -8,6 +8,7 @@ import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type {
   EnvironmentSpeechModel,
+  EnvironmentSpeechStatus,
   SpeechCustomWords,
   SpeechPostProcessingOptions,
   SpeechTranscriptionOptions,
@@ -62,6 +63,7 @@ const mocks = vi.hoisted(() => ({
   storedDraft: "" as string | null,
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
+  onStatus: undefined as ((status: EnvironmentSpeechStatus) => void) | undefined,
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -226,6 +228,7 @@ function mockPlatform(
     transcriber: {
       prepare: async () => {
         mocks.recordingOptions.push(input.getTranscriptionOptions());
+        mocks.onStatus = input.getStatusListener?.();
         return {
           locale: "en",
           transcribe: async () => {
@@ -441,7 +444,11 @@ it("keeps recording across a reconnect and sends the take on the new connection"
   mocks.connected.add("env-a");
   await screen.rerender(<Probe />);
   expect(mocks.voice.state.phase).toBe("recording");
+  // The old connection's status check can still answer after the new one's.
+  await vi.waitFor(() => expect(mocks.voice.status).not.toBeNull());
+  await act(() => mocks.onStatus!(mocks.voice.status!));
   await act(() => mocks.voice.stop());
+  expect(mocks.voice.available).toBe(true);
   expect(mocks.platforms).toEqual(["env-a"]);
   expect(mocks.sentOn).toEqual([mocks.prepared.get("env-a")]);
   expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
