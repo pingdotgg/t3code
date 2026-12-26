@@ -302,6 +302,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { isAutomaticWake, poolCooldownStartAt } from "./PoolCooldown.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -3419,6 +3420,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
 
       const now = yield* DateTime.now;
+      const cooldownStartAt = poolCooldownStartAt({
+        latest: failedRun,
+        turnItems: projection.turnItems,
+        providerInstanceId: queuedRun.providerInstanceId,
+        message: queuedMessage,
+        now,
+      });
       const targetAdapter = yield* providerAdapters.get(queuedRun.providerInstanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -4210,6 +4218,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId,
             threadId,
             request: { type: "provider-turn.start", runId: queuedRun.id },
+            ...(cooldownStartAt === undefined ? {} : { availableAt: cooldownStartAt }),
           },
         ],
       );
@@ -9455,6 +9464,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
+    // A person's message does not wait behind a wake that waits out a pool cooldown.
+    if (sentByUserFromClient) {
+      const starting = projection.runs.find(
+        (run) => run.status === "starting" && run.startedAt === null,
+      );
+      const wake = projection.messages.find((message) => message.id === starting?.userMessageId);
+      if (wake !== undefined && isAutomaticWake(wake)) {
+        yield* effectOutbox.releaseDelayedTurnStart(command.threadId).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to release a wake waiting out a pool cooldown", {
+              threadId: command.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
+    }
     // The thread lock keeps this answer true for the whole dispatch, so a steer reads it once.
     let runWithoutStop: RunId | undefined;
     if (
@@ -10006,6 +10032,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
         : [];
     const releasedAt = yield* DateTime.now;
+    const cooldownStartAt = shouldQueue
+      ? undefined
+      : poolCooldownStartAt({
+          latest: latestRun,
+          turnItems: projection.turnItems,
+          providerInstanceId: modelSelection.instanceId,
+          message: incomingMessage,
+          now: releasedAt,
+        });
     for (const held of heldRunsToRelease) {
       yield* emit(
         events,
@@ -10963,6 +10998,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: command.threadId,
         request: { type: "provider-turn.start", runId },
+        ...(cooldownStartAt === undefined ? {} : { availableAt: cooldownStartAt }),
       } satisfies PendingOrchestrationEffectV2;
       if (dispatchMode.type !== "defer_start") {
         yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
@@ -12083,6 +12119,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandId: command.commandId,
       threadId: command.threadId,
       request: { type: "provider-turn.start", runId },
+      ...(cooldownStartAt === undefined ? {} : { availableAt: cooldownStartAt }),
     } satisfies PendingOrchestrationEffectV2;
     yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
   });

@@ -38,7 +38,9 @@ import {
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
+import { isAutomaticWake, poolCooldownEndsAt } from "./PoolCooldown.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -490,33 +492,78 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
-      const resendCandidates = continueAfterRestart
-        ? unstartedRuns.filter((run) => {
-            if (run.status === "preparing") return false;
-            if (retryableMessageIds.has(run.userMessageId)) {
-              // Only the first send, before even a speculative start that recovery rewound.
-              return (
-                run.ordinal === 1 &&
-                stored.runs.length === 1 &&
-                stored.runs[0]?.status === "starting" &&
-                stored.runs[0].startedAt === null &&
-                run.queueHeld !== true &&
-                pendingRequests.length === 0
+      // A wake waiting out a pool cooldown was never sent, so the restart delivers it rather than
+      // cancelling it: without the wait it would have reached the provider already.
+      const waitingWakes = unstartedRuns.filter(
+        (run) =>
+          run.status === "starting" &&
+          queuedMessages.some(
+            (message) => message.id === run.userMessageId && isAutomaticWake(message),
+          ),
+      );
+      const cooldownEndsAt =
+        waitingWakes.length === 0
+          ? undefined
+          : yield* Effect.gen(function* () {
+              const { runs: recent } = yield* projections.getThreadRecords(
+                projection.thread.id,
+                ["runs"],
+                { latestRunLimit: waitingWakes.length + 1 },
               );
-            }
-            // Nobody reviews a delegated, agent-sent, scheduled or workflow prompt. Of the system's,
-            // only one a workflow step claims below is sent again.
-            return queuedMessages.some(
-              (message) =>
-                message.id === run.userMessageId &&
-                message.notification === undefined &&
-                message.delegatedCompletion === undefined &&
-                (message.scheduledTaskId !== undefined ||
-                  message.creationSource === "mcp" ||
-                  systemMessageIds.has(message.id)),
+              const latest = latestExecutedRun(
+                recent.filter((run) => !waitingWakes.some((wake) => wake.id === run.id)),
+              );
+              if (
+                latest?.status !== "failed" ||
+                waitingWakes.some((run) => run.providerInstanceId !== latest.providerInstanceId)
+              )
+                return undefined;
+              const { turnItems } = yield* projections.getThreadRecords(
+                projection.thread.id,
+                ["turnItems"],
+                { turnItemTypes: ["error"], turnItemRunIds: [latest.id] },
+              );
+              return poolCooldownEndsAt(latest, turnItems);
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "read-projections",
+                    threadId: projection.thread.id,
+                    cause,
+                  }),
+              ),
             );
-          })
-        : [];
+      const resendCandidates =
+        continueAfterRestart || cooldownEndsAt !== undefined
+          ? unstartedRuns.filter((run) => {
+              if (cooldownEndsAt !== undefined && waitingWakes.includes(run)) return true;
+              if (!continueAfterRestart) return false;
+              if (run.status === "preparing") return false;
+              if (retryableMessageIds.has(run.userMessageId)) {
+                // Only the first send, before even a speculative start that recovery rewound.
+                return (
+                  run.ordinal === 1 &&
+                  stored.runs.length === 1 &&
+                  stored.runs[0]?.status === "starting" &&
+                  stored.runs[0].startedAt === null &&
+                  run.queueHeld !== true &&
+                  pendingRequests.length === 0
+                );
+              }
+              // Nobody reviews a delegated, agent-sent, scheduled or workflow prompt. Of the system's,
+              // only one a workflow step claims below is sent again.
+              return queuedMessages.some(
+                (message) =>
+                  message.id === run.userMessageId &&
+                  message.notification === undefined &&
+                  message.delegatedCompletion === undefined &&
+                  (message.scheduledTaskId !== undefined ||
+                    message.creationSource === "mcp" ||
+                    systemMessageIds.has(message.id)),
+              );
+            })
+          : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of resendCandidates) {
@@ -591,6 +638,9 @@ export const make = Effect.gen(function* () {
           commandId: resendCommandId,
           threadId: projection.thread.id,
           request: { type: "provider-turn.start", runId: run.id },
+          ...(cooldownEndsAt !== undefined && waitingWakes.includes(run)
+            ? { availableAt: cooldownEndsAt }
+            : {}),
         });
       }
       for (const run of resentRuns) {
