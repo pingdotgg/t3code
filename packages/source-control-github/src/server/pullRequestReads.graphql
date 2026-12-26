@@ -430,6 +430,11 @@ query PullRequestCheckContexts(
     pullRequest(number: $number) {
       state
       headRefOid
+      headRefName
+      headRepositoryOwner {
+        login
+      }
+      isCrossRepository
       commits(last: 1) {
         nodes {
           commit {
