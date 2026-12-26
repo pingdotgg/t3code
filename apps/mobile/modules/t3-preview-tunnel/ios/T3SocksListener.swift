@@ -147,7 +147,11 @@ private final class T3SocksConnection {
   private var closed = false
   // Plain HTTP only: the page names the stand-in hosts, the environment's servers the real ones.
   // Both swap on every connection, since a page under one name can load from the other.
-  private var toServer = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) })
+  // Renaming the page's offer to compress WebSocket messages keeps the names in them readable.
+  private var toServer = T3HostSwap(
+    T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) } + [
+      (from: "\r\nSec-WebSocket-Extensions:", to: "\r\nOff-WebSocket-Extensions:")
+    ])
   private var toPage = T3HostSwap([])
   private var replyStart: [UInt8] = []
   private var framesToServer: T3FrameSwap?
