@@ -259,14 +259,23 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => Number.NaN),
   );
   const intervalMs = Duration.toMillis(COMPACTION_INTERVAL);
-  const elapsedMs = (yield* Clock.currentTimeMillis) - lastCompactedAt;
-  const untilDueMs = elapsedMs >= 0 ? intervalMs - elapsedMs : 0;
+  const startedAt = yield* Clock.currentTimeMillis;
+  const untilDueMs = Number.isFinite(lastCompactedAt)
+    ? lastCompactedAt + intervalMs - startedAt
+    : 0;
   const firstCompactionDelay = Duration.millis(
-    Math.max(Duration.toMillis(Duration.minutes(1)), untilDueMs),
+    Math.min(intervalMs, Math.max(Duration.toMillis(Duration.minutes(1)), untilDueMs)),
   );
+  // Left by a clock that ran ahead. Kept, it would make every start wait the full interval until
+  // that date, so an app that is always quit sooner would never get a pass.
+  const replaceFutureStamp =
+    lastCompactedAt > startedAt
+      ? fs.writeFileString(compactedAtPath, String(startedAt)).pipe(Effect.ignore)
+      : Effect.void;
 
   yield* forkParked(
-    Effect.sleep(firstCompactionDelay).pipe(
+    replaceFutureStamp.pipe(
+      Effect.andThen(Effect.sleep(firstCompactionDelay)),
       Effect.andThen(
         compact.pipe(
           Effect.andThen(publishStatus),

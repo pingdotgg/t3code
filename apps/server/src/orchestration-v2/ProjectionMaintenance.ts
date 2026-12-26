@@ -879,10 +879,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             ? yield* pruneEventsOffline(throughSequence, head)
             : yield* pruneEvents(throughSequence, head, betweenPages);
         }
-        // A mark from the future was left by a clock that ran ahead and would block pruning until then.
-        // If the clock is behind now instead, the next prune may come early: clients then resume
-        // from a snapshot.
-        if (mark === undefined || markAgeMs < 0 || markIsDue) {
+        if (markAgeMs < 0) {
+          // The clock was ahead then or is behind now. Dating a new mark by it could prune events
+          // younger than a day, so the next pass sets one.
+          yield* sql`
+            DELETE FROM orchestration_v2_projection_metadata
+            WHERE projection_name = ${EVENT_LOG_PRUNE_MARK}
+          `;
+        } else if (mark === undefined || markIsDue) {
           yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
         }
 
