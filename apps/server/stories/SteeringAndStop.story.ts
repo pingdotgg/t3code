@@ -730,6 +730,33 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect(
+    "[#66535] a completion during a history check keeps the stopped prompt delivered",
+    () => {
+      const t = Thread.ref("late-stop-completion");
+      return Story.make({
+        name: "late-stop-completion",
+        providers: { codex: { scriptNativeTurnKept: true } },
+      })(
+        Story.runningTurn(t, "first"),
+        Story.when(Thread.stop(t)),
+        Story.call(Provider.interruptTurn, { threadId: t }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("3 seconds"),
+        Story.runs(t, ["interrupted"]),
+        Story.when(Thread.send(t, "second")),
+        Story.call(Provider.nativeTurnKept, { threadId: t }),
+        Story.emit(Provider.turnCompleted(t, { afterStop: true })),
+        Story.succeed(Provider.nativeTurnKept, false),
+        Story.projection(t, ({ providerTurns }) => {
+          assert.equal(providerTurns[0]?.status, "completed");
+          assert.isNotTrue(providerTurns[0]?.promptDropped);
+        }),
+        Story.turnStarts(t, "second"),
+      );
+    },
+  );
+
   it.effect("requeues an unread steer when the replacement drops its prompt", () => {
     const t = Thread.ref("dropped-restart");
     return story(

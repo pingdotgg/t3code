@@ -183,6 +183,8 @@ export interface EventSinkV2Shape {
     readonly keepStoredContextUsage?: boolean;
     /** Leaves out each provider-turn.updated whose stored turn has already ended. */
     readonly keepEndedProviderTurns?: boolean;
+    /** Drop stopped prompts and retract their inline context together, only while all are still stopped. */
+    readonly requireStoppedProviderTurns?: ReadonlyArray<ProviderTurnId>;
   }) => Effect.Effect<
     {
       readonly committed: boolean;
@@ -1052,6 +1054,23 @@ const layerBase: Layer.Layer<
                 committed: false as const,
                 storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
               };
+            }
+            const stopped = input.requireStoppedProviderTurns;
+            if (stopped !== undefined && stopped.length > 0) {
+              const [remaining] = yield* sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count
+                FROM orchestration_v2_projection_provider_turns
+                WHERE thread_id = ${input.threadId}
+                  AND provider_turn_id IN ${sql.in(stopped)}
+                  AND status IN ('interrupted', 'cancelled')
+                  AND json_extract(payload_json, '$.promptDropped') IS NULL
+              `;
+              if (remaining?.count !== stopped.length) {
+                return {
+                  committed: false as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+              }
             }
             if (input.unlessInterruptRequested !== undefined) {
               const { requestId, resultId } = input.unlessInterruptRequested;

@@ -268,6 +268,7 @@ export const ProviderEvents = {
   turnCompleted: (
     threadId: ThreadId,
     options: {
+      readonly afterStop?: true;
       readonly retainRequests?: ReadonlyArray<string>;
       readonly childTurnsContinue?: true;
     } = {},
@@ -288,7 +289,7 @@ export const ProviderEvents = {
             ...retained(options.retainRequests),
           },
         ],
-        ingested: runIs(turn, "completed"),
+        ingested: options.afterStop ? providerTurnIs(turn, "completed") : runIs(turn, "completed"),
       }),
     ),
 
