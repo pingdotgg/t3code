@@ -260,6 +260,10 @@ export const ProviderAdapterEvent = Schema.Union([
     chunk: Schema.String,
     /** Replace any retained live tail before appending (e.g., cursor-zero shell recovery). */
     replace: Schema.optional(Schema.Boolean),
+    /** In-process recovery after hub eviction. Includes this chunk, never sent to clients. */
+    snapshot: Schema.optional(
+      Schema.declare<() => string>((value): value is () => string => typeof value === "function"),
+    ),
   }),
   /** Unpersisted predicted next prompt for the run; empty `text` withdraws it. */
   Schema.Struct({

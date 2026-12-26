@@ -1430,62 +1430,76 @@ it.effect("stopDelegatedTasks reads no finished child on its own", () =>
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect("interruptThread reports a named run that finishes before the interrupt commits", () =>
-  Effect.gen(function* () {
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const sink = yield* EventSink.EventSinkV2;
-    const threadId = ThreadId.make("thread:interrupt-race");
-    const projectId = ProjectId.make("project:interrupt-race");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create"),
-      threadId,
-      projectId,
-      title: "Interrupt race",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const { run, now } = yield* startRunningTurn(threadId);
-    const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
-    const finish = sink.write({
-      events: [
-        {
-          id: EventId.make("turn-completed"),
-          type: "provider-turn.updated",
-          threadId,
-          runId: run.id,
-          occurredAt: now,
-          payload: { ...turn, status: "completed", completedAt: now },
-        },
-        runEvent("run-completed", "run.updated", { ...run, status: "completed", completedAt: now }),
-      ],
-    });
-    const dispatch = orchestrator.dispatch;
-    const finishFirst = vi
-      .spyOn(orchestrator, "dispatch")
-      .mockImplementation((command) =>
-        finish.pipe(Effect.orDie, Effect.andThen(dispatch(command))),
-      );
-    yield* Effect.addFinalizer(() => Effect.sync(() => finishFirst.mockRestore()));
+it.effect.each(["active read", "dispatch"] as const)(
+  "interruptThread reports a named run that finishes before %s",
+  (phase) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("thread:interrupt-race");
+      const projectId = ProjectId.make("project:interrupt-race");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
+        threadId,
+        projectId,
+        title: "Interrupt race",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { run, now } = yield* startRunningTurn(threadId);
+      const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+      const finish = sink.write({
+        events: [
+          {
+            id: EventId.make("turn-completed"),
+            type: "provider-turn.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...turn, status: "completed", completedAt: now },
+          },
+          runEvent("run-completed", "run.updated", {
+            ...run,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      const dispatch = orchestrator.dispatch;
+      const read = orchestrator.getThreadRecords;
+      const finishFirst =
+        phase === "active read"
+          ? vi
+              .spyOn(orchestrator, "getThreadRecords")
+              .mockImplementationOnce((...args) =>
+                read(...args).pipe(Effect.tap(() => finish.pipe(Effect.orDie))),
+              )
+          : vi
+              .spyOn(orchestrator, "dispatch")
+              .mockImplementation((command) =>
+                finish.pipe(Effect.orDie, Effect.andThen(dispatch(command))),
+              );
+      yield* Effect.addFinalizer(() => Effect.sync(() => finishFirst.mockRestore()));
 
-    const result = yield* threads.interruptThread({
-      projectId,
-      threadId,
-      commandId: CommandId.make("interrupt"),
-      runId: run.id,
-    });
+      const result = yield* threads.interruptThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make("interrupt"),
+        runId: run.id,
+      });
 
-    expect(result).toMatchObject({
-      type: "already_terminal",
-      run: { id: run.id, status: "completed" },
-    });
-  }).pipe(Effect.provide(makeLayer())),
+      expect(result).toMatchObject({
+        type: "already_terminal",
+        run: { id: run.id, status: "completed" },
+      });
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
