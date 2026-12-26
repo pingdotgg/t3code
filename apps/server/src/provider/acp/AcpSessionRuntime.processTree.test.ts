@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 
 describe("AcpSessionRuntime process scope", () => {
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "reports an agent's SIGKILL to its scope, but not the one that closes the session",
+    "launches with its scope's environment and reports a SIGKILL to it, but not the one that closes the session",
     () =>
       Effect.gen(function* () {
         const open = Effect.fnUntraced(function* (script: string) {
@@ -29,8 +29,13 @@ describe("AcpSessionRuntime process scope", () => {
             ),
             Effect.provideService(AgentScope, {
               ...AgentScope.defaultValue(),
-              wrap: ({ command, args }) =>
-                Effect.succeed({ command, args, unit: "t3code-acp.scope" }),
+              wrap: ({ command, args, env }) =>
+                Effect.succeed({
+                  command,
+                  args,
+                  unit: "t3code-acp.scope",
+                  env: { ...env, SCOPE_MARKER: "acp" },
+                }),
               stop: (_unit, options) =>
                 Deferred.succeed(stopped, options?.sigkill).pipe(Effect.asVoid),
             }),
@@ -38,7 +43,7 @@ describe("AcpSessionRuntime process scope", () => {
           return { stopped: Deferred.await(stopped), close: Scope.close(scope, Exit.void) };
         });
 
-        const killed = yield* open("kill -KILL $$");
+        const killed = yield* open('[ "$SCOPE_MARKER" = acp ] && kill -KILL $$');
         expect(yield* killed.stopped).toBe(true);
         yield* killed.close;
 

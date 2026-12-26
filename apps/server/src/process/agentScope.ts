@@ -16,12 +16,14 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { readMacProcessArguments } from "./macProcessEnvironment.ts";
+import { isProcessAlive } from "../serverRuntimeState.ts";
+import * as MacProcessEnvironment from "./macProcessEnvironment.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
@@ -152,79 +154,99 @@ function makeWindows(): AgentScopeShape {
   };
 }
 
+const MAC_UNIT_ENV = "T3CODE_AGENT_SCOPE_UNIT";
+const MAC_STOP_POLL_INTERVAL = "50 millis";
+const MAC_STOP_POLL_ATTEMPTS = 10;
+
+/** False when the process has already exited. */
+function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
+  try {
+    return process.kill(pid, signal);
+  } catch {
+    return false;
+  }
+}
+
+/** macOS cannot hold a process tree, so a scope is a marker its processes inherit at launch. */
+const makeMac = Effect.gen(function* () {
+  const clock = yield* Clock.Clock;
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const roots = new Map<number, AgentProcess>();
+
+  const signalUnit = Effect.fn("AgentScope.signalMacUnit")(function* (
+    unit: string,
+    signal: "SIGTERM" | "SIGKILL",
+  ) {
+    const ps = yield* runner
+      .run({
+        command: "/bin/ps",
+        args: ["-xww", "-o", "pid=,ppid=,comm="],
+        timeout: "5 seconds",
+      })
+      .pipe(Effect.option);
+    const signalled: Array<number> = [];
+    if (Option.isNone(ps)) return signalled;
+    const byPid = new Map<number, { pid: number; ppid: number; executable: string }>();
+    for (const [, pid, ppid, executable] of ps.value.stdout.matchAll(
+      /^ *(\d+) +(\d+) +(.+?) *$/gm,
+    )) {
+      byPid.set(Number(pid), { pid: Number(pid), ppid: Number(ppid), executable: executable! });
+    }
+    const marked = yield* MacProcessEnvironment.readMacProcessArguments(
+      [...byPid.keys()],
+      `${MAC_UNIT_ENV}=${unit}`,
+    );
+    for (const pid of marked.keys()) {
+      const root = MacProcessEnvironment.findMacProcessRoot(byPid.get(pid)!, byPid);
+      // An app the agent opened belongs to the user.
+      if (root.ppid === 1 && MacProcessEnvironment.MAC_APP_EXECUTABLE.test(root.executable)) {
+        continue;
+      }
+      if (signalProcess(pid, signal)) signalled.push(pid);
+    }
+    return signalled;
+  });
+
+  return {
+    ...AgentScope.defaultValue(),
+    processes: {
+      roots,
+      register(pid, agent, threadId) {
+        const entry = { agent, threadId, registeredAt: clock.currentTimeMillisUnsafe() };
+        roots.set(pid, entry);
+        return () => {
+          if (roots.get(pid) === entry) roots.delete(pid);
+        };
+      },
+    },
+    wrap: ({ command, args, name, env }) =>
+      Effect.sync(() => {
+        // Only the shared ACP runtime launches with the returned environment.
+        if (name !== "acp") return { command, args };
+        const unit = unitName(name, "scope");
+        return { command, args, unit, env: { ...env, [MAC_UNIT_ENV]: unit } };
+      }),
+    stop: Effect.fn("AgentScope.stop")(function* (
+      unit: string,
+      options?: Parameters<AgentScopeShape["stop"]>[1],
+    ) {
+      if (options?.stopDelay !== undefined) yield* Effect.sleep(options.stopDelay);
+      const signalled = yield* signalUnit(unit, "SIGTERM");
+      if (signalled.length === 0) return;
+      for (let attempt = 0; attempt < MAC_STOP_POLL_ATTEMPTS; attempt++) {
+        if (!signalled.some(isProcessAlive)) break;
+        yield* Effect.sleep(MAC_STOP_POLL_INTERVAL);
+      }
+      // Scans again: a pid may be reused, and a process may have started another on SIGTERM.
+      yield* signalUnit(unit, "SIGKILL");
+    }),
+  } satisfies AgentScopeShape;
+});
+
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") return makeWindows();
-  if (platform === "darwin") {
-    const clock = yield* Clock.Clock;
-    const runner = yield* ProcessRunner.ProcessRunner;
-    const uid = yield* HostProcess.UserId;
-    const roots = new Map<number, AgentProcess>();
-    const active = new Set<string>();
-    const guiApp = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
-    const psLine = /^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(.+)$/gm;
-    const psArgs = [...(uid === undefined ? ["-axo"] : ["-u", `${uid}`, "-o"]), "pid=,ppid=,comm="];
-    const runPs = runner.run({ command: "/bin/ps", args: psArgs, timeout: "5 seconds" });
-    const signal = (unit: string, sig: "SIGTERM" | "SIGKILL") =>
-      Effect.gen(function* () {
-        const ps = yield* Effect.option(runPs);
-        if (ps._tag === "None" || ps.value.code !== 0) return false;
-        const rows = new Map<number, readonly [number, string]>();
-        for (const [, p, pp, c] of ps.value.stdout.matchAll(psLine)) {
-          const pid = Number(p);
-          if (pid > 1 && pid !== process.pid) rows.set(pid, [Number(pp), c!.trim()]);
-        }
-        const tag = `T3CODE_AGENT_SCOPE_UNIT=${unit}`;
-        const marked = yield* readMacProcessArguments([...rows.keys()], tag);
-        let hit = false;
-        for (const pid of marked.keys()) {
-          let root = rows.get(pid);
-          for (const seen = new Set([pid]); root && root[0] !== 1;) {
-            const next = rows.get(root[0]);
-            if (!next || seen.has(root[0])) break;
-            seen.add(root[0]);
-            root = next;
-          }
-          // Spare LaunchServices GUI .app bundles; reap .framework runtimes (e.g. Homebrew Python).
-          if (root?.[0] === 1 && guiApp.test(root[1]) && !root[1].includes(".framework/")) continue;
-          try {
-            process.kill(pid, sig);
-            hit = true;
-          } catch {}
-        }
-        return hit;
-      });
-    const stop: AgentScopeShape["stop"] = (unit, opts) =>
-      Effect.gen(function* () {
-        if (!active.delete(unit)) return;
-        if (opts?.stopDelay !== undefined) yield* Effect.sleep(opts.stopDelay);
-        if (yield* signal(unit, "SIGTERM")) {
-          yield* Effect.sleep("500 millis");
-          yield* signal(unit, "SIGKILL");
-        }
-      });
-    return {
-      ...AgentScope.defaultValue(),
-      processes: {
-        roots,
-        register(pid, agent, threadId) {
-          const entry = { agent, threadId, registeredAt: clock.currentTimeMillisUnsafe() };
-          roots.set(pid, entry);
-          return () => {
-            if (roots.get(pid) === entry) roots.delete(pid);
-          };
-        },
-      },
-      wrap: ({ command, args, name, env }) =>
-        Effect.sync(() => {
-          if (name !== "acp") return { command, args };
-          const unit = NodeCrypto.randomUUID();
-          active.add(unit);
-          return { command, args, unit, env: { ...env, T3CODE_AGENT_SCOPE_UNIT: unit } };
-        }),
-      stop,
-    } satisfies AgentScopeShape;
-  }
+  if (platform === "darwin") return yield* makeMac;
   if (platform !== "linux") return AgentScope.defaultValue();
 
   const runner = yield* ProcessRunner.ProcessRunner;

@@ -30,9 +30,33 @@ export const NativeBinding = Context.Reference<Pick<
 });
 
 /**
+ * An executable in an app bundle, whose processes belong to the user once launchd is their parent.
+ * A bundle inside a framework is a command-line runtime, such as Homebrew's `Python.app`.
+ */
+export const MAC_APP_EXECUTABLE =
+  /^\/(?:(?!\.framework\/).)*[^/]\.app\/(?:.+\/)?Contents\/MacOS\/.+/i;
+
+/** The topmost ancestor of `row` below launchd that the table lists. */
+export function findMacProcessRoot<Row extends { readonly pid: number; readonly ppid: number }>(
+  row: Row,
+  byPid: ReadonlyMap<number, Row>,
+): Row {
+  let current = row;
+  const seen = new Set<number>([current.pid]);
+  while (current.ppid !== 1) {
+    const parent = byPid.get(current.ppid);
+    if (parent === undefined || seen.has(parent.pid)) break;
+    seen.add(parent.pid);
+    current = parent;
+  }
+  return current;
+}
+
+/**
  * Each process's NUL-separated arguments and launch environment, as `ps -E` reads them. Setting
  * Node's `process.title` pads the arguments with NULs, where `ps` stops before the environment.
- * Processes that cannot be read are left out.
+ * Processes that cannot be read are left out, as are those whose launch environment lacks
+ * `marker` (`NAME=value`) when it is given. System binaries such as `/bin/sh` hide theirs.
  */
 export const readMacProcessArguments = Effect.fn("process.readMacProcessArguments")(function* (
   pids: ReadonlyArray<number>,
@@ -71,9 +95,9 @@ export const readMacProcessArguments = Effect.fn("process.readMacProcessArgument
         if (result === 0) {
           const raw = output.toString("utf8", 4, Number(size.readBigUInt64LE()));
           if (marker !== undefined) {
-            const argc = output.readInt32LE();
-            const args = raw.replace(/^[^\0]*\0+/, "").split("\0");
-            if (argc < 1 || !raw.includes("\0") || !args.includes(marker, argc)) continue;
+            // The executable path and its NUL padding precede the arguments.
+            const strings = raw.replace(/^[^\0]*\0+/, "").split("\0");
+            if (!strings.includes(marker, output.readInt32LE())) continue;
           }
           processes.set(pid, raw);
         }

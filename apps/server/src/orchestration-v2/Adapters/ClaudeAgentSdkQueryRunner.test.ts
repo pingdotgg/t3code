@@ -931,25 +931,31 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         processRow(5100, 1, 10),
         processRow(6001, 6000, 10),
         processRow(7000, 1, 10),
+        processRow(8000, 1, 10),
       ];
+      const python =
+        "/opt/homebrew/Cellar/python@3.14/3.14.0/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python";
       const psEnvOutput = [
         ` 4728 /Applications/My App.app/Contents/MacOS/My App PATH=/usr/bin ${marker}`,
         ` 4729 /Applications/My App.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper ${marker}`,
         ` 5100 /usr/local/bin/node server.js /Applications/My App.app/Contents/MacOS/My App ${marker}`,
         ` 6001 /Applications/My App.app/Contents/MacOS/My App ${marker}`,
         " 7000 /usr/local/bin/node unrelated.js PATH=/usr/bin",
+        ` 8000 ${python} job.py ${marker}`,
       ].join("\n");
       const select = (comm: string) =>
         selectMarkedMacOsDescendants(rows, psEnvOutput, marker, () => Effect.succeed(comm));
 
       const selected = yield* select(
-        [" 4728 /Applications/My App.app/Contents/MacOS/My App", " 5100 /usr/local/bin/node"].join(
-          "\n",
-        ),
+        [
+          " 4728 /Applications/My App.app/Contents/MacOS/My App",
+          " 5100 /usr/local/bin/node",
+          ` 8000 ${python}`,
+        ].join("\n"),
       );
       assert.deepStrictEqual(
         selected.map((row) => row.pid),
-        [5100, 6001],
+        [5100, 6001, 8000],
       );
       // An unknown executable spares the launchd root, never a job under a live parent.
       const unknown = yield* select("");

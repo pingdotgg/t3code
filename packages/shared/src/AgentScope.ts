@@ -136,8 +136,9 @@ export interface AgentControlGroups {
 export interface AgentScopeCommand {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  /** Replaces the launch environment when set: macOS marks a scope's processes with it. */
   readonly env?: NodeJS.ProcessEnv | undefined;
-  /** The systemd scope the command runs in, or the Windows job it is held in, for `stop`. */
+  /** The systemd scope the command runs in, the Windows job it is held in, or the macOS marker, for `stop`. */
   readonly unit?: string | undefined;
   /** The POSIX shell that runs the launch script; hosts without /bin/sh resolve another. */
   readonly shell?: string | undefined;

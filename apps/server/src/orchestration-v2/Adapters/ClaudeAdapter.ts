@@ -113,6 +113,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
+import * as MacProcessEnvironment from "../../process/macProcessEnvironment.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -653,8 +654,6 @@ function killClaudeDescendant(row: ClaudeProcessRow) {
   } catch {}
 }
 
-const MACOS_APP_BUNDLE_EXECUTABLE = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
-
 function parseMarkedMacOsPsPids(psEnvOutput: string, marker: string): ReadonlySet<number> {
   return new Set(
     psEnvOutput.split("\n").flatMap((line) => {
@@ -673,21 +672,6 @@ function parsePsExecutablePaths(psCommOutput: string): ReadonlyMap<number, strin
   return executables;
 }
 
-function findProcessRootInTable(
-  row: ClaudeProcessRow,
-  byPid: ReadonlyMap<number, ClaudeProcessRow>,
-): ClaudeProcessRow {
-  let current = row;
-  const seen = new Set<number>([current.pid]);
-  while (current.ppid !== 1) {
-    const parent = byPid.get(current.ppid);
-    if (parent === undefined || seen.has(parent.pid)) break;
-    seen.add(parent.pid);
-    current = parent;
-  }
-  return current;
-}
-
 /**
  * Selects macOS processes carrying `marker` in `ps -E` output, except LaunchServices-launched
  * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`) and their
@@ -702,7 +686,9 @@ export function selectMarkedMacOsDescendants(
   const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
   const candidates = rows.flatMap((row) =>
-    marked.has(row.pid) ? [{ row, root: findProcessRootInTable(row, byPid) }] : [],
+    marked.has(row.pid)
+      ? [{ row, root: MacProcessEnvironment.findMacProcessRoot(row, byPid) }]
+      : [],
   );
   const launchdRoots = new Set(
     candidates.flatMap(({ root }) => (root.ppid === 1 ? [root.pid] : [])),
@@ -715,7 +701,7 @@ export function selectMarkedMacOsDescendants(
       return candidates.flatMap(({ row, root }) => {
         if (root.ppid !== 1) return [row];
         const executable = executables.get(root.pid);
-        return executable === undefined || MACOS_APP_BUNDLE_EXECUTABLE.test(executable)
+        return executable === undefined || MacProcessEnvironment.MAC_APP_EXECUTABLE.test(executable)
           ? []
           : [row];
       });
