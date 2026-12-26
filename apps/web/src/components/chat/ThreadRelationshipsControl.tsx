@@ -220,14 +220,21 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
               {props.label}
             </span>
             {failedCount > 0 ? (
-              <SectionHeaderStatus>
-                <T>
-                  <Var>{failedCount}</Var> failed
-                </T>
-              </SectionHeaderStatus>
+              <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "shrink-0")}>
+                <SectionHeaderStatus>
+                  <T>
+                    <Var>{failedCount}</Var> failed
+                  </T>
+                </SectionHeaderStatus>
+              </span>
             ) : null}
             {expanded ? null : (
-              <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
+              <span
+                className={cn(
+                  THREAD_DETAILS_PANEL_LABEL_CLASS,
+                  "shrink-0 text-xs font-normal tabular-nums text-muted-foreground",
+                )}
+              >
                 {props.rows.length}
               </span>
             )}
