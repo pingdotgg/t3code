@@ -67,7 +67,7 @@ import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 import { buildNativeSourceCommentData } from "./nativeSourceFileAdapter";
-import { prepareSourceFileDocument } from "./source-file-document";
+import { prepareSourceFileDocument, previewWithPreviousTail } from "./source-file-document";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { ReviewSelectionActionBar } from "../review/ReviewSheet";
 import { useReviewCommentSelectionController } from "../review/useReviewCommentSelectionController";
@@ -760,7 +760,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   );
   const fileData = fileQuery.data as ProjectReadFileResult | null;
   const [fileRefreshCount, setFileRefreshCount] = useState(0);
-  const fullText = useFullFileText({
+  const { text: fullText, previous: previousFullText } = useFullFileText({
     environmentId,
     threadId,
     absolutePath:
@@ -831,6 +831,14 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const fileContents = fullText ?? fileData?.contents ?? decodedText?.text ?? null;
   const fileTruncated =
     (fileData?.truncated === true && fullText === null) || decodedText?.truncated === true;
+  // Only drawn: copy, text selection and line quotes use `fileContents`, the current revision.
+  const shownContents = useMemo(
+    () =>
+      previousFullText !== null && fileContents !== null
+        ? previewWithPreviousTail(fileContents, previousFullText)
+        : fileContents,
+    [fileContents, previousFullText],
+  );
   const mediaSource: MediaActionsSource | undefined =
     environmentId !== null &&
     relativePath !== null &&
@@ -1242,7 +1250,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           videoSource={videoSource}
           mediaSource={mediaSource}
           resolveVideoUri={assetPreview.refresh}
-          fileContents={fileContents}
+          fileContents={selectingText ? fileContents : shownContents}
           fileError={decodedTextPending ? null : fileQuery.error}
           initialLine={targetLine}
           relativePath={relativePath}

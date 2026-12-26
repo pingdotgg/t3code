@@ -54,6 +54,16 @@ export function prepareSourceFileDocument(contents: string): SourceFileDocument 
   return document;
 }
 
+/**
+ * A refreshed preview with the previous text's lines after it, so the list keeps its length, and the
+ * reader their place, until the full text arrives. The preview's last line can be cut off.
+ */
+export function previewWithPreviousTail(preview: string, previous: string): string {
+  if (previous.startsWith(preview)) return previous;
+  const lines = preview.split("\n").slice(0, -1);
+  return [...lines, ...previous.split("\n").slice(lines.length)].join("\n");
+}
+
 // Virtualization prevents document-wide selection; cap spans and fall back to a fully selectable string.
 export function boundedSelectableSourceTokens(
   tokens: ReadonlyArray<ReadonlyArray<HighlightedToken>> | null,

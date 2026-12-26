@@ -779,11 +779,10 @@ interface FileRevealState {
   scrollTop: number;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
-  /** Saved offset still waiting for the view to grow tall enough or finish loading. */
-  pendingRestoreTop: number | null;
-  restoreComplete: boolean | undefined;
-  /** Stops listening for the reader taking over the scroll position. */
-  restoreListeners: AbortController | null;
+  /** Whether the last render had the whole file; undefined when it is never partial. */
+  complete: boolean | undefined;
+  /** Set while the offset lies past a partial file; aborting it stops listening for the reader. */
+  awaitingText: AbortController | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
@@ -815,9 +814,8 @@ function useFileLineReveal(
       scrollTop: saved?.scrollTop ?? 0,
       scrollContainer: null,
       restoreFrameId: null,
-      pendingRestoreTop: null,
-      restoreComplete: undefined,
-      restoreListeners: null,
+      complete: undefined,
+      awaitingText: null,
       revealedScrollTop: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
@@ -827,10 +825,63 @@ function useFileLineReveal(
         cancelAnimationFrame(state.restoreFrameId);
         state.restoreFrameId = null;
       }
-      state.restoreListeners?.abort();
-      state.restoreListeners = null;
-      state.pendingRestoreTop = null;
-      state.restoreComplete = undefined;
+      state.awaitingText?.abort();
+      state.awaitingText = null;
+    };
+
+    const awaitMoreText = (scrollContainer: HTMLElement) => {
+      if (state.awaitingText) return;
+      const listeners = new AbortController();
+      state.awaitingText = listeners;
+      const { signal } = listeners;
+      const onPointerDown = (event: PointerEvent) => {
+        if (!isEditableOrSearchTarget(event)) cancelPendingRestore();
+      };
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (!RESTORE_CANCEL_KEYS.has(event.key) || isEditableOrSearchTarget(event)) return;
+        const { target } = event;
+        // Focus on the page or the panel around the preview also scrolls it; the file tree does not.
+        if (
+          isElementOfAnyWindow(target) &&
+          (target.contains(scrollContainer) || scrollContainer.contains(target))
+        ) {
+          cancelPendingRestore();
+        }
+      };
+      const onScroll = () => {
+        if (scrollContainer.scrollTop !== 0) cancelPendingRestore();
+      };
+      scrollContainer.addEventListener("wheel", cancelPendingRestore, { passive: true, signal });
+      // Capture, because Pierre stops gutter pointer events.
+      scrollContainer.addEventListener("pointerdown", onPointerDown, { capture: true, signal });
+      const view = scrollContainer.ownerDocument.defaultView ?? window;
+      view.addEventListener("keydown", onKeyDown, { capture: true, signal });
+      scrollContainer.addEventListener("scroll", onScroll, { passive: true, signal });
+    };
+
+    const restoreScroll = (attempt: number) => {
+      const { scrollContainer, scrollTop } = state;
+      if (!scrollContainer) return;
+      state.restoreFrameId = requestAnimationFrame(() => {
+        state.restoreFrameId = null;
+        if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) {
+          cancelPendingRestore();
+          return;
+        }
+        // Wait for the virtualizer to size the file so the offset is not clamped.
+        const fits = scrollContainer.scrollHeight - scrollContainer.clientHeight >= scrollTop;
+        if (!fits && attempt < REVEAL_MAX_ATTEMPTS) {
+          restoreScroll(attempt + 1);
+          return;
+        }
+        // A partial preview would clamp the offset; the render that brings more text retries.
+        if (!fits && state.complete === false) {
+          awaitMoreText(scrollContainer);
+          return;
+        }
+        cancelPendingRestore();
+        scrollContainer.scrollTop = scrollTop;
+      });
     };
 
     const cancelPendingReveal = () => {
@@ -846,7 +897,7 @@ function useFileLineReveal(
 
     if (phase === "unmount") {
       // A view torn down before its restore ran never showed the saved offset, so keep it.
-      const restorePending = state.pendingRestoreTop !== null;
+      const restorePending = state.restoreFrameId !== null || state.awaitingText !== null;
       cancelPendingReveal();
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
       // A rebuilt view estimates its line heights again, so a saved offset no longer points at
@@ -869,6 +920,7 @@ function useFileLineReveal(
 
     if (!(instance instanceof VirtualizedFile)) return;
 
+    state.complete = complete;
     if (state.latestRequestId !== revealRequestId) {
       cancelPendingReveal();
       state.latestRequestId = revealRequestId;
@@ -883,68 +935,12 @@ function useFileLineReveal(
         state.scrollTop > 0 &&
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
-        state.pendingRestoreTop = state.scrollTop;
-        const listeners = new AbortController();
-        state.restoreListeners = listeners;
-        const { signal } = listeners;
-        const onPointerDown = (event: PointerEvent) => {
-          if (!isEditableOrSearchTarget(event)) cancelPendingRestore();
-        };
-        const onKeyDown = (event: KeyboardEvent) => {
-          if (!RESTORE_CANCEL_KEYS.has(event.key) || isEditableOrSearchTarget(event)) return;
-          const { target } = event;
-          // Focus on the page or the panel around the preview also scrolls it; the file tree does not.
-          if (
-            isElementOfAnyWindow(target) &&
-            (target.contains(scrollContainer) || scrollContainer.contains(target))
-          ) {
-            cancelPendingRestore();
-          }
-        };
-        const onScroll = () => {
-          if (scrollContainer.scrollTop !== 0) cancelPendingRestore();
-        };
-        scrollContainer.addEventListener("wheel", cancelPendingRestore, { passive: true, signal });
-        // Capture, because Pierre stops gutter pointer events.
-        scrollContainer.addEventListener("pointerdown", onPointerDown, { capture: true, signal });
-        const view = scrollContainer.ownerDocument.defaultView ?? window;
-        view.addEventListener("keydown", onKeyDown, { capture: true, signal });
-        scrollContainer.addEventListener("scroll", onScroll, { passive: true, signal });
+        restoreScroll(0);
       }
-    }
-
-    if (
-      scrollContainer &&
-      state.pendingRestoreTop !== null &&
-      (state.restoreFrameId === null || complete !== state.restoreComplete)
-    ) {
-      if (state.restoreFrameId !== null) {
-        cancelAnimationFrame(state.restoreFrameId);
-        state.restoreFrameId = null;
-      }
-      state.restoreComplete = complete;
-      const targetScrollTop = state.pendingRestoreTop;
-      const restoreScroll = (attempt: number) => {
-        state.restoreFrameId = requestAnimationFrame(() => {
-          state.restoreFrameId = null;
-          if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) {
-            cancelPendingRestore();
-            return;
-          }
-          // Wait for the virtualizer to size the file so the offset is not clamped.
-          const fits =
-            scrollContainer.scrollHeight - scrollContainer.clientHeight >= targetScrollTop;
-          if (!fits && attempt < REVEAL_MAX_ATTEMPTS) {
-            restoreScroll(attempt + 1);
-            return;
-          }
-          // A partial preview would clamp the offset; the render that brings more text retries.
-          if (!fits && complete === false) return;
-          cancelPendingRestore();
-          scrollContainer.scrollTop = targetScrollTop;
-        });
-      };
-      restoreScroll(0);
+    } else if (state.awaitingText) {
+      if (state.restoreFrameId !== null) cancelAnimationFrame(state.restoreFrameId);
+      // One look per partial render; the finished file gets the full wait for its layout.
+      restoreScroll(complete === false ? REVEAL_MAX_ATTEMPTS : 0);
     }
 
     if (revealLine === null) {
