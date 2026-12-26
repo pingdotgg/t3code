@@ -29,6 +29,7 @@ export type TurnFoldReplyEntry =
   | {
       readonly kind: "work";
       readonly toolName?: string | undefined;
+      readonly subagent?: true;
       /**
        * The caller has not read this row's tool name, or whether it is workspace preparation
        * (which drops the entry). The rules report it through `onUnread` when either could
@@ -101,6 +102,7 @@ export function turnItemFoldReplyEntry(
   return {
     kind: "work",
     toolName: item?.type === "dynamic_tool" ? (item.toolName ?? undefined) : undefined,
+    ...(item?.type === "subagent" ? { subagent: true } : {}),
   };
 }
 
@@ -225,7 +227,13 @@ export function selectRetainedTurnFoldAssistantIds(
       if (crossedPause || isSubstantiveReply(reply)) retained.add(reply.id);
     }
     if (entry.kind === "wake") {
-      const reply = replyBefore(entries, index, isAsyncAssistantReply);
+      // Messaging a finished subagent adds its row after the answer.
+      const reply = replyBefore(
+        entries,
+        index,
+        (skipped) =>
+          isAsyncAssistantReply(skipped) || (skipped.kind === "work" && skipped.subagent === true),
+      );
       if (reply !== null && reply.phase !== "commentary" && isSubstantiveReply(reply)) {
         retained.add(reply.id);
       }

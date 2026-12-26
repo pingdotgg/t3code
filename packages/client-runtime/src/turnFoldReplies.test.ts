@@ -4,6 +4,7 @@ import {
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
   selectTurnFoldSteerAnswerIds,
+  turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "./turnFoldReplies.ts";
 
@@ -24,6 +25,22 @@ describe("turnFoldReplies", () => {
       { kind: "assistant", id: "final", text: "Sol round 2 is running." },
     ];
     expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["context"]);
+  });
+
+  it("keeps the answer before a wake when only subagent rows separate them", () => {
+    const text =
+      "The reviewer approved the migration. I need one decision: should the old sessions table be dropped now, or kept for one more release so a rollback stays possible?";
+    const retained = (between: TurnFoldReplyEntry) => [
+      ...selectRetainedTurnFoldAssistantIds([
+        { kind: "assistant", id: "answer", text },
+        between,
+        { kind: "wake" },
+        { kind: "work" },
+        { kind: "assistant", id: "final", text: text.repeat(3) },
+      ]),
+    ];
+    expect(retained(turnItemFoldReplyEntry({ type: "subagent" }))).toEqual(["answer"]);
+    expect(retained(turnItemFoldReplyEntry({ type: "command_execution" }))).toEqual([]);
   });
 
   describe("a short sign-off after an answer", () => {
