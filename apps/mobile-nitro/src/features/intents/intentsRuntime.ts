@@ -1,4 +1,4 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
   MessageId,
@@ -150,7 +150,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         messageId: notTypedMessageId(),
       });
       if (outcome?._tag === "Failure") {
-        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+        return { ok: false, message: atomCommandFailureMessage(outcome, m) };
       }
       return { ok: true, message: m(msg`Sent to ${{ title: threadTitle(ref) }}.`) };
     }
@@ -222,7 +222,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         input: { id: request.taskId },
       });
       if (outcome._tag === "Failure") {
-        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+        return { ok: false, message: atomCommandFailureMessage(outcome, m) };
       }
       return { ok: true, message: m(msg`Started ${{ title: outcome.value.task.title }}.`) };
     }

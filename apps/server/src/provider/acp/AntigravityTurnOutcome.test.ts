@@ -612,7 +612,7 @@ describe("watchAntigravityPromptOutcome", () => {
   );
 
   it.effect(
-    "marks a retired prompt completed only for a final DONE planner response without tool calls",
+    "marks a retired prompt completed only for a final DONE planner response without tool calls, and a blank reply failed",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -646,6 +646,7 @@ describe("watchAntigravityPromptOutcome", () => {
         const runRetired = (
           steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>,
           steered = false,
+          retired = true,
         ) =>
           Effect.gen(function* () {
             const turnStart = steered
@@ -670,7 +671,7 @@ describe("watchAntigravityPromptOutcome", () => {
             } finally {
               database.close();
             }
-            return yield* check({ stopReason: "end_turn" }, { retired: true });
+            return yield* check({ stopReason: "end_turn" }, { retired });
           });
 
         assert.equal(
@@ -707,6 +708,35 @@ describe("watchAntigravityPromptOutcome", () => {
           ),
           "completed",
         );
+
+        // agy writes the reply to field 1. Only whitespace there is blank; a missing field is not.
+        const outcomeOf = (payload: Uint8Array, steered = false) =>
+          runRetired(
+            [
+              [USER_INPUT, 3, 0, Buffer.from("Continue")],
+              [PLANNER_RESPONSE, 3, 0, payload],
+            ],
+            steered,
+            false,
+          ).pipe(Effect.map(failureOf));
+        const blank = protoField(1, Buffer.from("\n"));
+        const thought = protoField(3, Buffer.from("Let me think."));
+        for (const steered of [false, true]) {
+          const outcome = yield* outcomeOf(
+            protoField(20, Buffer.concat([blank, thought])),
+            steered,
+          );
+          assert.equal(outcome?.failure.code, "EMPTY_RESPONSE");
+          assert.equal(outcome?.failure.retryable, true);
+          assert.equal(outcome?.threadDisposition, "reusable");
+        }
+        for (const payload of [
+          finalPlannerPayload,
+          protoField(20, Buffer.concat([blank, protoField(7, protoField(1, Buffer.from("call")))])),
+          protoField(20, thought),
+        ]) {
+          assert.isUndefined(yield* outcomeOf(payload));
+        }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
