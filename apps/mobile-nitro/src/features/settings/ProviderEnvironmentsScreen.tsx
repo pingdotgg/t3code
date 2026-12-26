@@ -1,5 +1,6 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { sortMatrixEnvironments } from "@t3tools/client-runtime/environment-matrix";
+import { installedProviderVersion } from "@t3tools/client-runtime/provider-status";
 import {
   findProviderRow,
   openProviderPage,
@@ -72,6 +73,7 @@ function AccountEnvironments(props: {
         const { environmentId } = environment;
         const cell = row.cells.find((entry) => entry.environment.environmentId === environmentId);
         const state = providerEnvironmentState(row, environment);
+        const value = state === null ? installedProviderVersion(cell?.provider) : m(state);
         return (
           <MatrixListRow
             key={environmentId}
@@ -80,7 +82,7 @@ function AccountEnvironments(props: {
             }
             title={environment.label}
             note={cell === undefined ? null : providerCellNote(cell, m)}
-            {...(state === null ? {} : { value: m(state) })}
+            {...(value == null ? {} : { value })}
             dimmed={!environment.online}
             chevron={cell !== undefined}
             onPress={
