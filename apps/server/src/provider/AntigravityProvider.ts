@@ -131,10 +131,11 @@ function mergeLiveThinkingConfig(
   next: RawThinkingConfig | null,
 ): ThinkingConfig | null {
   if (next === null) return null;
-  if (existing?.currentValue !== undefined) {
-    return selectOptionValues(next).includes(existing.currentValue)
-      ? { ...next, currentValue: existing.currentValue }
-      : next;
+  if (
+    existing?.currentValue !== undefined &&
+    selectOptionValues(next).includes(existing.currentValue)
+  ) {
+    return { ...next, currentValue: existing.currentValue };
   }
   // A live session's value is the thread's choice, not the model's default.
   const { currentValue: _selected, ...withoutDefault } = next;

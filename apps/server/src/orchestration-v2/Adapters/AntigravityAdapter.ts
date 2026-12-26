@@ -25,6 +25,7 @@ import {
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
+  antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
   applyAntigravityThinkingLevel,
   buildAntigravityPrompt,
@@ -470,6 +471,22 @@ export function makeAntigravityAcpAdapterFlavor(
         defaultThinkingLevel: options.defaultThinkingLevel,
       });
       return model;
+    }),
+    refreshModelOptions: Effect.fn("AntigravityAdapter.refreshModelOptions")(function* ({
+      runtime,
+      modelSelection,
+    }) {
+      const config = yield* runtime.getConfigOptions;
+      const thinking = antigravityThinkingConfig(config);
+      if (!thinking || modelSelection.options?.some(({ id }) => id === thinking.id)) return;
+      const model = config.find(({ id }) => id === "model");
+      if (model?.type !== "select") return;
+      yield* applyAntigravityThinkingLevel({
+        runtime,
+        modelSelection,
+        model: model.currentValue,
+        defaultThinkingLevel: options.defaultThinkingLevel,
+      });
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,

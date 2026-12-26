@@ -583,6 +583,11 @@ export interface AcpAdapterFlavor {
    * attached client MCP servers.
    */
   readonly cancelResumedSessionBeforeRestartContinuation?: boolean;
+  /** Refresh provider defaults that can change without a new thread selection. */
+  readonly refreshModelOptions?: (input: {
+    readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
+    readonly modelSelection: ModelSelection;
+  }) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   readonly applyModelSelection?: (input: {
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
     readonly startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult;
@@ -12554,6 +12559,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 );
                 yield* Ref.set(activeSelection, turnInput.modelSelection);
                 yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
+              } else if (flavor.refreshModelOptions) {
+                yield* flavor.refreshModelOptions({ runtime, modelSelection: configuredSelection });
               }
             }
             // Checked after activation: a loaded session advertises its own commands.
