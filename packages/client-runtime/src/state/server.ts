@@ -1881,7 +1881,7 @@ export function createServerEnvironmentAtoms<R, E>(
               Effect.catchCauseIf(
                 (cause) => isUnknownRequestTag(cause),
                 (cause) =>
-                  Option.isSome(saved) && saved.value.namesRetired === 1
+                  Option.isSome(saved)
                     ? Effect.succeed(saved.value)
                     : readWrappedThreadHistory().pipe(
                         Effect.mapError((error) =>

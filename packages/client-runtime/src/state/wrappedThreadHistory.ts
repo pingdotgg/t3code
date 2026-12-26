@@ -159,7 +159,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       prompts.push({
         t: thread(id),
         at,
-        f: m === undefined ? wrappedFamilyOf(driver, run.modelSelection.model) : models[m]!.family,
+        f: wrappedFamilyOf(driver, run.modelSelection.model),
         ...(m === undefined ? {} : { m }),
       });
     }
@@ -190,6 +190,5 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
-    namesRetired: 1,
   } satisfies WrappedHistory;
 });
