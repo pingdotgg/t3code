@@ -582,6 +582,37 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect("a gateway pool cooldown without a reset delays the next delegated result", () => {
+    const parent = Thread.ref("pool-cooldown-parent");
+    const first = Thread.ref("pool-cooldown-first");
+    const second = Thread.ref("pool-cooldown-second");
+    return noContinueStory(
+      Story.runningTurn(parent, "Delegate the work"),
+      Story.when(Thread.delegate(parent, "First", { as: first, completionWake: "always" })),
+      Story.turnStarts(first),
+      Story.when(Thread.delegate(parent, "Second", { as: second, completionWake: "always" })),
+      Story.turnStarts(second),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.emit(Provider.turnCompleted(first)),
+      Story.turnStarts(parent),
+      Story.emit(
+        Provider.turnFailed(parent, {
+          message:
+            "API Error: 503 auth_unavailable: no auth available (providers=claude, model=claude-haiku-5-5; blocked: quota cooldown (1), other (1))",
+          code: "api_error_503",
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(second)),
+      Story.runs(parent, ["completed", "failed"]),
+
+      Story.advance("1 hour"),
+      Story.turnStarts(parent),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "failed", "completed"]),
+    );
+  });
+
   it.effect("a delegated child that fails to start reaches its parent after a failed read", () => {
     const parent = Thread.ref("terminal-retry-parent");
     const child = Thread.ref("terminal-retry-child");
