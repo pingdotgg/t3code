@@ -26,6 +26,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { PROVIDER_RETRY_BUDGET_MS } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -49,6 +50,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -94,11 +96,14 @@ const reply = (operation: string, data: unknown): ProviderReplayEntry => ({
 });
 const req = (op: string, input?: unknown, res: unknown = null) => [out(op, input), reply(op, res)];
 const reqData = (op: string, input: unknown, data: unknown) => req(op, input, { data });
-const listMcp = (name: string, status: string) =>
+const listMcp = (name: string, status: string, directory = WORK) =>
   req(
     "mcp.list",
-    { "location[directory]": WORK },
-    { location: { directory: WORK }, data: [{ name, status: { status } }] },
+    { "location[directory]": directory },
+    {
+      location: { directory },
+      data: [{ name, status: { status, ...(status === "failed" ? { error: "timed out" } : {}) } }],
+    },
   );
 const ev = (
   type: string,
@@ -386,14 +391,14 @@ const withInstructions = (
         "rpc.call",
       ].includes(String(e.frame.type)),
   );
-  const after = entries.findIndex(
+  const after = entries.findLastIndex(
     (e, i) =>
       i < first &&
       e.type === "emit_inbound" &&
       typeof e.frame === "object" &&
       e.frame !== null &&
       "operation" in e.frame &&
-      e.frame.operation === "mcp.add",
+      String(e.frame.operation).startsWith("mcp."),
   );
   const at = after < 0 ? first : after + 1;
   return first < 0
@@ -497,6 +502,7 @@ type ResumedOpts = ReplayOpts & {
   readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
   readonly goal?: OrchestrationV2ProviderThread["goal"];
   readonly supervised?: boolean;
+  readonly appThreadId?: ThreadId;
 };
 
 const openHarness = Effect.fn("openHarness")(function* (
@@ -539,7 +545,13 @@ const openResumed = Effect.fn("openResumed")(function* (
         ...(opts?.supervised
           ? [
               ...req("agent.list", "<any>", agentList),
-              ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
+              // T3's MCP rule holds a hash of the thread id.
+              ...req(
+                "session.update",
+                opts.appThreadId === undefined
+                  ? { sessionID: SESSION, permissions: supervisedRules }
+                  : "<any>",
+              ),
             ]
           : []),
         ...entries,
@@ -550,6 +562,7 @@ const openResumed = Effect.fn("openResumed")(function* (
   const existingProviderThread = baseProviderThread(yield* DateTime.now, {
     ...(opts?.lastRunOrdinal === undefined ? {} : { lastRunOrdinal: opts.lastRunOrdinal }),
     ...(opts?.goal === undefined ? {} : { goal: opts.goal }),
+    ...(opts?.appThreadId === undefined ? {} : { appThreadId: opts.appThreadId }),
     ...(opts?.pendingBackgroundTasks === undefined
       ? {}
       : { pendingBackgroundTasks: opts.pendingBackgroundTasks }),
@@ -1848,6 +1861,59 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #65644
+  it.effect("sends MCP app notes once with a turn or steer, and again after a compaction", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...steerSeq(STEER_ID, "follow up"),
+          delivered(STEER_ID),
+          execOk(),
+          ...promptSeq(),
+          execStart(),
+          ev("session.compaction.ended", {
+            sessionID: SESSION,
+            reason: "auto",
+            text: "",
+            recent: "",
+          }),
+          execOk(),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const turn = yield* thread.startTurn("hi", {
+        appContext: [{ key: "mcp_app_item-1", text: "The user picked BLUE" }],
+      });
+      yield* turn.awaitStarted();
+      const appContext = [
+        { key: "mcp_app_item-1", text: "The user picked BLUE" },
+        { key: "mcp_app_item-2", text: "The user picked RED" },
+      ];
+      yield* turn.steer("follow up", { appContext });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      for (const text of ["seen", "compacted"]) {
+        const next = yield* thread.startTurn(text, { appContext });
+        assert.equal((yield* next.awaitTerminal()).status, "completed");
+      }
+      const sent = prompts.map((prompt) => JSON.stringify(prompt));
+      assert.deepEqual(
+        sent.map((prompt) => [prompt.includes("picked BLUE"), prompt.includes("picked RED")]),
+        [
+          [true, false],
+          [false, true],
+          [false, false],
+          [true, true],
+        ],
+      );
+    }),
+  );
+
   it.effect("sends a prompt under a new ID when a restored database repeats its attempt", () =>
     Effect.gen(function* () {
       const prompts: Array<{ readonly id?: unknown }> = [];
@@ -1922,6 +1988,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         "failed",
       );
       assert.equal((yield* thread.turn("hi")).terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
+    }),
+  );
+
+  it.effect("marks the prompt dropped when a turn ends because OpenCode is still stopping", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...req(
+          "session.prompt",
+          { sessionID: SESSION, text: "<any>" },
+          { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+        ),
+        ...activeSeq({ [SESSION]: { type: "running" } }),
+        ...interruptSeq(),
+      ]);
+      yield* thread.startTurn("hi").pipe(Effect.ignore);
+      yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 1);
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
+      assert.isTrue(terminal.promptDropped);
     }),
   );
 
@@ -2075,6 +2160,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal(term.status, "failed");
         assert.include(term.failure?.message ?? "", "asked for a link to open");
       }),
+  );
+
+  it.effect("reads own attachments without asking and keeps asking for another thread's", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-own-" });
+      const attachmentsDir = `${root}/attachments`;
+      yield* fs.makeDirectory(attachmentsDir);
+      yield* fs.symlink(attachmentsDir, `${root}/link`);
+      const own = "11111111-1111-4111-8111-111111111111";
+      const other = "22222222-2222-4222-8222-222222222222";
+      const readAsk = Effect.fnUntraced(function* (id: string, thread: string, folder: string) {
+        const path = `${folder}/${thread}-45678901-1234-1234-1234-123456789abc-csv.csv`;
+        yield* fs.writeFileString(path, "a,b");
+        const t = toolOf(SESSION, `call_${id}`);
+        return [
+          ev("session.tool.input.started", { ...t, name: "read" }),
+          ev("session.tool.called", { ...t, name: "read", input: { path }, executed: false }),
+          ev("permission.asked", {
+            id,
+            sessionID: SESSION,
+            action: "external_directory",
+            resources: [`${folder}/*`],
+            save: [`${folder}/*`],
+            source: { type: "tool", messageID: "msg_assistant", id: t.id },
+          }),
+          ...permReply(id),
+        ];
+      });
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          ...(yield* readAsk("per_own", own, attachmentsDir)),
+          // OpenCode repeats the path the model wrote, here through a link.
+          ...(yield* readAsk("per_other", other, `${root}/link`)),
+          execOk(),
+        ],
+        { supervised: true, attachmentsDir, appThreadId: ThreadId.make(own) },
+      );
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      const request = yield* turn.awaitRequest();
+      assert.equal(request.nativeRequestRef?.nativeId, "per_other");
+      // Were the shared folder saved for the session, the next expected frame would not match.
+      yield* turn.respond({ requestId: request.id, decision: "acceptForSession" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
   );
 
   it.effect("allows a thread's extra roots except ones matching siblings", () =>
@@ -2735,6 +2866,39 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("shows a tool aborted during disconnect as interrupted, as the live stream does", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({}, undefined, {
+          content: [
+            {
+              type: "tool",
+              id: "call_gap",
+              name: "webfetch",
+              executed: false,
+              state: {
+                status: "error",
+                input: { url: "http://127.0.0.1/slow", format: "text" },
+                error: { type: "aborted", message: "Tool execution interrupted" },
+              },
+              time: { created: 2, ran: 2, completed: 2 },
+            },
+          ],
+          finish: undefined,
+        }),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "interrupted");
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .filter((e) => e.turnItem.nativeItemRef?.nativeId === "call_gap")
+          .map((e) => e.turnItem.status),
+        ["interrupted"],
+      );
+    }),
+  );
+
   it.effect(
     "reports a background subagent lost with the OpenCode server after its parent's turn",
     () =>
@@ -2838,6 +3002,37 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal((yield* thread.turn("$greet again")).terminal.status, "completed");
         assert.deepInclude(prompts[0], { skills: [{ id: "greet" }] });
       }),
+  );
+
+  it.effect("loads only the $skills the user's own message mentions", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const skill = (id: string) => ({
+        id,
+        name: id,
+        path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+        content: "Say hello.",
+      });
+      const { thread } = yield* openResumed(
+        [
+          ...req(
+            "skill.list",
+            { "location[directory]": WORK },
+            dirResp([skill("greet"), skill("review")]),
+          ),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const userText = "$review this";
+      const text = `Earlier conversation:\nUser: $greet everyone\n\nUser message:\n${userText}`;
+      const { terminal } = yield* thread.turn(text, {
+        inlineContextLength: text.length - userText.length,
+      });
+      assert.equal(terminal.status, "completed");
+      assert.deepInclude(prompts[0], { text, skills: [{ id: "review" }] });
+    }),
   );
 
   it.effect("recovers an owned server after more than five HTTP 503 reconciliation replies", () =>
@@ -3132,11 +3327,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...decline("per_later"),
           execOk(),
         ]),
+        ...activeSeq(),
+        ...req(
+          "message.list",
+          { sessionID: CHILD, order: "desc", limit: "100" },
+          { data: [idleMsg("msg_idle_later", "failed", 9)], cursor: { next: "older" } },
+        ),
+        ...req(
+          "message.list",
+          { sessionID: CHILD, limit: "100", cursor: "older" },
+          {
+            data: [
+              idleMsg("msg_idle_first", "succeeded", 3),
+              {
+                id: "msg_answer",
+                time: { created: 2 },
+                type: "assistant",
+                agent: "build",
+                model: defaultModel,
+                content: [{ type: "text", text: "CHILD_OK" }],
+              },
+            ],
+            cursor: {},
+          },
+        ),
       ]);
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const outcome = yield* harness.session.subagentOutcome!({
+        providerThread: thread.currentProviderThread(),
+        subagentId: NodeId.make("node:leftover"),
+        nativeThreadId: CHILD,
+        startedAt: DateTime.makeUnsafe(1),
+      });
+      assert.deepInclude(outcome, { status: "completed", result: "CHILD_OK" });
     }),
   );
 
@@ -3252,6 +3478,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "No: 17 × 23.",
           "No: 17 × 23.",
         ],
+      );
+    }),
+  );
+
+  it.effect("reports the child's model on a call that resumes it without naming one", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        ...callAgain(),
+        execOk(CHILD),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      const models = (title: string) =>
+        harness
+          .eventsOf("subagent.updated")
+          .flatMap((e) => (e.subagent.title === title ? [e.subagent.model] : []));
+      assert.isString(models("Sleep").at(-1));
+      assert.equal(models("Again").at(-1), models("Sleep").at(-1));
+    }),
+  );
+
+  it.effect("reports the model a child resumed after a restart runs on", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...callAgain(),
+        execStart(CHILD),
+        ev("session.step.started", {
+          sessionID: CHILD,
+          assistantMessageID: "msg_child",
+          agent: "general",
+          model: defaultModel,
+          started: 1,
+        }),
+        execOk(CHILD),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      assert.equal(
+        harness.eventsOf("subagent.updated").at(-1)?.subagent.model,
+        `${defaultModel.providerID}/${defaultModel.id}`,
       );
     }),
   );
@@ -3659,6 +3928,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [
             addT3,
             reply("mcp.add", null),
+            ...listMcp(server, "connected"),
             ...promptSeq(),
             execOk(),
             addT3,
@@ -3699,6 +3969,43 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("reconnects T3 MCP that OpenCode left failed before prompting", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      const target = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
+      const { thread } = yield* openResumed(
+        [
+          // OpenCode ignores an unchanged config, so the add succeeds and the server stays failed.
+          ...req("mcp.add", { ...target, config: "<any>" }),
+          ...listMcp(target.server, "failed"),
+          ...req("mcp.connect", target),
+          ...listMcp(target.server, "connected"),
+          ...promptSeq(),
+          ev("mcp.status.changed", { server: target.server }),
+          execOk(),
+          // Connecting succeeds even when the server fails again, so the agent is not told of its tools.
+          ...req("mcp.add", { ...target, config: "<any>" }),
+          ...listMcp(target.server, "failed"),
+          ...req("mcp.connect", target),
+          ...listMcp(target.server, "failed"),
+          ...req("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
+          }),
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", target),
+        ],
+        { version: "2.2.6" },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
   it.effect("registers T3 MCP where the agent moved its session", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
@@ -3706,8 +4013,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* setMcpSession(mcp);
       const server = "t3-code-c26f2f1fb6fbbcc2";
       const moved = "/work/opencode2-moved";
-      const addT3 = (directory: string) =>
-        req("mcp.add", { server, "location[directory]": directory, config: "<any>" });
+      const addT3 = (directory: string) => [
+        ...req("mcp.add", { server, "location[directory]": directory, config: "<any>" }),
+        ...listMcp(server, "connected", directory),
+      ];
       const { thread } = yield* openResumed(
         [
           ...addT3(WORK),
@@ -3738,8 +4047,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* setMcpSession(mcp);
       const server = "t3-code-c26f2f1fb6fbbcc2";
       const moved = "/work/opencode2-moved";
-      const addT3 = (directory: string) =>
-        req("mcp.add", { server, "location[directory]": directory, config: "<any>" });
+      const addT3 = (directory: string) => [
+        ...req("mcp.add", { server, "location[directory]": directory, config: "<any>" }),
+        ...listMcp(server, "connected", directory),
+      ];
       const inventory = [
         ...req("rpc.call", "<any>", { output: null }),
         ...reqData("job.list", { kind: "shell" }, []),
@@ -3852,7 +4163,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...rulesOut(["docs"], ["grill-me"], ["docs_wiki"]),
           ...rmMcp("docs_wiki", { status: 500, body: { message: "busy" } }),
           ...addMcp("docs"),
-          ...listMcp(uMcp("docs"), "connected"),
+          ...listMcp(uMcp("docs"), "failed"),
+          ...req("mcp.connect", { server: uMcp("docs"), "location[directory]": WORK }),
           ...promptSeq("<any>", PROMPT_ID),
           ...reconnected({}, "succeeded"),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
@@ -4346,6 +4658,108 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("publishes a text block only once it holds more than whitespace", () =>
+    Effect.gen(function* () {
+      const text = (type: string, msg: string, extra: Record<string, unknown> = {}) =>
+        ev(`session.text.${type}`, {
+          sessionID: SESSION,
+          assistantMessageID: msg,
+          ordinal: 0,
+          ...extra,
+        });
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        // Some models send a "\n\n" text block between reasoning and each tool call.
+        text("started", "msg_assistant_blank"),
+        text("delta", "msg_assistant_blank", { delta: "\n\n" }),
+        textEnded("msg_assistant_blank", "\n\n"),
+        // Left open, so turn settlement would publish it if unguarded.
+        text("started", "msg_assistant_open"),
+        text("delta", "msg_assistant_open", { delta: "\n" }),
+        text("started", ASSISTANT),
+        text("delta", ASSISTANT, { delta: "\n\n" }),
+        text("delta", ASSISTANT, { delta: "Hello" }),
+        textEnded(ASSISTANT, "\n\nHello"),
+        // A block that is already published still completes if its final update turns blank.
+        text("started", "msg_assistant_shown"),
+        text("delta", "msg_assistant_shown", { delta: "Draft" }),
+        textEnded("msg_assistant_shown", " "),
+        // A whitespace block after a real answer must not clobber closingText before a report.
+        textEnded("msg_assistant_closing", "Real answer"),
+        textEnded("msg_assistant_trailing_blank", "\n\n"),
+        ev("session.inbox.enqueued", {
+          inboxID: "msg_shell_report",
+          sessionID: SESSION,
+          item: {
+            type: "synthetic",
+            payload: {
+              text: '<shell id="sh_dev" state="completed">done</shell>',
+              description: "Dev server",
+              metadata: { source: "shell", shellID: "sh_dev", state: "completed" },
+            },
+            delivery: "steer",
+          },
+        }),
+        delivered("msg_shell_report"),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const items = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem: i }) =>
+          i.type === "assistant_message" ? [[i.nativeItemRef?.nativeId, i.text, i.status]] : [],
+        );
+      assert.deepEqual(items, [
+        [`${ASSISTANT}:text:0`, "\n\nHello", "running"],
+        [`${ASSISTANT}:text:0`, "\n\nHello", "completed"],
+        ["msg_assistant_shown:text:0", "Draft", "running"],
+        ["msg_assistant_shown:text:0", " ", "completed"],
+        ["msg_assistant_closing:text:0", "Real answer", "completed"],
+        ["msg_assistant_closing:text:0", "Real answer", "completed"],
+      ]);
+      const closing = harness
+        .turnItems()
+        .find((i) => i.type === "assistant_message" && i.text === "Real answer");
+      assert.equal(closing?.type === "assistant_message" ? closing.phase : null, "final_answer");
+      const messages = harness
+        .eventsOf("message.updated")
+        .flatMap((e) => (e.message.role === "assistant" ? [e.message.text] : []));
+      assert.notInclude(messages, "\n\n");
+      assert.notInclude(messages, "\n");
+    }),
+  );
+
+  it.effect("matches a whitespace-only subagent report after an earlier lost report", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        textEnded("msg_child_1", "FIRST_OK", CHILD),
+        execOk(CHILD),
+        ...callAgain(),
+        execStart(CHILD),
+        textEnded("msg_child_draft", "Earlier text", CHILD),
+        textEnded("msg_child_2", "\n\n", CHILD),
+        subagentReport("msg_nested", "Done", { sid: CHILD, child: DEEP }),
+        ev("session.inbox.delivered", { sessionID: CHILD, inboxID: "msg_nested" }),
+        execOk(CHILD),
+        execOk(),
+        subagentReport("msg_report_2", "\n\n"),
+      ]);
+      yield* thread.startTurn("hi");
+      const first = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Sleep" && e.subagent.status === "completed",
+      );
+      assert.equal(first.subagent.result, "FIRST_OK");
+      const second = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Again" && e.subagent.status === "completed",
+      );
+      assert.equal(second.subagent.result, "\n\n");
+    }),
+  );
+
   it.effect.each(["recovers", "fails"] as const)(
     "tracks provider retries when the turn %s",
     (outcome) =>
@@ -4439,6 +4853,105 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           retryStartedAt: startedAt,
         });
       }),
+  );
+
+  // regression: #65650
+  it.effect("fails a turn whose provider retries outlast the retry budget", () =>
+    Effect.gen(function* () {
+      const error = {
+        type: "provider.transport",
+        message: "Can't reach llm-proxy.invalid. Check the network connection.",
+      };
+      const retryDelayMs = 30_000;
+      const attempts = Array.from(
+        { length: PROVIDER_RETRY_BUDGET_MS / retryDelayMs },
+        (_, index) => index + 1,
+      );
+      const gate = makeProviderReplayGate(attempts.map((attempt) => `retry ${attempt}`));
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...attempts.flatMap((attempt) => [
+            stepStarted(ASSISTANT, `retry ${attempt}`),
+            retryEv(attempt + 1, retryDelayMs, error),
+          ]),
+          ...interruptSeq(),
+          execInt(),
+        ],
+        { replayGate: gate },
+      );
+      const turn = yield* thread.startTurn("hi");
+      for (const attempt of attempts) {
+        gate.release(`retry ${attempt}`);
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          ({ turnItem }) => turnItem.type === "error" && turnItem.retry?.attempt === attempt,
+        );
+        assert.lengthOf(harness.terminals(), 0);
+        yield* TestClock.adjust(retryDelayMs);
+      }
+      const terminal = yield* turn
+        .awaitTerminal()
+        .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
+      assert.isTrue(Option.isSome(terminal), "the turn is still retrying after the retry budget");
+      assert.deepInclude(Option.getOrThrow(terminal), { status: "failed" });
+    }),
+  );
+
+  it.effect("keeps a turn through an announced wait past the retry budget and a recovery", () =>
+    Effect.gen(function* () {
+      const error = { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 };
+      const tickMs = 30_000;
+      const budgetTicks = PROVIDER_RETRY_BUDGET_MS / tickMs;
+      // The announced wait, then all but the last tick of the budget its attempt gets.
+      const waiting = Array.from({ length: 2 * budgetTicks - 1 }, (_, index) => `wait ${index}`);
+      const quiet = Array.from({ length: budgetTicks + 1 }, (_, index) => `quiet ${index}`);
+      const gate = makeProviderReplayGate([...waiting, "recovered", ...quiet, "done"]);
+      const heartbeats = (labels: ReadonlyArray<string>) =>
+        labels.map((label) => ev("server.heartbeat", {}, label));
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          retryEv(2, PROVIDER_RETRY_BUDGET_MS, error),
+          ...heartbeats(waiting),
+          ev(
+            "session.text.started",
+            { sessionID: SESSION, assistantMessageID: ASSISTANT, ordinal: 0 },
+            "recovered",
+          ),
+          ...heartbeats(quiet),
+          ev(
+            "session.text.ended",
+            { sessionID: SESSION, assistantMessageID: ASSISTANT, ordinal: 0, text: "DONE" },
+            "done",
+          ),
+          execOk(),
+        ],
+        { replayGate: gate },
+      );
+      // Heartbeats keep the event stream from reconnecting; the replay has no interrupt to answer.
+      const pass = Effect.fnUntraced(function* (labels: ReadonlyArray<string>, next: string) {
+        for (const [index, label] of labels.entries()) {
+          yield* TestClock.adjust(tickMs);
+          gate.release(label);
+          yield* Effect.promise(() => gate.waitForReached(labels[index + 1] ?? next));
+        }
+        assert.lengthOf(harness.terminals(), 0);
+      });
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* pass(waiting, "recovered");
+      gate.release("recovered");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "error" && e.turnItem.status === "completed",
+      );
+      yield* pass(quiet, "done");
+      gate.release("done");
+      assert.deepInclude(yield* turn.awaitTerminal(), { status: "completed", failure: null });
+    }),
   );
 
   it.effect(
@@ -4969,6 +5482,196 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.isNull(
         harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal ?? null,
       );
+    }),
+  );
+
+  it.effect("forks natively from the turn before a bare /goal", () =>
+    Effect.gen(function* () {
+      const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...reqData("session.fork", { sessionID: SESSION }, sessionInfo({ id: FORK })),
+          ...req("session.update", "<any>"),
+        ],
+        { version: "2.2.5" },
+      );
+      const first = yield* thread.turn("hi");
+      assert.equal((yield* thread.turn("/goal")).terminal.status, "completed");
+      const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
+    }),
+  );
+
+  it.effect("forks before the wake that the next turn joined", () =>
+    Effect.gen(function* () {
+      const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
+      const offered = yield* Deferred.make<void>();
+      const { thread } = yield* openResumed([
+        ...bgLaunch(CHILD),
+        execOk(),
+        ...bgWake("msg_report", "CHILD_OK"),
+        ...promptSeq(),
+        textEnded("msg_reply", "CHILD_OK"),
+        execOk(),
+        ...messageGet("msg_report", { text: "CHILD_OK", type: "synthetic" }),
+        ...reqData(
+          "session.fork",
+          { sessionID: SESSION, before: "msg_report" },
+          sessionInfo({ id: FORK }),
+        ),
+        ...req("session.update", "<any>"),
+      ]).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
+      const first = yield* thread.turn("hi");
+      yield* Deferred.await(offered);
+      assert.equal((yield* thread.turn("next")).terminal.status, "completed");
+      const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
+    }),
+  );
+
+  it.effect("forks before a steer that reached OpenCode ahead of the next turn's prompt", () =>
+    Effect.gen(function* () {
+      const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
+      const looking = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...req(
+            "skill.list",
+            "<any>",
+            dirResp([{ id: "greet", name: "greet", path: "/greet/SKILL.md", content: "Hi." }]),
+          ),
+          ...steerSeq(STEER_ID, "early"),
+          execStart(),
+          delivered(STEER_ID),
+          ...promptSeq(),
+          textEnded("msg_reply", "Done"),
+          execOk(),
+          ...messageGet(STEER_ID, { text: "early", type: "user" }),
+          ...reqData(
+            "session.fork",
+            { sessionID: SESSION, before: STEER_ID },
+            sessionInfo({ id: FORK }),
+          ),
+          ...req("session.update", "<any>"),
+        ],
+        {
+          beforeResponse: (path) =>
+            path === "/api/skill"
+              ? Deferred.succeed(looking, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+        },
+      );
+      const first = yield* thread.turn("hi");
+      const next = yield* thread.turn("$greet next").pipe(Effect.forkChild);
+      const { providerTurn } = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.ordinal === 2,
+      );
+      yield* Deferred.await(looking);
+      yield* harness.session.steerTurn({
+        threadId,
+        runId: RunId.make("run:early"),
+        providerThread: thread.currentProviderThread(),
+        providerTurnId: providerTurn.id,
+        message: AdapterHarness.turnMessage("early", { messageId: STEER_MSG_ID }),
+      });
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
+      const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
+    }),
+  );
+
+  it.effect("forks before the wake that a slash command joined", () =>
+    Effect.gen(function* () {
+      const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
+      const offered = yield* Deferred.make<void>();
+      const { thread } = yield* openResumed([
+        ...bgLaunch(CHILD),
+        execOk(),
+        ...bgWake("msg_report", "CHILD_OK"),
+        ...commandSeq("quick"),
+        textEnded("msg_reply", "Done"),
+        execOk(),
+        ...messageGet("msg_report", { text: "CHILD_OK", type: "synthetic" }),
+        ...reqData(
+          "session.fork",
+          { sessionID: SESSION, before: "msg_report" },
+          sessionInfo({ id: FORK }),
+        ),
+        ...req("session.update", "<any>"),
+      ]).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
+      const first = yield* thread.turn("hi");
+      yield* Deferred.await(offered);
+      assert.equal((yield* thread.turn("/quick")).terminal.status, "completed");
+      const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
+    }),
+  );
+
+  it.effect("forks before a report delivered to a turn stopped ahead of its prompt", () =>
+    Effect.gen(function* () {
+      const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
+      const looking = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...req(
+            "skill.list",
+            "<any>",
+            dirResp([{ id: "greet", name: "greet", path: "/greet/SKILL.md", content: "Hi." }]),
+          ),
+          ...interruptSeq(),
+          subagentReport("msg_report", "CHILD_OK"),
+          execStart(),
+          delivered("msg_report"),
+          execInt(),
+          ...messageGet("msg_report", { text: "CHILD_OK", type: "synthetic" }),
+          ...reqData(
+            "session.fork",
+            { sessionID: SESSION, before: "msg_report" },
+            sessionInfo({ id: FORK }),
+          ),
+          ...req("session.update", "<any>"),
+        ],
+        {
+          beforeResponse: (path) =>
+            path === "/api/skill"
+              ? Deferred.succeed(looking, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+        },
+      );
+      const first = yield* thread.turn("hi");
+      const next = yield* thread.turn("$greet next").pipe(Effect.forkChild);
+      const { providerTurn } = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.ordinal === 2,
+      );
+      yield* Deferred.await(looking);
+      yield* harness.session.interruptTurn({
+        providerThread: thread.currentProviderThread(),
+        providerTurnId: providerTurn.id,
+      });
+      const stopped = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.id === providerTurn.id && e.providerTurn.status === "interrupted",
+      );
+      assert.isTrue(stopped.providerTurn.promptDropped);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(next);
+      const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
     }),
   );
 
