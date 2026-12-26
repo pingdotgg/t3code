@@ -1,7 +1,11 @@
+// oxlint-disable effecttsgo/node-builtin-import -- counts real inbox file opens to verify batch lookup sharing.
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -2072,11 +2076,30 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           siblings: [],
           finalize: true,
         };
+        const openSpy = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const spy = vi.spyOn(NodeFS.promises, "open");
+            NodeModule.syncBuiltinESMExports();
+            return spy;
+          }),
+          (spy) =>
+            Effect.sync(() => {
+              spy.mockRestore();
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
 
         const swarm = yield* batch({ ...base, nativeTaskId: "call_swarm" });
         const ok = yield* batch({ ...base, nativeTaskId: "call_ok" });
         const dup = yield* batch({ ...base, nativeTaskId: "call_dup" });
         const bad = yield* batch({ ...base, nativeTaskId: "call_bad" });
+
+        const profileName = path.basename(profile);
+        const inboxOpens = openSpy.mock.calls.filter(([target]) => {
+          const file = String(target);
+          return file.includes(profileName) && path.basename(path.dirname(file)) === "messages";
+        }).length;
+        expect(inboxOpens).toBe(6);
 
         expect(swarm.entries.map((entry) => entry.childKey)).toEqual([
           "11111111-1111-4111-8111-000000000001",
