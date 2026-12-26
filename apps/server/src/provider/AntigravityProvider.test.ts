@@ -482,6 +482,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         workspaceSnapshots: before.workspaceSnapshots,
         slashCommands: expectedCommands,
       });
+      yield* harness.provider.onConfigOptionsUpdated([], { fromCatalogProbe: true });
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toHaveLength(3);
       yield* harness.provider.onConfigOptionsUpdated([]);
       expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
       yield* harness.provider.onSessionStarted({
