@@ -90,6 +90,8 @@ export class ThreadImportService extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+        /** Runs only when this import creates the thread; a failure means nothing was imported. */
+        readonly beforeCreate?: Effect.Effect<void, E>;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
       },
@@ -144,6 +146,7 @@ const make = Effect.gen(function* () {
         let landed = existing;
         let workspace: ImportedWorkspace | undefined;
         if (existing === null) {
+          if (input.beforeCreate !== undefined) yield* input.beforeCreate;
           workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {

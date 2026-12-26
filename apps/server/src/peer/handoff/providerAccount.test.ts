@@ -47,10 +47,27 @@ it("a move lands on the instance signed in to the thread's account", () => {
   // The same id wins when it is the same account, and another workspace of the login never does.
   expect(landsOn(login, [work, login])).toBe(login.instanceId);
   expect(landsOn(login, [instance("codex_other", { workspaceId: "another" })])).toBe("codex");
-  // Managed Codex reports a profile that CLI Codex omits.
-  const managed = instance("managed", { profileId: "client" });
-  expect(landsOn(managed, [work])).toBe(work.instanceId);
-  expect(landsOn(managed, [instance("codex_2", { profileId: "another" })])).toBe("managed");
+  // A confirmed workspace beats the same id whose workspace is not known yet.
+  const unprobed = instance("codex", { workspaceId: undefined });
+  expect(landsOn(login, [unprobed, work])).toBe(work.instanceId);
+  expect(landsOn(login, [work, unprobed])).toBe(work.instanceId);
+  // A ChatGPT connection reports no workspace, and each server registers its own profile id.
+  const managed = instance("codex_a", { workspaceId: undefined, profileId: "oaiapp_a" });
+  const managedHere = instance("codex_b", { workspaceId: undefined, profileId: "oaiapp_b" });
+  expect(landsOn(managed, [managedHere])).toBe(managedHere.instanceId);
+});
+
+it("a move is not continued on the thread's instance signed in to another account", () => {
+  const otherWorkspace = instance("codex", { workspaceId: "personal" });
+  const otherLogin = instance("codex", { email: "other@example.com" });
+  expect(landsOn(login, [otherWorkspace])).toBeNull();
+  expect(landsOn(login, [otherLogin])).toBeNull();
+  expect(landsOn(login, [otherLogin, instance("codex_work")])).toBe("codex_work");
+  // Signed out or turned off, it shows no account in use: the move goes on as before.
+  expect(landsOn(login, [{ ...otherLogin, enabled: false }])).toBe("codex");
+  expect(
+    landsOn(login, [instance("codex", { email: "other@example.com", status: "unauthenticated" })]),
+  ).toBe("codex");
 });
 
 it("a move keeps the thread's instance unless another one is known to be its account", () => {

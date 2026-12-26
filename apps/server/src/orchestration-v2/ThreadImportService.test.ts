@@ -164,15 +164,27 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.isNull(again.runId);
       assert.equal((yield* Ref.get(dispatched)).length, 2);
 
-      // Sign-ins changed before the retry that starts the run: it stays on the instance it landed on.
+      // Sign-ins changed before the retry that starts the run: it stays on the instance it landed
+      // on, and what could refuse a new import no longer applies.
       const resumed = yield* imports.importThread({
         ...request,
+        beforeCreate: Effect.fail("refused" as const),
         source: { ...source, handoffId: "handoff-2" },
         modelSelection: { ...modelSelection, instanceId: ProviderInstanceId.make("codex_other") },
       });
       assert.isNotNull(resumed.runId);
       const resumedThread = yield* projections.getThreadProjection(again.threadId);
       assert.equal(resumedThread.thread.providerInstanceId, modelSelection.instanceId);
+
+      const refused = yield* imports
+        .importThread({
+          ...request,
+          source: { ...source, handoffId: "handoff-3" },
+          beforeCreate: Effect.fail("refused" as const),
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused, "refused");
+      assert.equal((yield* Ref.get(dispatched)).length, 3);
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

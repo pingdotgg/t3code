@@ -16,19 +16,18 @@ export function handoffAccount(handoffId: string, { driver, auth }: ServerProvid
   const digest = (...parts: ReadonlyArray<string | undefined>) =>
     linkedSnapshotHash(JSON.stringify([handoffId, ...parts]));
   const login = digest(driver, auth.email.trim().toLowerCase(), auth.endpoint);
-  // Either can be missing on one side: managed Codex reports a profile that CLI Codex
-  // omits, and the workspace arrives with the first rate-limit probe.
+  // The workspace arrives with the first rate-limit probe, and some sign-ins never report one.
+  // `auth.profileId` is no part of this: it names a server's own sign-in registration.
   return {
     login,
-    ...(auth.profileId && { profile: digest(login, "profile", auth.profileId) }),
     ...(auth.workspaceId && { workspace: digest(login, "workspace", auth.workspaceId) }),
   };
 }
 
 /**
- * The instance here that continues a moved thread. It leaves the requested id only for an
- * enabled instance known to be signed in to the thread's account. Provider snapshots can be
- * stale or still pending, so they never count against the requested id.
+ * The instance here that continues a moved thread: one known to be signed in to the thread's
+ * account, else the requested id. Null when the requested id is known to be signed in to
+ * another account. Stale or pending snapshots are no evidence either way.
  */
 export function handoffProviderInstance(input: {
   readonly handoffId: string;
@@ -37,28 +36,36 @@ export function handoffProviderInstance(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
   readonly projectId: ProjectId;
-}): ServerProvider["instanceId"] {
+}): ServerProvider["instanceId"] | null {
   const { account, requested } = input;
   if (account === undefined) return requested;
   const exact: ServerProvider[] = [];
   const partial: ServerProvider[] = [];
+  let otherAccount = false;
   for (const provider of input.providers) {
     const local = handoffAccount(input.handoffId, provider);
     if (
-      local?.login !== account.login ||
+      local === undefined ||
       !provider.enabled ||
       !isProviderAvailable(provider) ||
       provider.auth.status === "unauthenticated" ||
       !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, provider.instanceId)
     )
       continue;
-    if (account.profile && local.profile && local.profile !== account.profile) continue;
-    if (account.workspace && local.workspace && local.workspace !== account.workspace) continue;
-    if (provider.instanceId === requested) return requested;
-    const known = account.workspace === local.workspace && account.profile === local.profile;
-    (known ? exact : partial).push(provider);
+    const workspaces = account.workspace !== undefined && local.workspace !== undefined;
+    if (local.login !== account.login || (workspaces && local.workspace !== account.workspace)) {
+      otherAccount ||= provider.instanceId === requested;
+      continue;
+    }
+    (workspaces ? exact : partial).push(provider);
   }
-  // Instances that agree only on the login may be different workspaces of it.
-  const match = exact[0] ?? (partial.length === 1 ? partial[0] : undefined);
-  return match?.instanceId ?? requested;
+  const withRequestedId = (providers: ReadonlyArray<ServerProvider>) =>
+    providers.find((provider) => provider.instanceId === requested);
+  const match =
+    withRequestedId(exact) ??
+    exact[0] ??
+    // Instances that agree only on the login may be different workspaces of it.
+    (partial.length === 1 ? partial[0] : withRequestedId(partial));
+  if (match !== undefined) return match.instanceId;
+  return otherAccount ? null : requested;
 }

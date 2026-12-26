@@ -43,6 +43,8 @@ const clientLaunchHarness = (input: {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
+  /** What refreshing one provider instance reports. */
+  readonly refreshedProviders?: readonly ServerProvider[];
   /** Instances configured in Settings; unconfigured ones are on only under a default id. */
   readonly providerInstances?: ServerSettings["providerInstances"];
   /** Where Settings saves a project's model; the legacy project field stays null. */
@@ -256,7 +258,7 @@ const clientLaunchHarness = (input: {
 
   const layerDependencies = Layer.mergeAll(
     layerSupport,
-    ProviderRegistryMock.layer(input.providers ?? []),
+    ProviderRegistryMock.layer(input.providers ?? [], input.refreshedProviders),
     layerWrappedThreads,
     layerWrappedLaunch,
     layerWrappedProjects,
@@ -1173,5 +1175,54 @@ it.effect("a moved thread lands on the instance signed in to its account", () =>
     // An older sender names no account, and the thread keeps its instance id.
     yield* call("t3_thread_import", move);
     expect(landed).toEqual([here.instanceId, there.instanceId]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a move is refused when its provider is signed in to another account here", () =>
+  Effect.gen(function* () {
+    const there = ProviderRegistryMock.codexLogin;
+    const other = { ...there, auth: { ...there.auth, workspaceId: "personal" } };
+    const move = {
+      title: "Move",
+      messages: [],
+      modelSelection: { instanceId: there.instanceId, model: "gpt-5.4" },
+      source: { environmentId, threadId: ThreadId.make("remote"), handoffId: "move" },
+      providerAccount: handoffAccount("move", there)!,
+    };
+    const importing = (refreshedProviders: readonly ServerProvider[]) =>
+      clientLaunchHarness({
+        linked: true,
+        runtimeModeCeiling: "auto",
+        launched: [],
+        providers: [other],
+        refreshedProviders,
+        importThread: (input) =>
+          (input.beforeCreate ?? Effect.void).pipe(
+            Effect.as({
+              threadId: ThreadId.make("thread:import:test"),
+              projectId: input.projectId,
+              created: true,
+              runId: null,
+            }),
+          ),
+      });
+    const refused = yield* importing([other]);
+    const failure = yield* refused.call("t3_thread_import", {
+      ...move,
+      projectId: refused.projectId,
+    });
+    // Nothing was imported, so the sender keeps the thread.
+    expect(failure.at(-1)?.result).toMatchObject({
+      code: "thread_not_found",
+      message: expect.stringContaining("signed in to a different account"),
+    });
+
+    // The account was switched since the last check: a fresh one lets the move through.
+    const switched = yield* importing([there]);
+    const imported = yield* switched.call("t3_thread_import", {
+      ...move,
+      projectId: switched.projectId,
+    });
+    expect(imported.at(-1)?.result).toMatchObject({ created: true });
   }).pipe(Effect.scoped),
 );

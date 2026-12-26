@@ -8,10 +8,11 @@ import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider
 
 const makeProviderRegistryMock = (
   providers: ReadonlyArray<ServerProvider> = [],
+  refreshed = providers,
 ): ProviderRegistry.ProviderRegistry["Service"] => ({
   getProviders: Effect.succeed(providers),
   refresh: () => Effect.succeed(providers),
-  refreshInstance: () => Effect.succeed(providers),
+  refreshInstance: () => Effect.succeed(refreshed),
   reloadSecretsAndRefresh: () => Effect.succeed(providers),
   rebuildMissingAndRefresh: Effect.succeed(providers),
   applySecretAndRefresh: () => Effect.succeed(providers),
@@ -30,8 +31,12 @@ const makeProviderRegistryMock = (
   streamChanges: Stream.empty,
 });
 
-export const layer = (providers: ReadonlyArray<ServerProvider> = []) =>
-  Layer.succeed(ProviderRegistry.ProviderRegistry, makeProviderRegistryMock(providers));
+/** `refreshed` is what refreshing one instance reports, when its check finds a change. */
+export const layer = (
+  providers: ReadonlyArray<ServerProvider> = [],
+  refreshed?: ReadonlyArray<ServerProvider>,
+) =>
+  Layer.succeed(ProviderRegistry.ProviderRegistry, makeProviderRegistryMock(providers, refreshed));
 
 export const codexLogin: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
