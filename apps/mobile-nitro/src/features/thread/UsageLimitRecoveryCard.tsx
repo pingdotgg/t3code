@@ -33,6 +33,8 @@ const formatResetDate = (iso: string) =>
     minute: "2-digit",
   });
 
+const hasPassed = (iso: string) => Date.parse(iso) <= Date.now();
+
 /**
  * apps/mobile's UsageLimitRecoveryCard above the composer: a failed run's usage limit, with
  * auto-resume and snooze at the reported reset, and ChatGPT's own notice and action.
@@ -70,15 +72,6 @@ function UsageLimitRecoveryCardContent(props: {
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
-  const displayAt =
-    canSchedule &&
-    scheduled &&
-    resetAt &&
-    thread.snoozedUntil &&
-    Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
-      ? thread.snoozedUntil
-      : resetAt;
-  const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const code = thread.runtime?.lastErrorCode;
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
@@ -91,11 +84,10 @@ function UsageLimitRecoveryCardContent(props: {
   )
     return null;
   const resumes = canSchedule && scheduled;
-  const resumesUpcoming = resumes && !displayPassed;
+  const resumesUpcoming = resumes && !resetPassed;
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
-  const retryPending = displayPassed && isRetry;
-  const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt ? formatResetDate(shownAt) : null;
+  const retryPending = resetPassed && isRetry;
+  const resetDate = resetAt ? formatResetDate(resetAt) : null;
   const resetText = retryPending
     ? m(msg("Waiting to retry."))
     : resetDate === null
@@ -111,7 +103,7 @@ function UsageLimitRecoveryCardContent(props: {
 
   async function toggle(action: "resume" | "snooze") {
     if (!resetAt || !runId || !canSchedule) return;
-    if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
+    if (action === "snooze" && !snoozed && hasPassed(resetAt)) {
       setError(mNow(msg("The reset time has passed. Retry the thread manually.")));
       return;
     }

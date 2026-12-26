@@ -1,16 +1,19 @@
 // oxlint-disable effecttsgo/global-date -- UI snooze presets use local calendar boundaries and Intl labels.
 import * as DateTime from "effect/DateTime";
+import type { OrchestrationV2LimitRecovery } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_SNOOZE_PRESETS,
   INDEFINITE_SNOOZE_UNTIL,
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
+import { limitResumePending } from "@t3tools/shared/orchestrationV2ThreadError";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 interface SettlementRunLike {
+  readonly runId?: unknown;
   readonly turnId?: unknown;
   readonly assistantMessageId?: unknown;
   readonly status?: string;
@@ -26,6 +29,7 @@ interface SettlementRuntimeLike {
   readonly runtimeMode?: unknown;
   readonly activeTurnId?: unknown;
   readonly lastError?: unknown;
+  readonly lastErrorClass?: unknown;
   readonly status: string;
   readonly updatedAt?: string;
 }
@@ -77,6 +81,10 @@ export interface ThreadSnoozeShell extends QueuedThreadShell {
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
   readonly snoozedUntil?: string | null;
   readonly snoozedAt?: string | null;
+  readonly limitRecovery?: Pick<
+    OrchestrationV2LimitRecovery,
+    "runId" | "resetAt" | "autoResume"
+  > | null;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
@@ -97,7 +105,7 @@ function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
  * a snoozed long-running thread keeps waking itself for background work and stays hidden
  * until its timer.
  */
-function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
+function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell, nowMs: number): boolean {
   const request = shell.source?.pendingRuntimeRequest;
   if (shell.hasPendingApprovals || (request != null && request.kind !== "user_input")) return true;
   const questionAt = pendingQuestionAt(shell);
@@ -113,7 +121,7 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   }
   if (shell.pendingSubagentRequest != null) return true;
   if ((shell.pendingGuestMessageCount ?? 0) > 0) return true;
-  const failedAt = failureEdgeAt(shell);
+  const failedAt = failureEdgeAt(shell, nowMs);
   return (
     failedAt !== undefined &&
     (shell.snoozedAt == null ||
@@ -123,10 +131,22 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
 
 // V2 runtime.updatedAt includes metadata writes, not just failures.
 // Legacy sessions only expose the runtime timestamp.
-function failureEdgeAt(shell: ThreadSnoozeShell): string | null | undefined {
+function failureEdgeAt(shell: ThreadSnoozeShell, nowMs: number): string | null | undefined {
   const runtime = shell.runtime ?? shell.session ?? null;
   if (runtime?.status !== "error" && runtime?.status !== "failed") return undefined;
   const latestRun = shell.latestRun ?? shell.latestTurn ?? null;
+  if (
+    limitResumePending(
+      {
+        lastErrorClass: runtime.lastErrorClass,
+        latestRunId: latestRun?.runId,
+        limitRecovery: shell.limitRecovery,
+      },
+      nowMs,
+    )
+  ) {
+    return undefined;
+  }
   if (latestRun?.status === "failed") {
     return latestRun.completedAt ?? null;
   }
@@ -166,8 +186,9 @@ export function effectiveSnoozed(
   if (shell.snoozedUntil == null) return false;
   const wakeAtMs = Date.parse(shell.snoozedUntil);
   if (Number.isNaN(wakeAtMs)) return false;
-  if (wakeAtMs <= Date.parse(options.now)) return false;
-  return !threadRaisedHandWhileSnoozed(shell);
+  const nowMs = Date.parse(options.now);
+  if (wakeAtMs <= nowMs) return false;
+  return !threadRaisedHandWhileSnoozed(shell, nowMs);
 }
 
 export function threadWokeAt(
@@ -177,12 +198,13 @@ export function threadWokeAt(
   if (shell.snoozedUntil == null) return null;
   const wakeAtMs = Date.parse(shell.snoozedUntil);
   if (Number.isNaN(wakeAtMs)) return null;
+  const nowMs = Date.parse(options.now);
   // An early hand-raise wake stays authoritative even after the scheduled
   // wake time passes: reporting snoozedUntil then would resurface a Woke
   // indicator the user already cleared by visiting (snoozedUntil is newer
   // than that visit's lastVisitedAt).
-  if (threadRaisedHandWhileSnoozed(shell)) {
-    const failedAt = failureEdgeAt(shell);
+  if (threadRaisedHandWhileSnoozed(shell, nowMs)) {
+    const failedAt = failureEdgeAt(shell, nowMs);
     const questionAt = pendingQuestionAt(shell);
     const freshFailure =
       failedAt != null &&
@@ -198,7 +220,7 @@ export function threadWokeAt(
     const runtime = shell.runtime ?? shell.session ?? null;
     return runtime?.updatedAt ?? shell.snoozedAt ?? null;
   }
-  return wakeAtMs <= Date.parse(options.now) ? shell.snoozedUntil : null;
+  return wakeAtMs <= nowMs ? shell.snoozedUntil : null;
 }
 
 const HOUR_MS = 60 * 60 * 1_000;

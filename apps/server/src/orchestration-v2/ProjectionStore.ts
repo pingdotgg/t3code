@@ -92,6 +92,7 @@ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import {
+  limitResumePending,
   latestRootProviderFailure,
   latestUnheldRun,
   refusedContinuationRetryAt,
@@ -266,7 +267,6 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "latestRunCompletedAt"
   | "updatedAt"
   | "limitRecovery"
-  | "snoozedUntil"
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
@@ -304,11 +304,13 @@ export type ProjectionSettlementCandidate = Pick<
   | "latestRunQuiet"
   | "latestUserMessageAt"
   | "status"
+  | "lastErrorClass"
   | "activityRunStartedAt"
   | "activityRunStatus"
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
+  | "limitRecovery"
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
@@ -328,7 +330,9 @@ export function isSnoozed(
     | "status"
     | "pendingRuntimeRequest"
     | "pendingGuestMessageCount"
-  >,
+    | "latestRunId"
+  > &
+    Partial<Pick<ProjectionSettlementCandidate, "limitRecovery" | "lastErrorClass">>,
   nowMs: number,
 ): boolean {
   const snoozedUntilMs = epochMillis(thread.snoozedUntil);
@@ -347,6 +351,7 @@ export function isSnoozed(
   const completedAtMs = epochMillis(thread.latestRunCompletedAt);
   const wokeOnError =
     thread.status === "failed" &&
+    !limitResumePending(thread, nowMs) &&
     (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
   return !wokeOnError;
 }
@@ -1091,7 +1096,7 @@ export interface ProjectionStoreV2Shape {
     readonly autoResume: boolean;
     readonly snooze: boolean;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
-  /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
+  /** Epoch ms of the next armed reset after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
@@ -1944,6 +1949,7 @@ type SettlementThreadRow = Pick<
   | "latest_run_started_at"
   | "latest_run_completed_at"
   | "latest_run_quiet_tools_json"
+  | "terminal_failure_payload_json"
   | "latest_user_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
@@ -2113,6 +2119,8 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   snoozedUntil: fields.snoozedUntil,
   snoozedAt: fields.snoozedAt,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
+  limitRecovery: fields.limitRecovery,
+  providerInstanceId: fields.providerInstanceId,
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
 
@@ -7708,13 +7716,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
-                  OR (
-                    julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
-                    AND (
-                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
-                    )
-                  )
+                  OR julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                 )
               )
               OR (
@@ -7806,7 +7808,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             settledOverride: thread.settledOverride,
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
-            snoozedUntil: thread.snoozedUntil ?? null,
           });
         }
         return candidates;
@@ -7817,28 +7818,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getLimitRecoveryWakeAt = Effect.fn("ProjectionStore.getLimitRecoveryWakeAt")(
       function* (now: DateTime.Utc) {
         const nowIso = DateTime.formatIso(now);
-        const rows = yield* sql<{
-          readonly reset_ms: number | null;
-          readonly snooze_ms: number | null;
-        }>`
+        const rows = yield* sql<{ readonly reset_ms: number | null }>`
           SELECT
             MIN(CASE WHEN julianday(reset_at) > julianday(${nowIso})
-              THEN (julianday(reset_at) - 2440587.5) * 86400000 END) AS reset_ms,
-            MIN(CASE WHEN julianday(snoozed_until) > julianday(${nowIso})
-              THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
+              THEN (julianday(reset_at) - 2440587.5) * 86400000 END) AS reset_ms
           FROM (
             SELECT
-              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at,
-              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END AS snoozed_until
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
               AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.autoResume') END = 1
           )
         `;
-        const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(
-          (value): value is number => value != null,
-        );
-        return wakes.length === 0 ? null : Math.round(Math.min(...wakes));
+        const resetMs = rows[0]?.reset_ms;
+        return resetMs == null ? null : Math.round(resetMs);
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
@@ -13858,6 +13851,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
               (
+                SELECT item.payload_json
+                FROM orchestration_v2_projection_turn_items item
+                WHERE r.status = 'failed'
+                  AND item.thread_id = t.thread_id
+                  AND item.run_id = r.run_id
+                  AND item.type = 'error' AND item.status = 'failed'
+                  AND item.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+                ORDER BY item.updated_at DESC, item.ordinal DESC, item.turn_item_id DESC
+                LIMIT 1
+              ) AS terminal_failure_payload_json,
+              (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
@@ -13977,6 +13981,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
                 pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
               });
+            const failedThreadIds = rows
+              .filter((row) => row.terminal_failure_payload_json !== null)
+              .map((row) => ThreadId.make(row.thread_id));
+            const lastErrorByThreadKey = new Map<string, string | null>();
+            if (failedThreadIds.length > 0) {
+              const errorRows = yield* sql<{
+                readonly thread_id: string;
+                readonly provider_instance_id: string;
+                readonly last_error: string | null;
+              }>`
+                SELECT
+                  binding.thread_id,
+                  session.provider_instance_id,
+                  json_extract(session.payload_json, '$.lastError') AS last_error
+                FROM orchestration_v2_projection_provider_session_bindings binding
+                JOIN orchestration_v2_projection_provider_sessions session
+                  ON session.provider_session_id = binding.provider_session_id
+                WHERE binding.thread_id IN (SELECT value FROM json_each(${encodeIdList(failedThreadIds)}))
+                ORDER BY session.updated_at DESC, session.provider_session_id DESC
+              `;
+              for (const errorRow of errorRows) {
+                const key = `${errorRow.thread_id}\0${errorRow.provider_instance_id}`;
+                if (!lastErrorByThreadKey.has(key)) {
+                  lastErrorByThreadKey.set(key, errorRow.last_error);
+                }
+              }
+            }
             return yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
                 const thread = overlayThreadUpdatedAt(
@@ -13986,6 +14017,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
                 const latestRunId =
                   row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
+                const terminalFailureItem =
+                  row.terminal_failure_payload_json === null
+                    ? null
+                    : yield* decodeTurnItemPayload(row.terminal_failure_payload_json);
+                const lastError =
+                  row.terminal_failure_payload_json === null
+                    ? null
+                    : (lastErrorByThreadKey.get(`${row.thread_id}\0${thread.providerInstanceId}`) ??
+                      null);
+                const { lastErrorClass } = threadErrorSummary(
+                  terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
+                  lastError,
+                );
                 return {
                   ...thread,
                   pinnedAt: thread.pinnedAt ?? null,
@@ -13994,6 +14038,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   snoozedUntil: thread.snoozedUntil ?? null,
                   snoozedAt: thread.snoozedAt ?? null,
                   status,
+                  lastErrorClass,
                   latestRunId,
                   latestRunRequestedAt:
                     row.latest_run_requested_at === null

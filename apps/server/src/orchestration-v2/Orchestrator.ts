@@ -9094,22 +9094,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
+      const matchedRecovery =
+        run !== null &&
+        run.id === command.usageLimitContinuationOfRunId &&
+        recovery != null &&
+        recovery.autoResume &&
+        recovery.requestId === command.usageLimitRecoveryRequestId &&
+        recovery.runId === run.id &&
+        recovery.resetAt === usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems)
+          ? { run, recovery }
+          : null;
+      const temporaryBlocker =
+        matchedRecovery !== null &&
+        projection.thread.deletedAt === null &&
+        projection.thread.settledOverride !== "settled" &&
+        (Date.parse(matchedRecovery.recovery.resetAt) > DateTime.toEpochMillis(now) ||
+          projection.thread.archivedAt !== null ||
+          projection.thread.providerInstanceId !== matchedRecovery.run.providerInstanceId ||
+          projection.runtimeRequests.some((request) => request.status === "pending"));
       if (
-        run?.id !== command.usageLimitContinuationOfRunId ||
+        matchedRecovery === null ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
-        !recovery?.autoResume ||
-        recovery.requestId !== command.usageLimitRecoveryRequestId ||
-        recovery.runId !== run.id ||
-        recovery.resetAt !==
-          usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
-        Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
-        projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
-        projection.thread.providerInstanceId !== run.providerInstanceId ||
-        projection.runtimeRequests.some((request) => request.status === "pending") ||
-        (projection.thread.snoozedUntil != null &&
-          DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now))
+        temporaryBlocker
       ) {
         yield* emit(
           events,
@@ -9118,20 +9126,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "thread.metadata-updated",
           threadId: command.threadId,
           occurredAt: now,
-          payload: {
-            ...projection.thread,
-            ...(recovery?.autoResume &&
-            recovery.requestId === command.usageLimitRecoveryRequestId &&
-            recovery.runId === command.usageLimitContinuationOfRunId &&
-            (projection.thread.archivedAt !== null ||
-              projection.thread.providerInstanceId !== run?.providerInstanceId ||
-              projection.runtimeRequests.some((request) => request.status === "pending") ||
-              (projection.thread.snoozedUntil != null &&
-                DateTime.toEpochMillis(projection.thread.snoozedUntil) >
-                  DateTime.toEpochMillis(now)))
-              ? { limitRecovery: { ...recovery, requestId: command.commandId } }
-              : {}),
-          },
+          payload:
+            temporaryBlocker && matchedRecovery !== null
+              ? {
+                  ...projection.thread,
+                  limitRecovery: { ...matchedRecovery.recovery, requestId: command.commandId },
+                }
+              : projection.thread,
         });
         return;
       }
@@ -9314,12 +9315,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    // Background wakes, delegated completions and scheduled-task runs continue work the user
-    // already snoozed, so only a message someone actually sent ends the snooze.
+    // Background wakes, delegated completions, scheduled-task runs and usage-limit resumes continue
+    // work the user already snoozed, so only a message someone actually sent ends the snooze.
     const automaticWake =
       command.notification !== undefined ||
       command.delegatedCompletion !== undefined ||
-      command.scheduledTaskId !== undefined;
+      command.scheduledTaskId !== undefined ||
+      command.usageLimitContinuationOfRunId !== undefined;
     if (projection.thread.snoozedUntil != null && !automaticWake) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {

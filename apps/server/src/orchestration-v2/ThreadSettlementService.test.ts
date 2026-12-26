@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -150,6 +150,33 @@ describe("isAutoSettlementCandidate", () => {
         NOW_MS,
       ),
     ).toBe(true);
+    const limited = shell({
+      ...snoozed,
+      status: "failed",
+      lastErrorClass: "usage_limit",
+      latestRunId: RunId.make("run-limited"),
+      latestRunCompletedAt: at(-30 * 60 * 1_000),
+    });
+    const recovery = {
+      runId: RunId.make("run-limited"),
+      resetAt: DateTime.formatIso(at(1)),
+      autoResume: true,
+    };
+    expect(ThreadSettlementService.isSnoozed({ ...limited, limitRecovery: recovery }, NOW_MS)).toBe(
+      true,
+    );
+    expect(
+      ThreadSettlementService.isSnoozed(
+        { ...limited, lastErrorClass: "provider_error", limitRecovery: recovery },
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.isSnoozed(
+        { ...limited, limitRecovery: { ...recovery, autoResume: false } },
+        NOW_MS,
+      ),
+    ).toBe(false);
     expect(
       ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS),
     ).toBe(false);

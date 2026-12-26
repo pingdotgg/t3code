@@ -243,3 +243,25 @@ function outlivedBeforeStart(
       (!earlier.completedAt || DateTime.toEpochMillis(earlier.completedAt) >= cancelledAt),
   );
 }
+
+const LIMIT_RESUME_GRACE_MS = 60_000;
+
+export function limitResumePending(
+  thread: {
+    readonly lastErrorClass?: unknown;
+    readonly latestRunId: unknown;
+    readonly limitRecovery?:
+      | Pick<OrchestrationV2LimitRecovery, "runId" | "resetAt" | "autoResume">
+      | null
+      | undefined;
+  },
+  nowMs: number,
+): boolean {
+  const recovery = thread.limitRecovery;
+  return (
+    thread.lastErrorClass === "usage_limit" &&
+    recovery?.autoResume === true &&
+    recovery.runId === thread.latestRunId &&
+    nowMs < Date.parse(recovery.resetAt) + LIMIT_RESUME_GRACE_MS
+  );
+}
