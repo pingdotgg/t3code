@@ -1,6 +1,7 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -737,6 +738,67 @@ it.effect(
             },
           },
         ),
+      ),
+    ),
+);
+
+it.effect(
+  "a usage source the server can't read says why, and one a policy manages stays as it is, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Hub returned 401")).toExist();
+      yield* play.expect(Locator.text("Hub returned 500")).toHaveCount(0);
+      yield* play
+        .expect(HtmlLocator.role("group", { name: "Gateway" }))
+        .toHaveAttribute("aria-description", "Managed by Acme.");
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "More actions for hub.example.com" }))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [codex, claude],
+            managedPolicy: { organization: "Acme", lockedSettings: ["usageLimitSources.gateway"] },
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              usageLimitSources: {
+                [UsageLimitSourceId.make("hub")]: {
+                  kind: "cliproxy",
+                  url: "https://hub.example.com",
+                  managementKey: "",
+                  enabled: true,
+                },
+                [UsageLimitSourceId.make("gateway")]: {
+                  kind: "http",
+                  label: "Gateway",
+                  url: "https://gateway.example.com/quota",
+                  managementKey: "",
+                  enabled: false,
+                },
+              },
+            },
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("hub"),
+                kind: "cliproxy",
+                label: "hub.example.com",
+                checkedAt: "2026-11-26T00:00:00.000Z",
+                accounts: [],
+                error: "Hub returned 401",
+              },
+              {
+                id: UsageLimitSourceId.make("gateway"),
+                kind: "http",
+                label: "Gateway",
+                checkedAt: "2026-11-26T00:00:00.000Z",
+                accounts: [],
+                error: "Hub returned 500",
+              },
+            ],
+          },
+        }),
       ),
     ),
 );

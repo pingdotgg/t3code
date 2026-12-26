@@ -55,6 +55,8 @@ import { providerDefinition } from "./AgentsProviderLogic.ts";
 import { GetAgentsProviderSettings } from "../../queries/settings/GetAgentsProviderSettings.ts";
 import { GetTextGeneratorModels } from "../../queries/settings/GetTextGeneratorModels.ts";
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import { SecretSourceInput } from "./SecretSourceInput.ts";
@@ -292,6 +294,13 @@ export const UsageSourcesSettings = Html.component({
       query: GetAgentsEnvironment,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    // The server's latest read of each source, which says when one failed.
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.environmentId === null ? undefined : { environmentId: props.environmentId },
+      restore: false,
+    },
   },
 }).make({
   init: () => ({ draft: null, removing: null, addMenuOpen: false, sourceMenu: null, error: null }),
@@ -412,6 +421,12 @@ export const UsageSourcesSettings = Html.component({
     const environmentLabel = environment?.environmentLabel ?? "";
     const sources = settings?.usageLimitSources ?? {};
     const entries = Record.toEntries(sources);
+    const readings = AsyncResult.isSuccess(h.queries.config)
+      ? (h.queries.config.value.usageLimitSources ?? [])
+      : [];
+    const policy = AsyncResult.isSuccess(h.queries.settings)
+      ? (h.queries.settings.value.managedPolicy ?? undefined)
+      : undefined;
     const kinds = [
       { kind: "cliproxy", description: m(msg("Limits of every account a hub pools")) },
       { kind: "http", description: m(msg("Limits your own endpoint reports as JSON")) },
@@ -474,6 +489,13 @@ export const UsageSourcesSettings = Html.component({
                   `${usageSourceKindLabel(source.kind, m)} · `,
                   h.bdi.attr("dir", "ltr").children(source.url),
                 ],
+                problem: source.enabled
+                  ? readings.find((reading) => reading.id === id)?.error
+                  : undefined,
+                lock:
+                  policy !== undefined && isManagedSettingPath(policy, `usageLimitSources.${id}`)
+                    ? m(msg`Managed by ${{ organization: policy.organization }}.`)
+                    : null,
                 enabled: source.enabled,
                 menuOpen: model.sourceMenu === id,
                 onMenuOpen: (open) =>
@@ -523,23 +545,25 @@ export const UsageSourcesSettings = Html.component({
   },
 });
 
+interface SettingsItemOptions<M> {
+  readonly key: string;
+  readonly icon: View.Input<M>;
+  readonly name: string;
+  readonly detail: View.Input<M>;
+  /** Why the server could not read it. */
+  readonly problem?: string | undefined;
+  /** Why an administrator's policy keeps it as it is. */
+  readonly lock?: string | null | undefined;
+  readonly enabled: boolean;
+  readonly menuOpen: boolean;
+  readonly onMenuOpen: (open: boolean) => M;
+  readonly onEdit: M;
+  readonly onRemove: M;
+  readonly onToggle: M;
+}
+
 /** apps/web's SettingsItemRow: one saved connection, its More actions menu and its switch. */
-const SettingsItemRow = <M>(
-  h: Html.H<M>,
-  m: Messages,
-  options: {
-    readonly key: string;
-    readonly icon: View.Input<M>;
-    readonly name: string;
-    readonly detail: View.Input<M>;
-    readonly enabled: boolean;
-    readonly menuOpen: boolean;
-    readonly onMenuOpen: (open: boolean) => M;
-    readonly onEdit: M;
-    readonly onRemove: M;
-    readonly onToggle: M;
-  },
-) =>
+const SettingsItemRow = <M>(h: Html.H<M>, m: Messages, options: SettingsItemOptions<M>) =>
   h.div
     .attr("data-slot", "settings-row")
     .class("flex items-center gap-3 px-3 py-3 sm:px-4")
@@ -555,53 +579,61 @@ const SettingsItemRow = <M>(
             .class("truncate text-sm font-medium text-foreground")
             .children(options.name),
           h.p.class("truncate text-xs text-muted-foreground").children(options.detail),
+          options.problem ? h.p.class("text-xs text-destructive").children(options.problem) : null,
         ),
-      h.div.class("flex shrink-0 items-center gap-2").children(
-        Menu.Root(h, {
-          key: `${options.key}-menu`,
-          props: {
-            open: options.menuOpen,
-            items: [
-              { value: "edit", label: m(msg("Edit")) },
-              { value: "remove", label: m(msg("Remove")) },
-            ],
-            side: "bottom",
-            align: "end",
-          },
-          onEmit: Menu.events(h, {
-            onOpen: () => options.onMenuOpen(true),
-            onClose: () => options.onMenuOpen(false),
-            onPick: (value) => (value === "edit" ? options.onEdit : options.onRemove),
-          }),
-          view: (menu) =>
-            h.div.class("contents").children(
-              Tooltip.Trigger(h, {
-                key: `${options.key}-menu-tip`,
-                label: m(msg("More actions")),
-                render: (trigger) =>
-                  Button(h, {
-                    variant: "ghost-muted",
-                    size: "icon-sm",
-                    element: menu.trigger({ element: trigger(h.button) }),
-                  })
-                    .attr("aria-label", m(msg`More actions for ${{ name: options.name }}`))
-                    .children(LucideIcon(h, EllipsisVertical)),
-              }),
-              Menu.Popup(h, menu).children(
-                Menu.Item(h, menu, { value: "edit" }).children(m(msg("Edit"))),
-                Menu.Item(h, menu, { value: "remove", variant: "destructive" }).children(
-                  m(msg("Remove")),
-                ),
-              ),
-            ),
-        }),
-        Switch(h, {
-          checked: options.enabled,
-          label: m(msg`Enable ${{ name: options.name }}`),
-          onToggle: options.onToggle,
-        }),
-      ),
+      SettingsItemControls(h, m, options),
     );
+
+const SettingsItemControls = <M>(h: Html.H<M>, m: Messages, options: SettingsItemOptions<M>) => {
+  const controls = h.div.class("flex shrink-0 items-center gap-2").children(
+    Menu.Root(h, {
+      key: `${options.key}-menu`,
+      props: {
+        open: options.menuOpen,
+        items: [
+          { value: "edit", label: m(msg("Edit")) },
+          { value: "remove", label: m(msg("Remove")) },
+        ],
+        side: "bottom",
+        align: "end",
+      },
+      onEmit: Menu.events(h, {
+        onOpen: () => options.onMenuOpen(true),
+        onClose: () => options.onMenuOpen(false),
+        onPick: (value) => (value === "edit" ? options.onEdit : options.onRemove),
+      }),
+      view: (menu) =>
+        h.div.class("contents").children(
+          Tooltip.Trigger(h, {
+            key: `${options.key}-menu-tip`,
+            label: m(msg("More actions")),
+            render: (trigger) =>
+              Button(h, {
+                variant: "ghost-muted",
+                size: "icon-sm",
+                element: menu.trigger({ element: trigger(h.button) }),
+              })
+                .attr("aria-label", m(msg`More actions for ${{ name: options.name }}`))
+                .children(LucideIcon(h, EllipsisVertical)),
+          }),
+          Menu.Popup(h, menu).children(
+            Menu.Item(h, menu, { value: "edit" }).children(m(msg("Edit"))),
+            Menu.Item(h, menu, { value: "remove", variant: "destructive" }).children(
+              m(msg("Remove")),
+            ),
+          ),
+        ),
+    }),
+    Switch(h, {
+      checked: options.enabled,
+      label: m(msg`Enable ${{ name: options.name }}`),
+      onToggle: options.onToggle,
+    }),
+  );
+  return options.lock
+    ? Settings.InertControl(h, { control: controls, reason: options.lock, label: options.name })
+    : controls;
+};
 
 /** apps/web's UsageLimitSourceDialog: adds a source of a kind, or edits a saved one. */
 const UsageSourceDialog = (
