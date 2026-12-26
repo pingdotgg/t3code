@@ -2684,7 +2684,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each(["delivered", "pending", "cancelled"] as const)(
+  it.effect.each(["delivered", "answered", "pending", "cancelled"] as const)(
     "reconciles a %s steer after reconnect without losing its execution",
     (delivery) =>
       Effect.gen(function* () {
@@ -2694,14 +2694,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           {},
           "succeeded",
           {},
-          delivery === "delivered" ? [STEER_ID, nextInbox] : [],
+          delivery === "delivered" || delivery === "answered" ? [STEER_ID, nextInbox] : [],
         );
+        const atPromptStart = delivery === "delivered" || delivery === "pending" ? true : undefined;
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq("<any>", PROMPT_ID),
             ...(delivery === "pending" ? [goalEv(nativeGoal("active"))] : []),
             ...steerSeq(STEER_ID, "steered"),
             ...steerSeq(nextInbox, "steered"),
+            ...(delivery === "answered"
+              ? [textEnded("msg_assistant_gap", "Sent while down.")]
+              : []),
             ...reconnect.slice(0, 2),
             ...(delivery === "pending"
               ? [...req("rpc.call", "<any>", { output: { unreadable: true } }), ...emptyShells]
@@ -2746,16 +2750,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [
             [STEER_MSG_ID, "pending", undefined],
             [nextId, "pending", undefined],
-            [
-              STEER_MSG_ID,
-              delivery === "cancelled" ? "cancelled" : "completed",
-              delivery === "cancelled" ? undefined : true,
-            ],
-            [
-              nextId,
-              delivery === "cancelled" ? "cancelled" : "completed",
-              delivery === "cancelled" ? undefined : true,
-            ],
+            [STEER_MSG_ID, delivery === "cancelled" ? "cancelled" : "completed", atPromptStart],
+            [nextId, delivery === "cancelled" ? "cancelled" : "completed", atPromptStart],
           ],
         );
         if (delivery === "pending") assert.include(asstTexts(harness), "Steer processed");
