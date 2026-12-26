@@ -12,7 +12,8 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -23,13 +24,16 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -195,6 +199,180 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect(
+  "an Antigravity third-party quota limit holds 3p delegates without stalling Gemini and reconciles multi-window 3p pools",
+  () =>
+    Effect.gen(function* () {
+      const instance = ProviderInstanceId.make("antigravity");
+      const baseProvider = (
+        checkedAt: string,
+        windows: ReadonlyArray<{
+          readonly id: string;
+          readonly kind: "session" | "weekly";
+          readonly label: string;
+          readonly usedPercent: number;
+          readonly resetsAt?: string;
+        }>,
+      ): ServerProvider => ({
+        instanceId: instance,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: "1.6.1",
+        status: "ready",
+        auth: { status: "authenticated", type: "oauth", email: "dev@example.com" },
+        checkedAt,
+        models: [
+          {
+            slug: "gemini-4-neon",
+            name: "Gemini 4 Neon",
+            isCustom: false,
+            aliases: ["antigravity-default"],
+            capabilities: null,
+          },
+          { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+          {
+            slug: "claude-sonnet-5-5",
+            name: "Claude Sonnet 5.5",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+        usageLimits: { checkedAt, windows },
+      });
+      const currentSnapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+      const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+      const publishUsage = (snapshot: ServerProvider) =>
+        Ref.set(currentSnapshots, [snapshot]).pipe(
+          Effect.andThen(PubSub.publish(changes, [snapshot])),
+        );
+      const registryLayer = Layer.succeed(
+        ProviderRegistry.ProviderRegistry,
+        ProviderRegistry.ProviderRegistry.of({
+          getProviders: Ref.get(currentSnapshots),
+          preloadAdapter: () => Effect.void,
+          refresh: () => Ref.get(currentSnapshots),
+          refreshInstance: () => Ref.get(currentSnapshots),
+          reloadSecretsAndRefresh: () => Ref.get(currentSnapshots),
+          rebuildMissingAndRefresh: Ref.get(currentSnapshots),
+          applySecretAndRefresh: () => Ref.get(currentSnapshots),
+          prepareUpdate: () => Effect.void,
+          refreshAfterUpdate: () => Ref.get(currentSnapshots),
+          refreshWorkspaceSnapshot: () => Ref.get(currentSnapshots),
+          rescanWorkspace: () => Effect.void,
+          runtimeModeLimits: () => Effect.succeed([]),
+          invalidateModelCaches: () => Effect.void,
+          refreshModelCatalog: Effect.void,
+          refreshUsageLimits: () => Effect.void,
+          getProviderMaintenanceCapabilitiesForInstance: () => Effect.die("unused"),
+          setProviderMaintenanceActionState: () => Ref.get(currentSnapshots),
+          streamChanges: Stream.fromPubSub(changes),
+        }),
+      );
+      const launchesLayer = DelegateLaunches.layer.pipe(
+        Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, registryLayer)),
+      );
+
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const start = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(start, { hours: 10 }));
+        const context = {
+          timedRetries: new Map<string, number>(),
+          model: "claude-opus-5-5",
+          modelCooldown: { model: "claude-opus-5-5", resetAt, windowId: "3p" },
+        };
+        yield* launches.observe(
+          instance,
+          {
+            id: TurnItemId.make("antigravity-3p-limit"),
+            providerThreadId,
+            startedAt: start,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: "RESOURCE_EXHAUSTED",
+              message:
+                "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits.",
+              retryable: true,
+              resetAt,
+            },
+            updatedAt: start,
+          },
+          context,
+        );
+
+        const slot = { capacity: 4, release: Effect.void };
+        // Without usage data, Gemini delegates still launch immediately.
+        for (const model of ["gemini-4-neon", "antigravity-default"]) {
+          const attempt = RunAttemptId.make(`run-${model}`);
+          const granted = yield* launches.acquire(instance, threadId, attempt, slot, model).pipe(
+            Effect.flatMap(({ valid }) => valid),
+            Effect.scoped,
+          );
+          assert.isTrue(granted);
+          yield* launches.finish(attempt, true);
+        }
+
+        // Sibling third-party models wait behind the 3p pool hold.
+        const sonnetStarted = yield* Deferred.make<void>();
+        const sonnetFiber = yield* launches
+          .acquire(instance, threadId, RunAttemptId.make("run-sonnet"), slot, "claude-sonnet-5-5")
+          .pipe(
+            Effect.flatMap(({ valid }) => valid),
+            Effect.tap(() => Deferred.succeed(sonnetStarted, undefined)),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse(yield* Deferred.isDone(sonnetStarted));
+
+        // A disabled/healthy 3p-5h window ahead of an exhausted 3p-weekly must not clear the hold.
+        const t1 = DateTime.formatIso(yield* DateTime.now);
+        yield* publishUsage(
+          baseProvider(t1, [
+            { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
+            { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 24 },
+            { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Claude and GPT weekly",
+              usedPercent: 100,
+              resetsAt: resetAt,
+            },
+          ]),
+        );
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse(yield* Deferred.isDone(sonnetStarted));
+
+        // Gemini still launches while 3p-weekly is exhausted.
+        const neonDuring3p = yield* launches
+          .acquire(instance, threadId, RunAttemptId.make("run-neon-2"), slot, "gemini-4-neon")
+          .pipe(
+            Effect.flatMap(({ valid }) => valid),
+            Effect.scoped,
+          );
+        assert.isTrue(neonDuring3p);
+
+        // Once all 3p windows have room, the held 3p delegate releases early.
+        const t2 = DateTime.formatIso(yield* DateTime.now);
+        yield* publishUsage(
+          baseProvider(t2, [
+            { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
+            { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 24 },
+            { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
+            { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 0 },
+          ]),
+        );
+        yield* Deferred.await(sonnetStarted);
+        assert.isTrue(yield* Fiber.join(sonnetFiber));
+      }).pipe(Effect.provide(launchesLayer));
+    }),
 );
 
 const lockedIndexMessage =

@@ -690,6 +690,7 @@ describe("AcpAdapter", () => {
       const promptRuntimes: Array<number> = [];
       const promptTexts: Array<string> = [];
       const watchedSessions: Array<string> = [];
+      const quotaCooldown = { resetAt: "2026-12-31T07:35:53.000Z", windowId: "3p" };
       const acp = yield* openAcpHarness({
         flavor: {
           watchPromptOutcome: (sessionId) =>
@@ -697,7 +698,11 @@ describe("AcpAdapter", () => {
               watchedSessions.push(sessionId);
               const outcome =
                 watchedSessions.length === 1
-                  ? { failure: quota, threadDisposition: "reusable" as const }
+                  ? {
+                      failure: quota,
+                      threadDisposition: "reusable" as const,
+                      modelCooldown: quotaCooldown,
+                    }
                   : watchedSessions.length >= 3
                     ? { failure: poisoned, threadDisposition: "broken" as const }
                     : undefined;
@@ -722,8 +727,9 @@ describe("AcpAdapter", () => {
       });
 
       const t1 = yield* acp.thread.turn("turn 1");
-      assert.equal(t1.terminal.status, "failed");
+      if (t1.terminal.status !== "failed") assert.fail("expected failed terminal");
       assert.deepEqual(t1.terminal.failure, quota);
+      assert.deepEqual(t1.terminal.modelCooldown, quotaCooldown);
       const t2 = yield* acp.thread.turn("turn 2");
       assert.equal(t2.terminal.status, "completed");
       assert.deepEqual(promptRuntimes, [1, 2], "the next turn runs on a fresh runtime");

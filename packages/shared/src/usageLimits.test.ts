@@ -22,6 +22,7 @@ import {
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  windowLimitsModel,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -227,6 +228,20 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+  it.each([
+    ["3p-weekly", null, false],
+    ["3p-weekly", "gemini-4-neon", false],
+    ["3p-weekly", "antigravity-default", false],
+    ["3p-weekly", "claude-opus-5-5", true],
+    ["3p-weekly", "gpt-5.5", true],
+    ["3p", "claude-sonnet-5-5", true],
+    ["3p", "gemini-4-neon", false],
+    ["gemini-weekly", null, false],
+    ["gemini-weekly", "gemini-4-neon", true],
+    ["gemini-weekly", "claude-opus-5-5", false],
+  ] as const)("windowLimitsModel scopes Antigravity window %s for %s", (id, model, expected) => {
+    expect(windowLimitsModel({ id }, model)).toBe(expected);
+  });
 });
 
 describe("pace", () => {

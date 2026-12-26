@@ -5,6 +5,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { ANTIGRAVITY_THIRD_PARTY_POOL_WINDOW_ID } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -59,6 +60,16 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
+const THIRD_PARTY_QUOTA_MESSAGE = /^Third-party quota reached\b/i;
+const decodeErrorMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({
+        message: Schema.String,
+      }),
+    }),
+  ),
+);
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
@@ -302,6 +313,16 @@ function isInvalidMedia(text: string, httpStatus: string, message: string, statu
   return false;
 }
 
+function thirdPartyQuotaMessage(text: string, apiMessage: string | undefined): string | undefined {
+  const direct = apiMessage?.trim();
+  if (direct !== undefined && THIRD_PARTY_QUOTA_MESSAGE.test(direct)) return direct;
+  for (const json of errorJsonBodies(text)) {
+    const message = Option.getOrUndefined(decodeErrorMessage(json))?.error.message.trim();
+    if (message !== undefined && THIRD_PARTY_QUOTA_MESSAGE.test(message)) return message;
+  }
+  return undefined;
+}
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -311,6 +332,10 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly modelCooldown?: {
+        readonly resetAt: string | null;
+        readonly windowId?: string;
+      };
     }
   | undefined {
   const errorText =
@@ -321,18 +346,29 @@ function turnFailure(
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
+  const thirdPartyMessage = thirdPartyQuotaMessage(text, apiError?.[2]);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
-    return reusable(
-      makeProviderFailure({
-        class: "usage_limit",
-        message: "You have reached your Antigravity quota for this period.",
-        code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
-        retryable: true,
-        resetAt: resetAtFrom(text, now) ?? null,
-      }),
-    );
+    const failure = makeProviderFailure({
+      class: "usage_limit",
+      message: thirdPartyMessage ?? "You have reached your Antigravity quota for this period.",
+      code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
+      retryable: true,
+      resetAt: resetAtFrom(text, now) ?? null,
+    });
+    return {
+      failure,
+      threadDisposition: "reusable",
+      ...(thirdPartyMessage === undefined
+        ? {}
+        : {
+            modelCooldown: {
+              resetAt: failure.resetAt ?? null,
+              windowId: ANTIGRAVITY_THIRD_PARTY_POOL_WINDOW_ID,
+            },
+          }),
+    };
   }
   if (INVALID_THINKING_SIGNATURE.test(text)) {
     return {
@@ -415,6 +451,16 @@ function turnFailure(
     retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
     resetAt: resetAtFrom(text, now) ?? null,
   });
+  if (rateLimited && thirdPartyMessage !== undefined) {
+    return {
+      failure,
+      threadDisposition: "reusable",
+      modelCooldown: {
+        resetAt: failure.resetAt ?? null,
+        windowId: ANTIGRAVITY_THIRD_PARTY_POOL_WINDOW_ID,
+      },
+    };
+  }
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
     : reusable(failure);
@@ -450,7 +496,7 @@ interface PromptBaseline {
 }
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
-const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
+const promptBaselines = new WeakMap<object, PromptBaseline>();
 
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
@@ -461,7 +507,7 @@ const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.watch")(function* (
   profileDirectory: string,
   sessionId: string,
-  turnStart?: PromptOutcomeCheck,
+  turnStart?: object,
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
