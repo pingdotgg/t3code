@@ -1,17 +1,20 @@
 import { RegistryContext } from "@effect/atom-react";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
 import {
   managedCapabilityDenial,
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
 import type * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
+import { AccessClientsSettings } from "./AccessClientsSettings";
+import { accessEnvironmentsAtom } from "./accessEnvironments";
 import { CreatePairingLink, PairingLinkListRow } from "./AuthorizedClientsSettings";
 
 const localId = EnvironmentId.make("local");
@@ -52,6 +55,14 @@ vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: (() => true) as never,
 }));
+
+vi.mock(import("./accessEnvironments"), async (original) => {
+  const [actual, { Atom }] = await Promise.all([original(), import("effect/reactivity")]);
+  return {
+    ...actual,
+    accessEnvironmentsAtom: Atom.make<ReadonlyArray<AccessEnvironment>>([]) as never,
+  };
+});
 
 const remoteClientsOff: ManagedPolicySummary = {
   organization: "Example Corp",
@@ -179,5 +190,68 @@ describe("PairingLinkListRow", () => {
 
     await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
     expect(execCommand).toHaveBeenCalledWith("copy");
+  });
+});
+
+describe("AccessClientsSettings", () => {
+  it("says an open pairing link has expired as soon as it does", async () => {
+    using _timers = fakeTimers({
+      now: Date.parse("2026-01-01T00:00:10.000Z"),
+    });
+    appAtomRegistry.set(accessEnvironmentsAtom as Atom.Writable<ReadonlyArray<AccessEnvironment>>, [
+      {
+        environmentId: localId,
+        label: "Mac",
+        machine: "laptop",
+        online: true,
+        read: "ready",
+        failure: null,
+        retrying: false,
+        canWrite: true,
+        canCreateLink: true,
+        approvalRequired: false,
+        scopes: [],
+        lists: {
+          pairingLinks: [
+            {
+              id: "link-1",
+              scopes: [...AuthStandardClientScopes],
+              subject: "subject",
+              createdAt: "2026-01-01T00:00:00.000Z",
+              expiresAt: "2026-01-01T00:00:16.000Z",
+            },
+          ],
+          connectDeviceRequests: [],
+          clientSessions: [],
+          connectDevices: null,
+        },
+      },
+    ]);
+    await using _screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <AccessClientsSettings
+          environmentId={localId}
+          onOpenRequest={() => {}}
+          onCreateLink={() => {}}
+          sharing={{
+            credentials: new Map([["link-1", "PAIRCODE"]]),
+            newestLinkId: "link-1",
+            servedByEnvironment: false,
+            endpointUrl: null,
+            endpoints: [],
+            defaultEndpointKey: null,
+          }}
+        />
+      </RegistryContext.Provider>,
+    );
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByRole("button", { name: "Revoke" })).toBeVisible();
+
+    await act(() => vi.advanceTimersByTimeAsync(8_000));
+
+    await expect.element(dialog.getByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+    await expect
+      .element(dialog.getByText("This pairing link has been used, revoked, or has expired."))
+      .toBeVisible();
   });
 });
