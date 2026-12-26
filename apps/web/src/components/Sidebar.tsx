@@ -256,7 +256,12 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import {
+  blockConfirmationShortcut,
+  isInsideKeybindingCapture,
+  registerCommands,
+  registerMenuAction,
+} from "../shortcuts/dispatcher";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
@@ -273,7 +278,7 @@ import {
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
-import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
+import { isAppModalPage, isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1029,7 +1034,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarLookups(excludedEnvironmentIds);
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
-  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const { isMobile, setOpen, setOpenMobile } = useSidebarMobile();
   const composerRef = useComposerHandleContext();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
@@ -3780,6 +3785,67 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  const canFocusThreadSearch = () =>
+    !isAppModalPage(router.state.location.pathname) &&
+    !isCommandPaletteOpen() &&
+    !isModelPickerOpen();
+  const focusSearchInput = () => {
+    const input = threadSearchInputRef.current;
+    if (!input) return false;
+    input.focus();
+    input.select();
+    return true;
+  };
+  const focusThreadSearch = () => {
+    if (!canFocusThreadSearch()) return false;
+    if (isMobile) {
+      const wasOpen = threadSearchInputRef.current?.closest("[data-open]") !== null;
+      flushSync(() => setOpenMobile(true));
+      focusSearchInput();
+      if (!wasOpen) {
+        // Base UI's Sheet claims focus while opening; re-apply once its open focus settles.
+        requestAnimationFrame(() => {
+          if (canFocusThreadSearch()) focusSearchInput();
+        });
+      }
+      return true;
+    }
+    // A collapsed sidebar is inert until the expanded state commits, and an inert input cannot take focus.
+    flushSync(() => setOpen(true));
+    return focusSearchInput();
+  };
+  const onFocusSearchShortcut = useStableCallback((event: KeyboardEvent) => {
+    if (!canFocusThreadSearch()) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    focusThreadSearch();
+  });
+  const onFocusSearchMenuAction = useStableCallback(() => {
+    focusThreadSearch();
+  });
+  const readFocusSearchContext = useStableCallback(() => ({
+    ...threadShortcutContext(routeThreadRef),
+    composerFocus:
+      document.activeElement instanceof Element &&
+      document.activeElement.closest('[data-testid="composer-editor"]') !== null,
+    usagePageOpen: router.state.location.pathname === "/usage",
+  }));
+  const [sidebarContentElementRef] = useState(() => (node: HTMLDivElement | null) => {
+    sidebarContentRef.current = node;
+    if (node === null) return undefined;
+    const unregisterCommand = registerCommands(
+      { "sidebar.focusSearch": onFocusSearchShortcut },
+      { capture: true, context: readFocusSearchContext },
+    );
+    const unregisterMenuAction = registerMenuAction("sidebar.focusSearch", onFocusSearchMenuAction);
+    return () => {
+      sidebarContentRef.current = null;
+      unregisterCommand();
+      unregisterMenuAction();
+    };
+  });
+
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (canReuseCurrentProject ? shortcutLabelForCommand(keybindings, "chat.newLocal") : undefined);
@@ -3788,7 +3854,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
-        ref={sidebarContentRef}
+        ref={sidebarContentElementRef}
         className={cn(
           "min-h-full",
           // dnd-kit scrolls by the labels that open above the lifted row; a short list must have that room.
