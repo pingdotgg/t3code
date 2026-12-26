@@ -132,6 +132,7 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
   threadEnvironment,
+  threadSentMessagesAtom,
   threadStateAtom,
   unconfirmedEnvironmentAtom,
   visitThread,
@@ -1700,6 +1701,14 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     setHeldEntry(listsMessage ? null : outboxEntry);
   }
   const pendingEntry = listsMessage ? null : (outboxEntry ?? heldEntry);
+  const sentMessages = useAtomValue(threadSentMessagesAtom(threadRef));
+  const sentEntries = useMemo(
+    () =>
+      sentMessages
+        .filter(({ messageId }) => !userMessages.some(({ id }) => id === messageId))
+        .map((message) => pendingMessageEntry({ ...threadRef, ...message, attachments: [] })),
+    [sentMessages, threadRef, userMessages],
+  );
   const retryablePreparation = useMemo(
     () =>
       projection !== null &&
@@ -1881,6 +1890,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           },
         });
       }
+    }
+    for (const sentEntry of sentEntries) {
+      listed.push({
+        type: "user-message",
+        key: sentEntry.id,
+        data: {
+          entry: sentEntry,
+          expandedRowIds: NO_EXPANDED_ROWS,
+          showAssistantMeta: false,
+          compactionActive: false,
+        },
+      });
     }
     if (hasMoreHistory || historyError !== null) {
       listed.unshift({
@@ -2111,6 +2132,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     revealedMessageId,
     rows,
     runlessWorkStartedAt,
+    sentEntries,
     setupTurnStarted,
     syncingMessages,
     theme,
@@ -2214,6 +2236,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     activeWorkStartedAt === null &&
     pendingGuestMessages.length === 0 &&
     pendingEntry === null &&
+    sentEntries.length === 0 &&
     !historyLoading &&
     !hasMoreHistory;
 

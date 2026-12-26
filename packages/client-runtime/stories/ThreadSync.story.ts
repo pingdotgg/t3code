@@ -1,9 +1,9 @@
-import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
-const { Shell, Thread } = Story;
+const { Connection, Shell, Thread } = Story;
 const { THREAD_ID } = Thread;
 const THREAD = Thread.projection({ title: "Cached thread" });
 
@@ -71,6 +71,257 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
         Thread.awaitHistoryAborted(box, "retried"),
         Thread.awaitTask(box, "retried"),
         Thread.expectHost(box, { subs: { opened: 3, active: 0 } }),
+      );
+    },
+  );
+
+  it.effect(
+    "shows the newest page while a silent socket is replaced, then resumes from it, and keeps loaded older pages",
+    () => {
+      const box = Thread.box("env-thread-page-while-connecting", {
+        serverConfig: paginatedServerConfig,
+      });
+      const page = Thread.projection({ title: "Newest page" });
+      const olderItem = Thread.workItem("page-while-connecting-older", null, 1);
+      const replaceSilentSocket = [
+        Story.Host.setProbeBehavior(box, { mode: "silent" }),
+        Connection.setEndpoint(box, { socketOpenDelay: "1 second" }),
+        Story.Network.wakeup("network-changed"),
+        Story.advance("200 millis"),
+      ];
+
+      return Story.make({ name: "thread-page-while-connecting", hosts: [box] })(
+        Thread.open(box, {
+          bounded: () =>
+            Thread.boundedSnapshot(9, page, 4, { historyCursor: "older-1", hasMoreHistory: true }),
+          history: "deferred",
+        }),
+        Thread.mount(box, THREAD_ID),
+        Thread.acceptSub(box),
+        Thread.push(box, Thread.snapshot(7, THREAD), Thread.synced()),
+        Thread.await(box, THREAD_ID, { status: "live", sequence: 7 }),
+        Thread.expectHost(box, { boundedRequests: 0 }),
+
+        // Text for a message this client does not hold forces a snapshot. The page is one.
+        Thread.push(box, {
+          kind: "text-delta",
+          sequence: 8,
+          target: "message",
+          id: MessageId.make("message-not-held"),
+          offset: 0,
+          chunk: "text",
+          occurredAt: THREAD.updatedAt,
+        }),
+        Thread.acceptSub(box, { without: ["afterSequence"] }),
+        ...replaceSilentSocket,
+        Thread.await(box, THREAD_ID, { title: "Newest page", sequence: 9 }),
+        Story.Client.expectConnected(box, { generation: 1 }),
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Thread.acceptSub(box, { match: { afterSequence: 9 } }),
+        Thread.push(
+          box,
+          Thread.titleEvent(THREAD, 8, "Already in the page"),
+          Thread.titleEvent(THREAD, 10, "After the page"),
+          Thread.synced(),
+        ),
+        Thread.await(box, THREAD_ID, { status: "live", title: "After the page", sequence: 10 }),
+
+        Thread.loadEarlier(box, THREAD_ID, { as: "older" }),
+        Thread.acceptHistoryLoad(box, { as: "older", cursor: "older-1" }),
+        Thread.resolveHistoryLoad(
+          box,
+          { snapshotSequence: 10, items: [olderItem], nextCursor: null, hasMoreHistory: false },
+          "older",
+        ),
+        Thread.awaitTask(box, "older", { expect: "loaded" }),
+        ...replaceSilentSocket,
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(box, { minGeneration: 3 }),
+        Thread.await(box, THREAD_ID, { visibleItems: [olderItem.id], title: "After the page" }),
+        Thread.expectHost(box, { boundedRequests: 1 }),
+      );
+    },
+  );
+
+  it.effect("joins the newest page to older turns that grew live, then resumes them", () => {
+    const box = Thread.box("env-thread-page-joins", { serverConfig: paginatedServerConfig });
+    const runId = RunId.make("run-page-joins");
+    const row = (n: number, status: "completed" | "running" = "completed") =>
+      Thread.workItem(`joined-${n}`, runId, n, { status });
+    const ids = (...rows: ReadonlyArray<number>) => rows.map((n) => `joined-${n}`);
+    let requests = 0;
+
+    return Story.make({ name: "thread-page-joins", hosts: [box] })(
+      Thread.open(box, {
+        bounded: () => {
+          requests += 1;
+          const [sequence, turnItems] =
+            requests === 1 ? ([9, [row(3), row(4)]] as const) : ([20, [row(8)]] as const);
+          return Thread.boundedSnapshot(
+            sequence,
+            Thread.projection({ title: "Newest page", turnItems }),
+            4,
+            { historyCursor: "above-page", hasMoreHistory: true },
+          );
+        },
+      }),
+      Thread.mount(box, THREAD_ID),
+      Thread.acceptSub(box),
+      Thread.push(
+        box,
+        Thread.snapshot(
+          6,
+          Thread.projection({ turnItems: [row(1, "running"), row(2), row(3, "running")] }),
+        ),
+        Thread.synced(),
+      ),
+      Thread.await(box, THREAD_ID, { status: "live", sequence: 6 }),
+      Connection.setEndpoint(box, { socketOpenDelay: "1 second" }),
+      Story.Host.dropSockets(box),
+      Story.settle(),
+      Story.advance("1 second"),
+      Thread.await(box, THREAD_ID, { title: "Newest page", visibleItems: ids(1, 2, 3, 4) }),
+      Thread.expect(box, THREAD_ID, { itemStatus: { "joined-1": "running" } }),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+
+      // The rows above the page are as old as the cursor, so the resume starts there.
+      Thread.acceptSub(box, { match: { afterSequence: 6 } }),
+      Thread.push(
+        box,
+        Thread.workItemEvent(THREAD_ID, runId, 7, "joined-1", 1),
+        Thread.titleEvent(THREAD, 8, "Already in the page"),
+        Thread.synced(),
+      ),
+      Thread.await(box, THREAD_ID, { status: "live" }),
+      Thread.expect(box, THREAD_ID, {
+        title: "Newest page",
+        sequence: 9,
+        visibleItems: ids(1, 2, 3, 4),
+        itemStatus: { "joined-1": "completed", "joined-3": "completed" },
+      }),
+
+      // Turns are missing between the rows held and this page.
+      Connection.setEndpoint(box, { socketOpenDelay: "10 seconds" }),
+      Story.Host.dropSockets(box),
+      Story.settle(),
+      Story.advance("5 seconds"),
+      Story.settle(),
+      Thread.expectHost(box, { boundedRequests: 2 }),
+      Thread.expect(box, THREAD_ID, { sequence: 9, visibleItems: ids(1, 2, 3, 4) }),
+      Story.advance("10 seconds"),
+    );
+  });
+
+  it.effect("keeps the newest page when a snapshot the socket sent earlier lands after it", () => {
+    const box = Thread.box("env-thread-late-snapshot", { serverConfig: paginatedServerConfig });
+    const run = Thread.deferredRun("late-snapshot", 1, { itemCount: 3, lastOrdinal: 3 });
+    const page = Thread.projection({
+      title: "Newest page",
+      messages: [run.final.message],
+      turnItems: [run.anchor, run.final.item],
+    });
+
+    return Story.make({ name: "thread-late-snapshot", hosts: [box] })(
+      Thread.open(box, {
+        bounded: () => Thread.boundedSnapshot(9, page, 3),
+        history: "deferred",
+      }),
+      Thread.mount(box, THREAD_ID),
+      Thread.acceptSub(box),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Connection.setEndpoint(box, { socketOpenDelay: "1 second" }),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("200 millis"),
+      Thread.await(box, THREAD_ID, { title: "Newest page", sequence: 9 }),
+      Thread.loadEarlier(box, THREAD_ID, { as: "fold", workAnchorId: run.anchorId }),
+      Thread.acceptHistoryLoad(box, { as: "fold" }),
+      Thread.push(box, Thread.snapshot(9, page), Thread.snapshot(7, THREAD), Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live" }),
+      Thread.expect(box, THREAD_ID, { title: "Newest page", sequence: 9 }),
+      Thread.resolveHistoryLoad(
+        box,
+        {
+          snapshotSequence: 9,
+          items: [run.expandedAnchor],
+          nextCursor: null,
+          hasMoreHistory: false,
+          deferredTurn: true,
+        },
+        "fold",
+      ),
+      Thread.awaitTask(box, "fold", { expect: "loaded" }),
+      Story.advance("2 seconds"),
+    );
+  });
+
+  it.effect(
+    "keeps the newest page when an older HTTP answer lands after it, and an open fold",
+    () => {
+      const box = Thread.box("env-thread-late-answer", { serverConfig: paginatedServerConfig });
+      const run = Thread.deferredRun("late-answer", 1, { itemCount: 3, lastOrdinal: 3 });
+      const page = (title: string) =>
+        Thread.projection({
+          title,
+          messages: [run.final.message],
+          turnItems: [run.anchor, run.final.item],
+        });
+      const silentSocket = [
+        Story.Host.setProbeBehavior(box, { mode: "silent" }),
+        Connection.setEndpoint(box, { socketOpenDelay: "2 seconds" }),
+        Story.Network.wakeup("application-active-probe"),
+      ];
+      let requests = 0;
+
+      return Story.make({ name: "thread-late-answer", hosts: [box] })(
+        Thread.open(box, {
+          history: "deferred",
+          bounded: () => {
+            requests += 1;
+            if (requests === 1) return Thread.httpStatus(503);
+            if (requests === 2) {
+              return Thread.boundedSnapshot(7, page("Older answer"), 3, { gate: "older" });
+            }
+            return Thread.boundedSnapshot(requests === 3 ? 9 : 12, page(`Page ${requests}`), 3);
+          },
+        }),
+        Thread.mount(box, THREAD_ID),
+        Thread.acceptSub(box),
+        Story.Host.dropSockets(box),
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Thread.awaitGate(box, "older"),
+
+        ...silentSocket,
+        Story.advance("200 millis"),
+        Thread.await(box, THREAD_ID, { sequence: 9 }),
+        Thread.releaseGate(box, "older"),
+        Thread.acceptSub(box, { match: { afterSequence: 9 } }),
+        Thread.push(box, Thread.synced()),
+        Story.advance("2 seconds"),
+        Story.Client.awaitConnected(box, { minGeneration: 3 }),
+        Thread.acceptSub(box, { match: { afterSequence: 9 } }),
+        Thread.push(box, Thread.synced()),
+        Thread.await(box, THREAD_ID, { status: "live", sequence: 9 }),
+
+        Thread.loadEarlier(box, THREAD_ID, { as: "fold", workAnchorId: run.anchorId }),
+        Thread.acceptHistoryLoad(box, { as: "fold" }),
+        ...silentSocket,
+        Story.advance("1 second"),
+        Thread.resolveHistoryLoad(
+          box,
+          {
+            snapshotSequence: 9,
+            items: [run.expandedAnchor],
+            nextCursor: null,
+            hasMoreHistory: false,
+            deferredTurn: true,
+          },
+          "fold",
+        ),
+        Thread.awaitTask(box, "fold", { expect: "loaded" }),
+        Story.advance("2 seconds"),
       );
     },
   );

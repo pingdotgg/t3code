@@ -194,6 +194,44 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("200 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectWatchedPhases(box, { all: "connected", previousSocketClosed: true }),
+
+        // A network change can leave the socket just as dead.
+        Story.Network.wakeup("network-changed"),
+        Story.advance("200 millis"),
+        Story.Client.awaitConnected(box, { minGeneration: 4 }),
+
+        // A long absence does not wait out the timer that the network change started.
+        Story.Network.wakeup("network-changed"),
+        Story.settle(),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("50 millis"),
+        Story.Client.awaitConnected(box, { minGeneration: 5 }),
+
+        // A socket that still delivers is not replaced while its probe is slow.
+        Connection.remember(box),
+        Story.Host.setProbeBehavior(box, { mode: "ok", delay: "300 millis" }),
+        Story.Network.wakeup("network-changed"),
+        Story.advance("100 millis"),
+        Connection.pushDiscovery(box, { availableEditors: ["zed"] }),
+        Story.settle(),
+        Story.advance("100 millis"),
+        Story.settle(),
+        Connection.expectTransport(box, { socketCountUnchanged: true }),
+        Story.advance("200 millis"),
+        Story.Client.expectConnected(box, { generation: 5 }),
+
+        // The same once the replacement is already opening.
+        Story.Host.setProbeBehavior(box, { mode: "ok", delay: "400 millis" }),
+        Connection.setEndpoint(box, { socketOpenDelay: "100 millis" }),
+        Story.Network.wakeup("network-changed"),
+        Story.advance("200 millis"),
+        Connection.pushDiscovery(box, { availableEditors: ["cursor"] }),
+        Story.settle(),
+        Story.advance("150 millis"),
+        Story.settle(),
+        Story.Client.expectConnected(box, { generation: 5 }),
+        Story.advance("100 millis"),
+        Story.Client.expectConnected(box, { generation: 5 }),
       );
     },
   );

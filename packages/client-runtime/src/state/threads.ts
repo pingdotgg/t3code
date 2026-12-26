@@ -51,5 +51,6 @@ export * from "./threadFamilies.ts";
 export * from "./olderSettledThreads.ts";
 export * from "./threadShell.ts";
 export * from "./threadState.ts";
+export * from "./sentThreadMessages.ts";
 export * from "./threadTagFilter.ts";
 export * from "./idleThreadPages.ts";

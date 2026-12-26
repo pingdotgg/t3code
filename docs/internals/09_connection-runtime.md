@@ -16,11 +16,11 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died during suspension can give no close event. On mobile resume
-  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
-  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
-  Electron's resume event because the window can stay visible across sleep. Ordinary visibility
-  changes still give a busy host time to answer.
+  one exception: a socket that died during suspension or with its network can give no close event.
+  On mobile resume, desktop system wake, or a network change, a slow probe races a replacement
+  connection. A successful probe keeps the existing subscriptions because the socket has delivered
+  all earlier updates. Desktop uses Electron's resume event because the window can stay visible
+  across sleep. Ordinary visibility changes still give a busy host time to answer.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
@@ -89,6 +89,14 @@ active connections stay manageable without extending the credential's lifetime.
   subscriber as a viewer and keeps that thread's provider session loaded for it, so a background
   load fetches the bounded snapshot over HTTP
   ([`saveLatestPage`](../../packages/client-runtime/src/state/environmentThreads.ts)).
+- An open thread also reads that page over HTTP while its socket connects, because the page needs
+  one round trip and the socket several. The page moves the data and the replay cursor together and
+  nothing else: the status stays, since only the socket can say the thread is live, and a replay
+  that started from the older cursor skips what the page already holds. The page is a bounded
+  window, and a timeline that grew live starts above it. Those older rows stay, but they are only
+  as new as the cursor they were read with, so the resume still starts there, applies to them what
+  the page does not hold, and only then is the state saved. A page that does not join the rows
+  held is dropped.
 - A background load writes the saved copy and nothing else. It never installs its page in memory
   and skips a thread that has a reader or a resume snapshot: that state, not the saved copy, seeds
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
