@@ -37,6 +37,7 @@ import {
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   htmlRenderFromToolItem,
@@ -2206,6 +2207,53 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* turn.respond({ requestId: request.id, decision: "acceptForSession" });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }),
+  );
+
+  it.effect("Auto respects user rules without copying implicit or project-wide allows", () =>
+    Effect.gen(function* () {
+      const configured = [
+        rule("shell", "*", "allow"),
+        rule("shell", "git push *", "ask"),
+        rule("shell", "rm -rf *", "deny"),
+      ];
+      const build = [rule("webfetch", "*", "allow")];
+      const permissions = [
+        ...supervisedRules.slice(0, 3),
+        ...buildPaths,
+        ...configured,
+        ...build,
+        ...mcpRules,
+      ];
+      const h = yield* openHarness([
+        ...opening,
+        ...req("agent.list", "<any>", agentList),
+        ...req("config.get", "<any>", [
+          {
+            type: "document",
+            path: "/home/user/.config/opencode/opencode.jsonc",
+            info: { permissions: configured, agents: { build: { permissions: build } } },
+          },
+          {
+            type: "document",
+            path: `${WORK}/opencode.json`,
+            info: { permissions: [rule("*", "*", "allow")] },
+          },
+        ]),
+        ...reqData(
+          "session.create",
+          {
+            location: { directory: WORK },
+            model: { providerID: "opencode", id: "big-pickle" },
+            permissions,
+          },
+          sessionInfo({ permissions }),
+        ),
+      ]);
+      const created = yield* h.ensureThread({
+        runtimePolicy: { ...policy(), runtimeMode: "auto" },
+      });
+      assert.equal(created.currentProviderThread().nativeThreadRef?.nativeId, SESSION);
+    }).pipe(Effect.provideService(HostProcess.HomeDirectory, "/home/user")),
   );
 
   it.effect("allows a thread's extra roots except ones matching siblings", () =>

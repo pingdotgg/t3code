@@ -116,6 +116,7 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
+import { usesOpenCodeAutoPermissions } from "../autoPermissions.ts";
 import {
   appNotesText,
   recordAppNotes,
@@ -411,7 +412,12 @@ interface SteerAdmission {
 type Rule = Permission.Rule;
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterRuntimePolicy,
-  "runtimeMode" | "interactionMode" | "workspace"
+  | "runtimeMode"
+  | "interactionMode"
+  | "workspace"
+  | "sandboxPolicy"
+  | "approvalPolicy"
+  | "maxRuntimeMode"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
 
@@ -508,6 +514,7 @@ interface UserToolRules {
 const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
+  configured: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userTools: UserToolRules,
@@ -532,6 +539,7 @@ const sessionRules = (
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
+  ...configured,
   ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
   ...(userTools.denyNativeBrowser ? [rule("browser", "deny")] : []),
   ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
@@ -5249,6 +5257,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return [...paths.values()];
     });
 
+    const configuredRulesFor = Effect.fnUntraced(function* (directory: string, agent: string) {
+      // agent.list includes the build agent's implicit "* allow" and the project's own rules.
+      // Only explicit user config can relax T3's asks. Keep OpenCode's document order.
+      const env = connection.environment;
+      const home = env.HOME ?? (yield* HostProcess.HomeDirectory);
+      const config =
+        env.OPENCODE_CONFIG_DIR ??
+        paths.join(env.XDG_CONFIG_HOME ?? paths.join(home, ".config"), "opencode");
+      const files = [paths.join(config, "opencode.json"), paths.join(config, "opencode.jsonc")];
+      if (env.OPENCODE_CONFIG && paths.isAbsolute(env.OPENCODE_CONFIG))
+        files.push(env.OPENCODE_CONFIG);
+      const userFiles = new Set(files.filter(paths.isAbsolute).map(directoryKey));
+      const documents = yield* client.config.get({ location: { directory } }).pipe(
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed(() => []),
+      );
+      const global: Array<Rule> = [];
+      const agentRules: Array<Rule> = [];
+      for (const entry of documents) {
+        if (entry.type !== "document" || !entry.path || !userFiles.has(directoryKey(entry.path)))
+          continue;
+        global.push(...(entry.info.permissions ?? []));
+        agentRules.push(...(entry.info.agents?.[agent]?.permissions ?? []));
+      }
+      return [...global, ...agentRules];
+    });
+
     const rulesFor = Effect.fnUntraced(function* (
       thread: Pick<ThreadState, "directory" | "agent" | "grants">,
       policy: RulesPolicy,
@@ -5274,6 +5309,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return sessionRules(
         policy,
         paths,
+        usesOpenCodeAutoPermissions(policy) && thread.agent !== "plan"
+          ? yield* configuredRulesFor(thread.directory, thread.agent)
+          : [],
         policy.runtimeMode === "full-access" ? [] : thread.grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
