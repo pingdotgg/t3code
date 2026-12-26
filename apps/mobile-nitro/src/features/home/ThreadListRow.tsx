@@ -845,7 +845,9 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   return (
     <ThreadRowLines
       layout={
-        outline ? threadGroupRowLayout(outline.differences, context.rowLayout) : context.rowLayout
+        outline
+          ? threadGroupRowLayout(outline.differences, context.rowLayout, provider !== null)
+          : context.rowLayout
       }
       projectIconReplacement={props.projectIconReplacement}
       content={{

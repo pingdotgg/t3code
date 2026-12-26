@@ -188,10 +188,14 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
 export function threadGroupRowLayout(
   differences: GroupDifferences,
   rowLayout: SidebarRowLayout,
+  hasProvider: boolean,
 ): SidebarRowLayout {
-  return rowLayout.hidden.some((token) => token.id === "subagents")
+  const layout = rowLayout.hidden.some((token) => token.id === "subagents")
     ? differences.layout
     : (DIFFERENCES_WITH_SUBAGENTS.get(differences) ?? differences.layout);
+  // The line is kept only so the provider icon stays under the title. A removed provider
+  // instance draws no icon, so the line folds unless another item fills it.
+  return hasProvider ? layout : { ...layout, keepLines: [] };
 }
 
 function groupDifferences<T extends GroupMember>(

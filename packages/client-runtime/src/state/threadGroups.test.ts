@@ -1,7 +1,15 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createThreadGroupDestinationsCache, threadGroupDestinations } from "./threadGroups.ts";
+import { previewThreads } from "../threadRowPreviewThreads.ts";
+import { DEFAULT_SIDEBAR_ROW_LAYOUT, resolveSidebarRowLines } from "../threadRowLayout.ts";
+import {
+  createThreadGroupDestinationsCache,
+  threadGroupDestinations,
+  threadGroupRowLayout,
+  threadGroupRows,
+} from "./threadGroups.ts";
 
 describe("threadGroupDestinations", () => {
   it("offers a new thread only where one can start, and names machines when they differ", () => {
@@ -67,5 +75,43 @@ describe("threadGroupDestinations", () => {
     expect(second("B").map((destination) => destination.projectLabel)).toEqual(["Project docs"]);
     // Archived members offer no destination.
     expect(read({ ...options, threads: [member("A", "web", "2026-01-01")] })("A")).toEqual([]);
+  });
+});
+
+describe("threadGroupRowLayout", () => {
+  // regression: #65764 a removed provider instance left an empty line under a grouped title
+  it("folds the line under the title when only a missing provider icon would fill it", () => {
+    const linked = previewThreads({
+      environmentId: EnvironmentId.make("local"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      now: Date.parse("2026-01-01T00:00:00.000Z"),
+      random: null,
+    }).find(({ thread }) => thread.pullRequests.length > 0)!.thread;
+    const group = { id: "group", name: "Group" };
+    const thread = { ...linked, group };
+    const sibling = {
+      ...linked,
+      group,
+      pullRequests: [],
+      modelSelection: { ...linked.modelSelection, instanceId: ProviderInstanceId.make("other") },
+    };
+    const { differences } = threadGroupRows([thread, sibling], new Map()).get(thread)!;
+    const bottomLine = (drawn: ReadonlyArray<string>) => {
+      const layout = threadGroupRowLayout(
+        differences,
+        DEFAULT_SIDEBAR_ROW_LAYOUT,
+        drawn.includes("agents"),
+      );
+      return resolveSidebarRowLines({
+        lines: layout,
+        titleLine: "top",
+        keepLines: layout.keepLines,
+        hasContent: (token) => drawn.includes(token.id),
+      }).bottom;
+    };
+
+    expect(bottomLine(["title", "pullRequest", "agents"])).not.toBeNull();
+    expect(bottomLine(["title", "pullRequest", "subagents"])).not.toBeNull();
+    expect(bottomLine(["title", "pullRequest"])).toBeNull();
   });
 });
