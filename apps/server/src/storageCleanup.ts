@@ -746,8 +746,9 @@ const make = Effect.gen(function* () {
       { concurrency: 8, discard: true },
     );
     const referencedAncestors = new Set<string>();
+    const scannedRoots = scratchRoot === null ? roots : [...roots, scratchRoot];
     for (let ancestor of referenced) {
-      while (roots.some((root) => inside(root, ancestor))) {
+      while (scannedRoots.some((root) => inside(root, ancestor))) {
         ancestor = pathKey(path.dirname(ancestor));
         referencedAncestors.add(ancestor);
       }
@@ -2510,6 +2511,9 @@ const make = Effect.gen(function* () {
           )
         )
           return keep("contains a project checkout");
+        // Moving a project breaks its worktrees' Git link, which would read as a changed branch.
+        if (!eligible && !(yield* fs.exists(path.resolve(project.workspaceRoot))))
+          return keep("project folder is missing");
         const changed = yield* branchChanged(worktreePath, thread.branch);
         if (changed === "unborn") return keep("branch ref is missing");
         // Only the merge rule can show that a detached commit on no branch survives removal.
