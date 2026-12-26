@@ -9508,9 +9508,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
+            const pinned = loadedConfig.get(threadId);
+            const missingT3Mcp = pinned?.hasT3Mcp === false && mcpSession !== undefined;
             const config = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
               .pipe(
+                Effect.retry({ times: missingT3Mcp ? 1 : 0 }),
                 Effect.map((response) => response.config),
                 Effect.catch(() =>
                   Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
@@ -9519,13 +9522,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
-            const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
               (pinned.backgroundCompaction !== asyncCompaction ||
+                missingT3Mcp ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
               // Only a fresh load drops the removed server's override or changes async compaction.
