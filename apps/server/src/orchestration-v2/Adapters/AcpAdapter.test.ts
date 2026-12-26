@@ -5037,6 +5037,31 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "keeps buffered output when a wake's dispatch fails, for the next wake to deliver",
+    () =>
+      Effect.gen(function* () {
+        const acp = yield* openAcpHarness({
+          continuation: true,
+          flavor: { deferFinalizeForBackgroundWork: true, enablePostSettleContinuation: true },
+          runtime: { onPrompt: () => Effect.succeed(END_TURN) },
+        });
+        assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+        yield* acp.controller().emitSessionUpdate(u.msg("Do not "));
+        assert.lengthOf(acp.offers, 1);
+        yield* Effect.flip(acp.offers[0]!.dispatchIfCurrent!(Effect.fail("dispatch failed")));
+        yield* acp.offers[0]!.clearIfCurrent!();
+
+        yield* acp.controller().emitSessionUpdate(u.msg("deploy."));
+        assert.lengthOf(acp.offers, 2);
+        yield* acp.offers[1]!.dispatchIfCurrent!(Effect.void);
+        const wake = yield* acp.thread.startTurn("Background task completed.", acp.continuation);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+        assert.equal(acp.harness.assistantText(wake), "Do not deploy.");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["joined", "abandoned"] as const)(
     "a stalled Stop holds the next turn when its caller %s",
     (mode) =>

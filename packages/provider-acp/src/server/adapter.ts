@@ -3134,6 +3134,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? undefined
             : flavor.extractSubagentUpdate?.(tool);
         let turnAttached = yield* Deferred.make<boolean>();
+        const resolveTurnAttached = Effect.fnUntraced(function* (attached: boolean) {
+          const next = yield* Deferred.make<boolean>();
+          const waiting = turnAttached;
+          turnAttached = next;
+          yield* Deferred.succeed(waiting, attached);
+        });
         const activeSessionId = yield* Ref.make<string | null>(null);
         // Tracks a session reopened via `session/resume` until its first non-continuation prompt.
         const resumedSessionAwaitingFirstPrompt = yield* Ref.make<string | null>(null);
@@ -7703,6 +7709,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           });
           const clearIfCurrent = () => continuationPermit.withPermit(clearOwner);
+          const retire = () =>
+            continuationPermit.withPermit(
+              Effect.gen(function* () {
+                if ((yield* Ref.get(continuationGeneration)) !== generation) return;
+                yield* Ref.update(wakeBuffer, (current) =>
+                  current.filter((notification) => notification.sessionId !== sessionId),
+                );
+                yield* Ref.update(wakeReports, ({ reports, offered }) => ({
+                  reports: new Map([...reports].filter(([key]) => !offered.has(key))),
+                  offered: noWakeReports.offered,
+                }));
+                for (const subagent of idleOutlivingSubagents.get(sessionId)?.values() ?? []) {
+                  if (subagent.wakeTranscript === "pending") {
+                    subagent.wakeTranscript = "retry";
+                  }
+                }
+                yield* clearOwner;
+                yield* resolveTurnAttached(false);
+              }),
+            );
           yield* continuationRequests.offer({
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
@@ -7710,6 +7736,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             detail: null,
             ...(notification === null ? {} : { notification }),
             clearIfCurrent,
+            retireAfterSwitch: { providerInstanceId: options.instanceId, retire },
             onRunEndedWithoutStarting: clearIfCurrent,
             dispatchIfCurrent: (effect) =>
               continuationPermit.withPermit(
@@ -8065,8 +8092,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 const sessionId = yield* Ref.get(activeSessionId);
+                // Retiring the offered wake replaces turnAttached, so take the waiter first.
+                const attached = turnAttached;
                 if (sessionId !== null) yield* offerContinuationRun(sessionId);
-                return turnAttached;
+                return attached;
               }),
             );
             if (Option.isNone(waiting)) return yield* Effect.never;
@@ -8947,9 +8976,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const cancelPendingRuntimeRequests = Effect.fnUntraced(function* (
           options: { readonly stopMcpCalls: boolean } = { stopMcpCalls: true },
         ) {
-          const waiting = turnAttached;
-          turnAttached = yield* Deferred.make<boolean>();
-          yield* Deferred.succeed(waiting, false);
+          yield* resolveTurnAttached(false);
           // session/cancel does not end the agent's MCP calls; T3 runs them, so it stops them.
           if (options.stopMcpCalls && runtimeMcpBridge !== undefined) {
             yield* runtimeMcpBridge.stopCalls;
@@ -12932,9 +12959,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 reconcileOutlivingSubagents(context, { allowIdle: false }),
               );
             }
-            const attached = turnAttached;
-            turnAttached = yield* Deferred.make<boolean>();
-            yield* Deferred.succeed(attached, true);
+            yield* resolveTurnAttached(true);
             // Every attach ends the deferred-terminal contract, but only the
             // queued provider continuation owns wake traffic. A user turn may
             // start before that continuation and must leave its buffer intact.

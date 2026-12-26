@@ -98,14 +98,16 @@ export const layer = Layer.effectDiscard(
           : [],
       )[0];
       if (created === undefined) return;
-      const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
+      const { onRunEndedWithoutStarting, retireAfterSwitch } = request;
+      const watchesTerminal =
+        onRunEndedWithoutStarting !== undefined || retireAfterSwitch !== undefined;
       // It queues when the run before it has not closed yet. A held run waits for the user.
       const isOnItsWay = (run: OrchestrationV2Run) =>
         run.status === "queued" && run.queueHeld !== true;
       let latest = created;
       const track = () => (isOnItsWay(latest) ? requests.track?.(request.threadId) : undefined);
       let settle = track();
-      if (settle === undefined && onRunEndedWithoutStarting === undefined) return;
+      if (settle === undefined && !watchesTerminal) return;
       yield* threads
         .streamStoredEventsFrom({
           threadId: request.threadId,
@@ -125,19 +127,26 @@ export const layer = Layer.effectDiscard(
             return latest;
           }),
           Stream.filter((run) =>
-            onRunEndedWithoutStarting === undefined
-              ? !isOnItsWay(run)
-              : ThreadManagementService.isTerminalRunStatus(run.status),
+            watchesTerminal
+              ? ThreadManagementService.isTerminalRunStatus(run.status)
+              : !isOnItsWay(run),
           ),
           Stream.runHead,
-          // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
-          Effect.flatMap((ended) =>
-            onRunEndedWithoutStarting !== undefined &&
-            Option.isSome(ended) &&
-            ended.value.startedAt === null
+          // A continuation cancelled while queued, or run by another provider after a switch, never reaches
+          // the adapter that offered the wake; only the request can release that adapter's wake latch.
+          Effect.flatMap((ended) => {
+            if (Option.isNone(ended)) return Effect.void;
+            const run = ended.value;
+            if (
+              retireAfterSwitch !== undefined &&
+              run.providerInstanceId !== retireAfterSwitch.providerInstanceId
+            ) {
+              return retireAfterSwitch.retire();
+            }
+            return run.startedAt === null && onRunEndedWithoutStarting !== undefined
               ? onRunEndedWithoutStarting()
-              : Effect.void,
-          ),
+              : Effect.void;
+          }),
           Effect.ensuring(Effect.sync(() => settle?.())),
           Effect.catchCause((cause) =>
             Effect.logWarning("orchestration-v2.provider-continuation.run-watch-failed", {
@@ -263,6 +272,18 @@ export const layer = Layer.effectDiscard(
               }),
             );
           retryAttempts.delete(retryKey);
+          return;
+        }
+        if (
+          request.retireAfterSwitch !== undefined &&
+          request.retireAfterSwitch.providerInstanceId !== projection.thread.providerInstanceId
+        ) {
+          yield* Effect.logInfo("orchestration-v2.provider-continuation.provider-switched", {
+            threadId: request.threadId,
+            providerThreadId: request.providerThreadId,
+            providerInstanceId: projection.thread.providerInstanceId,
+          });
+          yield* request.retireAfterSwitch.retire();
           return;
         }
         const messageId =

@@ -1830,6 +1830,43 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "cancels a detached permission request and drops buffered wake state when its continuation is retired",
+    () =>
+      Effect.gen(function* () {
+        const agy = yield* openRunningCommand(
+          { IsDaemon: true, WaitMsBeforeAsync: 500 },
+          { onFollowUpPrompt: () => Effect.succeed(END_TURN) },
+        );
+        assert.equal((yield* agy.thread.turn("chart")).terminal.status, "completed");
+
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* Queue.take(agy.offered);
+        yield* agy.send(u.msg("Late reply from switched provider."));
+        assert.lengthOf(agy.offers, 1);
+        assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+        const permFiber = yield* agy
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: {
+              toolCallId: "call_after_switch",
+              kind: "execute",
+              title: "node analyze.mjs",
+              status: "pending",
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* agy.offers[0]!.retireAfterSwitch!.retire();
+        assert.deepEqual(yield* Fiber.join(permFiber), {
+          outcome: { outcome: "cancelled" },
+        });
+        assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   const abortAfter = (reason: string) =>
     `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
     "x".repeat(180000);
@@ -3090,6 +3127,24 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
 
         assert.equal(agy.harness.subagents().at(-1)?.result, "Third.");
+        yield* profile.writeMembers("worker-1", "working");
+        yield* agy.pollParkedSubagents;
+        yield* Queue.take(agy.offered);
+        yield* profile.writeTranscript("worker-1", [
+          ...second,
+          tStep(3, "PLANNER_RESPONSE", "Third."),
+          tStep(4, "PLANNER_RESPONSE", "Fourth."),
+        ]);
+        yield* profile.writeMembers("worker-1", "mentions");
+        yield* agy.offers[4]!.retireAfterSwitch!.retire();
+        yield* agy.pollParkedSubagents;
+        assert.lengthOf(agy.offers, 5);
+        yield* agy.releaseSteer;
+        const back = yield* agy.thread.startTurn("back");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* back.awaitTerminal()).status, "completed");
+        assert.equal(agy.harness.subagents().at(-1)?.result, "Fourth.");
+
         yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
           members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
         });
@@ -3099,7 +3154,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           (e) => e.sessionScoped === true && e.subagent.status === "idle" && !e.subagent.parked,
         );
         assert.equal(killed.subagent.childThreadId, parked?.childThreadId);
-        assert.lengthOf(agy.offers, 4);
+        assert.lengthOf(agy.offers, 5);
       }).pipe(Effect.provide(layerSession)),
   );
 

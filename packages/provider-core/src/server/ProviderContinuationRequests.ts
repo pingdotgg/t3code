@@ -1,6 +1,6 @@
 import { MessageId, ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -30,6 +30,14 @@ export interface ProviderContinuationRequest {
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<Option.Option<A>, E, R>;
   readonly clearIfCurrent?: () => Effect.Effect<void>;
+  /**
+   * For wakes that mean nothing to another provider: drops the wake once the thread has left this
+   * instance. `retire` must not stop native work. Omit it when `detail` can still inform the next agent.
+   */
+  readonly retireAfterSwitch?: {
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly retire: () => Effect.Effect<void>;
+  };
   /** Called when the run this request dispatched ends without starting, such as a cancelled queued run. */
   readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;
 }

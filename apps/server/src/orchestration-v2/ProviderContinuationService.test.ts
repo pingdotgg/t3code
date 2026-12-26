@@ -606,6 +606,88 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
+    "after a provider switch, retires only wakes that ask for it and delivers the rest",
+    () =>
+      Effect.gen(function* () {
+        const replacement = {
+          ...modelSelection,
+          instanceId: ProviderInstanceId.make("codex-other"),
+        };
+        const runtime = ProviderReplayHarness.layerWithRegistry(
+          { name: "continuation-provider-switched" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            idleAdapter,
+            { ...idleAdapter, instanceId: replacement.instanceId },
+          ]),
+          {
+            runEffectWorker: false,
+            settings: ProviderReplayHarness.enabledInstanceSettings({
+              driver,
+              modelSelection: replacement,
+            }),
+          },
+        );
+        yield* Effect.gen(function* () {
+          yield* createThread(threadId);
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          yield* orchestrator.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make("switch-provider"),
+            threadId,
+            modelSelection: replacement,
+          });
+
+          const retired = yield* Deferred.make<void>();
+          let guardedDispatchCalled = false;
+          let cleared = false;
+          const clearIfCurrent = () => Effect.sync(() => void (cleared = true));
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          yield* requests.offer({
+            threadId,
+            providerThreadId,
+            driver,
+            detail: null,
+            clearIfCurrent,
+            retireAfterSwitch: {
+              providerInstanceId: instanceId,
+              retire: () => Deferred.succeed(retired, undefined),
+            },
+            dispatchIfCurrent: (effect) =>
+              Effect.sync(() => {
+                guardedDispatchCalled = true;
+              }).pipe(Effect.andThen(Effect.asSome(effect))),
+          });
+          yield* Deferred.await(retired);
+
+          const textCommitted = yield* awaitEvent(
+            (event) =>
+              event.type === "message.updated" &&
+              event.threadId === threadId &&
+              event.payload.text === 'Background command "npm test" completed (exit code 0)',
+          );
+          yield* requests.offer({
+            threadId,
+            providerThreadId,
+            driver,
+            detail: 'Background command "npm test" completed (exit code 0)',
+            clearIfCurrent,
+          });
+          yield* Fiber.join(textCommitted);
+
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.isFalse(guardedDispatchCalled);
+          assert.isFalse(cleared, "clearing can stop the old provider's background work");
+          assert.deepEqual(
+            projection.messages.map((message) => [message.text, message.creationSource]),
+            [['Background command "npm test" completed (exit code 0)', "provider"]],
+          );
+          assert.lengthOf(projection.runs, 1);
+          assert.equal(projection.runs[0]?.providerInstanceId, replacement.instanceId);
+        }).pipe(Effect.provide(runtime), Effect.scoped);
+      }),
+  );
+
+  it.effect(
     "holds a waking agent's tools until a run starts, also one queued before its wake",
     () =>
       Effect.gen(function* () {
