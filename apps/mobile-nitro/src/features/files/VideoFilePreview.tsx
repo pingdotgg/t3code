@@ -1,4 +1,5 @@
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
+import { fitVideoFrame, INLINE_VIDEO_MAX_SIZE } from "@t3tools/client-runtime/video-frame-fit";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -31,6 +32,8 @@ const SAVED_STATE_MS = 2_000;
 // Enough for a full-width inline frame at 3x.
 const POSTER_EDGE = 960;
 const LONE_VIDEO_MAX_HEIGHT = 360;
+const LONE_VIDEO_PLACEHOLDER_HEIGHT = 180;
+const INLINE_VIDEO_BOUNDS = { width: INLINE_VIDEO_MAX_SIZE, height: INLINE_VIDEO_MAX_SIZE };
 const PLAY_BUTTON_SIZE = 48;
 /** Room for the name under the play button. */
 const NAMED_VIDEO_MIN_HEIGHT = 112;
@@ -372,12 +375,24 @@ function VideoFile(
             minSide: PLAY_BUTTON_SIZE,
           })
         : null;
-    const height =
-      lone?.height ?? Math.round(Math.max(160, Math.min(360, 320 / Math.max(aspect, 0.5))));
+    const fit =
+      props.loneMaxWidth === undefined && size !== null
+        ? fitVideoFrame(size, INLINE_VIDEO_BOUNDS, INLINE_VIDEO_MAX_SIZE)
+        : null;
     return (
       // Long press keeps Save, Share and Open in Safari reachable when playback fails too.
       <MaybeMediaMenu url={props.url} media={props.media}>
-        <View layout={{ width: "100%" }}>
+        {/* The inner aspect ratio uses the width after Yoga applies the outer cap. */}
+        <View
+          layout={{
+            width: "100%",
+            maxWidth:
+              error === null && props.loneMaxWidth === undefined
+                ? (fit?.width ?? INLINE_VIDEO_MAX_SIZE)
+                : undefined,
+            alignSelf: "flex-end",
+          }}
+        >
           {error !== null ? (
             <View
               layout={{
@@ -406,7 +421,10 @@ function VideoFile(
             <View
               layout={{
                 width: lone?.width ?? "100%",
-                height,
+                height:
+                  lone?.height ??
+                  (props.loneMaxWidth === undefined ? undefined : LONE_VIDEO_PLACEHOLDER_HEIGHT),
+                aspectRatio: props.loneMaxWidth === undefined ? aspect : undefined,
                 alignSelf: "flex-end",
                 overflow: "hidden",
               }}
