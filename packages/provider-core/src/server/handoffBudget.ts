@@ -10,6 +10,7 @@ import {
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import { concealPrefix } from "@t3tools/shared/terminalOutput";
 
 import * as Config from "effect/Config";
 
@@ -157,7 +158,10 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   if (item.type !== "command_execution" || item.output === undefined) return item;
   if (item.output.length <= HANDOFF_COMMAND_OUTPUT_CHARS) return item;
   const tail = item.output.slice(-HANDOFF_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
-  return { ...item, output: `[truncated]\n${tail}` };
+  return {
+    ...item,
+    output: `[truncated]\n${concealPrefix(item.output, item.output.length - tail.length)}${tail}`,
+  };
 }
 
 /** A bare /compact only asks the old provider to compact; it carries no user instruction. */

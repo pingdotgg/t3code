@@ -63,6 +63,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
@@ -3198,6 +3199,29 @@ describe("AcpAdapter", () => {
         assert.equal(frames[1]?.snapshot?.(), chunks.slice(0, 2).join(""));
         assert.equal(frames.at(-1)?.snapshot?.(), tail);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps terminal output concealed when its start is cut", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            emit(
+              ctrl,
+              u.term("build", { command: "make" }),
+              u.termChunk("build", "\u001b[8m"),
+              u.termChunk("build", `${"x".repeat(1_400_000)}SECRET\u001b[28mOK`),
+              u.term("build", { exitStatus: { exitCode: 0 } }),
+            ).pipe(Effect.as(END_TURN)),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const row = acp.items().findLast((item) => item.type === "command_execution");
+      const snapshot = acp.eventsOf("command_output.delta").at(-1)?.snapshot?.();
+      for (const output of [row?.output, snapshot]) {
+        assert.match(terminalOutputPlainText(output ?? ""), /^ +OK$/u);
+      }
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("stores long tool output as it grows and completes it when the turn ends", () =>

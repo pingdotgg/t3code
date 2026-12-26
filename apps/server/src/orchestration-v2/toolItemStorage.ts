@@ -1,6 +1,7 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { concealPrefix } from "@t3tools/shared/terminalOutput";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
@@ -25,7 +26,10 @@ function keepEnds(text: string, max: number): string {
   const side = Math.floor((max - REMOVED_MARKER_LENGTH) / 2);
   const head = text.slice(0, side).replace(/[\uD800-\uDBFF]$/u, "");
   const tail = text.slice(-side).replace(/^[\uDC00-\uDFFF]/u, "");
-  return `${head}\n[${text.length - head.length - tail.length} characters removed]\n${tail}`;
+  const tailStart = text.length - tail.length;
+  // The removed part can hold the sequence that conceals the tail, or the one that reveals it.
+  const reveal = concealPrefix(text, head.length) === "" ? "" : "\u001b[28m";
+  return `${head}${reveal}\n[${tailStart - head.length} characters removed]\n${concealPrefix(text, tailStart)}${tail}`;
 }
 
 /** Caps each string inside a tool value and keeps its JSON shape. Half an image is useless, so images stay whole. */

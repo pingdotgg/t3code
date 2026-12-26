@@ -14,6 +14,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { gitForWindowsBash, SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { concealPrefix } from "@t3tools/shared/terminalOutput";
 
 const MAX_LIVE_TERMINALS = 16;
 const MAX_UNRELEASED_TERMINALS = 64;
@@ -37,6 +38,8 @@ interface OutputBufferState {
   start: number;
   bytes: number;
   truncated: boolean;
+  /** Puts back the conceal that was in effect where the kept output starts. */
+  concealPrefix: string;
   readonly limit: number;
 }
 
@@ -44,6 +47,11 @@ function trimOutputStart(state: OutputBufferState, bytes: number): void {
   let remaining = Math.min(bytes, state.bytes);
   while (remaining > 0) {
     const head = state.chunks[state.start]!;
+    const dropped = head.subarray(0, remaining);
+    if (dropped.includes(0x1b)) {
+      const text = state.concealPrefix + NodeBuffer.Buffer.from(dropped).toString("latin1");
+      state.concealPrefix = concealPrefix(text, text.length);
+    }
     if (head.byteLength <= remaining) {
       // Release the bytes immediately and let Buffer.concat skip the empty slots.
       state.chunks[state.start++] = EMPTY_CHUNK;
@@ -310,6 +318,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               start: 0,
               bytes: 0,
               truncated: false,
+              concealPrefix: "",
               limit: Math.min(
                 request.outputByteLimit ?? DEFAULT_OUTPUT_BYTE_LIMIT,
                 MAX_OUTPUT_BYTE_LIMIT,
@@ -407,7 +416,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     const terminal = terminals.get(terminalId);
     if (terminal === undefined || terminal.sessionId !== sessionId) return undefined;
     return {
-      output: readOutput(terminal.buffer),
+      output: terminal.buffer.concealPrefix + readOutput(terminal.buffer),
       truncated: terminal.buffer.truncated,
       exitStatus: terminal.exitStatus,
     };

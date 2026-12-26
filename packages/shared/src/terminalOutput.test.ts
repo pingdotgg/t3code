@@ -5,6 +5,7 @@ import {
   EMPTY_TERMINAL_OUTPUT,
   hideConcealedOutput,
   normalizeTerminalOutput,
+  rawOutputTail,
   TERMINAL_PALETTES,
   terminalOutputPlainText,
   terminalOutputSpans,
@@ -120,12 +121,19 @@ describe("terminalOutputPlainText", () => {
   });
 });
 
-it("hides concealed text in stored output and leaves other output as it is", () => {
-  expect(hideConcealedOutput("a \u001b[31;8mSECRET\u001b[28m b\n\u001b[0;8mPIN\u001b[0m c")).toBe(
-    "a        b\n    c",
+it("hides concealed text in stored output and leaves the rest as it is", () => {
+  expect(hideConcealedOutput("1%\r\u001b[31;8mSECRET\nPIN\u001b[28m b \u001b[38;5;8mgray")).toBe(
+    "1%\r\u001b[31;8m      \n   \u001b[28m b \u001b[38;5;8mgray",
   );
-  const coloured = "10%\r20%\n\u001b[38;2;1;2;3mok\u001b[28m\u001b[0m";
-  expect(hideConcealedOutput(coloured)).toBe(coloured);
+});
+
+it("keeps raw output concealed wherever the cut falls, and shown text shown", () => {
+  const output = "\u001b[0;8mxxSECRET\u001b[28mOK";
+  for (let max = 1; max <= output.length; max += 1) {
+    const text = terminalOutputPlainText(rawOutputTail(output, max));
+    expect(text).not.toMatch(/[SECRT]/u);
+    if (max >= 2) expect(text.endsWith("OK")).toBe(true);
+  }
 });
 
 describe("terminalOutputSpans", () => {

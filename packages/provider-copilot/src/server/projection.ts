@@ -17,6 +17,7 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
+import { rawOutputTail } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -439,7 +440,7 @@ export function makeCopilotProjection(options: {
     tool: ActiveTool,
     chunk: string,
   ) {
-    tool.streamedOutput = (tool.streamedOutput + chunk).slice(-MAX_STREAMED_OUTPUT_CHARS);
+    tool.streamedOutput = rawOutputTail(tool.streamedOutput + chunk, MAX_STREAMED_OUTPUT_CHARS);
     yield* emit({
       type: "command_output.delta",
       driver: COPILOT_PROVIDER,
