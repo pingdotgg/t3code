@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   agentDelegateWorktrees,
+  agentEditedDirectories,
   agentGitDirectories,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
@@ -191,6 +192,36 @@ describe("agentGitDirectories", () => {
         "cd /work/changed-into && git status",
       ),
     ).toEqual(["/work/repo-c", "/home/user/repo-b", "/work/my repo", "/work/repo-a"]);
+  });
+});
+
+// regression: #65933 a file the agent wrote by absolute path, with no `cd` to its folder
+describe("agentEditedDirectories", () => {
+  const directories = (relativePath: string, ...files: ReadonlyArray<string>) =>
+    agentEditedDirectories(
+      [...files, "the reply", "/later/src/main.cpp"].map((fileName, index) => ({
+        sourceThreadId: "thread",
+        sourceItemId: `item-${index}`,
+        item: { type: "file_change", fileName: "first.txt", changes: [{ path: fileName }] },
+      })),
+      { sourceThreadId: "thread", sourceItemId: `item-${files.length}` },
+      relativePath,
+      ["/project"],
+    );
+
+  it("lists the folders the path starts from in files changed above the reply", () => {
+    expect(
+      directories(
+        "./src/main.cpp",
+        "/agent/src/main.cpp",
+        "/other/notsrc/main.cpp",
+        "/project/src/main.cpp",
+        "src/main.cpp",
+        "/src/main.cpp",
+        "C:\\work\\SRC\\main.cpp",
+        "/agent/src/main.cpp",
+      ),
+    ).toEqual(["/agent", "C:\\work", "/"]);
   });
 });
 

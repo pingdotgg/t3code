@@ -11,6 +11,7 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
+  agentEditedDirectories,
   agentGitDirectories,
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
@@ -91,6 +92,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                     agentGitDirectories(items, reply, markdownCwd, [markdownCwd, ...visited]),
                   worked: [
                     () => visited,
+                    (path) => agentEditedDirectories(items, reply, path, [markdownCwd, ...visited]),
                     async () =>
                       agentDelegateWorktrees(
                         items,

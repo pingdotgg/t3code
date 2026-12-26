@@ -180,8 +180,8 @@ export function pickProjectLinkMatch(
 
 /**
  * The one file a path with a folder names once case is ignored, as Windows reads paths: in the
- * thread's workspace, else its absolute path across `projects`. Callers try it only after every
- * lookup that keeps case has missed, so it never replaces a file a link spells exactly.
+ * thread's workspace, else its absolute path across `projects`. Callers try each set of folders only
+ * after the lookup there that keeps case has missed.
  */
 export function pickCaseInsensitiveLinkMatch(
   relativePath: string,
@@ -375,6 +375,55 @@ export function agentGitDirectories(
   );
 }
 
+type FileChangeTimelineItems = ReadonlyArray<
+  TimelineItemSource & {
+    readonly item: {
+      readonly type: string;
+      readonly fileName?: string;
+      readonly changes?: ReadonlyArray<{ readonly path: string }> | undefined;
+    };
+  }
+>;
+
+/**
+ * The folders `relativePath` starts from in the files the agent changed above `reply`, the latest
+ * first, leaving out `exclude`. A file tool takes an absolute path, so no command names the folder.
+ */
+export function agentEditedDirectories(
+  items: FileChangeTimelineItems,
+  reply: TimelineItemSource,
+  relativePath: string,
+  exclude: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const suffix = `/${relativePath
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^(?:\.\/+)+/, "")}`;
+  const seen = new Set(exclude.map(directoryKey));
+  const directories: Array<string> = [];
+  const replyIndex = items.findIndex(
+    (row) => row.sourceThreadId === reply.sourceThreadId && row.sourceItemId === reply.sourceItemId,
+  );
+  for (let index = replyIndex - 1; index >= 0; index--) {
+    const item = items[index]?.item;
+    if (item?.type !== "file_change") continue;
+    const paths = [item.fileName, ...(item.changes ?? []).map((change) => change.path)];
+    for (const path of paths) {
+      if (path === undefined || !isAbsolutePath(path) || isNetworkPath(path)) continue;
+      const matches = isWindowsAbsolutePath(path)
+        ? path.replaceAll("\\", "/").toLowerCase().endsWith(suffix.toLowerCase())
+        : path.endsWith(suffix);
+      if (!matches) continue;
+      const directory = directoryKey(path.slice(0, path.length - suffix.length + 1));
+      if (seen.has(directory)) continue;
+      seen.add(directory);
+      directories.push(directory);
+      if (directories.length === FILESYSTEM_METADATA_BATCH_LIMIT) return directories;
+    }
+  }
+  return directories;
+}
+
 // Separators past a folder name repeat the folder; a root keeps its own.
 const directoryKey = (path: string) => {
   if (isWindowsAbsolutePath(path)) {
@@ -434,8 +483,10 @@ export function agentDelegateWorktrees(
     .slice(0, FILESYSTEM_METADATA_BATCH_LIMIT);
 }
 
-/** Folders to look in together, read only once every earlier group missed. */
-export type AgentDirectoryGroup = () => ReadonlyArray<string> | Promise<ReadonlyArray<string>>;
+/** Folders to look in together for a path, read only once every earlier group missed. */
+export type AgentDirectoryGroup = (
+  relativePath: string,
+) => ReadonlyArray<string> | Promise<ReadonlyArray<string>>;
 
 /**
  * The file `relativePath` names in the first group of folders that has it: the path as written in
@@ -449,7 +500,7 @@ export async function findAgentReplyFile(
   searchRoot: Parameters<typeof findAgentDirectoryMatch>[2],
 ): Promise<string | null> {
   for (const group of groups) {
-    const roots = await group();
+    const roots = await group(relativePath);
     if (roots.length === 0) continue;
     const literal = await literalFile(roots);
     if (literal !== null) return literal;

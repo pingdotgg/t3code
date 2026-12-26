@@ -287,8 +287,9 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   /**
    * Groups of folders the agent's files can be in, searched in order, each the latest first: where
-   * it worked before writing `text`, then its delegates' worktrees. `git` holds the folders
-   * `git -C` named, tried only once the workspace has no file for the link. Read when a link opens.
+   * it worked before writing `text`, where it changed the file, then its delegates' worktrees.
+   * `git` holds the folders `git -C` named, tried only once the workspace has no file for the link.
+   * Read when a link opens.
    */
   agentDirectories?:
     | (() => {
@@ -1150,11 +1151,9 @@ function useChatMarkdownState(
         ? [project.workspaceRoot]
         : [],
     );
-    let projectSearches: ReadonlyArray<typeof own> = [];
-    const caseInsensitiveMatch = () =>
-      pickCaseInsensitiveLinkMatch(workspaceRelativePath, own, projectSearches);
-    if (otherRoots.length === 0 && !agentDirectories) return caseInsensitiveMatch();
-    // Another project's file never replaces a thread-local file the search missed.
+    const ownCaseInsensitiveMatch = pickCaseInsensitiveLinkMatch(workspaceRelativePath, own, []);
+    if (otherRoots.length === 0 && !agentDirectories) return ownCaseInsensitiveMatch;
+    // Another folder's file never replaces a thread-local file the search missed.
     if (basenameLookup) {
       const metadata = await getFilesystemMetadata({
         environmentId,
@@ -1162,16 +1161,9 @@ function useChatMarkdownState(
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
-    if (otherRoots.length > 0) {
-      projectSearches = await Promise.all(otherRoots.map(searchRoot));
-      const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
-      if (projectMatch !== null) return projectMatch;
-    }
-    if (!agentDirectories) return caseInsensitiveMatch();
-    // An unresolved project lookup falls back to the agent's working directories.
-    const directories = agentDirectories();
-    const beyondWorkspace = (group: AgentDirectoryGroup) => () =>
-      Promise.resolve()
+    const directories = agentDirectories?.();
+    const beyondWorkspace = (group: AgentDirectoryGroup) => (path: string) =>
+      Promise.resolve(path)
         .then(group)
         .then(
           (roots) => roots.filter((root) => root !== cwd),
@@ -1190,10 +1182,16 @@ function useChatMarkdownState(
         literalFile,
         searchRoot,
       );
+    const threadMatch =
+      (directories ? await findIn(directories.worked) : null) ??
+      ownCaseInsensitiveMatch ??
+      (directories?.git ? await findIn([directories.git]) : null);
+    if (threadMatch !== null || otherRoots.length === 0) return threadMatch;
+    // Another project can hold an unrelated file of the same name, so it comes last.
+    const projectSearches = await Promise.all(otherRoots.map(searchRoot));
     return (
-      (await findIn(directories.worked)) ??
-      caseInsensitiveMatch() ??
-      (directories.git ? findIn([directories.git]) : null)
+      pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]) ??
+      pickCaseInsensitiveLinkMatch(workspaceRelativePath, own, projectSearches)
     );
   };
   const openFileInPanel = (

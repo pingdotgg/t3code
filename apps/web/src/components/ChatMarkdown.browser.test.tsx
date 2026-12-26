@@ -150,10 +150,12 @@ vi.mock(import("../localApi"), async (original) => {
   };
 });
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+const registeredProjects = vi.hoisted(() => ({ value: [] as ReadonlyArray<object> }));
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    useProjects: (() => registeredProjects.value) as never,
     readThreadShell: ((ref: { threadId: string }) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
@@ -585,6 +587,7 @@ function setup() {
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  registeredProjects.value = [];
   contextMenuChoice.value = null;
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
@@ -979,6 +982,38 @@ describe("ChatMarkdown workspace file opens", () => {
     ]);
     expect(workspaceSearch).not.toHaveBeenCalled();
   });
+
+  // regression: #65933
+  it("opens the file in the agent's folder before a match in an unrelated project", async () => {
+    setup();
+    registeredProjects.value = [
+      { id: "b", environmentId: threadRef.environmentId, workspaceRoot: "/project-b" },
+    ];
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) =>
+          path === "/agent/src/main.cpp" ? { kind: "file" } : null,
+        ),
+      }),
+    );
+    workspaceSearch.mockImplementation(async ({ input }: { input: { cwd: string } }) =>
+      AsyncResult.success({
+        entries:
+          input.cwd === "/project-b" ? [{ path: "app/src/main.cpp", kind: "file" as const }] : [],
+      }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("`src/main.cpp`", {
+      cwd: "/project-a",
+      threadRef,
+      agentDirectories: () => ({ worked: [() => ["/agent"]] }),
+    });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/agent/src/main.cpp", undefined]);
+  });
+
   // regression: #63956 a Windows host finds a file under any case, in a folder `git -C` named too
   it("opens the workspace's file under another case before one where git -C ran", async () => {
     setup();
