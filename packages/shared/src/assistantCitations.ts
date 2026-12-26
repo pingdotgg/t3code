@@ -197,7 +197,7 @@ export type AssistantTextSelector = {
   readonly suffix: string;
 };
 
-export function normalizeWhitespace(text: string): string {
+function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, " ");
 }
 
@@ -237,11 +237,12 @@ export function createAssistantTextSelector(
   };
 }
 
-/** Offsets use normalized UTF-16 units. Saved offsets may drift, so they cannot break context ties. */
+/** Offsets use normalized UTF-16 units. Saved offsets may drift, so they cannot break context ties.
+ * A unique quote is found without its saved context, and then is not `inContext`. */
 export function findAssistantCitationText(
   text: string,
   selector: AssistantTextSelector,
-): { start: number; end: number } | null {
+): { start: number; end: number; inContext: boolean } | null {
   const normalized = normalizeWhitespace(text);
   const quote = normalizeWhitespace(selector.text);
   if (quote.trim().length === 0) return null;
@@ -269,5 +270,6 @@ export function findAssistantCitationText(
     match = { start, end };
   }
 
-  return match ?? (quoteCount === 1 ? onlyQuote : null);
+  if (match !== null) return { ...match, inContext: true };
+  return quoteCount === 1 && onlyQuote !== null ? { ...onlyQuote, inContext: false } : null;
 }

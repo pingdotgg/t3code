@@ -95,6 +95,9 @@ class SelectionNode {
       );
     });
   }
+  querySelector() {
+    return null;
+  }
   closest(selector: string): SelectionNode | null {
     return this.matches(selector) ? this : (this.parentElement?.closest(selector) ?? null);
   }
@@ -296,10 +299,11 @@ describe("createAssistantTextSelector", () => {
 
     const parsed = roundTripSelector(captured!);
     expect(parsed).toMatchObject(captured!);
-    expect(findAssistantCitationText(text, parsed!)).toEqual({ start, end });
+    expect(findAssistantCitationText(text, parsed!)).toEqual({ start, end, inContext: true });
     expect(findAssistantCitationText(`Inserted paragraph.\n${text}`, parsed!)).toEqual({
       start: "Inserted paragraph. ".length + start,
       end: "Inserted paragraph. ".length + end,
+      inContext: true,
     });
   });
 });
@@ -311,7 +315,7 @@ describe("findAssistantCitationText", () => {
         "An inserted paragraph. Before the selected text after.",
         selector("selected text", { start: 11, end: 24, prefix: "Before the ", suffix: " after." }),
       ),
-    ).toEqual({ start: 34, end: 47 });
+    ).toEqual({ start: 34, end: 47, inContext: true });
   });
 
   it("uses both context sides when each side alone matches several repeated quotes", () => {
@@ -321,7 +325,7 @@ describe("findAssistantCitationText", () => {
         text,
         selector("quote", { start: 5, end: 10, prefix: "left ", suffix: " two" }),
       ),
-    ).toEqual({ start: 38, end: 43 });
+    ).toEqual({ start: 38, end: 43, inContext: true });
   });
 
   it("does not guess between quotes without context, even at the saved position", () => {
@@ -335,6 +339,6 @@ describe("findAssistantCitationText", () => {
         "Example:\nif (ready) {\n\trun();\n}\nDone.",
         selector(quote, { prefix: "Example:\n", suffix: "\nDone." }),
       ),
-    ).toEqual({ start: 9, end: 30 });
+    ).toEqual({ start: 9, end: 30, inContext: true });
   });
 });

@@ -253,6 +253,7 @@ import {
 import {
   captureAssistantMessageOpening,
   captureAssistantTextSelection,
+  createAssistantTextSelector,
   resolveAssistantCitationRange,
 } from "../lib/assistantTextSelection";
 import { readAloudController } from "../speech/readAloud";
@@ -1063,6 +1064,14 @@ describe("ChatMarkdown media previews", () => {
 describe("ChatMarkdown quotes", () => {
   it("keeps the names of chips, and still finds quotes saved without them", async () => {
     setup();
+    const text = [
+      "I asked model:codex/gpt-6.1 and used $design-kit here.",
+      "Play ![](talk.mp3) now.",
+      "| Agent |\n| --- |\n| model:codex/gpt-6.1 |",
+      "Run $design-kit on the page first.",
+      "Then Run on the page again, as GPT-6.1 said.",
+      "Use $design-kit then check Design Kit.",
+    ].join("\n\n");
     await using screen = await render(
       <div data-assistant-citation-source="reply">
         <ChatMarkdown
@@ -1072,13 +1081,7 @@ describe("ChatMarkdown quotes", () => {
             threadId: ThreadId.make("thread"),
           }}
           skills={[{ name: "design-kit", displayName: "Design Kit" }]}
-          text={[
-            "I asked model:codex/gpt-6.1 and used $design-kit here.",
-            "Play ![](talk.mp3) now.",
-            "| Agent |\n| --- |\n| model:codex/gpt-6.1 |",
-            "Run $design-kit on the page first.",
-            "Then Run on the page again, as GPT-6.1 said.",
-          ].join("\n\n")}
+          text={text}
         />
       </div>,
     );
@@ -1108,7 +1111,15 @@ describe("ChatMarkdown quotes", () => {
     expect(find(`Play ${clock} now.`)?.toString()).toBe(audio!.textContent);
     // The same words also stand elsewhere, without a chip or as plain text.
     expect(find("Run  on the", " page first.")?.toString()).toBe("Run Design Kit on the");
-    expect(find("GPT-6.1")).toBeNull();
+    // Phones save the written text around a quote, not the names chips show.
+    const plain = text.lastIndexOf("Design Kit");
+    const phone = createAssistantTextSelector(text, plain, plain + "Design Kit".length)!;
+    const found = resolveAssistantCitationRange(source, phone)!;
+    expect(found.toString()).toBe("Design Kit");
+    expect(found.startContainer.parentElement!.closest("button")).toBeNull();
+    // A chip's quote whose surroundings changed is not moved to the same name in plain text.
+    const renamed = { ...model, suffix: model.suffix.replace("Design Kit", "Old Kit") };
+    expect(resolveAssistantCitationRange(source, renamed)).toBeNull();
   });
 });
 

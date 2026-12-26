@@ -12,7 +12,6 @@ export {
 import {
   createAssistantTextSelector,
   findAssistantCitationText,
-  normalizeWhitespace,
   splitsSurrogatePair,
   type AssistantTextSelector,
 } from "@t3tools/shared/assistantCitations";
@@ -45,8 +44,8 @@ export function findAssistantCitationSourceAnchor(
 }
 
 const CHIP_LABEL = "[data-slot=context-chip-label]";
-/** Of a chip, only the name is response text: not its icon, or an audio clip's running clock. */
-const UNQUOTED_SELECTOR = `${MARKDOWN_CHROME_SELECTOR}, :has(+ ${CHIP_LABEL}), ${CHIP_LABEL} + *`;
+/** An audio chip's running clock follows its name and is not response text. */
+const UNQUOTED_SELECTOR = `${MARKDOWN_CHROME_SELECTOR}, ${CHIP_LABEL} + *`;
 const NON_TEXT_SELECTOR = `input, textarea, select, [role=button], [contenteditable], ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
 /** A button is a control unless it wraps a chip's name or sits inside it. */
 const EXCLUDED_SELECTOR = `button:not(:has(> ${CHIP_LABEL})):not(${CHIP_LABEL} *), ${UNQUOTED_SELECTOR}, ${NON_TEXT_SELECTOR}`;
@@ -60,7 +59,11 @@ type TextChunk = { node: Text | Element; start: number; end: number };
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
 
-function readAssistantText(root: HTMLElement, excluded = EXCLUDED_SELECTOR) {
+function readAssistantText(
+  root: HTMLElement,
+  // Without chips both read the same, and the legacy selector is cheaper to match.
+  excluded = root.querySelector(CHIP_LABEL) ? EXCLUDED_SELECTOR : LEGACY_EXCLUDED_SELECTOR,
+) {
   const parts: string[] = [];
   const chunks: TextChunk[] = [];
   let length = 0;
@@ -217,28 +220,43 @@ function rawTextOffset(text: string, normalizedOffset: number): number {
   return text.length;
 }
 
+/** Phones save a chip as its written text, so the context around plain text can differ here. The
+ * nearest word on one side still tells that text from a chip of the same name. */
+function hasSavedNeighbor(
+  text: string,
+  match: { start: number; end: number },
+  selector: AssistantTextSelector,
+): boolean {
+  const start = rawTextOffset(text, match.start);
+  const end = rawTextOffset(text, match.end);
+  const before = text.slice(Math.max(0, start - ASSISTANT_CITATION_CONTEXT_LENGTH), start);
+  const after = text.slice(end, end + ASSISTANT_CITATION_CONTEXT_LENGTH);
+  const words = (value: string) => value.match(/[\p{L}\p{N}]+/gu) ?? [];
+  return (
+    words(before).at(-1) === words(selector.prefix).at(-1) ||
+    words(after)[0] === words(selector.suffix)[0]
+  );
+}
+
 export function resolveAssistantCitationRange(
   root: HTMLElement,
   selector: AssistantTextSelector,
 ): Range | null {
   if (excludedAncestor(root) !== null) return null;
   let stream = readAssistantText(root);
-  const passage = normalizeWhitespace(selector.prefix + selector.text + selector.suffix);
-  const savedStart = selector.start - selector.prefix.length;
-  const savedEnd = selector.end + ASSISTANT_CITATION_CONTEXT_LENGTH;
-  // Both readings can hold the quote. The one it was saved from has it in place, with its surroundings.
-  const fit = (candidate: string) => {
-    const text = normalizeWhitespace(candidate);
-    if (text.slice(savedStart, savedEnd) === passage) return 3;
-    if (text.includes(passage)) return 2;
-    return text.includes(normalizeWhitespace(selector.text)) ? 1 : 0;
-  };
-  const currentFit = fit(stream.text);
-  if (currentFit < 3) {
+  let match = findAssistantCitationText(stream.text, selector);
+  if (!match?.inContext && root.querySelector(CHIP_LABEL) !== null) {
     const legacy = readAssistantText(root, LEGACY_EXCLUDED_SELECTOR);
-    if (fit(legacy.text) > currentFit) stream = legacy;
+    const legacyMatch = findAssistantCitationText(legacy.text, selector);
+    if (
+      legacyMatch !== null &&
+      (legacyMatch.inContext ||
+        (match === null && hasSavedNeighbor(legacy.text, legacyMatch, selector)))
+    ) {
+      stream = legacy;
+      match = legacyMatch;
+    }
   }
-  const match = findAssistantCitationText(stream.text, selector);
   if (match === null) return null;
 
   const start = rawTextOffset(stream.text, match.start);
