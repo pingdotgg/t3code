@@ -581,6 +581,13 @@ const INLINE_RUN_MARKERS = new Map([
   ["STRIKE", "~~"],
 ]);
 
+// Blocks whose own Markdown syntax breaks when an inline marker surrounds it.
+const MARKER_BREAKING_BLOCKS = `ul, ol, li, table, blockquote, pre, hr, h1, h2, h3, h4, h5, h6, [data-language], [data-markdown-details], [data-markdown-mermaid], [${ALERT_ATTRIBUTE}]`;
+const holdsBlock = (node: Node) =>
+  node.nodeType === Node.ELEMENT_NODE &&
+  ((node as Element).querySelector(MARKER_BREAKING_BLOCKS) !== null ||
+    (node as Element).matches(MARKER_BREAKING_BLOCKS));
+
 function serializeInlineCode(content: string, inTableCell: boolean): string {
   if (!content) return "";
   if (inTableCell && content.includes("|")) {
@@ -626,11 +633,12 @@ function inlineRunMarker(node: Node): string | null {
     return isBlockCodeElement(element, element.textContent ?? "") ? null : "`";
   }
   const marker = INLINE_RUN_MARKERS.get(element.tagName) ?? null;
+  if (!marker || element.querySelector(MARKER_BREAKING_BLOCKS)) return null;
   // Doubled `~~` shows as literal text, so a tag inside one with the same marker adds none.
-  // An outer marker does not reach into list items, tables or collapsibles, so tags there keep theirs.
-  for (let outer = marker && element.parentElement; outer; outer = outer.parentElement) {
-    if (outer.matches("li, table, [data-markdown-details]")) break;
+  // A marker is never written around a block, so the search ends at the first one.
+  for (let outer = element.parentElement; outer; outer = outer.parentElement) {
     if (INLINE_RUN_MARKERS.get(outer.tagName) === marker) return null;
+    if (holdsBlock(outer)) break;
   }
   return marker;
 }
@@ -708,19 +716,31 @@ function serializeNodes(
   preceding = "",
 ): string {
   const groups: Array<
-    { kind: "node"; node: Node } | { kind: "run"; marker: string; nodes: Element[] }
+    { kind: "node"; node: Node } | { kind: "run"; marker: string; nodes: Node[] }
   > = [];
+  const addRun = (marker: string, contents: Iterable<Node>) => {
+    const previous = groups.at(-1);
+    if (previous?.kind === "run" && previous.marker === marker) previous.nodes.push(...contents);
+    else groups.push({ kind: "run", marker, nodes: [...contents] });
+  };
+  const addNode = (node: Node) => {
+    const marker = INLINE_RUN_MARKERS.get(node.nodeName);
+    if (!marker || !holdsBlock(node)) {
+      groups.push({ kind: "node", node });
+      return;
+    }
+    // Mark the text beside a block, not the block.
+    for (const child of node.childNodes) {
+      if (isIgnorableChild(child, inTableCell)) continue;
+      if (holdsBlock(child)) addNode(child);
+      else addRun(marker, [child]);
+    }
+  };
   for (const child of nodes) {
     if (isIgnorableChild(child, inTableCell)) continue;
     const marker = inlineRunMarker(child);
-    const previous = groups.at(-1);
-    if (marker && previous?.kind === "run" && previous.marker === marker) {
-      previous.nodes.push(child as Element);
-    } else if (marker) {
-      groups.push({ kind: "run", marker, nodes: [child as Element] });
-    } else {
-      groups.push({ kind: "node", node: child });
-    }
+    if (marker) addRun(marker, marker === "`" ? [child] : child.childNodes);
+    else addNode(child);
   }
 
   const precedings: string[] = [];
@@ -730,7 +750,7 @@ function serializeNodes(
     const trailing =
       group.kind === "node"
         ? trailingText(group.node, inTableCell)
-        : trailingTextOf(group.nodes, inTableCell);
+        : trailingTextOf(group.nodes, inTableCell) && group.marker;
     if (trailing) before = trailing;
   }
 
@@ -752,13 +772,7 @@ function serializeNodes(
               group.nodes.map((element) => element.textContent ?? "").join(""),
               inTableCell,
             )
-          : wrapInlineMarker(
-              serializeNodes(
-                group.nodes.flatMap((element) => [...element.childNodes]),
-                inTableCell,
-              ),
-              group.marker,
-            );
+          : wrapInlineMarker(serializeNodes(group.nodes, inTableCell), group.marker);
     parts.push(next);
     if (!next) continue;
     if (group.kind === "node" && startsLine(group.node)) following = "";
