@@ -14,3 +14,16 @@ it("refuses a t3_thread_update whose fields do not fit its action", () => {
     true,
   );
 });
+
+it("accepts optional outputSchema on delegate_task", () => {
+  const decode = Schema.decodeUnknownExit(OrchestratorToolkit.tools.delegate_task.parametersSchema);
+  expect(Exit.isSuccess(decode({ task: "Check status" }))).toBe(true);
+  expect(
+    Exit.isSuccess(
+      decode({
+        task: "Check status",
+        outputSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
+      }),
+    ),
+  ).toBe(true);
+});

@@ -225,6 +225,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  outputSchema: Schema.optional(
+    Schema.Record(Schema.String, Schema.Json).annotate({
+      description:
+        "JSON Schema for a result the child must submit via `t3_submit_output`, returned as `output` from `task_status`.",
+    }),
+  ),
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
@@ -295,6 +301,31 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+export const OrchestratorMcpUsageCost = Schema.Struct({
+  amount: Schema.Finite,
+  currency: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
+});
+export type OrchestratorMcpUsageCost = typeof OrchestratorMcpUsageCost.Type;
+
+export const OrchestratorMcpTokenUsage = Schema.Struct({
+  inputTokens: Schema.optional(NonNegativeInt),
+  cachedInputTokens: Schema.optional(NonNegativeInt),
+  cacheCreationTokens: Schema.optional(NonNegativeInt),
+  outputTokens: Schema.optional(NonNegativeInt),
+  reasoningTokens: Schema.optional(NonNegativeInt),
+  totalTokens: Schema.optional(NonNegativeInt),
+  durationMs: Schema.optional(NonNegativeInt),
+});
+export type OrchestratorMcpTokenUsage = typeof OrchestratorMcpTokenUsage.Type;
+
+export const OrchestratorMcpContextUsage = Schema.Struct({
+  usedTokens: NonNegativeInt,
+  maxTokens: Schema.optional(PositiveInt),
+  usedPercent: Schema.optional(Schema.Finite),
+  cost: Schema.optional(OrchestratorMcpUsageCost),
+});
+export type OrchestratorMcpContextUsage = typeof OrchestratorMcpContextUsage.Type;
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
@@ -334,6 +365,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
+  tokenUsage: Schema.optional(OrchestratorMcpTokenUsage),
+  contextUsage: Schema.optional(OrchestratorMcpContextUsage),
+  /** What the child returned against the `outputSchema` it was delegated with. Absent until submitted. */
+  output: Schema.optional(Schema.Json),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -624,6 +659,7 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
+  contextUsage: Schema.optional(OrchestratorMcpContextUsage),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -639,6 +675,7 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  tokenUsage: Schema.optional(OrchestratorMcpTokenUsage),
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
@@ -834,6 +871,11 @@ export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
       description: "Re-probe provider model catalogs.",
     }),
   ),
+  refreshQuota: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Refresh cached provider usage limits before returning quota.",
+    }),
+  ),
 });
 export type OrchestratorMcpCapabilitiesInput = typeof OrchestratorMcpCapabilitiesInput.Type;
 
@@ -843,6 +885,27 @@ export const OrchestratorMcpModelOption = Schema.Struct({
   default: Schema.optional(ProviderOptionSelectionValue),
 });
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
+
+export const OrchestratorMcpProviderQuotaWindow = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
+  label: Schema.String,
+  remainingPercent: Schema.Number,
+  usedPercent: Schema.Number,
+  resetsAt: Schema.optional(IsoDateTime),
+  windowDurationMins: Schema.optional(NonNegativeInt),
+  modelIds: Schema.optional(Schema.Array(Schema.String)),
+});
+export type OrchestratorMcpProviderQuotaWindow = typeof OrchestratorMcpProviderQuotaWindow.Type;
+
+export const OrchestratorMcpProviderQuota = Schema.Struct({
+  checkedAt: IsoDateTime,
+  windows: Schema.Array(OrchestratorMcpProviderQuotaWindow),
+  unavailableReason: Schema.optional(
+    Schema.Literals(["unsupported", "probeFailed", "needsUsageAccess"]),
+  ),
+});
+export type OrchestratorMcpProviderQuota = typeof OrchestratorMcpProviderQuota.Type;
 
 export const OrchestratorMcpProviderCapability = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
@@ -864,6 +927,7 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
+  quota: Schema.optional(OrchestratorMcpProviderQuota),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 

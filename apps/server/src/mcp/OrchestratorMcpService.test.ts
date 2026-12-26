@@ -5719,3 +5719,595 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   );
 });
+
+it.layer(layerMcpSupportBase)("OrchestratorMcpService quota, telemetry, and outputSchema", (it) => {
+  it.effect(
+    "projects provider usageLimits into capabilities quota and refreshes only on refreshQuota: true",
+    () =>
+      Effect.gen(function* () {
+        const checkedAt = "2026-10-03T12:00:00.000Z";
+        const refreshedAt = "2026-10-03T12:05:00.000Z";
+        const sessionReset = "2026-10-03T17:00:00.000Z";
+        const weeklyReset = "2026-10-10T00:00:00.000Z";
+        const codexId = ProviderInstanceId.make("codex");
+        const claudeId = ProviderInstanceId.make("claudeAgent");
+        const agyId = ProviderInstanceId.make("antigravity");
+        let refreshCalls = 0;
+        let currentUsed = 35;
+        let currentCheckedAt = checkedAt;
+
+        const makeProviders = (): ReadonlyArray<ServerProvider> => [
+          {
+            instanceId: codexId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: currentCheckedAt,
+            slashCommands: [],
+            skills: [],
+            models: [
+              { slug: "gpt-5.6-astra", name: "GPT-5.6 Astra", isCustom: false, capabilities: null },
+            ],
+            usageLimits: {
+              checkedAt: currentCheckedAt,
+              windows: [
+                {
+                  id: "primary",
+                  kind: "session",
+                  label: "5h window",
+                  usedPercent: currentUsed,
+                  resetsAt: sessionReset,
+                  windowDurationMins: 300,
+                },
+                {
+                  id: "secondary",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: 12,
+                  resetsAt: weeklyReset,
+                  modelIds: ["gpt-5.6-astra"],
+                },
+              ],
+            },
+          },
+          {
+            instanceId: claudeId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: currentCheckedAt,
+            slashCommands: [],
+            skills: [],
+            models: [
+              {
+                slug: "claude-opus-4-7",
+                name: "Claude Opus 4.7",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+          },
+          {
+            instanceId: agyId,
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            installed: true,
+            version: "1.6.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: currentCheckedAt,
+            slashCommands: [],
+            skills: [],
+            models: [
+              {
+                slug: "gemini-4-neon",
+                name: "Gemini 4 Neon",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            usageLimits: {
+              checkedAt: currentCheckedAt,
+              windows: [],
+              needsUsageAccess: true,
+            },
+          },
+        ];
+
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:mcp-quota"),
+          requestNamespace: "provider-session:mcp-quota",
+          thread: undefined,
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+
+        const layerTest = layerOrchestratorMcp({
+          wrapProviderRegistry: (real) =>
+            ProviderRegistry.ProviderRegistry.of({
+              ...real,
+              getProviders: Effect.sync(makeProviders),
+              refreshUsageLimits: () =>
+                Effect.sync(() => {
+                  refreshCalls += 1;
+                  currentUsed = 20;
+                  currentCheckedAt = refreshedAt;
+                }),
+            }),
+          adapterInstanceIds: [],
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const cached = yield* service.capabilities(scope);
+          assert.equal(refreshCalls, 0);
+          const codex = cached.providers.find((entry) => entry.providerInstanceId === codexId);
+          const claude = cached.providers.find((entry) => entry.providerInstanceId === claudeId);
+          const agy = cached.providers.find((entry) => entry.providerInstanceId === agyId);
+          assert.deepEqual(codex?.quota, {
+            checkedAt,
+            windows: [
+              {
+                id: "primary",
+                kind: "session",
+                label: "5h window",
+                remainingPercent: 65,
+                usedPercent: 35,
+                resetsAt: sessionReset,
+                windowDurationMins: 300,
+              },
+              {
+                id: "secondary",
+                kind: "weekly",
+                label: "Weekly",
+                remainingPercent: 88,
+                usedPercent: 12,
+                resetsAt: weeklyReset,
+                modelIds: ["gpt-5.6-astra"],
+              },
+            ],
+          });
+          assert.isUndefined(claude?.quota);
+          assert.deepEqual(agy?.quota, {
+            checkedAt,
+            windows: [],
+            unavailableReason: "needsUsageAccess",
+          });
+
+          const refreshed = yield* service.capabilities(scope, { refreshQuota: true });
+          assert.equal(refreshCalls, 1);
+          const refreshedCodex = refreshed.providers.find(
+            (entry) => entry.providerInstanceId === codexId,
+          );
+          assert.equal(refreshedCodex?.quota?.checkedAt, refreshedAt);
+          assert.equal(refreshedCodex?.quota?.windows[0]?.remainingPercent, 80);
+          assert.equal(refreshedCodex?.quota?.windows[0]?.usedPercent, 20);
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "projects tokenUsage, contextUsage, and structured output on taskStatus and readThread, omitting absent usage",
+    () =>
+      Effect.gen(function* () {
+        const parentThreadId = ThreadId.make("thread:mcp-telemetry-parent");
+        const childThreadId = ThreadId.make("thread:mcp-telemetry-child");
+        const emptyThreadId = ThreadId.make("thread:mcp-telemetry-empty");
+        const childRunId = RunId.make("run:mcp-telemetry-child");
+        const emptyRunId = RunId.make("run:mcp-telemetry-empty");
+        const attemptId = "attempt:mcp-telemetry-1";
+        const providerThreadId = ProviderThreadId.make("provider-thread:mcp-telemetry");
+        const taskId = NodeId.make("node:mcp-telemetry-task");
+        const projectId = ProjectId.make("project:mcp-telemetry");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const now = DateTime.makeUnsafe("2026-10-03T10:00:00Z");
+        const turnStart = DateTime.makeUnsafe("2026-10-03T10:00:01.000Z");
+        const turnEnd = DateTime.makeUnsafe("2026-10-03T10:00:05.250Z");
+
+        const childProjection = {
+          thread: {
+            id: childThreadId,
+            projectId,
+            title: "Telemetry Child",
+            createdBy: "agent",
+            creationSource: "mcp",
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-5.6-astra" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            activeProviderThreadId: providerThreadId,
+            branch: null,
+            worktreePath: null,
+            lineage: { parentThreadId, relationshipToParent: "subagent" },
+            archivedAt: null,
+            deletedAt: null,
+            settledAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          runs: [
+            {
+              id: childRunId,
+              ordinal: 1,
+              status: "completed",
+              providerInstanceId,
+              providerThreadId,
+              activeAttemptId: attemptId,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5.6-astra" },
+              requestedAt: now,
+              startedAt: turnStart,
+              completedAt: turnEnd,
+              output: {
+                value: { status: "done", files: ["a.ts"] },
+                submittedAt: "2026-10-03T10:00:05.000Z",
+              },
+            },
+          ],
+          providerThreads: [
+            {
+              id: providerThreadId,
+              contextUsage: {
+                usedTokens: 150_000,
+                maxTokens: 200_000,
+                cost: { amount: 0.42, currency: "USD" },
+              },
+            },
+          ],
+          providerTurns: [
+            {
+              id: ProviderTurnId.make("provider-turn:mcp-telemetry-1"),
+              providerThreadId,
+              runAttemptId: attemptId,
+              ordinal: 1,
+              model: "gpt-5.6-astra",
+              startedAt: turnStart,
+              completedAt: turnEnd,
+              turnTokenUsage: {
+                usageScope: "main_agent",
+                usageStatus: "complete",
+                inputTokens: 1200,
+                cachedInputTokens: 800,
+                cacheCreationTokens: 150,
+                outputTokens: 300,
+                reasoningTokens: 75,
+                hasSubagents: false,
+              },
+            },
+          ],
+          contextTransfers: [],
+          messages: [],
+          turnItems: [],
+          subagents: [],
+          runtimeRequests: [],
+          nodes: [],
+        } as unknown as OrchestrationV2ThreadProjection;
+
+        const emptyProjection = {
+          ...childProjection,
+          thread: {
+            ...childProjection.thread,
+            id: emptyThreadId,
+            title: "Empty Telemetry",
+            activeProviderThreadId: null,
+            lineage: { parentThreadId: null, relationshipToParent: null },
+          },
+          runs: [
+            {
+              id: emptyRunId,
+              ordinal: 1,
+              status: "queued",
+              providerInstanceId,
+              providerThreadId: null,
+              activeAttemptId: null,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5.6-astra" },
+              requestedAt: now,
+              startedAt: null,
+              completedAt: null,
+            },
+          ],
+          providerThreads: [],
+          providerTurns: [],
+        } as unknown as OrchestrationV2ThreadProjection;
+
+        const parentProjection = {
+          thread: { id: parentThreadId, projectId },
+          runs: [],
+          subagents: [
+            {
+              id: taskId,
+              threadId: parentThreadId,
+              origin: "app_owned",
+              childThreadId,
+              title: "Telemetry Child",
+              driver: "codex",
+              providerInstanceId,
+              model: "gpt-5.6-astra",
+              status: "completed",
+              result: "done",
+              completionDelivery: { state: "acknowledged" },
+            },
+          ],
+        } as unknown as OrchestrationV2ThreadProjection;
+
+        const makeShell = (thread: OrchestrationV2ThreadProjection["thread"]) => ({
+          ...liveThreadShell(thread.id),
+          projectId,
+          title: thread.title,
+          modelSelection: { instanceId: providerInstanceId, model: "gpt-5.6-astra" },
+          lineage: thread.lineage,
+        });
+
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:mcp-telemetry"),
+          requestNamespace: "provider-session:mcp-telemetry",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:mcp-telemetry",
+            providerInstanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+
+        const layerTest = layerOrchestratorMcp({
+          providers: [],
+          adapterInstanceIds: [],
+          wrapThreads: (real) =>
+            ThreadManagementService.ThreadManagementService.of({
+              ...real,
+              getThreadRecords: (threadId) =>
+                Effect.succeed(
+                  threadId === parentThreadId
+                    ? parentProjection
+                    : threadId === childThreadId
+                      ? childProjection
+                      : emptyProjection,
+                ),
+              getThreadShell: (threadId) =>
+                Effect.succeed(
+                  threadId === childThreadId
+                    ? makeShell(childProjection.thread)
+                    : threadId === emptyThreadId
+                      ? makeShell(emptyProjection.thread)
+                      : null,
+                ),
+              getProjectThreadRecords: (input) =>
+                Effect.succeed(
+                  input.threadId === childThreadId ? childProjection : emptyProjection,
+                ),
+              getRunCount: () => Effect.succeed(1),
+              getTimelinePage: () =>
+                Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+              delegatedTaskResultPending: () => Effect.succeed(false),
+              findAppOwnedTaskThreadId: () => Effect.succeed(null),
+            }),
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const status = yield* service.taskStatus(scope, taskId);
+          assert.deepEqual(status.tokenUsage, {
+            inputTokens: 1200,
+            cachedInputTokens: 800,
+            cacheCreationTokens: 150,
+            outputTokens: 300,
+            reasoningTokens: 75,
+            totalTokens: 1500,
+            durationMs: 4250,
+          });
+          assert.deepEqual(status.contextUsage, {
+            usedTokens: 150_000,
+            maxTokens: 200_000,
+            usedPercent: 75,
+            cost: { amount: 0.42, currency: "USD" },
+          });
+          assert.deepEqual(status.output, { status: "done", files: ["a.ts"] });
+
+          const readWithUsage = yield* service.readThread(scope, { threadId: childThreadId });
+          assert.deepEqual(readWithUsage.thread.contextUsage, {
+            usedTokens: 150_000,
+            maxTokens: 200_000,
+            usedPercent: 75,
+            cost: { amount: 0.42, currency: "USD" },
+          });
+          assert.deepEqual(readWithUsage.recentRuns[0]?.tokenUsage, status.tokenUsage);
+
+          const readWithoutUsage = yield* service.readThread(scope, { threadId: emptyThreadId });
+          assert.isUndefined(readWithoutUsage.thread.contextUsage);
+          assert.isFalse("contextUsage" in readWithoutUsage.thread);
+          assert.isUndefined(readWithoutUsage.recentRuns[0]?.tokenUsage);
+          assert.isFalse("tokenUsage" in (readWithoutUsage.recentRuns[0] ?? {}));
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect("validates and threads outputSchema through delegate_task", () =>
+    Effect.gen(function* () {
+      const parentThreadId = ThreadId.make("thread:mcp-output-schema-parent");
+      const childThreadId = ThreadId.make("thread:mcp-output-schema-child");
+      const parentRunId = RunId.make("run:mcp-output-schema-parent");
+      const parentRootNodeId = NodeId.make("node:mcp-output-schema-root");
+      const taskId = NodeId.make("node:mcp-output-schema-task");
+      const projectId = ProjectId.make("project:mcp-output-schema");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const dispatchedCommands = yield* Ref.make<Array<OrchestrationV2ServerCommand>>([]);
+      const outputSchema = {
+        type: "object",
+        properties: { ok: { type: "boolean" } },
+        required: ["ok"],
+        additionalProperties: false,
+      };
+
+      const parentProjection = {
+        thread: {
+          id: parentThreadId,
+          projectId,
+          title: "Parent",
+          modelSelection: { instanceId: providerInstanceId, model: "gpt-5.6-astra" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        },
+        runs: [
+          {
+            id: parentRunId,
+            status: "running",
+            ordinal: 1,
+            providerInstanceId,
+            rootNodeId: parentRootNodeId,
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-5.6-astra" },
+          },
+        ],
+        subagents: [
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            origin: "app_owned",
+            childThreadId,
+            title: "Child",
+            driver: "codex",
+            providerInstanceId,
+            model: "gpt-5.6-astra",
+            status: "running",
+            result: null,
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+
+      const childProjection = {
+        thread: {
+          id: childThreadId,
+          projectId,
+          title: "Child",
+          modelSelection: { instanceId: providerInstanceId, model: "gpt-5.6-astra" },
+          activeProviderThreadId: null,
+        },
+        runs: [],
+        messages: [],
+        turnItems: [],
+        contextTransfers: [],
+        subagents: [],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+        nodes: [],
+      } as unknown as OrchestrationV2ThreadProjection;
+
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          provider: "codex",
+          instanceId: providerInstanceId,
+          driverKind: ProviderDriverKind.make("codex"),
+          displayName: "Codex",
+          enabled: true,
+          status: "ready",
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-10-03T10:00:00Z",
+          models: [
+            {
+              slug: "gpt-5.6-astra",
+              name: "GPT-5.6 Astra",
+              isCustom: false,
+              capabilities: null,
+            },
+          ],
+          capabilities: CodexProviderCapabilities,
+        } as unknown as ServerProvider,
+      ];
+
+      const scope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:mcp-output-schema"),
+        requestNamespace: "provider-session:mcp-output-schema",
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId: "provider-session:mcp-output-schema",
+          providerInstanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+
+      const layerTest = layerOrchestratorMcp({
+        providers,
+        adapterInstanceIds: [providerInstanceId],
+        wrapThreads: (real) =>
+          ThreadManagementService.ThreadManagementService.of({
+            ...real,
+            getThreadRecords: (threadId) =>
+              Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
+            hasReceipt: () => Effect.succeed(false),
+            delegatedTaskResultPending: () => Effect.succeed(false),
+            dispatch: (command) =>
+              Ref.update(dispatchedCommands, (commands) => [...commands, command]).pipe(
+                Effect.as({
+                  sequence: 1,
+                  storedEvents: [
+                    {
+                      event: {
+                        type: "subagent.updated",
+                        payload: { id: taskId, origin: "app_owned", childThreadId },
+                      },
+                    },
+                  ],
+                } as unknown as Orchestrator.OrchestratorV2DispatchResult),
+              ),
+          }),
+        wrapProjects: (real) =>
+          ProjectService.ProjectService.of({
+            ...real,
+            getById: () =>
+              Effect.succeedSome({
+                id: projectId,
+                title: "Repo",
+                workspaceRoot: "/tmp/repo",
+              } as Project),
+            workspaceScanDirectory: () => Effect.succeed("/tmp/repo"),
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const rejected = yield* service
+          .delegateTask(scope, {
+            task: "Return structured result.",
+            outputSchema: { $ref: "#/$defs/Missing" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(rejected.code, "invalid_request");
+        assert.deepEqual(yield* Ref.get(dispatchedCommands), []);
+
+        const remoteRejected = yield* service
+          .delegateTask(scope, {
+            task: "Return structured result remotely.",
+            target: { environmentId: EnvironmentId.make("environment:remote-peer") },
+            outputSchema,
+          })
+          .pipe(Effect.flip);
+        assert.equal(remoteRejected.code, "invalid_request");
+        assert.deepEqual(yield* Ref.get(dispatchedCommands), []);
+
+        const delegated = yield* service.delegateTask(scope, {
+          task: "Return structured result.",
+          outputSchema,
+        });
+        assert.equal(delegated.taskId, taskId);
+        const commands = yield* Ref.get(dispatchedCommands);
+        assert.equal(commands.length, 1);
+        assert.equal(commands[0]?.type, "delegated_task.request");
+        if (commands[0]?.type === "delegated_task.request") {
+          assert.deepEqual(commands[0].outputSchema, outputSchema);
+        }
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
+});
