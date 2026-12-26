@@ -1,9 +1,19 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { EnvironmentSpeechModel } from "./speech.ts";
+import { CloudSpeechModelId, EnvironmentSpeechModel } from "./speech.ts";
 const decodeModel = Schema.decodeUnknownSync(EnvironmentSpeechModel);
 const encodeModel = Schema.encodeSync(EnvironmentSpeechModel);
+const isCloudModelId = Schema.is(CloudSpeechModelId);
+
+it.each([
+  "openrouter/auto",
+  "openai/whisper:nitro",
+  "openai/whisper:floor",
+  "openai/whisper:batch",
+])("rejects %s as a dictation model", (model) => {
+  expect(isCloudModelId(model)).toBe(false);
+});
 
 it.each([
   { wire: { secondsPer30s: 2.1, cpuSecondsPer30s: 5 }, expected: { cpu: 5, accelerated: 2.1 } },

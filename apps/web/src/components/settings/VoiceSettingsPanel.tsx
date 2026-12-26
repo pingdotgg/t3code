@@ -1780,7 +1780,9 @@ export function VoiceSettingsPanel() {
               <div className="w-64 max-w-full">
                 <OpenRouterDictationModel
                   environmentId={destination.environmentId}
+                  environmentLabel={chosenEnvironment?.label ?? destination.environmentId}
                   model={destination.cloudModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL}
+                  retention={destination.cloudRetention}
                 />
               </div>
             }

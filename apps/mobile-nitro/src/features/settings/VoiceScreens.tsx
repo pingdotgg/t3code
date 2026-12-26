@@ -36,6 +36,7 @@ import {
 } from "@t3tools/contracts/speech";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
+import { canUseOpenRouterModel } from "@t3tools/client-runtime/voice-input";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -1004,6 +1005,8 @@ function CloudModelPickerSection(props: {
   readonly models: ReadonlyArray<CloudSpeechModel>;
   readonly value: string;
   readonly current: string | undefined;
+  /** The current choice can no longer transcribe. */
+  readonly delisted: boolean;
   readonly disabled: boolean;
   readonly onChange: (model: CloudSpeechModelId) => void;
 }) {
@@ -1016,13 +1019,11 @@ function CloudModelPickerSection(props: {
     foldSearchText(`${model.name} ${model.id}`).includes(needle),
   );
   const shown = showAll ? matches : matches.slice(0, MODEL_ROWS);
-  const delisted =
-    props.current !== undefined && !props.models.some((model) => model.id === props.current);
 
   return (
     <GroupedSection
       title={m(msg("Model"))}
-      {...(delisted
+      {...(props.delisted
         ? {
             footer: m(
               msg`${{ provider: "OpenRouter" }} no longer lists ${{ model: props.current }}. Dictation stays off until you choose another model.`,
@@ -1108,7 +1109,7 @@ export function CloudVoiceScreen() {
   const reloadModels = useAtomRefresh(catalogAtom);
 
   const [draft, setDraft] = useState("");
-  const [model, setModel] = useState("");
+  const [pickedModel, setPickedModel] = useState("");
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -1148,7 +1149,7 @@ export function CloudVoiceScreen() {
         : null;
     setSourceId(ref?.provider ?? null);
     setDraft(ref?.reference ?? "");
-    setModel(provider === "openrouter" ? (activeModel ?? "") : "");
+    setPickedModel("");
     setEditing({ provider, enable });
   };
 
@@ -1159,7 +1160,7 @@ export function CloudVoiceScreen() {
   ) => {
     if (!connection || !canManage || saving) return;
     const commit =
-      value !== null && (editing?.enable || (chosen !== undefined && chosen !== activeModel))
+      value !== null && (editing?.enable || chosen !== undefined)
         ? pendingCloudVoiceChoice(environmentId, provider, chosen)
         : null;
     setSaving(true);
@@ -1280,8 +1281,13 @@ export function CloudVoiceScreen() {
   const key = saved[provider];
   const isActive = active?.provider === provider;
   const catalog = AsyncResult.isSuccess(modelsResult) ? (modelsResult.value?.models ?? null) : null;
+  const delisted =
+    active?.provider === "openrouter" &&
+    catalog !== null &&
+    !canUseOpenRouterModel(catalog, active.model, active.retention);
+  const model = pickedModel || (delisted ? "" : (activeModel ?? ""));
   const modelChosen = isModelId(model) && (catalog?.some((entry) => entry.id === model) ?? false);
-  const modelChanged = model !== (activeModel ?? "");
+  const modelChanged = delisted || model !== (activeModel ?? "");
   const original = serverConfig?.settings.cloudSpeechCredentials?.[provider];
   const keyChanged =
     credential !== undefined &&
@@ -1301,7 +1307,7 @@ export function CloudVoiceScreen() {
       if (!routedReady || !isModelId(model)) return;
       const grantChanges = !isActive || modelChanged;
       if (credential !== undefined && keyChanged) {
-        void changeKey(provider, credential, model);
+        void changeKey(provider, credential, grantChanges ? model : undefined);
         return;
       }
       if (grantChanges) {
@@ -1342,8 +1348,9 @@ export function CloudVoiceScreen() {
             models={catalog}
             value={model}
             current={activeModel}
+            delisted={delisted}
             disabled={saving}
-            onChange={setModel}
+            onChange={setPickedModel}
           />
         ) : (
           <GroupedSection title={m(msg("Model"))}>
@@ -1500,7 +1507,7 @@ export function CloudVoiceScreen() {
           disabled={saving}
           onPress={() => {
             setDraft("");
-            setModel("");
+            setPickedModel("");
             setEditing(null);
           }}
         />

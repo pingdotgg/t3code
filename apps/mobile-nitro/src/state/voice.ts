@@ -81,7 +81,7 @@ function cloudVoiceDestination(
   model?: CloudSpeechModelId,
 ): CloudVoiceDestination | null {
   if (provider === "openrouter") {
-    return model ? { kind: "cloud", environmentId, provider, model } : null;
+    return model ? { kind: "cloud", environmentId, provider, model, retention: "account" } : null;
   }
   return { kind: "cloud", environmentId, provider };
 }
@@ -216,13 +216,14 @@ function makeEnvironmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  const retention = cloud?.provider === "openrouter" ? cloud.retention : undefined;
   const mode = voiceM4aMode(prepared.descriptor?.capabilities);
   const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
       if (provider) {
-        await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
+        await runSpeech(requireCloudSpeechKey(prepared, provider, retention), signal, canSend);
         return "auto";
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
@@ -264,6 +265,7 @@ function makeEnvironmentTranscriber(
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
                 model,
+                retention,
               )
             : transcribeEnvironmentPcm(
                 prepared,

@@ -83,6 +83,7 @@ import {
   CloudSpeechKeys,
   CloudSpeechModelId,
   CloudSpeechModels,
+  OpenRouterRetention,
   CloudSpeechProvider,
   OpenRouterSignIn,
   OpenRouterSignInCode,
@@ -944,6 +945,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       headers: OptionalBearerHeaders,
       query: Schema.Struct({
         warm: Schema.optionalKey(CloudSpeechProvider),
+        retention: Schema.optionalKey(OpenRouterRetention),
       }),
       success: CloudSpeechKeys,
       error: EnvironmentScopedOperationErrors,
@@ -992,6 +994,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     // Public catalog; carries no credential and no audio.
     HttpApiEndpoint.get("cloudModels", "/api/voice/cloud/openrouter/models", {
       headers: OptionalBearerHeaders,
+      query: { retention: Schema.optionalKey(OpenRouterRetention) },
       success: CloudSpeechModels,
       error: [...EnvironmentScopedOperationErrors, CloudSpeechError],
     }).middleware(EnvironmentAuthenticatedAuth),
@@ -1000,7 +1003,10 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     HttpApiEndpoint.post("transcribeCloud", "/api/voice/cloud/:provider/transcribe", {
       headers: OptionalBearerHeaders,
       params: Schema.Struct({ provider: CloudSpeechProvider }),
-      query: Schema.Struct({ model: Schema.optionalKey(CloudSpeechModelId) }),
+      query: Schema.Struct({
+        model: Schema.optionalKey(CloudSpeechModelId),
+        retention: Schema.optionalKey(OpenRouterRetention),
+      }),
       payload: Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()),
       success: EnvironmentSpeechTranscriptionResult,
       error: [

@@ -217,6 +217,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
     const upload = new URL(String(mocks.fetch.mock.lastCall![0]));
     expect(upload.pathname).toBe("/api/voice/cloud/openrouter/transcribe");
     expect(upload.searchParams.get("model")).toBe("acme/transcribe-1");
+    expect(upload.searchParams.get("retention")).toBe("account");
     const failWrite = () => {
       throw new Error("Device storage is unavailable");
     };
@@ -225,6 +226,38 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(() => chooseVoiceDestination(null)).toThrow("Device storage is unavailable");
     expect(appAtomRegistry.get(voiceGrantAtom)).toBeNull();
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
+  } finally {
+    unmount();
+    appAtomRegistry.reset();
+  }
+});
+
+it("keeps zero data retention for an OpenRouter choice saved under the earlier disclosure", async () => {
+  appAtomRegistry.reset();
+  mocks.read.mockResolvedValueOnce(
+    JSON.stringify({
+      id: "earlier-grant",
+      destination: {
+        kind: "cloud",
+        environmentId: "my-server",
+        provider: "openrouter",
+        model: "acme/transcribe-1",
+      },
+    }),
+  );
+  mocks.markerRead.mockReturnValueOnce("earlier-grant");
+  const unmount = appAtomRegistry.mount(voiceRouteAtom);
+  try {
+    await vi.waitFor(() => expect(appAtomRegistry.get(voiceRouteAtom)).not.toBeNull());
+    mocks.fetch
+      .mockResolvedValueOnce(Response.json({ openai: true, xai: true, openrouter: true }))
+      .mockResolvedValueOnce(Response.json({ text: "hello" }));
+    const options = { signal: new AbortController().signal };
+    const recording = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    await expect(recording.transcribe("file:///voice.m4a", options)).resolves.toBe("hello");
+    const upload = new URL(String(mocks.fetch.mock.lastCall![0]));
+    expect(upload.searchParams.get("model")).toBe("acme/transcribe-1");
+    expect(upload.searchParams.has("retention")).toBe(false);
   } finally {
     unmount();
     appAtomRegistry.reset();

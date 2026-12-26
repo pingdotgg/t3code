@@ -1498,7 +1498,7 @@
   "5ce2e1997e265e92": "此链接指向 T3 Code 无法读取的 pull request。",
   "7e2a2a42f64ae9aa": "此链接不包含提示词。",
   "a1c2c8fb58478ef7": "此链接指向 T3 Code 无法读取的仓库。",
-  "f6dd82054d2c8b75": ["停止录音后，", ["environment"], " 会将录音发送至 OpenRouter。OpenRouter 决定由谁运行模型。T3 会请求不保留数据；你的 OpenRouter 账户可能允许出于安全目的保留数据。"],
+  "7de580e418d29f37": ["停止录音后，", ["environment"], " 会将录音发送至 OpenRouter。OpenRouter 决定由谁运行模型。数据保留以你的 OpenRouter 账户设置为准。"],
   "3dddfb8a85fbfab9": ["停止后，", ["environment"], " 会将你的录音和词汇提示（包括项目名称）发送到 ", ["provider"], "。"],
   "dd12e4956281f080": "关联 PR",
   "ed7f90b692b42cde": "关联 PR",

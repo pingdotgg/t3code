@@ -85,16 +85,34 @@ export class OpenRouterSignInError extends Schema.TaggedError<OpenRouterSignInEr
   }
 }
 
-/** An exact `author/model` slug. Router shortcuts such as `:nitro` or `openrouter/auto` are not models. */
+/**
+ * An exact `author/model` slug with an optional `:variant`. Router shortcuts such as `:nitro`,
+ * `:floor`, or `openrouter/auto` are not models, and `:batch` models only run through
+ * OpenRouter's asynchronous batch API.
+ */
 export const CloudSpeechModelId = Schema.String.check(
   Schema.isMinLength(3),
   Schema.isMaxLength(160),
-  Schema.isPattern(/^(?!openrouter\/)[a-z\d][a-z\d.-]*\/[a-z\d][a-z\d._-]*$/i),
+  Schema.isPattern(
+    /^(?!openrouter\/)[a-z\d][a-z\d.-]*\/[a-z\d][a-z\d._-]*(?::(?!(?:nitro|floor|batch)$)[a-z\d_-]+)?$/i,
+  ),
 );
 export type CloudSpeechModelId = typeof CloudSpeechModelId.Type;
+/**
+ * Marks a dictation choice made under the disclosure that the OpenRouter account's retention
+ * settings apply. Earlier choices and older clients were promised zero data retention, so an
+ * upload without this keeps it, and older clients get only model IDs without a variant.
+ */
+export const OpenRouterRetention = Schema.Literal("account");
+export type OpenRouterRetention = typeof OpenRouterRetention.Type;
 /** The OpenRouter model dictation starts with; it is changed in voice settings afterwards. */
 export const DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = "openai/whisper-large-v3-turbo";
-export const CloudSpeechModel = Schema.Struct({ id: CloudSpeechModelId, name: Schema.String });
+export const CloudSpeechModel = Schema.Struct({
+  id: CloudSpeechModelId,
+  name: Schema.String,
+  /** Can't honor zero data retention, so a choice without account retention can't use it. */
+  accountRetentionOnly: Schema.optionalKey(Schema.Literal(true)),
+});
 export type CloudSpeechModel = typeof CloudSpeechModel.Type;
 export const CloudSpeechModels = Schema.Struct({ models: Schema.Array(CloudSpeechModel) });
 export type CloudSpeechModels = typeof CloudSpeechModels.Type;

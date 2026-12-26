@@ -309,7 +309,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.voice.cloudKeys")(function* (args) {
           yield* guard(args.endpoint.identifier);
           return yield* cloud
-            .configured(args.query.warm)
+            .configured(args.query.warm, args.query.retention)
             .pipe(Effect.catch((error) => failEnvironmentInternal("internal_error", error)));
         }),
       )
@@ -390,7 +390,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "cloudModels",
         Effect.fn("environment.voice.cloudModels")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          return { models: yield* cloud.models };
+          return { models: yield* cloud.models(args.query.retention) };
         }),
       )
       .handle(
@@ -408,6 +408,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
               decoded.value.options,
               args.query.model,
               decoded.value.encoding,
+              args.query.retention,
             )
             .pipe(
               Effect.catchTags({

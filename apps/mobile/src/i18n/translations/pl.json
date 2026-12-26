@@ -5825,7 +5825,7 @@
   "5ce2e1997e265e92": "Ten link wskazuje pull request, którego T3 Code nie może odczytać.",
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
   "a1c2c8fb58478ef7": "Ten link wskazuje repozytorium, którego T3 Code nie może odczytać.",
-  "f6dd82054d2c8b75": ["Po zatrzymaniu ", ["environment"], " wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. T3 żąda zerowego przechowywania danych; Twoje konto OpenRouter może zezwalać na przechowywanie ze względów bezpieczeństwa."],
+  "7de580e418d29f37": ["Po zatrzymaniu ", ["environment"], " wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. Obowiązują ustawienia przechowywania danych Twojego konta OpenRouter."],
   "3dddfb8a85fbfab9": ["Po zatrzymaniu ", ["environment"], " wysyła Twoje nagranie i podpowiedzi słownikowe, w tym nazwy projektów, do ", ["provider"], "."],
   "dd12e4956281f080": "Podłącz pull requesta",
   "ed7f90b692b42cde": "Podłącz pull requesty",

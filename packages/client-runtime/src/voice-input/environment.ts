@@ -13,7 +13,9 @@ import {
   CloudSpeechError,
   OpenRouterSignInError,
   SPEECH_STREAM_PATH,
+  type CloudSpeechModel,
   type CloudSpeechModelId,
+  type OpenRouterRetention,
   type CloudSpeechProvider,
   type EnvironmentSpeechModelDownload,
   type SpeechAcceleration,
@@ -94,8 +96,10 @@ export const getEnvironmentSpeechStatus = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.status({ headers }),
   });
 
-const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechProvider) => {
-  const query = warm === undefined ? {} : { warm };
+const readCloudSpeechKeys = (
+  prepared: PreparedConnection,
+  query: { readonly warm?: CloudSpeechProvider; readonly retention?: OpenRouterRetention } = {},
+) => {
   return request({
     group: "voice",
     prepared,
@@ -107,20 +111,33 @@ const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechPro
 
 export const getCloudSpeechKeys = (prepared: PreparedConnection) => readCloudSpeechKeys(prepared);
 
-export const getCloudSpeechModels = (prepared: PreparedConnection) =>
-  request({
+export const getCloudSpeechModels = (prepared: PreparedConnection) => {
+  const query = { retention: "account" as const };
+  return request({
     group: "voice",
     prepared,
     method: "GET",
-    path: (urls) => urls.cloudModels(),
-    run: ({ client, headers }) => client.cloudModels({ headers }),
+    path: (urls) => urls.cloudModels({ query }),
+    run: ({ client, headers }) => client.cloudModels({ headers, query }),
   });
+};
+
+/** Whether a saved OpenRouter choice can still transcribe, given the models the server lists. */
+export const canUseOpenRouterModel = (
+  models: ReadonlyArray<CloudSpeechModel>,
+  model: string,
+  retention: OpenRouterRetention | undefined,
+) => models.some((entry) => entry.id === model && (retention || !entry.accountRetentionOnly));
 
 export const requireCloudSpeechKey = (
   prepared: PreparedConnection,
   provider: CloudSpeechProvider,
+  retention?: OpenRouterRetention,
 ) =>
-  readCloudSpeechKeys(prepared, provider === "openrouter" ? "openrouter" : undefined).pipe(
+  readCloudSpeechKeys(
+    prepared,
+    provider === "openrouter" ? { warm: provider, ...(retention ? { retention } : {}) } : {},
+  ).pipe(
     Effect.flatMap((keys) =>
       keys[provider]
         ? Effect.void
@@ -215,8 +232,12 @@ export const transcribeCloudPcm = (
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
   model?: CloudSpeechModelId,
+  retention?: OpenRouterRetention,
 ) => {
-  const query = model === undefined ? {} : { model };
+  const query = {
+    ...(model === undefined ? {} : { model }),
+    ...(retention === undefined ? {} : { retention }),
+  };
   return request({
     group: "voice",
     prepared,
