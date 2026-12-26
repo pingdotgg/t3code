@@ -541,6 +541,7 @@ const migrationEntries = [
     "RefreshMultilineInlineCodeSearchText",
     () => import("./Migrations/188_RefreshMultilineInlineCodeSearchText.ts"),
   ],
+  [189, "RemoteChildTaskIndex", () => import("./Migrations/189_RemoteChildTaskIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -2249,14 +2249,14 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a follow-up is still a task when an old run of its parent cannot be read", () =>
+it.effect("a follow-up skips unreadable old runs and tasks of other remote children", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { thread, database, a } = yield* setupDelegation({ startRemote: true });
       const delegated = yield* delegateToBox(a);
       yield* Ref.set(thread.status, "completed");
       yield* Deferred.succeed(thread.finished, undefined);
-      yield* taskResult(a, delegated.taskId);
+      const task = (yield* taskResult(a, delegated.taskId))!;
 
       const now = yield* DateTime.now;
       const { runs } = yield* a.orchestrator.getThreadProjection(parentThreadId);
@@ -2286,14 +2286,40 @@ it.effect("a follow-up is still a task when an old run of its parent cannot be r
       const sql = Context.get(database, SqlClient.SqlClient);
       yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{}'
         WHERE run_id = ${oldRunId}`;
+      for (const remoteChild of [
+        { ...task.remoteChild!, environmentId: laptop.environmentId },
+        { ...task.remoteChild!, threadId: ThreadId.make("thread:other") },
+      ]) {
+        const id = NodeId.make(`node:other:${remoteChild.threadId}`);
+        yield* a.sink.write({
+          commandId: CommandId.make(`command:${id}`),
+          events: [
+            {
+              id: EventId.make(`event:${id}`),
+              type: "subagent.updated",
+              threadId: parentThreadId,
+              runId: parentRunId,
+              nodeId: id,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: { ...task, id, remoteChild },
+            },
+          ],
+        });
+        yield* sql`UPDATE orchestration_v2_projection_subagents
+          SET payload_json = json_remove(payload_json, '$.id') WHERE subagent_id = ${id}`;
+      }
 
-      const sent = yield* a.call("t3_thread_send", {
+      const send = a.call("t3_thread_send", {
         environmentId: box.environmentId,
         threadId: delegated.remoteChild.threadId,
         message: "Now run the slow suite too.",
+        clientRequestId: "slow-suite",
       });
+      const sent = yield* send;
       expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
       expect(sent.structuredContent).toHaveProperty("taskId");
+      expect((yield* send).structuredContent).toEqual(sent.structuredContent);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

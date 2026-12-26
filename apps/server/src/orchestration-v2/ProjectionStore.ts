@@ -733,11 +733,10 @@ export interface ProjectionRecordFilter {
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly subagentStatuses?: ReadonlyArray<OrchestrationV2Subagent["status"]>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
-  readonly subagentRemoteResult?: {
+  readonly subagentRemoteChild?: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
-    readonly runId: RunId;
-    readonly shared?: true;
+    readonly result?: { readonly runId: RunId; readonly shared?: true };
   };
   readonly nodeIds?: ReadonlyArray<NodeId>;
   readonly nodeRunId?: RunId;
@@ -5859,6 +5858,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : null;
         const recentRunIds = recentRuns === null ? null : encodeIdList(recentRuns);
         const delivery = filter?.mailboxDelivery;
+        const remoteChild = filter?.subagentRemoteChild;
         const deliveryRun = sql`SELECT run_id FROM orchestration_v2_projection_messages
           WHERE message_id = ${delivery?.messageId ?? null} AND +thread_id = ${threadId}`;
         const selectedRunIds =
@@ -6560,7 +6560,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 filter?.subagentRunIds !== undefined &&
                 filter.subagentIds === undefined &&
                 filter.subagentChildThreadIds === undefined &&
-                filter.subagentRemoteResult === undefined &&
+                remoteChild === undefined &&
                 filter.omitSettledSubagents === undefined
                   ? sql`INDEXED BY orchestration_v2_projection_subagents_settled_idx`
                   : sql``
@@ -6570,15 +6570,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
               ${
-                filter?.subagentRemoteResult === undefined
+                remoteChild === undefined
                   ? sql``
                   : sql`
-                AND json_valid(payload_json)
-                AND json_extract(payload_json, '$.remoteResultRunId') = ${filter.subagentRemoteResult.runId}
-                AND json_extract(payload_json, '$.remoteChild.environmentId') = ${filter.subagentRemoteResult.environmentId}
-                AND json_extract(payload_json, '$.remoteChild.threadId') = ${filter.subagentRemoteResult.threadId}
+                AND ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}
+                AND json_extract(payload_json, '$.remoteChild.environmentId') = ${remoteChild.environmentId}
+                AND json_extract(payload_json, '$.remoteChild.threadId') = ${remoteChild.threadId}
+              `
+              }
+              ${
+                remoteChild?.result === undefined
+                  ? sql``
+                  : sql`
+                AND json_extract(payload_json, '$.remoteResultRunId') = ${remoteChild.result.runId}
                 ${
-                  filter.subagentRemoteResult.shared
+                  remoteChild.result.shared
                     ? sql`AND json_extract(payload_json, '$.completionDelivery.sharedRemoteResult') = 1`
                     : sql`AND json_extract(payload_json, '$.completionDelivery.sharedRemoteResult') IS NULL
                           AND completion_delivery_state IS NOT 'disposed'`

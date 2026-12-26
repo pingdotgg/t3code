@@ -5056,11 +5056,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
           continue;
         const { subagents } = yield* loadProjectionForCommand(input.command, ["subagents"], {
-          subagentRemoteResult: {
+          subagentRemoteChild: {
             environmentId: task.remoteChild.environmentId,
             threadId: task.remoteChild.threadId,
-            runId: task.remoteResultRunId,
-            shared: true,
+            result: { runId: task.remoteResultRunId, shared: true },
           },
         });
         for (const sibling of subagents) {
@@ -12831,6 +12830,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const parentProjection = yield* projectionStore
       .getThreadRecords(command.parentThreadId, ["runs", "subagents"], {
         runStatuses: ["preparing", "starting", "running", "waiting"],
+        subagentRemoteChild: command.remoteChild,
       })
       .pipe(
         Effect.mapError(
@@ -12838,12 +12838,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     // A follow-up to a finished task there binds as one to a child here does.
-    const followsUp = parentProjection.subagents.some(
-      (task) =>
-        task.result !== null &&
-        task.remoteChild?.environmentId === command.remoteChild.environmentId &&
-        task.remoteChild.threadId === command.remoteChild.threadId,
-    );
+    const followsUp = parentProjection.subagents.some((task) => task.result !== null);
     // Finding the last run scans the parent's history, so only an idle parent's follow-up does it.
     const parentRuns =
       followsUp && parentProjection.runs.length === 0
@@ -13069,10 +13064,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.remoteResultRunId === undefined
         ? undefined
         : (yield* loadProjectionForCommand(command, ["subagents"], {
-            subagentRemoteResult: {
+            subagentRemoteChild: {
               environmentId: remoteChild.environmentId,
               threadId: remoteChild.threadId,
-              runId: command.remoteResultRunId,
+              result: { runId: command.remoteResultRunId },
             },
           })).subagents[0];
     const now = yield* DateTime.now;
