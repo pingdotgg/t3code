@@ -25,6 +25,7 @@ import {
   ScriptJobs,
   ShellJobs,
   type OpenCode2Api,
+  type OpenCode2ExecutionFailed,
   type OpenCode2StreamEvent,
   type OpenCode2UnreadableStart,
   type OpenCode2UnreadableTerminal,
@@ -35,6 +36,7 @@ export {
   OpenCode2ImageError,
   OpenCode2SilentStreamError,
   type OpenCode2Api,
+  type OpenCode2ExecutionFailed,
   type OpenCode2StreamEvent,
   type OpenCode2UnreadableStart,
   type OpenCode2UnreadableTerminal,
@@ -75,6 +77,22 @@ const decodeCompactionEvent = (text: string) =>
   Result.flatMap(decodeCompactionFrame(text), (frame) =>
     decodeEventValue({ ...frame, data: { recent: "", ...frame.data } }),
   );
+
+const decodeRetryAfter = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      data: Schema.Struct({ error: Schema.Struct({ retryAfterMs: Schema.Finite }) }),
+    }),
+  ),
+);
+const withRetryAfter = (event: OpenCodeEvent, text: string): OpenCode2StreamEvent => {
+  if (event.type !== "session.execution.failed") return event;
+  const decoded = decodeRetryAfter(text);
+  return Option.isSome(decoded)
+    ? { ...event, retryAfterMs: decoded.value.data.error.retryAfterMs }
+    : event;
+};
+
 const decodeEnvelope = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -140,7 +158,7 @@ const readEvents = HttpClient.HttpClient.pipe(
           decodeCompactionEvent(frame.data),
         );
         return Result.isSuccess(decoded)
-          ? Effect.succeed(Result.succeed<OpenCode2StreamEvent>(decoded.success))
+          ? Effect.succeed(Result.succeed(withRetryAfter(decoded.success, frame.data)))
           : undecodable(frame.data);
       }),
     ),

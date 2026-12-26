@@ -1744,10 +1744,7 @@ it.effect("forceStopThread ends the OpenCode server when no other thread is work
         ),
       ),
     );
-    const adapter = yield* OpenCode2Adapter.make({
-      instanceId,
-      usageLimits: Effect.undefined,
-    }).pipe(
+    const adapter = yield* OpenCode2Adapter.make(instanceId).pipe(
       Effect.provideService(OpenCode2Server.OpenCode2Server, server),
       Effect.provide(
         Layer.mergeAll(
