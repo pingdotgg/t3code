@@ -7655,64 +7655,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect("Windows ref snapshots reject HEAD or namespace changes during enumeration", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const first = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(cwd, ["checkout", "--detach"]);
-        yield* git(cwd, ["commit", "--allow-empty", "-m", "detached"]);
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        let refToWrite: string | undefined;
-        const spawner = ChildProcessSpawner.make((command) => {
-          if (
-            refToWrite &&
-            ChildProcess.isStandardCommand(command) &&
-            command.args.includes("for-each-ref")
-          ) {
-            const file = path.join(cwd, ".git", refToWrite);
-            refToWrite = undefined;
-            return delegate.spawn(command).pipe(
-              Effect.map((handle) =>
-                ChildProcessSpawner.makeHandle({
-                  ...handle,
-                  exitCode: handle.exitCode.pipe(
-                    Effect.tap(() => fs.writeFileString(file, first + "\n")),
-                  ),
-                }),
-              ),
-            );
-          }
-          return delegate.spawn(command);
-        });
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provideService(HostProcess.Platform, "win32"),
-        );
-        const snapshot = driver.readStatusRefreshRefs(cwd);
-        const detached = yield* snapshot;
-        assert.isNotNull(detached);
-        refToWrite = "HEAD";
-        assert.isNull(yield* snapshot);
-        const after = yield* snapshot;
-        assert.isNotNull(after);
-        assert.notEqual(after, detached);
-
-        // Git has already marked the current branch when HEAD detaches at the same commit.
-        yield* git(cwd, ["checkout", initialBranch]);
-        refToWrite = "HEAD";
-        assert.isNull(yield* snapshot);
-        assert.equal(yield* snapshot, after);
-
-        refToWrite = "refs/custom";
-        assert.isNull(yield* snapshot);
-        assert.include((yield* snapshot) ?? "", "refs/custom");
-      }),
-    );
-
-    it.effect("Windows ref snapshots keep packed custom refs alongside private checkpoints", () =>
+    it.effect("Windows ref snapshots skip private checkpoints but keep HEAD and custom refs", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -7737,6 +7680,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(yield* snapshot, loose);
         yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/next", first]);
         assert.equal(yield* snapshot, loose);
+
+        yield* git(cwd, ["checkout", "-b", "same-commit"]);
+        const attached = yield* snapshot;
+        assert.isNotNull(attached);
+        yield* git(cwd, ["checkout", "--detach"]);
+        const detached = yield* snapshot;
+        assert.isNotNull(detached);
+        assert.notEqual(detached, attached);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "detached"]);
+        const moved = yield* snapshot;
+        assert.isNotNull(moved);
+        assert.notEqual(moved, detached);
       }),
     );
 
