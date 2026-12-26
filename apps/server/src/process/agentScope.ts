@@ -162,16 +162,18 @@ const MAC_TERMINATE_GRACE = "2 seconds";
 const MAC_READ_CHUNK = 64;
 
 /**
- * Whether a process launchd runs is an app the user opened, as opposed to a job. A runtime in a
- * framework's helper bundle is a job: `Python3.framework/…/Python.app/Contents/MacOS/Python`,
- * also under `Xcode.app`. An app's own helpers have the app as their root and are not asked.
+ * Whether an executable is an app the user sees, as opposed to a job. A runtime in a framework's
+ * helper bundle is a job: `Python3.framework/…/Python.app/Contents/MacOS/Python`, also under
+ * `Xcode.app`.
  */
 export function isMacApp(executable: string): boolean {
   return /\.app\/Contents\/MacOS\/[^/]+$/i.test(executable) && !/\.framework\//i.test(executable);
 }
 
+type MacProcessTable = ReadonlyMap<number, { readonly ppid: number; readonly startedAt: number }>;
+
 /** Parses the C-locale, UTC output of `ps -o pid=,ppid=,lstart=`. */
-function parseMacProcessTable(table: string) {
+function parseMacProcessTable(table: string): MacProcessTable {
   const rows = new Map<number, { readonly ppid: number; readonly startedAt: number }>();
   for (const line of table.split("\n")) {
     const [pid, ppid, ...started] = line.trim().split(/\s+/);
@@ -181,10 +183,54 @@ function parseMacProcessTable(table: string) {
   return rows;
 }
 
+/** A process and its ancestors, up to the one launchd runs. */
+function macLineage(table: MacProcessTable, pid: number): ReadonlyArray<number> {
+  const lineage = [pid];
+  for (;;) {
+    const parent = table.get(lineage.at(-1)!)?.ppid;
+    if (parent === undefined || parent === 1 || !table.has(parent) || lineage.includes(parent))
+      return lineage;
+    lineage.push(parent);
+  }
+}
+
+/**
+ * The processes of every tree whose root launchd runs and that started since `since`. What an
+ * ended agent left is among them: launchd adopts it, and it is younger than the agent.
+ */
+export function macTreesStartedSince(table: MacProcessTable, since: number): ReadonlyArray<number> {
+  return [...table.keys()].filter((pid) => {
+    const root = table.get(macLineage(table, pid).at(-1)!)!;
+    return root.ppid === 1 && root.startedAt >= since;
+  });
+}
+
+/**
+ * The marked processes to stop, with the children they started. An app the agent opened stays,
+ * with everything under it, even when a job launched it and still waits for it. So does a process
+ * whose executable, or an ancestor's, cannot be read.
+ */
+export function selectMacJobs(
+  table: MacProcessTable,
+  marked: ReadonlyArray<number>,
+  executables: ReadonlyMap<number, string>,
+): ReadonlyArray<number> {
+  const isJob = (pid: number) => {
+    const executable = executables.get(pid);
+    return executable !== undefined && !isMacApp(executable);
+  };
+  const jobs = new Set(marked.filter((pid) => macLineage(table, pid).every(isJob)));
+  // SIP hides the environment of Apple's own tools, such as a `/bin/sleep` a job waits on.
+  const children = Map.groupBy(table, ([, row]) => row.ppid);
+  for (const parent of jobs) {
+    for (const [pid] of children.get(parent) ?? []) if (isJob(pid)) jobs.add(pid);
+  }
+  return [...jobs];
+}
+
 const makeMac = Effect.gen(function* () {
   const clock = yield* Clock.Clock;
   const runner = yield* ProcessRunner.ProcessRunner;
-  const nativeBinding = yield* MacProcessEnvironment.NativeBinding;
   const layerScope = yield* Effect.scope;
   const roots = new Map<number, AgentProcess>();
   /** When each running unit was launched, then when each ended unit was, until the next pass. */
@@ -196,7 +242,6 @@ const makeMac = Effect.gen(function* () {
   const readLaunches = (pids: ReadonlyArray<number>) =>
     Effect.forEach(Arr.chunksOf(pids, MAC_READ_CHUNK), (chunk) =>
       MacProcessEnvironment.readMacProcessLaunches(chunk, MAC_UNIT_VARIABLE).pipe(
-        Effect.provideService(MacProcessEnvironment.NativeBinding, nativeBinding),
         Effect.tap(() => Effect.yieldNow),
       ),
     ).pipe(Effect.map((parts) => new Map(parts.flatMap((part) => [...part]))));
@@ -221,58 +266,32 @@ const makeMac = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
 
-  const reap = Effect.fn("agentScope.reapMacJobs")(function* (units: ReadonlyMap<string, number>) {
+  const reap = Effect.fn("agentScope.reapMacJobs")(function* (
+    units: ReadonlyMap<string, number>,
+    grace = true,
+  ) {
     if (units.size === 0) return;
     const table = yield* listProcesses;
     if (table === undefined) return;
-    // Only what started since the oldest of the units can be theirs, which bounds the reads
-    // below. `lstart` has whole seconds.
+    // `lstart` has whole seconds.
     const since = Math.min(...units.values()) - 1000;
-    const started = [...table].flatMap(([pid, row]) =>
-      row.startedAt >= since && pid !== process.pid ? [pid] : [],
-    );
-    const launches = yield* readLaunches(started);
-    const marked = started.filter((pid) => units.has(launches.get(pid)?.value ?? ""));
+    const candidates = macTreesStartedSince(table, since).filter((pid) => pid !== process.pid);
+    const launches = yield* readLaunches(candidates);
+    const marked = candidates.filter((pid) => units.has(launches.get(pid)?.value ?? ""));
     if (marked.length === 0) return;
-
-    const rootOf = (pid: number) => {
-      const seen = new Set([pid]);
-      let root = pid;
-      for (;;) {
-        const parent = table.get(root)?.ppid;
-        if (parent === undefined || parent === 1 || !table.has(parent) || seen.has(parent)) break;
-        seen.add(parent);
-        root = parent;
-      }
-      return root;
-    };
-    const launchdRoots = new Map(
-      marked.flatMap((pid) => {
-        const root = rootOf(pid);
-        return table.get(root)?.ppid === 1 ? [[pid, root] as const] : [];
-      }),
+    const jobs = selectMacJobs(
+      table,
+      marked,
+      new Map([...launches].map(([pid, launch]) => [pid, launch.executable])),
     );
-    const unread = [...new Set(launchdRoots.values())].filter((root) => !launches.has(root));
-    for (const [root, launch] of yield* readLaunches(unread)) launches.set(root, launch);
-    // An app the agent opened stays, with its helpers; so does a root that cannot be read.
-    const jobs = marked.filter((pid) => {
-      const root = launchdRoots.get(pid);
-      if (root === undefined) return true;
-      const executable = launches.get(root)?.executable;
-      return executable !== undefined && !isMacApp(executable);
-    });
     if (jobs.length === 0) return;
-    // SIP hides the environment of Apple's own tools, such as a `/bin/sleep` a job waits on.
-    const children = Map.groupBy(table, ([, row]) => row.ppid);
-    for (const parent of jobs) {
-      for (const [pid] of children.get(parent) ?? []) if (!jobs.includes(pid)) jobs.push(pid);
-    }
 
     yield* Effect.logInfo("Stopping processes an agent left running", {
       units: [...units.keys()],
       pids: jobs,
     });
     signal(jobs, "SIGTERM");
+    if (!grace) return;
     yield* Effect.sleep(MAC_TERMINATE_GRACE);
     // A pid may be another process by now: only one that started before the pass is the same.
     const remaining = yield* listProcesses;
@@ -288,8 +307,9 @@ const makeMac = Effect.gen(function* () {
     ended.clear();
     return units;
   };
-  // Agents the server closes while it shuts down have no later pass.
-  yield* Effect.addFinalizer(() => reap(takeEnded()));
+  // Agents the server closes while it shuts down have no later pass. Shutdown does not wait
+  // for their jobs to end.
+  yield* Effect.addFinalizer(() => reap(takeEnded(), false));
 
   return {
     ...AgentScope.defaultValue(),
