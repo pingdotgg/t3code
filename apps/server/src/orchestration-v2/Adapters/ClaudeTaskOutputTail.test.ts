@@ -215,112 +215,38 @@ describe("tailClaudeTaskOutput", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("aborts root directory scan immediately when stop completes during locate", () =>
+  it.effect("reads the output when the command stops while the cwd slug guess misses", () =>
     Effect.gen(function* () {
       const baseFs = yield* FileSystem.FileSystem;
-      const root = yield* baseFs.makeTempDirectoryScoped({ prefix: "claude-task-output-" });
+      const path = yield* Path.Path;
+      const { root, tasks, file } = yield* makeTaskFile;
+      yield* baseFs.makeDirectory(tasks, { recursive: true });
+      yield* baseFs.writeFileString(file, "output\n");
+      // The scratchpad creates the session dir under the guessed slug, with no `tasks` in it.
+      const cwd = path.resolve("/private/tmp/elsewhere");
+      const slug = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+      yield* baseFs.makeDirectory(path.join(root, slug, SESSION_ID, "scratchpad"), {
+        recursive: true,
+      });
       const stop = yield* Deferred.make<void>();
-      let existsCount = 0;
-      const fakeFs: FileSystem.FileSystem = {
-        ...baseFs,
-        readDirectoryEntries: (target) =>
-          target === root
-            ? Effect.succeed(
-                Array.from({ length: 20 }, (_, index) => ({
-                  name: `project-${index}`,
-                  type: "Directory" as const,
-                })),
-              )
-            : baseFs.readDirectoryEntries(target),
-        exists: () =>
-          Effect.suspend(() => {
-            existsCount += 1;
-            if (existsCount === 2) {
-              return Deferred.succeed(stop, undefined).pipe(Effect.as(false));
-            }
-            return Effect.succeed(false);
-          }),
-      };
-
-      yield* tailClaudeTaskOutput({
-        root,
-        sessionId: SESSION_ID,
-        taskId: TASK_ID,
-        stop,
-        onChunk: () => Effect.void,
-      }).pipe(Effect.provideService(FileSystem.FileSystem, fakeFs));
-
-      assert.equal(existsCount, 2);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "skips the task-file probe when stop completes during the session-directory check",
-    () =>
-      Effect.gen(function* () {
-        const baseFs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* baseFs.makeTempDirectoryScoped({ prefix: "claude-task-output-" });
-        const stop = yield* Deferred.make<void>();
-        const probes: Array<string> = [];
-        const fakeFs: FileSystem.FileSystem = {
-          ...baseFs,
-          readDirectoryEntries: (target) =>
-            target === root
-              ? Effect.succeed([{ name: "project-0", type: "Directory" as const }])
-              : baseFs.readDirectoryEntries(target),
-          exists: (target) =>
-            Effect.suspend(() => {
-              probes.push(target);
-              // The session directory exists; stop lands while that check is in flight.
-              return target === path.join(root, "project-0", SESSION_ID)
-                ? Deferred.succeed(stop, undefined).pipe(Effect.as(true))
-                : Effect.succeed(false);
-            }),
-        };
-
-        yield* tailClaudeTaskOutput({
-          root,
-          sessionId: SESSION_ID,
-          taskId: TASK_ID,
-          stop,
-          onChunk: () => Effect.void,
-        }).pipe(Effect.provideService(FileSystem.FileSystem, fakeFs));
-
-        assert.deepEqual(probes, [path.join(root, "project-0", SESSION_ID)]);
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("skips resolving the physical cwd when stop completes during the cwd slug probe", () =>
-    Effect.gen(function* () {
-      const baseFs = yield* FileSystem.FileSystem;
-      const root = yield* baseFs.makeTempDirectoryScoped({ prefix: "claude-task-output-" });
-      const stop = yield* Deferred.make<void>();
-      const realPathCalls: Array<string> = [];
-      const fakeFs: FileSystem.FileSystem = {
+      // Stop lands during the first probe, before the scan finds the file.
+      const stoppingFs: FileSystem.FileSystem = {
         ...baseFs,
         exists: (target) =>
-          // Stop lands while the session-directory check under the cwd slug is in flight.
-          target.endsWith(SESSION_ID)
-            ? Deferred.succeed(stop, undefined).pipe(Effect.as(false))
-            : Effect.succeed(false),
-        realPath: (target) =>
-          Effect.suspend(() => {
-            realPathCalls.push(target);
-            return baseFs.realPath(target);
-          }),
+          Deferred.succeed(stop, undefined).pipe(Effect.andThen(baseFs.exists(target))),
       };
+      const chunks: Array<string> = [];
 
       yield* tailClaudeTaskOutput({
         root,
         sessionId: SESSION_ID,
         taskId: TASK_ID,
-        cwd: "/private/tmp/project",
+        cwd,
         stop,
-        onChunk: () => Effect.void,
-      }).pipe(Effect.provideService(FileSystem.FileSystem, fakeFs));
+        onChunk: (chunk) => Effect.sync(() => chunks.push(chunk)),
+      }).pipe(Effect.provideService(FileSystem.FileSystem, stoppingFs));
 
-      assert.deepEqual(realPathCalls, []);
+      assert.deepEqual(chunks, ["output\n"]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -46,19 +46,15 @@ const taskOutputFile = (
   taskId: string,
 ): string => path.join(root, project, sessionId, "tasks", `${taskId}.output`);
 
+// Takes no stop signal: a pass cut short would lose the output of a command that just finished.
 const locate = Effect.fn("ClaudeTaskOutputTail.locate")(function* (input: {
   readonly root: string;
   readonly sessionId: string;
   readonly taskId: string;
-  readonly stop: Deferred.Deferred<void>;
-  readonly abortOnStop: boolean;
   readonly cwd: string | undefined;
   readonly projectCache: Map<string, string>;
   readonly realSlugRef: { resolved: boolean; value: string | undefined };
 }) {
-  const shouldAbort = () =>
-    input.abortOnStop ? Deferred.isDone(input.stop) : Effect.succeed(false);
-  if (yield* shouldAbort()) return Option.none<string>();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const exists = (target: string) =>
@@ -66,20 +62,17 @@ const locate = Effect.fn("ClaudeTaskOutputTail.locate")(function* (input: {
   const probed = new Set<string>();
 
   // Runs inside the ClaudeTaskOutputTail.locate span.
-  const probeKnownProject = Effect.fnUntraced(function* (
-    project: string,
-    rememberSessionDir: boolean,
-  ) {
+  const probeKnownProject = Effect.fnUntraced(function* (project: string) {
     probed.add(project);
     const candidate = taskOutputFile(path, input.root, project, input.sessionId, input.taskId);
     if (yield* exists(candidate)) {
       input.projectCache.set(input.sessionId, project);
       return { kind: "found" as const, file: candidate };
     }
-    if (yield* shouldAbort()) return { kind: "aborted" as const };
-    if (yield* exists(path.join(input.root, project, input.sessionId))) {
-      if (rememberSessionDir) input.projectCache.set(input.sessionId, project);
-      return { kind: "session_exists" as const };
+    // Only `tasks` proves output lands here: the scratchpad creates the session dir on its own.
+    if (yield* exists(path.dirname(candidate))) {
+      input.projectCache.set(input.sessionId, project);
+      return { kind: "pending" as const };
     }
     return { kind: "missing" as const };
   });
@@ -87,9 +80,9 @@ const locate = Effect.fn("ClaudeTaskOutputTail.locate")(function* (input: {
   // 1. Check the cached project directory for this session first.
   const cachedProject = input.projectCache.get(input.sessionId);
   if (cachedProject !== undefined) {
-    const result = yield* probeKnownProject(cachedProject, false);
+    const result = yield* probeKnownProject(cachedProject);
     if (result.kind === "found") return Option.some(result.file);
-    if (result.kind === "session_exists" || result.kind === "aborted") return Option.none<string>();
+    if (result.kind === "pending") return Option.none<string>();
     input.projectCache.delete(input.sessionId);
   }
 
@@ -97,14 +90,11 @@ const locate = Effect.fn("ClaudeTaskOutputTail.locate")(function* (input: {
   if (input.cwd !== undefined) {
     const directSlug = claudeProjectSlug(input.cwd, path);
     if (!probed.has(directSlug)) {
-      if (yield* shouldAbort()) return Option.none<string>();
-      const result = yield* probeKnownProject(directSlug, true);
+      const result = yield* probeKnownProject(directSlug);
       if (result.kind === "found") return Option.some(result.file);
-      if (result.kind === "session_exists" || result.kind === "aborted")
-        return Option.none<string>();
+      if (result.kind === "pending") return Option.none<string>();
     }
     if (!input.realSlugRef.resolved) {
-      if (yield* shouldAbort()) return Option.none<string>();
       input.realSlugRef.resolved = true;
       const realCwd = yield* fileSystem
         .realPath(input.cwd)
@@ -116,26 +106,21 @@ const locate = Effect.fn("ClaudeTaskOutputTail.locate")(function* (input: {
     }
     const realSlug = input.realSlugRef.value;
     if (realSlug !== undefined && !probed.has(realSlug)) {
-      if (yield* shouldAbort()) return Option.none<string>();
-      const result = yield* probeKnownProject(realSlug, true);
+      const result = yield* probeKnownProject(realSlug);
       if (result.kind === "found") return Option.some(result.file);
-      if (result.kind === "session_exists" || result.kind === "aborted")
-        return Option.none<string>();
+      if (result.kind === "pending") return Option.none<string>();
     }
   }
 
   // 3. Fall back to scanning root when cwd is absent or does not match Claude's directory slug.
-  if (yield* shouldAbort()) return Option.none<string>();
   const projects = yield* fileSystem.readDirectoryEntries(input.root).pipe(
     Effect.map(directoryCandidateNames),
     Effect.orElseSucceed(() => []),
   );
   for (const project of projects) {
     if (probed.has(project)) continue;
-    if (yield* shouldAbort()) return Option.none<string>();
     // Unrelated project dirs and regular files fail in one stat before probing tasks/<id>.output.
     if (!(yield* exists(path.join(input.root, project, input.sessionId)))) continue;
-    if (yield* shouldAbort()) return Option.none<string>();
     const candidate = taskOutputFile(path, input.root, project, input.sessionId, input.taskId);
     if (yield* exists(candidate)) {
       input.projectCache.set(input.sessionId, project);
@@ -169,14 +154,11 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
   const realSlugRef = { resolved: false, value: undefined as string | undefined };
   let file = Option.none<string>();
   for (let attempt = 0; Option.isNone(file); attempt += 1) {
-    const stoppedBeforeLocate = yield* Deferred.isDone(input.stop);
-    if (attempt > 0 && stoppedBeforeLocate) return;
+    if (attempt > 0 && (yield* Deferred.isDone(input.stop))) return;
     file = yield* locate({
       root: input.root,
       sessionId: input.sessionId,
       taskId: input.taskId,
-      stop: input.stop,
-      abortOnStop: !stoppedBeforeLocate,
       cwd,
       projectCache,
       realSlugRef,
