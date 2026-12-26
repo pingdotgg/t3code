@@ -42,6 +42,7 @@ function drop(threads: readonly EnvironmentThreadShell[], activeKey: string, ove
     activeKey,
     overKey,
     activeAutoSorted: false,
+    activeGrouped: true,
     reorderableKeys: new Set(threads.map((thread) => `env:${thread.id}`)),
     configLoaded: () => true,
     groupsEnabled: () => true,
@@ -118,5 +119,25 @@ describe("Arrange threads drops", () => {
       group: null,
       steps: ["reorder a", "group a none"],
     });
+  });
+
+  it("drops on a header into that header's section from below", () => {
+    const settled = { ...pinned("s", key4), pinnedAt: null, pinOrderKey: null };
+    const model = threadArrangementDropModel({
+      sections: { pinned: threads, active: [], snoozed: null, settled: [settled] },
+      activeGrouped: true,
+      allThreads: [...threads, settled],
+    });
+    const result = resolveThreadArrangementDrop({
+      model,
+      activeKey: "env:s",
+      overKey: "active",
+      activeAutoSorted: false,
+      activeGrouped: true,
+      reorderableKeys: new Set(["env:s"]),
+      configLoaded: () => true,
+      groupsEnabled: () => true,
+    });
+    expect(result?.kind === "plan" ? result.planned.plan.kind : result?.kind).toBe("move-active");
   });
 });

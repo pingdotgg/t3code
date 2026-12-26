@@ -349,6 +349,7 @@ export function ThreadArrangementSheet() {
       activeKey,
       overKey,
       activeAutoSorted,
+      activeGrouped: !boringSidebarEnabled,
       reorderableKeys,
       configLoaded: (thread) => configs.has(thread.environmentId),
       groupsEnabled: (thread) =>
@@ -652,7 +653,9 @@ export function ThreadArrangementSheet() {
                 (item.kind === "group" && item.section === "active" && activeAutoSorted) ||
                 pendingOrder !== null ||
                 // An unpinned member of a pinned group holds no place to arrange.
-                (item.kind === "thread" && item.section === "pinned" && item.thread.pinnedAt == null) ||
+                (item.kind === "thread" &&
+                  item.section === "pinned" &&
+                  item.thread.pinnedAt == null) ||
                 rowThreads.some(
                   (rowThread) =>
                     holdingEnvironmentIds.has(rowThread.environmentId) ||

@@ -315,6 +315,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       activeKey,
       overKey,
       activeAutoSorted,
+      activeGrouped: !boringSidebarEnabled,
       reorderableKeys,
       configLoaded: (thread) => configs.has(thread.environmentId),
       groupsEnabled: (thread) =>
