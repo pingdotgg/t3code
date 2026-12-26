@@ -39,6 +39,7 @@ function persistViews<View extends Identity>(
 export function SavedViewsChip<Scope extends object>(props: {
   readonly list: SavedViewList;
   readonly scope: Scope;
+  readonly onClear?: () => void;
   readonly matches: (view: Scope, scope: Scope) => boolean;
   readonly suggestedName: string;
   readonly onApply: (view: Scope & Identity) => void;
@@ -46,11 +47,13 @@ export function SavedViewsChip<Scope extends object>(props: {
   type View = Scope & Identity;
   const m = useMessages();
   const views = viewsOf(useAtomValue(preferencesAtom), props.list) as ReadonlyArray<View>;
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null | false>(null);
   const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
     props.matches(view, props.scope),
   );
-  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
+  if (selectedId !== false && (selectedView?.id ?? null) !== selectedId) {
+    setSelectedId(selectedView?.id ?? null);
+  }
   // apps/mobile's text prompt; an invalid name explains itself in an alert.
   const editName = async (view?: View) => {
     const list = props.list;
@@ -76,6 +79,7 @@ export function SavedViewsChip<Scope extends object>(props: {
     );
     setSelectedId(id);
   };
+  const { onClear } = props;
   const items: NavigationFilter[] = [
     ...views.map((view) => ({
       id: `apply:${view.id}`,
@@ -83,6 +87,9 @@ export function SavedViewsChip<Scope extends object>(props: {
       group: m(msg({ context: "saved filter views menu" })`Views`),
       on: selectedView?.id === view.id && !modified,
     })),
+    ...(selectedView && onClear
+      ? [{ id: "clear", title: m(msg("Clear view")), group: "", on: false }]
+      : []),
     { id: "save", title: m(msg("Save current view…")), group: "", on: false },
     ...(selectedView
       ? [
@@ -111,6 +118,9 @@ export function SavedViewsChip<Scope extends object>(props: {
         if (view) {
           setSelectedId(view.id);
           props.onApply(view);
+        } else if (id === "clear" && selectedView && onClear) {
+          setSelectedId(false);
+          onClear();
         } else if (id === "save") void editName();
         else if (id === "rename" && selectedView) void editName(selectedView);
         else if (id === "update" && selectedView)

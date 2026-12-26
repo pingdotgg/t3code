@@ -27,12 +27,13 @@ export function savedViewNameError(
     : null;
 }
 
-/** The view a list shows as chosen: the one picked or last matched, else the first match. */
+/** A cleared selection suppresses automatic matching until another view is chosen. */
 export function savedViewSelection<View extends { readonly id: string }>(
   views: ReadonlyArray<View>,
-  selectedId: string | null,
+  selectedId: string | null | false,
   matches: (view: View) => boolean,
 ): { readonly view: View | undefined; readonly modified: boolean } {
+  if (selectedId === false) return { view: undefined, modified: false };
   const selected = views.find((view) => view.id === selectedId);
   if (selected) return { view: selected, modified: !matches(selected) };
   return { view: views.find(matches), modified: false };

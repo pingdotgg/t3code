@@ -2737,6 +2737,7 @@
   "05ab80fdd16c028c": "已修改的视图",
   "9970a739c4907e43": [["list", "select", { "other": "重命名 issue 视图", "pullRequest": "重命名 PR 视图" }]],
   "3ddb2a7139c59fb9": [["list", "select", { "other": "保存 issue 视图", "pullRequest": "保存 PR 视图" }]],
+  "73dad4e1f0c806ab": "清除视图",
   "3392a38671707f35": "保存当前视图…",
   "7f83c202ed65ec81": "更新已保存视图",
   "312bd60d71430ff8": "重命名视图…",
