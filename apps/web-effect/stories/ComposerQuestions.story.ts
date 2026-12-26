@@ -356,6 +356,19 @@ it.effect("a question is answered one card at a time and submitted together", ()
 );
 
 it.effect(
+  "an answer typed right after picking an option stays on the question, as apps/web (#65194)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.click(option("SQLite"));
+      yield* play.mounted(MountPromptEditor, edited("s"));
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
+      assert.strictEqual(yield* editorValue, "s");
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
   "an option picked from the focused options keeps focus on the next question's options, as apps/web [#34637]",
   () =>
     Effect.gen(function* () {

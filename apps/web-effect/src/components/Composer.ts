@@ -9847,10 +9847,12 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ElapsedOptionPause: ($, { requestId, questionId }) => {
       const question = openQuestion($.model, $.props);
+      // apps/web: an answer typed after the pick replaces the option, so the question stays.
       if (
         question === null ||
         question.pending.requestId !== requestId ||
-        question.question.id !== questionId
+        question.question.id !== questionId ||
+        question.customAnswer.length > 0
       ) {
         return $.model;
       }
