@@ -946,4 +946,49 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       }),
     );
   });
+
+  // regression: #62531 auto-settle ended a command the finished delegate's release had kept
+  it.effect.each(["command ends", "parent settles", "process exits"] as const)(
+    "keeps a finished delegate open for an unawaited background command until its %s",
+    (release) => {
+      const name = `tracked-command-${release.replace(" ", "-")}`;
+      const trackedCommandStory = Story.make({
+        name,
+        providers: {
+          codex: {
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          },
+        },
+      });
+      const parent = Thread.ref(`${name}-parent`);
+      const child = Thread.ref(`${name}-child`);
+      return trackedCommandStory(
+        Story.runningTurn(parent, "delegate a build"),
+        Story.when(Thread.delegate(parent, "start build", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /start build/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.backgroundTasks(child, [{ taskId: "build", kind: "command" }])),
+        Story.emit(Provider.assistantMessage(child, "BUILD_STARTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /BUILD_STARTED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.autoSettle(child)),
+        Story.rejected("OrchestratorDispatchError", /still has a running background command/),
+        Story.projection(child, (p) => {
+          assert.isNull(p.thread.settledAt);
+          assert.lengthOf(p.providerSessions, 1);
+        }),
+        release === "command ends"
+          ? Story.emit(Provider.backgroundTasks(child, []))
+          : release === "parent settles"
+            ? Story.when(Thread.settle(parent))
+            : Story.emit(Provider.streamFailed(child, { cause: "provider process exited" })),
+        Story.when(Thread.autoSettle(child)),
+        Story.projection(child, (p) => {
+          assert.isNotNull(p.thread.settledAt);
+        }),
+      );
+    },
+  );
 });
