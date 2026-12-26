@@ -3747,22 +3747,24 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-error-command-");
       const failPrompt = yield* Deferred.make<void>();
+      const providerError = profile.appendStep(
+        17,
+        3,
+        "Error 400, Message: Request contains an invalid argument., Status: INVALID_ARGUMENT, Details: []",
+      );
+      let followUps = 0;
       const agy = yield* openRunningCommand(
         { WaitMsBeforeAsync: 500 },
         {
           profileDirectory: profile.dir,
           agentVersion: "1.6.1",
-          beforeFirstPromptEnds: Deferred.await(failPrompt).pipe(
-            Effect.andThen(
-              profile.appendStep(
-                17,
-                3,
-                "Error 400, Message: Request contains an invalid argument., Status: INVALID_ARGUMENT, Details: []",
-              ),
-            ),
-          ),
-          onFollowUpPrompt: ({ send }) =>
-            send(u.msg("The command is still running.")).pipe(Effect.as(END_TURN)),
+          beforeFirstPromptEnds: Deferred.await(failPrompt).pipe(Effect.andThen(providerError)),
+          onFollowUpPrompt: ({ send }) => {
+            followUps += 1;
+            return (
+              followUps === 1 ? providerError : send(u.msg("The command is still running."))
+            ).pipe(Effect.as(END_TURN));
+          },
         },
       );
       const commandStatuses = () =>
@@ -3799,7 +3801,10 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.isTrue(yield* hasPendingWork(), "the failed run stops before the command ends");
 
       const spawned = agy.spawnCount();
-      yield* agy.thread.startTurn("turn 2");
+      // The command now belongs to an earlier turn than the one that fails.
+      const turn2 = yield* agy.thread.startTurn("turn 2");
+      assert.equal((yield* turn2.awaitTerminal()).status, "failed");
+      yield* agy.thread.startTurn("turn 3");
       yield* agy.harness.awaitEventOf(
         "turn_item.updated",
         (e) =>
