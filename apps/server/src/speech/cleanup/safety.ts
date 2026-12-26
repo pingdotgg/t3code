@@ -161,17 +161,32 @@ function quotative(words: ReadonlyArray<string>, i: number): boolean {
   );
 }
 
-/** "I mean" as subject and verb right after an unpunctuated subordinator ("what I mean is"). */
-function subordinateIMean(words: ReadonlyArray<string>, actions: ReadonlyArray<Action>, i: number) {
+/**
+ * "I mean" that carries meaning: subject and verb right after an unpunctuated subordinator ("what
+ * I mean is"), or the only sign that kept words before it are wrong ("use Postgres, I mean MySQL").
+ * Before a comma it stays filler ("it works, I mean, mostly").
+ */
+function meaningfulIMean(
+  words: ReadonlyArray<string>,
+  actions: ReadonlyArray<Action>,
+  prevKept: number,
+  i: number,
+) {
+  if (
+    i === 0 ||
+    i + 1 >= words.length ||
+    actions[i] !== "filler" ||
+    actions[i + 1] !== "filler" ||
+    norm(words[i]!) !== "i" ||
+    norm(words[i + 1]!) !== "mean"
+  )
+    return false;
   return (
-    i > 0 &&
-    i + 1 < words.length &&
-    actions[i] === "filler" &&
-    actions[i + 1] === "filler" &&
-    norm(words[i]!) === "i" &&
-    norm(words[i + 1]!) === "mean" &&
-    endsWord(words[i - 1]!) &&
-    ["when", "whenever", "what", "whatever", "if"].includes(norm(words[i - 1]!))
+    (endsWord(words[i - 1]!) &&
+      ["when", "whenever", "what", "whatever", "if"].includes(norm(words[i - 1]!))) ||
+    (prevKept >= 0 &&
+      actions.slice(prevKept + 1, i).every((action) => action === "filler") &&
+      endsWord(words[i + 1]!))
   );
 }
 
@@ -490,7 +505,7 @@ export function enforce(
       restored += end - start;
     } else {
       for (let i = start; i < end; i += 1) {
-        if (subordinateIMean(words, actions, i)) {
+        if (meaningfulIMean(words, actions, prevKept, i)) {
           actions.fill("keep", i, i + 2);
           restored += 2;
         }
