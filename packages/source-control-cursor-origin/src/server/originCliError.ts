@@ -29,18 +29,20 @@ export const UNAUTHENTICATED_DETAIL =
   "Cursor Origin CLI is not signed in. Run `origin auth login` and retry.";
 
 /** Why `origin` exited with an error. The order matters: most messages suggest a new login. */
-function explainExit(stdout: string, stderr: string): Pick<OriginCliError, "reason" | "detail"> {
+function explainExit(
+  operation: string,
+  stdout: string,
+  stderr: string,
+): Pick<OriginCliError, "reason" | "detail"> {
   const text = `${stderr}\n${stdout}`;
-  const cliMessage =
-    stderr
-      .split(/\r?\n/u)
-      .map((line) => line.trim())
-      .find((line) => line.length > 0)
-      ?.replace(/^Error:\s*/u, "") ?? "Cursor Origin CLI command failed.";
   // A token that could not be renewed, or a key that cannot be used right now. The CLI keeps the
   // login and tries it again next time.
   if (/could not be refreshed|login is kept/iu.test(text))
-    return { reason: "failed", detail: cliMessage };
+    return {
+      reason: "failed",
+      detail:
+        "Cursor Origin CLI could not use its saved login. Try again, and run `origin auth login` if this continues.",
+    };
   // Either variable overrides the login. The CLI says the same whether Cursor refused the API key
   // or could not answer.
   if (/failed to exchange api key/iu.test(text))
@@ -60,7 +62,16 @@ function explainExit(stdout: string, stderr: string): Pick<OriginCliError, "reas
     )
   )
     return { reason: "unauthenticated", detail: UNAUTHENTICATED_DETAIL };
-  const detail = errorBodyMessage(stdout) ?? cliMessage;
+  const detail =
+    operation === "authToken"
+      ? "Cursor Origin CLI could not hand over a session token. Check `origin auth status`."
+      : (errorBodyMessage(stdout) ??
+        stderr
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .find((line) => line.length > 0)
+          ?.replace(/^Error:\s*/u, "") ??
+        "Cursor Origin CLI command failed.");
   if (/rate.?limit|too many requests|\b429\b/iu.test(text))
     return { reason: "rate-limited", detail };
   if (/\bnot[_ ]found\b/iu.test(text)) return { reason: "not-found", detail };
@@ -121,7 +132,8 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
     return new OriginCliError({
       operation: input.operation,
       cwd: input.cwd,
-      ...explainExit(output.stdout, output.stderr),
+      ...explainExit(input.operation, output.stdout, output.stderr),
+      cause: output.stderr.trim(),
     });
   }
 

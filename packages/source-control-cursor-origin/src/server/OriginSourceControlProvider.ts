@@ -50,7 +50,8 @@ const discovery = {
           detail: "Run `origin auth login` to sign in to Cursor Origin.",
         });
   },
-  installHint: OriginCli.ORIGIN_INSTALL_HINT,
+  installHint:
+    "Install the Origin CLI with `curl -fsSL https://downloads.cursor.com/origin/install.sh | sh`, then run `origin auth login`.",
 } satisfies SourceControlCliDiscoverySpec;
 
 /**

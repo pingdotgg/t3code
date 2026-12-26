@@ -579,7 +579,6 @@ export const make = Effect.gen(function* () {
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("cursor-origin"),
     capabilities: CAPABILITIES,
-    unavailableRequirement: { missing: OriginCli.ORIGIN_INSTALL_HINT },
 
     getViewer: Effect.fn("OriginPullRequestProvider.getViewer")(
       function* (input) {

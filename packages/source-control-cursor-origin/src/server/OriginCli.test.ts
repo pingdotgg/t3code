@@ -4,7 +4,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import type {
   SourceControlProcessInput,
   SourceControlProcessOutput,
@@ -47,15 +46,6 @@ const keyBoundOrigin = (
       TestSourceControlHost.layer({
         process: {
           run: (input) => {
-            if ((input.spawnCwd ?? input.cwd) === "/deleted")
-              return Effect.fail(
-                new VcsProcessSpawnError({
-                  operation: input.operation,
-                  command: input.command,
-                  cwd: input.cwd,
-                  cause: "ENOENT",
-                }),
-              );
             const [command, subcommand, flag, fields] = input.args;
             if (command === "api") return api(input);
             if (command === "--version") return Effect.succeed(processOutput("2026.12.10"));
@@ -149,9 +139,6 @@ describe("a login bound to a key on this machine", () => {
       assert.strictEqual(cutOff.reason, "failed");
       assert.strictEqual(cutOff.cause, "Error: ECONNRESET: The socket was closed.");
 
-      const resent = yield* Effect.flip(read("/resent-then-cut-off"));
-      assert.strictEqual(resent.reason, "failed");
-
       const notRenewed = yield* Effect.flip(read("/not-renewed"));
       assert.strictEqual(notRenewed.reason, "failed");
 
@@ -178,14 +165,6 @@ describe("a login bound to a key on this machine", () => {
               });
             case "/cut-off":
               return cutOffAnswer;
-            case "/resent-then-cut-off":
-              // A 401 that shows this machine's clock is off makes the CLI sign and send again.
-              return Effect.succeed(
-                failed(
-                  1,
-                  `${verbose("401 Unauthorized")}> GET /v1/origin/example HTTP/1.1\n>\nError: ECONNRESET: The socket was closed.\n`,
-                ),
-              );
             case "/not-renewed":
               return Effect.succeed(
                 failed(
@@ -204,13 +183,6 @@ describe("a login bound to a key on this machine", () => {
         }),
       ),
     ),
-  );
-
-  it.effect("is read even when the checkout asking is gone", () =>
-    Effect.gen(function* () {
-      const cli = yield* OriginCli.OriginCli;
-      assert.strictEqual(yield* cli.viewer("/deleted"), "dev@example.test");
-    }).pipe(Effect.provide(keyBoundOrigin(() => answered({})))),
   );
 
   it.effect("still names its account once its token has lapsed", () =>

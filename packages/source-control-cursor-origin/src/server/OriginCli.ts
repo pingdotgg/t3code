@@ -54,8 +54,6 @@ const MAX_OUTPUT_BYTES = 8_000_000;
 const API_BASE_URL = "https://api.cursor.com";
 
 export const ORIGIN_COMMAND = "origin";
-export const ORIGIN_INSTALL_HINT =
-  "Install the Origin CLI with `curl -fsSL https://downloads.cursor.com/origin/install.sh | sh`, then run `origin auth login`.";
 
 /** What `origin auth status --json` reports. Only the fields this package reads. */
 const OriginAuthStatusSchema = Schema.Struct({
@@ -347,7 +345,8 @@ const make = Effect.gen(function* () {
     );
 
   // Opens the API connection while the CLI is still answering, so the request that follows starts
-  // warm. The API's root takes no credentials and counts against no limit.
+  // warm. The API's root takes no credentials and counts against no limit. Waiting to learn that a
+  // login is key-bound, which has no use for the connection, would slow every other login.
   const warmUp = httpClient.execute(HttpClientRequest.get(API_BASE_URL)).pipe(
     Effect.flatMap((response) => response.text),
     Effect.timeout(DEFAULT_TIMEOUT_MS),
@@ -361,17 +360,10 @@ const make = Effect.gen(function* () {
     );
 
   const viewer: OriginCli["Service"]["viewer"] = Effect.fn("OriginCli.viewer")(function* (cwd) {
-    const [, early] = yield* Effect.all(
-      [
-        currentSession.pipe(
-          Effect.tap(({ kind }) =>
-            kind === "bearer" ? Effect.forkIn(warmUp, scope) : Effect.void,
-          ),
-        ),
-        authStatus(cwd),
-      ],
-      { concurrency: "unbounded" },
-    );
+    yield* Effect.forkIn(warmUp, scope);
+    const [, early] = yield* Effect.all([currentSession, authStatus(cwd)], {
+      concurrency: "unbounded",
+    });
     // `origin auth status` names no account when the login's token has lapsed, which reading the
     // session has renewed by now, or when Origin refuses the login, which only a request reveals.
     const status =
