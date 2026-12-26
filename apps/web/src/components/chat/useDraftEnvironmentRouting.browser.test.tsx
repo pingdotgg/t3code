@@ -241,6 +241,7 @@ function setup() {
     activeProviderInstanceId: provider.instanceId,
     selectedProvider: provider.driver,
     composerHasAttachments: false,
+    composerHasFilesWithoutBytes: false,
     activeProjectKey: "project",
     activeProjectIsScratch: false,
     projectGroupingSettings: DEFAULT_UNIFIED_SETTINGS,

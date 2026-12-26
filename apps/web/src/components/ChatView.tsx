@@ -1626,11 +1626,17 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
   });
+  const composerHasFilesWithoutBytes = useComposerDraftStore((store) => {
+    if (!canAutoBalanceDraft) return false;
+    return (
+      store.getComposerDraft(composerDraftTarget)?.files.some((file) => file.file === null) ?? false
+    );
+  });
   const automaticEnvironment = Boolean(
     clientSettingsHydrated &&
     canAutoBalanceDraft &&
     draftThread?.environmentSelection !== "manual" &&
-    (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
+    (!composerHasFilesWithoutBytes || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
     (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
     !draftThread?.worktreePath,
   );
@@ -2236,6 +2242,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderInstanceId,
     selectedProvider,
     composerHasAttachments,
+    composerHasFilesWithoutBytes,
     activeProjectKey,
     activeProjectIsScratch,
     projectGroupingSettings,

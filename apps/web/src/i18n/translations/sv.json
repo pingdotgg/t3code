@@ -5500,8 +5500,8 @@
   "261365d87de40a75": [
     ["count", "plural", { "one": ["Prompten återställdes eller togs bort innan ", ["count"], " bild hade sparats. Bifoga den igen om du fortfarande behöver den."], "other": ["Prompten återställdes eller togs bort innan ", ["count"], " bilder hade sparats. Bifoga dem igen om du fortfarande behöver dem."] }]
   ],
-  "c9cebcbb002b8170": "Behåll bilagorna på den här datorn",
-  "57c5c4fe882f1167": "Ta bort bilagorna innan du väljer automatisk routning och bifoga dem sedan på den valda datorn.",
+  "b6243116dca3230d": "Bifoga filerna igen för att balansera automatiskt",
+  "e3183b67f7a0860d": "Filer som återställts efter en omladdning kan inte flyttas till en annan dator. Ta bort dem, välj Balansera automatiskt och bifoga dem sedan igen.",
   "f7f2709e6c390635": "Kunde inte byta dator",
   "1d682d16a7fd7437": "Projektet är inte längre tillgängligt.",
   "36a3e7febd54104c": "Kontrollerar datorer…",

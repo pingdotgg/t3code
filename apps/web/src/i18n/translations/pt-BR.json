@@ -5703,8 +5703,8 @@
       { "one": ["Esse prompt foi restaurado ou excluído antes de ", ["count"], " imagem terminar de ser salva. Anexe-a novamente se ainda precisar dela."], "other": ["Esse prompt foi restaurado ou excluído antes de ", ["count"], " imagens terminarem de ser salvas. Anexe-as novamente se ainda precisar delas."] }
     ]
   ],
-  "c9cebcbb002b8170": "Manter os anexos nesta máquina",
-  "57c5c4fe882f1167": "Remova os anexos antes de escolher o roteamento automático e depois anexe-os na máquina selecionada.",
+  "b6243116dca3230d": "Anexe os arquivos de novo para usar o balanceamento automático",
+  "e3183b67f7a0860d": "Arquivos restaurados após recarregar não podem ir para outra máquina. Remova-os, escolha Balanceamento automático e anexe-os de novo.",
   "f7f2709e6c390635": "Não foi possível trocar de máquina",
   "1d682d16a7fd7437": "Este projeto não está mais disponível.",
   "36a3e7febd54104c": "Verificando as máquinas…",

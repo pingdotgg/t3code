@@ -5745,8 +5745,8 @@
       { "one": ["Ese prompt se restauró o eliminó antes de que terminara de guardarse ", ["count"], " imagen. Vuelve a adjuntarla si aún la necesitas."], "other": ["Ese prompt se restauró o eliminó antes de que terminaran de guardarse ", ["count"], " imágenes. Vuelve a adjuntarlas si aún las necesitas."] }
     ]
   ],
-  "c9cebcbb002b8170": "Mantener los adjuntos en esta máquina",
-  "57c5c4fe882f1167": "Quita los adjuntos antes de elegir el enrutamiento automático y adjúntalos en la máquina seleccionada.",
+  "b6243116dca3230d": "Vuelve a adjuntar los archivos para usar el equilibrio automático",
+  "e3183b67f7a0860d": "Los archivos restaurados tras recargar no pueden pasar a otra máquina. Quítalos, elige Equilibrio automático y vuelve a adjuntarlos.",
   "f7f2709e6c390635": "No se pudo cambiar de máquina",
   "1d682d16a7fd7437": "Este proyecto ya no está disponible.",
   "36a3e7febd54104c": "Comprobando máquinas…",

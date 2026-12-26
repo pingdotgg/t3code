@@ -62,11 +62,14 @@ interface DraftEnvironmentRoutingInput {
   readonly activeProviderInstanceId: ProviderInstanceId | null;
   readonly selectedProvider: ProviderDriverKind;
   readonly composerHasAttachments: boolean;
+  readonly composerHasFilesWithoutBytes: boolean;
   readonly activeProjectKey: string | null;
   readonly activeProjectIsScratch: boolean;
   readonly projectGroupingSettings: ReturnType<typeof selectProjectGroupingSettings>;
   readonly sendInFlightRef: { readonly current: boolean };
 }
+
+const pendingBaseLookups = new Map<DraftId, Promise<void>>();
 
 // Multiple-model selections are kept per route, so a draft moving machine takes them along.
 export function carryFanoutSelections(
@@ -120,6 +123,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     activeProviderInstanceId,
     selectedProvider,
     composerHasAttachments,
+    composerHasFilesWithoutBytes,
     activeProjectKey,
     activeProjectIsScratch,
     projectGroupingSettings,
@@ -238,7 +242,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       automaticEnvironment &&
       originalDraft.loadBalancedEnvironmentId != null &&
       !composerHasAttachments;
+    const pendingBase = shouldBalance ? undefined : pendingBaseLookups.get(draftId);
     if (
+      !pendingBase &&
       !shouldBalance &&
       (!isGitRepo ||
         activeProjectIsScratch ||
@@ -284,6 +290,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         ? current
         : null;
     };
+    if (pendingBase) {
+      const settle = (): boolean | "changed" => (readCurrentRouting() ? true : "changed");
+      return pendingBase.then(settle, settle);
+    }
     // A first send can beat the branch picker even when the machine is already chosen.
     if (!shouldBalance) {
       const { environmentId, projectId } = originalDraft;
@@ -406,7 +416,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       );
       if (base !== null) {
         // The base stays only while the destination keeps the draft a worktree and has the branch.
-        void Promise.all([workspace, readWorktreeBaseStable(projectRef, base)]).then(
+        const ready = Promise.all([workspace, readWorktreeBaseStable(projectRef, base)]).then(
           ([resolvedWorkspace, resolvedBase]) => {
             const latest = getDraftSession(draftId);
             if (
@@ -425,6 +435,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               setDraftThreadContext(draftId, { environmentSelection: "auto", branch });
           },
         );
+        pendingBaseLookups.set(draftId, ready);
+        const clear = () => {
+          if (pendingBaseLookups.get(draftId) === ready) pendingBaseLookups.delete(draftId);
+        };
+        ready.then(clear, clear);
       }
     }
   }, [
@@ -467,14 +482,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   };
   const onAutoEnvironment = () => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
-    if (composerHasAttachments) {
+    if (composerHasFilesWithoutBytes) {
       toastManager.add({
         type: "warning",
         id: "load-balancing-attachments",
-        title: m(msg("Keep attachments on this machine")),
+        title: m(msg("Reattach files to use Auto balance")),
         description: m(
           msg(
-            "Remove attachments before choosing automatic routing, then attach them on the selected machine.",
+            "Files restored after a reload can't move to another machine. Remove them, choose Auto balance, then attach them again.",
           ),
         ),
       });
