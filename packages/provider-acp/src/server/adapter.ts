@@ -528,6 +528,11 @@ export interface AcpAdapterFlavor {
     notification: EffectAcpSchema.SessionNotification,
   ) => EffectAcpSchema.SessionNotification;
   /**
+   * Takes the reply text `normalizeSessionUpdate` still holds back for a session.
+   * Called when the prompt settles, because no later chunk will release it.
+   */
+  readonly takeHeldReplyText?: (sessionId: string) => string;
+  /**
    * Agent updates that belong to no turn (Kiro's own cloud-config fetch). They
    * are dropped before anything reads them, so they neither show in the turn
    * nor count as it starting.
@@ -4859,6 +4864,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           segment.text += text;
           yield* publishTextSegment(context, kind);
         });
+
+        const releaseHeldReplyText = (context: ActiveAcpTurn) =>
+          Effect.suspend(() =>
+            appendText(
+              context,
+              "assistant",
+              flavor.takeHeldReplyText?.(context.nativeThreadId) ?? "",
+            ),
+          );
 
         const replaceText = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
@@ -11092,6 +11106,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* emitTool(context, tool);
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
+          yield* releaseHeldReplyText(context);
           yield* settlePendingPromptSteers(context, settledStatus);
           yield* closeTextStreams(context);
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
@@ -12381,6 +12396,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       : false;
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {
+                    yield* releaseHeldReplyText(context);
                     if (!pendingReply && !pendingSteerReply) {
                       yield* settlePendingPromptSteers(context, status);
                     }
