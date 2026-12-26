@@ -1,8 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  connectedPairingEndpoints,
   resolveDirectPairingUrl,
-  resolveHostedPairingUrl,
+  selectPairingEndpoint,
 } from "@t3tools/client-runtime/environment-access";
+import {
+  buildMobileMigrationQrPayload,
+  type MobileMigrationBundleEntry,
+} from "@t3tools/client-runtime/mobile-pairing";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import {
@@ -12,6 +17,7 @@ import {
 import { AuthAccessWriteScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { MigrationTrack } from "@t3tools/contracts/migration";
+import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { useGT, useMessages } from "gt-react";
 import {
   ArrowLeftRightIcon,
@@ -24,10 +30,11 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { configuredHostedAppUrl } from "../../hostedPairing";
+import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { authEnvironment } from "../../state/auth";
-import { useEnvironments } from "../../state/environments";
+import { desktopNetworkAccessStateAtom } from "../../state/desktopNetworkAccess";
+import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
@@ -54,7 +61,55 @@ interface GeneratedPairing {
   readonly url: string;
   readonly code: string;
   readonly label: string;
+  readonly endpoint: string | null;
   readonly qrShareable: boolean;
+}
+
+interface GeneratedBundlePairing {
+  readonly payload: string;
+  readonly entries: ReadonlyArray<MobileMigrationBundleEntry>;
+  readonly skippedLabels: ReadonlyArray<string>;
+}
+
+const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
+
+function isLoopbackUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return (
+      host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resolveDirectMobileEndpoint(
+  env: EnvironmentPresentation,
+  desktopEndpoints: ReadonlyArray<AdvertisedEndpoint>,
+  resolve: ReturnType<typeof useMessages>,
+): string | null {
+  const isLocalDesktop = isDesktopLocalConnectionTarget(env.entry.target);
+  const localCandidates = isLocalDesktop
+    ? desktopEndpoints.filter(
+        (endpoint) => endpoint.status !== "unavailable" && endpoint.reachability !== "loopback",
+      )
+    : [];
+  const connectedCandidates = connectedPairingEndpoints(
+    {
+      entry: env.entry,
+      directEndpoints: env.serverConfig?.directEndpoints,
+      prepared: null,
+      connectHttpBaseUrl: undefined,
+    },
+    resolve,
+  ).filter((endpoint) => endpoint.status !== "unavailable" && endpoint.reachability !== "loopback");
+  const picked = selectPairingEndpoint([...localCandidates, ...connectedCandidates]);
+  if (picked) return picked.httpBaseUrl;
+  if (env.displayUrl && !isLoopbackUrl(env.displayUrl)) {
+    return env.displayUrl;
+  }
+  return null;
 }
 
 export function AkCodeMigrationSection({
@@ -341,8 +396,18 @@ function AkCodeMigrationWizardDialog({
   >({});
   const [batchBusy, setBatchBusy] = useState(false);
 
+  const desktopNetworkAccess = useEnvironmentQuery(
+    typeof window !== "undefined" && window.desktopBridge ? desktopNetworkAccessStateAtom : null,
+    m,
+  );
+  const desktopAdvertisedEndpoints =
+    desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
+
   const [pairingsByEnv, setPairingsByEnv] = useState<Record<string, GeneratedPairing | "loading">>(
     {},
+  );
+  const [bundlePairing, setBundlePairing] = useState<GeneratedBundlePairing | "loading" | null>(
+    null,
   );
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     onCopy: () => toastManager.add({ type: "success", title: gt`Pairing link copied` }),
@@ -410,7 +475,8 @@ function AkCodeMigrationWizardDialog({
     );
   };
 
-  const generatePairingQr = async (envId: EnvironmentId, label: string) => {
+  const generatePairingQr = async (env: EnvironmentPresentation) => {
+    const { environmentId: envId, label } = env;
     if (!readEnvironmentScope(envId, AuthAccessWriteScope)) {
       toastManager.add(
         stackedThreadToast({
@@ -451,14 +517,10 @@ function AkCodeMigrationWizardDialog({
       return;
     }
 
-    const env = connectedEnvs.find((e) => e.environmentId === envId);
     const credential = res.value.credential;
-    const hostedAppUrl = configuredHostedAppUrl();
-    const fallbackEndpoint = env?.displayUrl ?? "";
-    const url = fallbackEndpoint
-      ? (resolveHostedPairingUrl(fallbackEndpoint, credential, hostedAppUrl) ??
-        resolveDirectPairingUrl(fallbackEndpoint, credential))
-      : credential;
+    const directEndpoint = resolveDirectMobileEndpoint(env, desktopAdvertisedEndpoints, m);
+    const endpoint = directEndpoint ?? env.displayUrl ?? null;
+    const url = endpoint ? resolveDirectPairingUrl(endpoint, credential) : credential;
 
     setPairingsByEnv((prev) => ({
       ...prev,
@@ -466,9 +528,67 @@ function AkCodeMigrationWizardDialog({
         url,
         code: credential,
         label,
+        endpoint: directEndpoint,
         qrShareable: url.startsWith("http"),
       },
     }));
+  };
+
+  const reachableDevices = connectedEnvs
+    .map((env) => ({
+      env,
+      endpoint: resolveDirectMobileEndpoint(env, desktopAdvertisedEndpoints, m),
+    }))
+    .filter(
+      (item): item is { readonly env: EnvironmentPresentation; readonly endpoint: string } =>
+        item.endpoint !== null,
+    );
+
+  const generateAllInOneQr = async () => {
+    setBundlePairing("loading");
+    const entries: Array<MobileMigrationBundleEntry> = [];
+    const skippedLabels: Array<string> = [];
+
+    for (const env of connectedEnvs) {
+      const endpoint = resolveDirectMobileEndpoint(env, desktopAdvertisedEndpoints, m);
+      if (!endpoint || !readEnvironmentScope(env.environmentId, AuthAccessWriteScope)) {
+        skippedLabels.push(env.label);
+        continue;
+      }
+      const res = await createPairingCredential({
+        environmentId: env.environmentId,
+        input: {
+          label: gt`AK Code Mobile (${env.label})`,
+          scopes: [...AuthStandardClientScopes],
+        },
+      });
+      if (res._tag !== "Success") {
+        skippedLabels.push(env.label);
+        continue;
+      }
+      entries.push({
+        label: env.label,
+        pairingUrl: resolveDirectPairingUrl(endpoint, res.value.credential),
+      });
+    }
+
+    if (entries.length === 0) {
+      setBundlePairing(null);
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: gt`No direct Tailscale or LAN endpoints available`,
+          description: gt`Enable Tailscale HTTPS or LAN sharing in Settings → Sharing & access first so your phone can reach these machines outside T3 Connect.`,
+        }),
+      );
+      return;
+    }
+
+    setBundlePairing({
+      payload: buildMobileMigrationQrPayload(entries),
+      entries,
+      skippedLabels,
+    });
   };
 
   const suggestedDrive = disks.find((d) => !d.isT3Storage && d.mount !== "/");
@@ -649,13 +769,85 @@ function AkCodeMigrationWizardDialog({
 
             {step === 3 ? (
               <div className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  {gt`AK Code Mobile installs side-by-side with T3 Code Mobile. Generate a live pairing QR code for each connected PC or Tailscale device below and scan it from your phone without terminal commands.`}
-                </p>
+                <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="text-sm font-medium text-foreground">
+                        {gt`One-scan QR for all direct & Tailscale devices`}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {gt`Scan one QR code from AK Code Mobile (Add environment) to automatically add and re-pair every reachable PC or Mac outside of T3 Connect in one shot.`}
+                      </p>
+                    </div>
+                    <Button
+                      size="xs"
+                      disabled={bundlePairing === "loading" || reachableDevices.length === 0}
+                      onClick={() => void generateAllInOneQr()}
+                    >
+                      {bundlePairing === "loading" ? <Spinner /> : <QrCodeIcon />}
+                      {bundlePairing && bundlePairing !== "loading"
+                        ? gt`Regenerate all-in-one QR`
+                        : gt`Generate all-in-one QR (${String(reachableDevices.length)})`}
+                    </Button>
+                  </div>
 
-                <div className="space-y-2.5 max-h-[50vh] overflow-y-auto pr-1">
+                  {reachableDevices.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {gt`No reachable Tailscale or LAN endpoints detected yet. Turn on Tailscale HTTPS or LAN sharing in Settings → Sharing & access, or generate individual pairing codes below.`}
+                    </p>
+                  ) : null}
+
+                  {bundlePairing && bundlePairing !== "loading" ? (
+                    <div className="flex flex-col items-center gap-3 border-t border-border/50 pt-3 sm:flex-row sm:items-start">
+                      <div className="rounded-lg border border-border/60 bg-white p-2.5">
+                        <QRCodeSvg
+                          value={bundlePairing.payload}
+                          size={196}
+                          level="L"
+                          marginSize={2}
+                          title={gt`All-in-one AK Code mobile migration QR`}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <p className="text-xs font-medium text-foreground">
+                          {gt`Bundled devices (${String(bundlePairing.entries.length)})`}
+                        </p>
+                        <ul className="space-y-1 text-xs text-muted-foreground">
+                          {bundlePairing.entries.map((entry) => (
+                            <li key={entry.pairingUrl} className="truncate" dir="ltr">
+                              <span className="font-medium text-foreground">{entry.label}</span>{" "}
+                              <span className="font-mono text-2xs">
+                                {entry.pairingUrl.split("#")[0]}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {bundlePairing.skippedLabels.length > 0 ? (
+                          <p className="text-2xs text-muted-foreground">
+                            {gt`Skipped (localhost-only or no access): ${bundlePairing.skippedLabels.join(", ")}`}
+                          </p>
+                        ) : null}
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => copyToClipboard(bundlePairing.payload)}
+                        >
+                          {isCopied ? <CheckIcon /> : <CopyIcon />}
+                          {gt`Copy bundle for manual paste`}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="space-y-2.5 max-h-[38vh] overflow-y-auto pr-1">
                   {connectedEnvs.map((env) => {
                     const pairing = pairingsByEnv[env.environmentId];
+                    const directEndpoint = resolveDirectMobileEndpoint(
+                      env,
+                      desktopAdvertisedEndpoints,
+                      m,
+                    );
                     return (
                       <div
                         key={env.environmentId}
@@ -663,21 +855,28 @@ function AkCodeMigrationWizardDialog({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium text-foreground">
-                              {env.label}
-                            </p>
+                            <div className="flex items-center gap-2">
+                              <p className="truncate text-sm font-medium text-foreground">
+                                {env.label}
+                              </p>
+                              {directEndpoint ? (
+                                <Badge variant="secondary">{gt`Direct`}</Badge>
+                              ) : (
+                                <Badge variant="outline">{gt`Local only`}</Badge>
+                              )}
+                            </div>
                             <p
                               className="truncate font-mono text-xs text-muted-foreground"
                               dir="ltr"
                             >
-                              {env.displayUrl ?? env.environmentId}
+                              {directEndpoint ?? env.displayUrl ?? env.environmentId}
                             </p>
                           </div>
                           <Button
                             size="xs"
                             variant="outline"
                             disabled={pairing === "loading"}
-                            onClick={() => void generatePairingQr(env.environmentId, env.label)}
+                            onClick={() => void generatePairingQr(env)}
                           >
                             {pairing === "loading" ? <Spinner /> : <QrCodeIcon />}
                             {pairing && pairing !== "loading"

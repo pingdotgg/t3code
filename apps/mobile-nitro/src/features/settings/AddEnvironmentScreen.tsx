@@ -3,6 +3,8 @@ import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import {
   browseNearbyPairingHosts,
   mobilePairingAddress,
+  type MobileMigrationBundleEntry,
+  parseMobileMigrationQrPayload,
   requestTailscalePairing,
   tailscalePairingOrigin,
 } from "@t3tools/client-runtime/mobile-pairing";
@@ -80,6 +82,15 @@ export function AddEnvironmentScreen() {
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [migrationBatch, setMigrationBatch] = useState<{
+    readonly running: boolean;
+    readonly items: ReadonlyArray<{
+      readonly label: string;
+      readonly pairingUrl: string;
+      readonly status: "pending" | "pairing" | "paired" | "failed";
+      readonly error?: string;
+    }>;
+  } | null>(null);
   const [cameraGranted, setCameraGranted] = useState(() => cameraPermission() === "granted");
   const signedIn = useAtomValue(cloudAccountAtom) !== null;
   const loaded = useAtomValue(cloudAccountLoadedAtom);
@@ -108,8 +119,62 @@ export function AddEnvironmentScreen() {
     }
   }
 
+  const runMigrationBatch = async (entries: ReadonlyArray<MobileMigrationBundleEntry>) => {
+    setScannerPaused(true);
+    setError(null);
+    setMigrationBatch({
+      running: true,
+      items: entries.map((entry) => ({
+        label: entry.label,
+        pairingUrl: entry.pairingUrl,
+        status: "pending",
+      })),
+    });
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (!entry || !mountedRef.current) return;
+      setMigrationBatch((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((item, idx) =>
+                idx === i ? { ...item, status: "pairing" } : item,
+              ),
+            }
+          : prev,
+      );
+      const result = await runAtomCommand(appAtomRegistry, connectPairingUrl, entry.pairingUrl);
+      if (!mountedRef.current) return;
+      const ok = result._tag === "Success";
+      const errMsg = ok ? undefined : firstError(result.cause);
+      setMigrationBatch((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((item, idx) =>
+                idx === i
+                  ? {
+                      ...item,
+                      status: ok ? "paired" : "failed",
+                      ...(errMsg ? { error: errMsg } : {}),
+                    }
+                  : item,
+              ),
+            }
+          : prev,
+      );
+    }
+    if (!mountedRef.current) return;
+    setMigrationBatch((prev) => (prev ? { ...prev, running: false } : prev));
+  };
+
   const onHostChange = (value: string) => {
     setConfirmedOrigin(null);
+    const bundle = parseMobileMigrationQrPayload(value);
+    if (bundle) {
+      void runMigrationBatch(bundle.entries);
+      return;
+    }
     // Split a pasted link only: refilling remounts the fields, which would end typing mid-link.
     const pasted = value.length - host.length > 1;
     const pairing = parsePairingUrl(value);
@@ -138,6 +203,11 @@ export function AddEnvironmentScreen() {
 
   const onScan = (data: string) => {
     if (scannerPaused) return;
+    const bundle = parseMobileMigrationQrPayload(data);
+    if (bundle) {
+      void runMigrationBatch(bundle.entries);
+      return;
+    }
     try {
       fill(parsePairingUrl(extractPairingUrlFromQrPayload(data)));
       setError(null);
@@ -227,6 +297,54 @@ export function AddEnvironmentScreen() {
         paddingHorizontal={16}
         background={theme.screen}
       >
+        {migrationBatch ? (
+          <GroupedSection
+            key="migration-batch"
+            title={
+              migrationBatch.running
+                ? m(msg("Pairing AK Code devices…"))
+                : m(msg("Device migration complete"))
+            }
+          >
+            {migrationBatch.items.map((item) => (
+              <GroupedRow
+                key={item.pairingUrl}
+                title={item.label}
+                subtitle={item.error}
+                subtitleLines={2}
+                detail={
+                  item.status === "paired"
+                    ? m(msg("Paired"))
+                    : item.status === "pairing"
+                      ? m(msg("Pairing…"))
+                      : item.status === "failed"
+                        ? m(msg("Failed"))
+                        : m(msg("Waiting"))
+                }
+              />
+            ))}
+            {!migrationBatch.running &&
+            migrationBatch.items.some((item) => item.status === "failed") ? (
+              <GroupedRow
+                key="retry-failed"
+                title={m(msg("Retry failed"))}
+                onPress={() => {
+                  const failed = migrationBatch.items.filter((item) => item.status === "failed");
+                  void runMigrationBatch(failed);
+                }}
+              />
+            ) : null}
+            {!migrationBatch.running ? (
+              <GroupedRow
+                key="migration-done"
+                title={m(msg("Done"))}
+                onPress={() => {
+                  if (navigation.isFocused()) navigation.goBack();
+                }}
+              />
+            ) : null}
+          </GroupedSection>
+        ) : null}
         {signInFirst ? signIn : null}
         {tailscale ? (
           <TailscaleSetup

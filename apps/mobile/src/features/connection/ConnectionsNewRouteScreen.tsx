@@ -2,6 +2,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   browseNearbyPairingHosts,
   mobilePairingAddress,
+  type MobileMigrationBundleEntry,
+  parseMobileMigrationQrPayload,
   requestTailscalePairing,
   tailscalePairingOrigin,
 } from "@t3tools/client-runtime/mobile-pairing";
@@ -119,6 +121,15 @@ function PairingForm({
   const tailscale = tailscaleChoice ?? address?.suggestTailscale ?? false;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [migrationBatch, setMigrationBatch] = useState<{
+    readonly running: boolean;
+    readonly items: ReadonlyArray<{
+      readonly label: string;
+      readonly pairingUrl: string;
+      readonly status: "pending" | "pairing" | "paired" | "failed";
+      readonly error?: string;
+    }>;
+  } | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
   const [ownAttempt, setOwnAttempt] = useState(false);
   const autoConnect = autoConnectReport(
@@ -160,8 +171,68 @@ function PairingForm({
     setOwnAttempt(true);
   };
 
+  const runMigrationBatch = async (entries: ReadonlyArray<MobileMigrationBundleEntry>) => {
+    setScannerPaused(true);
+    setScannerLocked(false);
+    clearError();
+    setMigrationBatch({
+      running: true,
+      items: entries.map((entry) => ({
+        label: entry.label,
+        pairingUrl: entry.pairingUrl,
+        status: "pending",
+      })),
+    });
+    let okCount = 0;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (!entry || !mountedRef.current) return;
+      setMigrationBatch((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((item, idx) =>
+                idx === i ? { ...item, status: "pairing" } : item,
+              ),
+            }
+          : prev,
+      );
+      const outcome = await onConnectPress(entry.pairingUrl);
+      if (!mountedRef.current) return;
+      if (outcome.ok) okCount += 1;
+      setMigrationBatch((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((item, idx) =>
+                idx === i
+                  ? {
+                      ...item,
+                      status: outcome.ok ? "paired" : "failed",
+                      ...(outcome.error ? { error: outcome.error } : {}),
+                    }
+                  : item,
+              ),
+            }
+          : prev,
+      );
+    }
+    if (!mountedRef.current) return;
+    setMigrationBatch((prev) => (prev ? { ...prev, running: false } : prev));
+    void Haptics.notificationAsync(
+      okCount === entries.length
+        ? Haptics.NotificationFeedbackType.Success
+        : Haptics.NotificationFeedbackType.Warning,
+    );
+  };
+
   const handleHostChange = (value: string) => {
     setConfirmedOrigin(null);
+    const bundle = parseMobileMigrationQrPayload(value);
+    if (bundle) {
+      void runMigrationBatch(bundle.entries);
+      return;
+    }
     const pairing = parsePairingUrl(value);
     if (pairing.code) {
       setHostInput(pairing.host);
@@ -206,6 +277,11 @@ function PairingForm({
     setScannerLocked(true);
 
     try {
+      const bundle = parseMobileMigrationQrPayload(data);
+      if (bundle) {
+        void runMigrationBatch(bundle.entries);
+        return;
+      }
       const pairingUrl = extractPairingUrlFromQrPayload(data);
       const { host, code } = parsePairingUrl(pairingUrl);
       setConfirmedOrigin(null);
@@ -306,6 +382,63 @@ function PairingForm({
         }}
       >
         <View collapsable={false} className="gap-6.5">
+          {migrationBatch ? (
+            <View
+              collapsable={false}
+              className="gap-3 rounded-[26px] border border-border-subtle bg-grouped-card p-4"
+            >
+              <Text className="text-base font-t3-semibold text-foreground">
+                {migrationBatch.running
+                  ? gt`Pairing AK Code devices…`
+                  : gt`Device migration complete`}
+              </Text>
+              <View collapsable={false} className="gap-2">
+                {migrationBatch.items.map((item) => (
+                  <View
+                    key={item.pairingUrl}
+                    collapsable={false}
+                    className="flex-row items-center justify-between gap-2"
+                  >
+                    <View collapsable={false} className="min-w-0 flex-1">
+                      <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
+                        {item.label}
+                      </Text>
+                      {item.error ? (
+                        <Text className="text-xs text-danger-foreground" numberOfLines={2}>
+                          {item.error}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text className="text-xs text-foreground-muted">
+                      {item.status === "paired"
+                        ? gt`Paired`
+                        : item.status === "pairing"
+                          ? gt`Pairing…`
+                          : item.status === "failed"
+                            ? gt`Failed`
+                            : gt`Waiting`}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+              {!migrationBatch.running ? (
+                <View collapsable={false} className="flex-row gap-2 pt-1">
+                  {migrationBatch.items.some((item) => item.status === "failed") ? (
+                    <Button
+                      label={gt`Retry failed`}
+                      onPress={() => {
+                        const failed = migrationBatch.items.filter(
+                          (item) => item.status === "failed",
+                        );
+                        void runMigrationBatch(failed);
+                      }}
+                    />
+                  ) : null}
+                  <Button tone="primary" label={gt`Done`} onPress={() => finishPairing(true)} />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           {signInFirst ? signIn : null}
           {tailscale ? (
             <TailscaleSetup

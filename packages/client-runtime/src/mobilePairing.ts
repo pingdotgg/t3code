@@ -15,7 +15,23 @@ const MOBILE_PAIRING_DEEP_LINK_PROTOCOLS = new Set([
   "t3code-preview:",
   "t3nitro:",
   "t3nitro-dev:",
+  "akcode:",
+  "akcode-dev:",
+  "akcode-preview:",
+  "akcode-nitro:",
 ]);
+
+const MAX_MIGRATION_BUNDLE_ENTRIES = 16;
+
+export interface MobileMigrationBundleEntry {
+  readonly label: string;
+  readonly pairingUrl: string;
+}
+
+export interface MobileMigrationBundle {
+  readonly version: 1;
+  readonly entries: ReadonlyArray<MobileMigrationBundleEntry>;
+}
 
 // A service on the LAN can say anything. Only a complete, ASCII MagicDNS name and
 // its SRV port can become a suggestion. Never use the instance name or an advertised URL.
@@ -208,4 +224,68 @@ export function readMobilePairingPayload(payload: string): string {
   } catch {}
 
   return trimmed;
+}
+
+function normalizeMigrationEntry(
+  rawLabel: unknown,
+  rawUrl: unknown,
+): MobileMigrationBundleEntry | null {
+  if (typeof rawUrl !== "string") return null;
+  const trimmedUrl = rawUrl.trim();
+  if (!trimmedUrl) return null;
+  const parsed = parsePairingUrl(trimmedUrl);
+  if (!parsed.host || !parsed.code) return null;
+  const address = mobilePairingAddress(parsed.host);
+  if (!address) return null;
+  const pairingUrl = buildPairingUrl(address.origin, parsed.code);
+  const label =
+    typeof rawLabel === "string" && rawLabel.trim().length > 0
+      ? rawLabel.trim().slice(0, 64)
+      : address.origin.replace(/^https?:\/\//, "");
+  return { label, pairingUrl };
+}
+
+/** Encodes multiple direct/Tailscale pairing URLs into one compact QR payload for AK Code Mobile. */
+export function buildMobileMigrationQrPayload(
+  entries: ReadonlyArray<MobileMigrationBundleEntry>,
+): string {
+  const seenOrigins = new Set<string>();
+  const rows: Array<readonly [string, string]> = [];
+  for (const entry of entries) {
+    if (rows.length >= MAX_MIGRATION_BUNDLE_ENTRIES) break;
+    const normalized = normalizeMigrationEntry(entry.label, entry.pairingUrl);
+    if (!normalized) continue;
+    const origin = mobilePairingAddress(parsePairingUrl(normalized.pairingUrl).host)?.origin;
+    if (!origin || seenOrigins.has(origin)) continue;
+    seenOrigins.add(origin);
+    rows.push([normalized.label, normalized.pairingUrl]);
+  }
+  return JSON.stringify({ akcodeMigration: 1, d: rows });
+}
+
+/** Parses an AK Code multi-device migration QR bundle, or returns null for normal single-device payloads. */
+export function parseMobileMigrationQrPayload(payload: string): MobileMigrationBundle | null {
+  const trimmed = payload.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    if (record.akcodeMigration !== 1 || !Array.isArray(record.d)) return null;
+    const seenOrigins = new Set<string>();
+    const entries: Array<MobileMigrationBundleEntry> = [];
+    for (const item of record.d) {
+      if (entries.length >= MAX_MIGRATION_BUNDLE_ENTRIES) break;
+      if (!Array.isArray(item) || item.length < 2) continue;
+      const normalized = normalizeMigrationEntry(item[0], item[1]);
+      if (!normalized) continue;
+      const origin = mobilePairingAddress(parsePairingUrl(normalized.pairingUrl).host)?.origin;
+      if (!origin || seenOrigins.has(origin)) continue;
+      seenOrigins.add(origin);
+      entries.push(normalized);
+    }
+    return entries.length > 0 ? { version: 1, entries } : null;
+  } catch {
+    return null;
+  }
 }
