@@ -736,3 +736,10 @@ export function writeSecretRequestDraft(key: string, draft: SecretRequestDraft):
 export function clearSecretRequestDraft(key: string): void {
   secretRequestDrafts.delete(key);
 }
+
+export function clearSecretRequestDraftsEnvironment(environmentId: string): void {
+  const prefix = `${environmentId}\u0000`;
+  for (const key of secretRequestDrafts.keys()) {
+    if (key.startsWith(prefix)) secretRequestDrafts.delete(key);
+  }
+}
