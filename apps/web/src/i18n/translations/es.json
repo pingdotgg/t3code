@@ -2513,6 +2513,8 @@
   "897828fd7229e34a": "Grok, Composer y Auto usan esta asignación.",
   "d434264a12bbb47c": "Otros modelos",
   "8fd193dc021bfb86": "Asignación de uso para modelos de terceros como Claude, GPT y Gemini.",
+  "cd69e8e215d7aac8": "Gasto del equipo",
+  "2931bfb53e4b6744": [["used"], " de ", ["limit"], " gastados · Quedan ", ["remaining"]],
   "0f3a7823d6ec8641": [["provider"], " en ", ["environment"]],
   "bab82f0afb2e27af": "Permite el acceso al uso para mostrar los límites de este agente.",
   "8d4299c18369f2e4": "Esta cuenta no tiene límites de suscripción.",

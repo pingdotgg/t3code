@@ -2477,6 +2477,8 @@
   "897828fd7229e34a": "Grok, Composer e Auto usam esta cota.",
   "d434264a12bbb47c": "Outros modelos",
   "8fd193dc021bfb86": "Cota de uso para modelos de terceiros, como Claude, GPT e Gemini.",
+  "cd69e8e215d7aac8": "Gastos da equipe",
+  "2931bfb53e4b6744": [["used"], " de ", ["limit"], " gastos · Restam ", ["remaining"]],
   "0f3a7823d6ec8641": [["provider"], " em ", ["environment"]],
   "bab82f0afb2e27af": "Permita o acesso ao uso para mostrar os limites deste agente.",
   "8d4299c18369f2e4": "Esta conta não tem limites de assinatura.",

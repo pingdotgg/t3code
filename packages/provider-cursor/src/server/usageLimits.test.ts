@@ -59,7 +59,16 @@ describe("Cursor usage limits", () => {
                 Response.json(
                   request.url.endsWith("/auth/exchange_user_api_key")
                     ? { accessToken: "api-key-access-token" }
-                    : { planUsage: { totalPercentUsed: 37 } },
+                    : {
+                        planUsage: { totalPercentUsed: 37 },
+                        spendLimitUsage: {
+                          limitType: "team",
+                          pooledLimit: "100000",
+                          pooledUsed: 12500,
+                          pooledRemaining: "87500",
+                          individualUsed: 900,
+                        },
+                      },
                 ),
               ),
             );
@@ -73,9 +82,80 @@ describe("Cursor usage limits", () => {
           "Bearer api-key-access-token",
         ],
       ]);
-      expect(limits.windows[0]?.usedPercent).toBe(37);
+      expect(limits.windows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "totalPercentUsed", usedPercent: 37 }),
+          expect.objectContaining({
+            id: "teamSpend",
+            label: "Team spend",
+            usedPercent: 12.5,
+            spend: { usedCents: 12500, limitCents: 100000 },
+          }),
+        ]),
+      );
     }),
   );
+
+  it("derives team spend from remaining cents and ignores non-team or invalid budgets", () => {
+    const fromRemaining = cursorUsageResponseToLimits(
+      {
+        billingCycleEnd: "1789876386000",
+        planUsage: { totalPercentUsed: 20 },
+        spendLimitUsage: {
+          limitType: "team",
+          pooledLimit: "50000",
+          pooledRemaining: "12500",
+        },
+      },
+      checkedAt,
+    );
+    expect(fromRemaining.windows).toEqual(
+      expect.arrayContaining([
+        {
+          id: "teamSpend",
+          kind: "monthly",
+          label: "Team spend",
+          usedPercent: 75,
+          resetsAt: "2026-09-20T03:53:06.000Z",
+          spend: { usedCents: 37500, limitCents: 50000 },
+        },
+      ]),
+    );
+
+    const overBudget = cursorUsageResponseToLimits(
+      {
+        spendLimitUsage: {
+          limitType: "team",
+          pooledLimit: 10000,
+          pooledUsed: 12500,
+        },
+      },
+      checkedAt,
+    );
+    expect(overBudget.windows).toEqual([
+      {
+        id: "teamSpend",
+        kind: "monthly",
+        label: "Team spend",
+        usedPercent: 100,
+        spend: { usedCents: 12500, limitCents: 10000 },
+      },
+    ]);
+
+    for (const spendLimitUsage of [
+      { limitType: "user", pooledLimit: 10000, pooledUsed: 500 },
+      { limitType: "team", pooledLimit: 0, pooledUsed: 0 },
+      { limitType: "team", pooledLimit: 10000, pooledRemaining: 12000 },
+      { limitType: "team", pooledLimit: "bad", pooledUsed: 100 },
+      null,
+    ]) {
+      const limits = cursorUsageResponseToLimits(
+        { planUsage: { totalPercentUsed: 42 }, spendLimitUsage },
+        checkedAt,
+      );
+      expect(limits.windows.map((window) => window.id)).toEqual(["totalPercentUsed"]);
+    }
+  });
 
   it.effect("does not send an API key to a custom endpoint", () =>
     Effect.gen(function* () {

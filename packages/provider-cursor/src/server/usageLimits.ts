@@ -15,7 +15,23 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 import { DEFAULT_CURSOR_API_ENDPOINT, exchangeCursorApiKey } from "./apiKey.ts";
 
+// Cursor returns a mix of numeric and string cents. A missing or invalid team
+// budget must not discard the account's included plan allowances.
+const Cents = Schema.Union([Schema.Number, Schema.NumberFromString]).check(
+  Schema.isInt(),
+  Schema.isGreaterThanOrEqualTo(0),
+);
+const decodeTeamSpend = Schema.decodeUnknownOption(
+  Schema.Struct({
+    limitType: Schema.Literal("team"),
+    pooledLimit: Cents.check(Schema.isGreaterThan(0)),
+    pooledUsed: Schema.optional(Cents),
+    pooledRemaining: Schema.optional(Cents),
+  }),
+);
+
 const CursorUsageResponse = Schema.Struct({
+  spendLimitUsage: Schema.optional(Schema.Unknown),
   billingCycleStart: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
   billingCycleEnd: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
   planUsage: Schema.optional(
@@ -42,6 +58,11 @@ export function cursorUsageResponseToLimits(
     resetsAt && cycleStart > 0
       ? Math.round((Number(response.billingCycleEnd) - cycleStart) / 60_000)
       : 0;
+  const cycle = {
+    kind: "monthly" as const,
+    ...(resetsAt ? { resetsAt } : {}),
+    ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
+  };
   const windows: ServerProviderUsageWindow[] = [];
   if (response.planUsage) {
     for (const { id, label } of CURSOR_USAGE_WINDOWS) {
@@ -49,11 +70,24 @@ export function cursorUsageResponseToLimits(
       if (usedPercent === undefined || !Number.isFinite(usedPercent)) continue;
       windows.push({
         id,
-        kind: "monthly",
+        ...cycle,
         label,
         usedPercent: clampPercent(usedPercent),
-        ...(resetsAt ? { resetsAt } : {}),
-        ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
+      });
+    }
+  }
+  const team = decodeTeamSpend(response.spendLimitUsage);
+  if (Option.isSome(team)) {
+    const { pooledLimit: limitCents, pooledUsed, pooledRemaining } = team.value;
+    const usedCents =
+      pooledUsed ?? (pooledRemaining === undefined ? undefined : limitCents - pooledRemaining);
+    if (usedCents !== undefined && usedCents >= 0) {
+      windows.push({
+        ...cycle,
+        id: "teamSpend",
+        label: "Team spend",
+        usedPercent: clampPercent((usedCents / limitCents) * 100),
+        spend: { usedCents, limitCents },
       });
     }
   }
