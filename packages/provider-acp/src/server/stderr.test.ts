@@ -69,27 +69,38 @@ describe("AcpStderr", () => {
   });
 
   it.each([
-    ["x-api-key: made-up-api-", "key-value\nError: could not start\n"],
-    ["x-api-", "key:\nmade-up-api-key-value\nError: could not start\n"],
-    ["x-api-key:\n", "made-up-api-key-value\nError: could not start\n"],
-    ["x-api-key: made-up-api-key-value\n", "Error: could not start\n"],
-    [
-      '["x-api-key: made-up-api-',
-      `key-value","Authorization: Token key-value"${',"b"'.repeat(990)},"Error: could not start"]`,
-    ],
-    [
-      String.raw`["x-api-key: \\\"made"'-up-api-`,
-      String.raw`key-value'\\\""${',"b"'.repeat(990)},"Error: could not start"]`,
-    ],
-    [
-      String.raw`["x-api-key:","Authorization: Token \"made-up-`,
-      String.raw`key-value=\"","Authorization:","Error: could not start"${',"b"'.repeat(990)}]`,
-    ],
-  ])("redacts credentials in long output cut after %j", (before, after) => {
+    `x-api-key: made"',up-key-value`,
+    `["x-api-key: made-up","Authorization: Token key-value"]`,
+    `["Authorization: Token made-up","x-api-key: key-value"]`,
+    `Authorization: Bearer "key-value"`,
+    `Authorization: key-value`,
+    `Authorization: AWS4-HMAC-SHA256 Credential=made-up, SignedHeaders=host, Signature=key-value`,
+    `Authorization: Digest username="made up", realm="a b", response="key-value"`,
+  ])("redacts the whole credential in %s", (line) => {
+    const excerpt = sanitizeAcpStderrExcerpt(`${line}\nError: could not start`, "/Users/ada", {});
+
+    expect(excerpt).not.toContain("key-value");
+    expect(excerpt).toContain("\nError: could not start");
+  });
+
+  it.each([
+    ["x-api-key: made-up-", "key-value\nError: could not start\n"],
+    ["x-api-key:\n", "key-value\nError: could not start\n"],
+  ])("redacts a credential when the excerpt starts after %j", (before, after) => {
     const tail = appendAcpStderrTail(before, after.padEnd(4_096, "!"));
     const excerpt = sanitizeAcpStderrExcerpt(tail, "/Users/ada", {});
 
+    expect(excerpt.length).toBeLessThanOrEqual(4_096);
     expect(excerpt).not.toContain("key-value");
     expect(excerpt).toContain("Error: could not start");
+  });
+
+  it("drops a credential that is longer than the output held", () => {
+    const tail = appendAcpStderrTail(
+      "x-api-key: ",
+      `${"k".repeat(20_000)}\nError: could not start`,
+    );
+
+    expect(sanitizeAcpStderrExcerpt(tail, "/Users/ada", {})).toBe("Error: could not start");
   });
 });
