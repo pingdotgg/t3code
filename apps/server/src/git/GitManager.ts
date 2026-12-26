@@ -641,6 +641,23 @@ export function matchesBranchHeadContext(
   return true;
 }
 
+/**
+ * Whether the pull request is from this branch and inside its remote's repository. A branch with
+ * another name than its upstream may only have been cut from it.
+ */
+function isWithinHeadRepository(
+  pr: PullRequestInfo,
+  headContext: Pick<BranchHeadContext, "localBranch" | "headBranch" | "headRemoteUrlKey">,
+): boolean {
+  return (
+    pr.isCrossRepository === false &&
+    pr.headRefName === headContext.headBranch &&
+    headContext.localBranch === headContext.headBranch &&
+    headContext.headRemoteUrlKey !== null &&
+    headContext.headRemoteUrlKey === pullRequestRepositoryKey(pr.url)
+  );
+}
+
 function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
   return {
     number: summary.number,
@@ -2636,8 +2653,11 @@ export const make = Effect.gen(function* () {
     cwd: string,
     headContext: Pick<
       BranchHeadContext,
+      | "localBranch"
       | "headBranch"
       | "headSelectors"
+      | "preferredHeadSelector"
+      | "headRemoteUrlKey"
       | "headRepositoryNameWithOwner"
       | "headRepositoryOwnerLogin"
       | "isCrossRepository"
@@ -2645,6 +2665,8 @@ export const make = Effect.gen(function* () {
     >,
     ownerHeadSelector?: string,
     baseBranch?: string,
+    /** The head is the one a pull request is about to be created from, not a guess for status. */
+    creating = false,
   ) {
     const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
@@ -2652,6 +2674,7 @@ export const make = Effect.gen(function* () {
       const pullRequests = yield* provider.listChangeRequests({
         cwd,
         headSelector,
+        targetHeadSelector: headContext.preferredHeadSelector,
         state: "open",
         // Filtering by base happens after the host's limit, so one result can hide the match.
         limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
@@ -2660,7 +2683,10 @@ export const make = Effect.gen(function* () {
 
       const firstPullRequest = normalizedPullRequests.find(
         (pullRequest) =>
-          matchesBranchHeadContext(pullRequest, headContext) &&
+          (matchesBranchHeadContext(pullRequest, headContext) ||
+            (creating &&
+              provider.kind === "github" &&
+              isWithinHeadRepository(pullRequest, headContext))) &&
           (baseBranch === undefined || pullRequest.baseRefName === baseBranch),
       );
       if (firstPullRequest) {
@@ -2732,6 +2758,7 @@ export const make = Effect.gen(function* () {
       const read = provider.listChangeRequests({
         cwd,
         headSelector,
+        targetHeadSelector: headContext.preferredHeadSelector,
         state: "all",
         limit: probe.limit,
       });
@@ -3290,7 +3317,7 @@ export const make = Effect.gen(function* () {
           )
         : Effect.succeed({ baseBranch: requestedBase, baseRef: requestedBase });
     // A head can have open PRs into several bases; only one into the requested base is this PR.
-    const findExisting = findOpenPr(cwd, headContext, undefined, requestedBase).pipe(
+    const findExisting = findOpenPr(cwd, headContext, undefined, requestedBase, true).pipe(
       Effect.map((existing) =>
         existing === null
           ? null
@@ -3392,7 +3419,7 @@ export const make = Effect.gen(function* () {
     // The PR already exists at this point, so a failed lookup only loses its metadata.
     const created =
       answered === undefined
-        ? yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
+        ? yield* findOpenPr(cwd, headContext, undefined, baseBranch, true).pipe(
             Effect.catch((error) =>
               Effect.logWarning("GitManager.runPrStep lookup after create failed", {
                 provider: provider.kind,

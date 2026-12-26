@@ -4982,6 +4982,63 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("create_pr opens the PR a branch already has in upstream, but not its base's", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const upstreamDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", "git@github.com:octocat/web.git"]);
+      yield* runGit(repoDir, ["remote", "add", "upstream", upstreamDir]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/shared"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "shared.txt"), "shared\n");
+      yield* runGit(repoDir, ["add", "shared.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Shared commit"]);
+      yield* runGit(repoDir, ["push", "-u", "upstream", "feature/shared"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "upstream",
+        "git@github.com:acme/template.git",
+        upstreamDir,
+      );
+
+      const { service, calls } = createFakeSourceControlProvider({
+        prListOtherwise: [
+          {
+            number: 7,
+            title: "Shared",
+            url: "https://github.com/acme/template/pull/7",
+            baseRefName: "trunk",
+            headRefName: "feature/shared",
+            state: "open",
+            isCrossRepository: false,
+            headRepositoryNameWithOwner: "acme/template",
+            headRepositoryOwnerLogin: "acme",
+          },
+        ],
+      });
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...service,
+          // Each repository takes its own branches, so only the head tells where to look.
+          createsChangeRequestsIn: () => Effect.succeed(true),
+          listChangeRequests: (input) =>
+            input.targetHeadSelector === "acme:feature/shared"
+              ? service.listChangeRequests(input)
+              : Effect.succeed([]),
+        },
+      });
+
+      const existing = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+      expect(existing.pr).toMatchObject({ status: "opened_existing", number: 7 });
+      expect(created(calls)).toEqual([]);
+
+      yield* runGit(repoDir, ["checkout", "-b", "feature/next", "upstream/feature/shared"]);
+      expect(yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/next" })).toBeNull();
+      const next = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+      expect(next.pr.status).toBe("created");
+    }),
+  );
+
   it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

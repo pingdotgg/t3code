@@ -1139,9 +1139,12 @@ it.effect.each([
         title: "PR",
         bodyFile,
       });
-      // Lookups ignore the head's owner, who can own both repositories.
-      yield* provider.listChangeRequests({ ...input, headSelector: "acme:main", state: "open" });
+      // A lookup follows the head it is for. Its own selector can name an owner of both repositories.
+      const lookup = { ...input, headSelector: "acme:main", state: "open" } as const;
+      yield* provider.listChangeRequests({ ...lookup, targetHeadSelector: headSelector });
+      yield* provider.listChangeRequests(lookup);
       assert.deepStrictEqual(targets, [
+        `${host}/repos/${expected}/pulls`,
         `${host}/repos/${expected}/pulls`,
         `${host}/repos/${unrelated ? "me/web" : "acme/web"}/pulls`,
       ]);

@@ -766,12 +766,12 @@ export const make = Effect.gen(function* () {
     readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
     readonly host?: string | undefined;
     readonly repository?: string | undefined;
+    readonly targetHeadSelector?: string | undefined;
     readonly allowReserve: boolean;
   }) {
-    // Without the head: an owner of both an unrelated `upstream` and origin would send a lookup for
-    // origin's branch to `upstream`.
-    const { headSelector: _, ...checkout } = input;
-    const base = yield* resolveRepository(checkout);
+    // Not by `headSelector`: an owner of both an unrelated `upstream` and origin would send a lookup
+    // for origin's branch to `upstream`.
+    const base = yield* resolveRepository({ ...input, headSelector: input.targetHeadSelector });
     const locator =
       input.repository === undefined
         ? base
@@ -1338,6 +1338,7 @@ export const make = Effect.gen(function* () {
               host: contextHost(input.context),
               context: input.context,
               repository: input.repository,
+              targetHeadSelector: input.targetHeadSelector,
               allowReserve,
             }),
           ),
