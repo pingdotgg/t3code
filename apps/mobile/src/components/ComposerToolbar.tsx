@@ -169,6 +169,7 @@ export function ComposerToolbarScroller(props: {
   readonly fadeSurface?: "card" | "sheet";
   readonly contentPaddingRight?: number;
 }) {
+  const paddingRight = props.contentPaddingRight ?? 1;
   const metricsRef = useRef({
     contentWidth: 0,
     offsetX: 0,
@@ -184,15 +185,17 @@ export function ComposerToolbarScroller(props: {
   const updateScrollEdges = useCallback(() => {
     const metrics = metricsRef.current;
     const maxOffset = Math.max(0, metrics.contentWidth - metrics.viewportWidth);
+    metrics.offsetX = Math.max(0, Math.min(metrics.offsetX, maxOffset));
     const showLeftFade = metrics.offsetX > COMPOSER_TOOLBAR_SCROLL_EPSILON;
-    const showRightFade = metrics.offsetX < maxOffset - COMPOSER_TOOLBAR_SCROLL_EPSILON;
+    const showRightFade =
+      maxOffset - metrics.offsetX > Math.max(paddingRight, COMPOSER_TOOLBAR_SCROLL_EPSILON);
     if (metrics.showLeftFade === showLeftFade && metrics.showRightFade === showRightFade) {
       return;
     }
     metrics.showLeftFade = showLeftFade;
     metrics.showRightFade = showRightFade;
     setScrollEdges({ showLeftFade, showRightFade });
-  }, []);
+  }, [paddingRight]);
 
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -239,7 +242,7 @@ export function ComposerToolbarScroller(props: {
           justifyContent: props.align === "end" ? "flex-end" : undefined,
           gap: COMPOSER_TOOLBAR_GAP,
           paddingLeft: 0,
-          paddingRight: props.contentPaddingRight ?? 1,
+          paddingRight,
         }}
       >
         {props.children}
