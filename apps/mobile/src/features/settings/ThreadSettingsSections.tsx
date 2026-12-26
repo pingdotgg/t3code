@@ -1,3 +1,4 @@
+import { withMixedSwitchNote } from "@t3tools/client-runtime/scoped-switch";
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
@@ -33,7 +34,6 @@ import {
   managedSettingReason,
   resolveMobileSettingsTargets,
   uniformMobileSetting,
-  withMixedSwitchNote,
 } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {

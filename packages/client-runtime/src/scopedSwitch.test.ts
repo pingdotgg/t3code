@@ -2,7 +2,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "@effect/vitest";
 
-import { mixedSettingNote } from "./scopedSwitch.ts";
+import { mixedSettingNote, withMixedSwitchNote } from "./scopedSwitch.ts";
 
 const target = (label: string, on: boolean, project: string | null = null) => ({
   environmentId: EnvironmentId.make(label),
@@ -52,5 +52,21 @@ describe("mixedSettingNote", () => {
         ),
       ),
     ).toBe("On for laptop (code/app) · Off for laptop (work/app-wt), vps");
+  });
+
+  it("keeps a switch row's text and adds the note on its own line only while mixed", () => {
+    const targets = [
+      {
+        environment: target("laptop", true),
+        projectId: null,
+        settings: { days: 7 as number | null },
+      },
+      { environment: target("vps", true), projectId: null, settings: { days: null } },
+    ];
+    const text = (row: string | undefined, on: (settings: { days: number | null }) => boolean) =>
+      plain(withMixedSwitchNote(row, targets, on, [], mSource) ?? null);
+    expect(text(undefined, ({ days }) => days !== null)).toBe("On for laptop · Off for vps");
+    expect(text("Why.", ({ days }) => days !== null)).toBe("Why.\nOn for laptop · Off for vps");
+    expect(text("Why.", () => true)).toBe("Why.");
   });
 });

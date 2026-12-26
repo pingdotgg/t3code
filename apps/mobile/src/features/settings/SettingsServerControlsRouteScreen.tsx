@@ -1,3 +1,4 @@
+import { withMixedSwitchNote } from "@t3tools/client-runtime/scoped-switch";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
@@ -48,7 +49,6 @@ import {
   planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
   uniformMobileSetting,
-  withMixedSwitchNote,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";

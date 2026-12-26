@@ -1,4 +1,3 @@
-import { mixedSettingNote } from "@t3tools/client-runtime/scoped-switch";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
@@ -116,27 +115,6 @@ export function uniformMobileSetting<K extends keyof ServerSettings>(
   if (!reference) return null;
   const value = reference.settings[key];
   return targets.every((target) => target.settings[key] === value) ? value : null;
-}
-
-/** `subtitle`, then on its own line where a switch whose targets differ is on and off. */
-export function withMixedSwitchNote(
-  subtitle: string | undefined,
-  targets: readonly ScopedMobileSettingsTarget[],
-  on: (settings: ServerSettings) => boolean,
-  checkouts: Parameters<typeof mixedSettingNote>[1],
-  resolve: MessageResolver,
-): string | undefined {
-  const note = mixedSettingNote(
-    targets.map(({ environment, projectId, settings }) => ({
-      environmentId: environment.environmentId,
-      projectId,
-      label: environment.label,
-      on: on(settings),
-    })),
-    checkouts,
-    resolve,
-  );
-  return note === null ? subtitle : subtitle === undefined ? note : `${subtitle}\n${note}`;
 }
 
 export function planMobileScopedSettingsClear(

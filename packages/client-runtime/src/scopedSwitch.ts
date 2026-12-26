@@ -138,3 +138,31 @@ export function mixedSettingNote(
   };
   return resolve(msg`On for ${{ on: names(true) }} · Off for ${{ off: names(false) }}`);
 }
+
+/**
+ * A switch row's text, then on its own line where the switch is on and off while its targets
+ * differ.
+ */
+export function withMixedSwitchNote<Settings>(
+  text: string | undefined,
+  targets: ReadonlyArray<{
+    readonly environment: { readonly environmentId: EnvironmentId; readonly label: string };
+    readonly projectId: ProjectId | null;
+    readonly settings: Settings;
+  }>,
+  on: (settings: Settings) => boolean,
+  checkouts: Parameters<typeof mixedSettingNote>[1],
+  resolve: M,
+): string | undefined {
+  const note = mixedSettingNote(
+    targets.map(({ environment, projectId, settings }) => ({
+      environmentId: environment.environmentId,
+      projectId,
+      label: environment.label,
+      on: on(settings),
+    })),
+    checkouts,
+    resolve,
+  );
+  return note === null ? text : text === undefined ? note : `${text}\n${note}`;
+}
