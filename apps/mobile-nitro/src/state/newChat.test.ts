@@ -119,7 +119,11 @@ import {
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { addPullRequestContext } from "./reviewComments.ts";
+import {
+  addPullRequestContext,
+  addReviewComment,
+  pendingReviewCommentsAtom,
+} from "./reviewComments.ts";
 
 const lastUsed = {
   instanceId: "claudeAgent",
@@ -243,6 +247,41 @@ it("drops the pull request when the project cannot take a worktree", async () =>
   await send({ isGitRepo: false });
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ workspaceMode: "local" });
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();
+});
+
+it("clears pending file quotes when switching projects or environments, but keeps them on the same project", async () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+  const fileTarget = {
+    sectionId: "file:alpha.ts",
+    sectionTitle: "File comment",
+    filePath: "alpha.ts",
+    startIndex: 0,
+    endIndex: 0,
+    lines: [
+      {
+        change: "context" as const,
+        oldLineNumber: 1,
+        newLineNumber: 1,
+        oldPosition: 1,
+        newPosition: 1,
+        content: "export const PROJECT_ALPHA = true;",
+      },
+    ],
+  };
+
+  expect(addReviewComment(ref, fileTarget, "")).toBe(true);
+  updateNewChat({ workspaceMode: "local", baseBranch: "main" });
+  expect(appAtomRegistry.get(pendingReviewCommentsAtom(ref))).toHaveLength(1);
+
+  updateNewChat({ projectId: ProjectId.make("project-b") });
+  expect(appAtomRegistry.get(pendingReviewCommentsAtom(ref))).toEqual([]);
+  await send();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ text: "hello" });
+  expect(enqueueNewChat.mock.calls[0]?.[0]?.context).toBeUndefined();
+
+  expect(addReviewComment(ref, fileTarget, "")).toBe(true);
+  updateNewChat({ environmentId: EnvironmentId.make("other"), projectId: null });
+  expect(appAtomRegistry.get(pendingReviewCommentsAtom(ref))).toEqual([]);
 });
 
 it("keeps the pull request chip for retry when the outbox could not be read", async () => {
