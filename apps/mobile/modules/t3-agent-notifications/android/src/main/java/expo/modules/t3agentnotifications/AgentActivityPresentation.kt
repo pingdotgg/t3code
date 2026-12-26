@@ -23,8 +23,8 @@ internal enum class ActivityPhase(
   APPROVAL(
     "Approval",
     "Approval needed",
-    "Approve",
-    "Approve",
+    "Review",
+    "Review",
     R.color.agent_activity_attention
   ),
   INPUT(

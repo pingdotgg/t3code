@@ -334,12 +334,13 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       "Approval $title · Project",
       card.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
     )
-    assertEquals(listOf("Approve", "Dismiss"), card.actions.map { it.title.toString() })
+    assertEquals(listOf("Review", "Dismiss"), card.actions.map { it.title.toString() })
+    assertEquals(card.contentIntent, card.actions[0].actionIntent)
     assertEquals(
       "t3code-dev://threads/environment/thread",
       shadowOf(card.actions[0].actionIntent).savedIntent.dataString
     )
-    assertEquals("Approve", card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
+    assertEquals("Review", card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
 
     AgentNotifications.receive(
       context,
@@ -695,7 +696,7 @@ class AgentNotificationChannelsTest {
       )
     )
     val card = manager.activeNotifications.single().notification
-    assertEquals("Approve", card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
+    assertEquals("Review", card.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
 
     val finished = running + mapOf(
       "active" to "false",
