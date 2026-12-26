@@ -1,5 +1,5 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts";
+import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts/git";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -248,6 +248,7 @@ describe("refSearchMatches", () => {
     expect(refSearchMatches("fix/cafe\u0301", "CAF\u00c9")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9", "cafe\u0301")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9\u0327", "caf\u00e9")).toBe(true);
+    expect(refSearchMatches("feat/caf\u00e9-bar", "cafe-bar")).toBe(true);
   });
 });
 
@@ -358,14 +359,14 @@ describe("branchNameFromTitle", () => {
 });
 
 describe("formatGeneratedBranchName", () => {
-  it.each([[" Team / Jules.lock/", "Team/Jules-lock/add-search"]])(
-    "normalizes invalid static prefix %s",
-    (prefix, expected) => {
-      expect(
-        formatGeneratedBranchName("Add Search", { mode: "static", prefix, instructions: "" }),
-      ).toBe(expected);
-    },
-  );
+  it.each([
+    [" Team / Jules.lock/", "Team/Jules-lock/add-search"],
+    ["Équipe/ışık", "Equipe/isik/add-search"],
+  ])("normalizes invalid static prefix %s", (prefix, expected) => {
+    expect(
+      formatGeneratedBranchName("Add Search", { mode: "static", prefix, instructions: "" }),
+    ).toBe(expected);
+  });
   it("uses the model's semantic prefix without the stored static prefix", () => {
     expect(
       formatGeneratedBranchName("feat/Add Search", {

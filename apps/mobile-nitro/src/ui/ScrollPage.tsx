@@ -26,12 +26,14 @@ const renderers: ListRenderers<Blocks> = {
   block: ({ item }) => (
     <View
       layout={{
-        paddingBottom: item.data.gap,
+        gap: item.data.gap,
         paddingLeft: item.data.inset,
         paddingRight: item.data.inset,
       }}
     >
       {item.data.node}
+      {/* The gap is between two views, so a block that renders nothing takes no space. */}
+      <View layout={{ height: 0 }} />
     </View>
   ),
 };

@@ -1,8 +1,6 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ThreadShell,
-  ServerProvider,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
@@ -61,7 +59,7 @@ const SIGNS_IN_TO_VENDOR: Readonly<Record<string, (type: string | undefined) => 
 // A custom endpoint serves whatever names its owner chose, and so can one that could not be read.
 // A list that is not from a complete, ready probe can still hold such names: the registry keeps
 // earlier models when a probe fails.
-const listsVendorModels = ({ driver, auth, status, modelsIncomplete }: ServerProvider) =>
+export const listsVendorModels = ({ driver, auth, status, modelsIncomplete }: ServerProvider) =>
   status === "ready" &&
   modelsIncomplete !== true &&
   auth.endpoint === undefined &&
@@ -121,14 +119,14 @@ export function modelLabel(
   return catalogSlug(providers, driver, model) ?? `custom:${driver}`;
 }
 
-function catalogSlug(providers: ReadonlyArray<ServerProvider>, driver: string, model: string) {
+/** The ids a catalog can list a reported model under: without its vendor, date or effort. */
+export function modelIdCandidates(model: string): ReadonlyArray<string> {
   const leaf = model.slice(model.lastIndexOf("/") + 1);
-  const candidates = [
-    model,
-    leaf,
-    leaf.replace(DATED_SNAPSHOT, ""),
-    leaf.replace(EFFORT_SUFFIX, ""),
-  ];
+  return [model, leaf, leaf.replace(DATED_SNAPSHOT, ""), leaf.replace(EFFORT_SUFFIX, "")];
+}
+
+function catalogSlug(providers: ReadonlyArray<ServerProvider>, driver: string, model: string) {
+  const candidates = modelIdCandidates(model);
   for (const candidate of candidates) {
     const label = MANIFEST_LABELS.get(candidate);
     if (label !== undefined) return label;

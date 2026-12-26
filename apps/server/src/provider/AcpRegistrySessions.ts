@@ -1,18 +1,15 @@
 import {
   AcpRegistryOperationError,
-  CommandId,
-  ThreadId,
   type AcpRegistryDeleteSessionInput,
   type AcpRegistryDeleteSessionResult,
   type AcpRegistryImportSessionInput,
   type AcpRegistryImportSessionResult,
   type AcpRegistryListSessionsInput,
   type AcpRegistryListSessionsResult,
-  type Project,
-  type ProjectId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/acpRegistry";
+import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { Project } from "@t3tools/contracts/project";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -210,6 +207,22 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    const copyHistory = (threadId: ThreadId) =>
+      agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new AcpRegistryOperationError({
+              reason: "session_import_failed",
+              message:
+                cause._tag === "NativeHistoryUnsupportedError"
+                  ? "This agent can resume the session but cannot load its history."
+                  : "Could not import the ACP session history.",
+              threadId,
+              cause,
+            }),
+        ),
+        Effect.as({ threadId, imported: true } as const),
+      );
     if (existing !== null) {
       // A derived ID alone does not verify the native session binding for a cross-project repair.
       if (owner === null && existing.projectId !== input.projectId)
@@ -219,18 +232,7 @@ const make = Effect.gen(function* () {
         hasRun: existing.latestRunId !== null,
       });
       if (!repairing) return { threadId, imported: false } as const;
-      yield* agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "session_import_failed",
-              message: "Could not import the ACP session history.",
-              threadId,
-              cause,
-            }),
-        ),
-      );
-      return { threadId, imported: true } as const;
+      return yield* copyHistory(threadId);
     }
 
     const provider = (yield* providerRegistry.getProviders).find(
@@ -286,22 +288,8 @@ const make = Effect.gen(function* () {
         cause: launched.failure,
       });
     }
-    const launchedThreadId = launched.success.threadId;
     // The launched thread stays history-pending, so importing this session again repairs it.
-    yield* agentSessionImporter
-      .importNativeHistory({ threadId: launchedThreadId, workspaceRoot })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "session_import_failed",
-              message: "Could not import the ACP session history.",
-              threadId: launchedThreadId,
-              cause,
-            }),
-        ),
-      );
-    return { threadId: launchedThreadId, imported: true } as const;
+    return yield* copyHistory(launched.success.threadId);
   }, coordinator.withSessionMutation);
 
   const listSessions = Effect.fn("AcpRegistrySessions.listSessions")(function* (
