@@ -1,4 +1,4 @@
-/** A message that resumes a settled thread. Migration 185 has its partial index. */
+/** A message that resumes a settled thread. Migration 186 has its partial index. */
 export const resumingMessageCondition = (payload: string) =>
   `CASE WHEN json_valid(${payload}) THEN
     json_extract(${payload}, '$.createdBy') = 'user'
