@@ -814,6 +814,42 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("does not alert a usage-limit failure that is snoozed for auto-resume", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+
+      const runId = RunId.make("limited-run");
+      const failedAt = DateTime.makeUnsafe(NOW);
+      const resetAt = "2026-09-04T15:00:00.000Z";
+      const limited = shell({
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        usageLimitResetAt: resetAt,
+        latestRunId: runId,
+        latestRunCompletedAt: failedAt,
+      });
+      yield* Ref.set(currentShell, limited);
+      yield* relay.publishThread(THREAD_ID);
+
+      // The recovery sweep arms and snoozes the thread a few seconds after the run fails.
+      yield* TestClock.adjust("4 seconds");
+      yield* Ref.set(currentShell, {
+        ...limited,
+        snoozedAt: DateTime.add(failedAt, { seconds: 4 }),
+        snoozedUntil: DateTime.makeUnsafe(resetAt),
+        limitRecovery: { runId, resetAt, autoResume: true, snooze: true },
+      });
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+
+      assert.notInclude(
+        publications.map((publication) => publication.state?.phase),
+        "failed",
+      );
+    }),
+  );
+
   it.effect("publishes a side chat's result but not its running state", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
