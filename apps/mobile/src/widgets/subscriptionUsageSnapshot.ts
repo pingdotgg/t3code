@@ -1,4 +1,5 @@
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { usageLimitRows, type UsageLimitRow } from "@t3tools/client-runtime/state/usage";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -62,6 +63,8 @@ export interface SubscriptionUsageSnapshot {
       remaining: number;
       reset: string;
       accounts?: WidgetLimitAccount[];
+      /** The provider has other accounts, so a bar that stands alone names its own. */
+      multipleAccounts?: boolean;
     }>;
     expiresAt: number;
     totalWindows: number;
@@ -117,12 +120,13 @@ function clockLabel(at: number, from: number) {
   );
 }
 
-function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
-  const bases = window.columns.map((column) => accountName(column.account, resolve));
+function widgetAccountNames(accounts: readonly LimitAccount[], resolve: MessageResolver) {
+  const bases = accounts.map((account) => accountName(account, resolve));
   // Redacted initials can collide, and the widget keys segments by name.
   const taken = new Set(bases);
+  const names = new Map<LimitAccount, string>();
   const used = new Set<string>();
-  return window.columns.map((column, index) => {
+  accounts.forEach((account, index) => {
     const base = bases[index] ?? "";
     let name = base;
     if (used.has(name)) {
@@ -132,6 +136,17 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
       taken.add(name);
     }
     used.add(name);
+    names.set(account, name);
+  });
+  return names;
+}
+
+function widgetAccounts(
+  window: UsageLimitRow,
+  names: ReadonlyMap<LimitAccount, string>,
+): WidgetLimitAccount[] {
+  return window.columns.map((column) => {
+    const name = names.get(column.account) ?? "";
     const color = normalizeProviderAccentColor(column.account.accentColor);
     // expo-widgets cannot convert an explicit undefined into a Kotlin value.
     const account = { name, ...(color && { color }) };
@@ -251,7 +266,8 @@ function subscriptionUsageProps(
           ),
         );
         const fresh = Number.isFinite(expiresAt) && expiresAt > now;
-        const sortedWindows = [...pool.windows].sort(
+        const names = widgetAccountNames(pool.accounts, resolve);
+        const sortedWindows = usageLimitRows(pool).sort(
           (a, b) => a.remainingPercent - b.remainingPercent,
         );
         const selectedWindows = [
@@ -292,7 +308,8 @@ function subscriptionUsageProps(
                     ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
                     : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
                   : resolve(msg("Reset time unavailable")),
-                accounts: widgetAccounts(window, resolve),
+                accounts: widgetAccounts(window, names),
+                multipleAccounts: window.multipleAccounts,
               }))
             : [],
         };

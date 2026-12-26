@@ -288,14 +288,15 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     const fallback: WidgetLimitAccount = { name: line.provider, remaining: line.window.remaining };
     const listed = line.window.accounts ?? [];
     // Glance rows hold at most ten children: five segments and their gaps.
-    const accounts = listed.length > 0 && listed.length <= 5 ? listed : [fallback];
+    const fits = listed.length > 0 && listed.length <= 5;
+    const accounts = fits ? listed : [fallback];
     const safeBarWidth = Math.max(0, barWidth);
     const gap = 3;
     const segmentWidth = Math.max(
       0,
       (safeBarWidth - gap * (accounts.length - 1)) / accounts.length,
     );
-    const multi = accounts.length > 1;
+    const multi = fits && (listed.length > 1 || line.window.multipleAccounts === true);
     if (!multi) {
       const account = accounts[0] ?? fallback;
       return segment(

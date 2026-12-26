@@ -69,28 +69,30 @@ export function toggleUsageProvider(
 
 export type UsageLimitRow = ReturnType<typeof usageLimitRows>[number];
 
+/** Limit rows with a gap only for an account that has a column to line up with in another row. */
 export function usageLimitRows(pool: LimitPool, { showZeroSpendCap = false } = {}) {
-  const windows = displayLimitWindows(pool);
-  const shared = new Set<LimitAccount>();
-  for (const { members } of windows) {
-    if (members.length > 1) {
-      for (const { account } of members) shared.add(account);
-    }
+  const rows = displayLimitWindows(pool).map((row) => ({
+    ...row,
+    multipleAccounts: pool.accounts.length > 1,
+    filled: row.columns.filter(
+      ({ account, window }) =>
+        window !== null ||
+        (showZeroSpendCap && row.kind === "monthly" && account.limits.zeroSpendCap),
+    ),
+  }));
+  const aligned = new Set<LimitAccount>();
+  for (const { members } of rows) {
+    if (members.length > 1) for (const { account } of members) aligned.add(account);
   }
-  return windows.map((row) => {
-    // A gap only helps when the account has a column to line up with in another row.
-    const align = row.members.some(({ account }) => shared.has(account));
-    return {
-      ...row,
-      multipleAccounts: pool.accounts.length > 1,
-      columns: row.columns.filter(
-        ({ account, window }) =>
-          window !== null ||
-          (align && shared.has(account)) ||
-          (showZeroSpendCap && row.kind === "monthly" && account.limits.zeroSpendCap),
-      ),
-    };
-  });
+  const isAligned = ({ account }: { readonly account: LimitAccount }) => aligned.has(account);
+  // A $0 cap cell takes a column too, so every row it lines up with needs that column.
+  for (const { filled } of rows) {
+    if (filled.some(isAligned)) for (const { account } of filled) aligned.add(account);
+  }
+  return rows.map(({ filled, ...row }) => ({
+    ...row,
+    columns: filled.some(isAligned) ? row.columns.filter(isAligned) : filled,
+  }));
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
