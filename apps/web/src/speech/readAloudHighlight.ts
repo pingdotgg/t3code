@@ -120,12 +120,16 @@ export function readAloudHighlightRoot(id: string) {
       // Thread find paints over read aloud where they overlap.
       highlights.block.priority = -2;
       highlights.word.priority = -1;
-      CSS.highlights.set(BLOCK_HIGHLIGHT, highlights.block);
-      CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
-      CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
       readAloudController.subscribeHighlight(paint);
       readAloudController.subscribe(markReading);
       markReading();
+    }
+    // A window paints only its own registry, and a popped-out thread's reply is in another window.
+    const registry = element.ownerDocument.defaultView?.CSS.highlights;
+    if (registry && registry.get(BLOCK_HIGHLIGHT) !== highlights.block) {
+      registry.set(BLOCK_HIGHLIGHT, highlights.block);
+      registry.set(WORD_HIGHLIGHT, highlights.word);
+      registry.set(HOVER_HIGHLIGHT, highlights.hover);
     }
     roots.set(id, element);
     paint();
