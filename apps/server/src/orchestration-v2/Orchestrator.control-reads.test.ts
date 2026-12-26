@@ -1498,7 +1498,7 @@ it.effect("Stop ends a stuck native subagent that shares the parent's live sessi
   }).pipe(Effect.provide(layerLiveSessionTest)),
 );
 
-it.effect("wakes the parent once when its delegated task asks a question", () =>
+it.effect("wakes the parent once per delegated question or live approval", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1742,6 +1742,48 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
         },
       ],
     });
+    // A workflow approval can arrive ahead of its node without belonging to a run.
+    // The blocking wait cannot report it, so the parent still needs a notification.
+    const ask = requestEvent("event:ask", "request:ask", "live", "command");
+    const liveApproval = {
+      ...ask,
+      payload: { ...ask.payload, nodeId: NodeId.make("approval:background") },
+    };
+    yield* eventSink.write({ events: [liveApproval] });
+    // A queued turn still belongs to this task and must not hide its earlier approval.
+    yield* TestClock.adjust("1 second");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("queue-before-approval-wake"),
+      threadId: task.childThreadId!,
+      messageId: MessageId.make("message:queue-before-approval-wake"),
+      text: "Also check the publication date.",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* reactor.handle(liveApproval);
+    yield* reactor.handle(liveApproval);
+    const notices = (yield* projections.getThreadRecords(parentThreadId, [
+      "messages",
+    ])).messages.filter((message) => message.text.includes(`t3-thread://v1/${task.childThreadId}`));
+    assert.lengthOf(notices, 1);
+    assert.notInclude(notices[0]!.text, "t3_pending_request");
+    const approvalRun = () =>
+      projections
+        .getThreadRecords(parentThreadId, ["runs"])
+        .pipe(Effect.map(({ runs }) => runs.find((run) => run.userMessageId === notices[0]!.id)));
+    assert.equal((yield* approvalRun())?.status, "queued");
+    const approved = {
+      ...liveApproval,
+      id: EventId.make("event:approved"),
+      payload: { ...liveApproval.payload, status: "resolved" as const, resolvedAt: now },
+    };
+    yield* eventSink.write({ events: [approved] });
+    yield* reactor.handle(approved);
+    assert.equal((yield* approvalRun())?.status, "cancelled");
+
     yield* orchestrator.dispatch({
       type: "delegated_task.wake-policy",
       commandId: CommandId.make("terminal-question-wait-ended"),
@@ -1756,12 +1798,12 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
     );
     yield* eventSink.write({ events: [upgradedQuestion] });
     yield* reactor.handle(upgradedQuestion);
-    assert.equal(
-      (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
-        (message) => message.notification !== undefined,
-      ).length,
-      4,
+    assert.isTrue(
+      (yield* projections.getThreadProjection(parentThreadId)).messages.some((message) =>
+        message.text.includes(`requestId ${upgradedQuestion.payload.id}.`),
+      ),
     );
+
     const waitDelivered = requestEvent("event:wait-delivered", "request:wait-delivered", "live");
     const waitDeliveredParentCompleted = {
       ...parentCompleted,

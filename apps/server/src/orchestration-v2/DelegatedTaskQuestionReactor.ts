@@ -1,6 +1,8 @@
 import {
   CommandId,
   MessageId,
+  type NodeId,
+  type RunId,
   type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -8,8 +10,10 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
+  OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -17,10 +21,13 @@ import * as Stream from "effect/Stream";
 
 import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
 import { forkParked } from "../serverActivation.ts";
+import { isDelegatedTaskRequest, needsParentNotice } from "./delegatedTaskRequest.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 
 export class DelegatedTaskQuestionReactor extends Context.Service<
   DelegatedTaskQuestionReactor,
@@ -34,6 +41,51 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
 
+  const requestOwner = Effect.fnUntraced(function* (
+    child: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "forkedFrom">,
+    request: OrchestrationV2RuntimeRequest,
+    hint?: RunId,
+  ) {
+    const approval = request.kind !== "user_input";
+    let runId: RunId | null | undefined = hint;
+    if (approval) {
+      const {
+        nodes: [node],
+      } = yield* projections.getThreadRecords(child.id, ["nodes"], { nodeIds: [request.nodeId] });
+      // An approval can precede its node. The event can carry the active turn's run
+      // even for background work, which the blocking wait cannot report.
+      runId = node ? node.runId : request.providerTurnId === null ? null : hint;
+    }
+    let {
+      runs: [run],
+    } = yield* projections.getThreadRecords(
+      child.id,
+      ["runs"],
+      runId == null ? { latestRunLimit: 1 } : { runIds: [runId] },
+    );
+    if (!approval && !run && runId != null) {
+      run = (yield* projections.getThreadRecords(child.id, ["runs"], { latestRunLimit: 1 }))
+        .runs[0];
+    }
+    const original = child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined;
+    const taskId = run?.delegatedTaskId ?? original;
+    if (approval && !run) return;
+    return {
+      taskId,
+      // Another turn can queue on the same task while this event is in flight.
+      // A follow-up can claim a background approval only if the request came
+      // strictly after that task began. Older requests can survive a handoff.
+      belongsTo: (task: OrchestrationV2Subagent) =>
+        task.id === taskId &&
+        (!approval ||
+          runId != null ||
+          taskId === original ||
+          (task.startedAt !== null && DateTime.isGreaterThan(request.createdAt, task.startedAt))),
+      reportedByWait:
+        !approval || (runId != null && run !== undefined && !isTerminalRunStatus(run.status)),
+    };
+  });
+
   const wakeParent = Effect.fnUntraced(function* (
     task: OrchestrationV2Subagent,
     request: OrchestrationV2RuntimeRequest,
@@ -41,6 +93,7 @@ const make = Effect.gen(function* () {
     if (task.childThreadId === null) return;
     const key = `${task.threadId}:${request.id}`;
     const label = reportLabel(task.title?.trim() || task.prompt);
+    const approval = request.kind !== "user_input";
     const situation =
       request.responseCapability.type === "message"
         ? `Delegated task ${task.id} asked a question and is still working.`
@@ -50,11 +103,13 @@ const make = Effect.gen(function* () {
       commandId: CommandId.make(`server:delegated-task-question:${key}`),
       threadId: task.threadId,
       messageId: MessageId.make(`message:delegated-task-question:${key}`),
-      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`,
+      text: approval
+        ? `Delegated task ${task.id} is waiting for approval in ${formatThreadLink({ environmentId: null, threadId: task.childThreadId })}. Only the user can approve or decline this request in T3 Code.`
+        : `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
         outcome: "updated",
-        summary: `Delegated task${label === undefined ? "" : ` "${label}"`} has a question`,
+        summary: `Delegated task${label === undefined ? "" : ` "${label}"`} ${approval ? "needs approval" : "has a question"}`,
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
@@ -65,18 +120,32 @@ const make = Effect.gen(function* () {
 
   const cancelQueuedWakes = Effect.fnUntraced(function* (
     parentThreadId: ThreadId,
-    requestIds: ReadonlyArray<RuntimeRequestId>,
+    target: { readonly requestId: RuntimeRequestId } | { readonly taskId: NodeId },
   ) {
     const parent = yield* projections.getThreadRecords(parentThreadId, ["runs"], {
       runStatuses: ["queued"],
     });
-    for (const requestId of requestIds) {
+    const prefix = `message:delegated-task-question:${parentThreadId}:`;
+    const wakes = parent.runs.filter((run) => run.userMessageId.startsWith(prefix));
+    if (wakes.length === 0) return;
+    // An approval can belong to a background job without a run. The notification
+    // records its task even then, including when the child thread has since been reused.
+    const messages =
+      "taskId" in target
+        ? (yield* projections.getThreadRecords(parentThreadId, ["messages"], {
+            messageIds: wakes.map((wake) => wake.userMessageId),
+          })).messages
+        : [];
+    for (const queued of wakes) {
+      const requestId = queued.userMessageId.slice(prefix.length);
+      if ("requestId" in target) {
+        if (requestId !== target.requestId) continue;
+      } else {
+        const source = messages.find((message) => message.id === queued.userMessageId)?.notification
+          ?.source;
+        if (source?.kind !== "delegated_task" || !source.taskIds.includes(target.taskId)) continue;
+      }
       const key = `${parentThreadId}:${requestId}`;
-      const messageId = MessageId.make(`message:delegated-task-question:${key}`);
-      const queued = parent.runs.find(
-        (run) => run.status === "queued" && run.userMessageId === messageId,
-      );
-      if (queued === undefined) continue;
       yield* engine
         .dispatch({
           type: "queued-run.cancel",
@@ -124,9 +193,14 @@ const make = Effect.gen(function* () {
             },
           );
           for (const request of child.runtimeRequests) {
-            if (request.kind !== "user_input" || request.responseCapability.type !== "live") {
+            if (!needsParentNotice(request) || request.responseCapability.type !== "live") {
               continue;
             }
+            if (
+              request.kind !== "user_input" &&
+              !(yield* requestOwner(child.thread, request))?.belongsTo(task)
+            )
+              continue;
             yield* wakeParent(task, request).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("catching up a delegated task question failed", {
@@ -145,84 +219,49 @@ const make = Effect.gen(function* () {
         if (
           task.origin !== "app_owned" ||
           task.childThreadId === null ||
-          !["completed", "failed", "cancelled", "interrupted"].includes(task.status)
+          (task.completionDelivery?.state !== "disposed" &&
+            !["completed", "failed", "cancelled", "interrupted"].includes(task.status))
         ) {
           return;
         }
-        // A settled task can no longer use an answer to its still-pending questions.
-        const { runtimeRequests } = yield* projections.getThreadRecords(task.childThreadId, [
-          "runtimeRequests",
-        ]);
-        const questions = runtimeRequests.filter((request) => request.kind === "user_input");
-        if (questions.length === 0) return;
-        const { nodes } = yield* projections.getThreadRecords(task.childThreadId, ["nodes"], {
-          nodeIds: questions.map((request) => request.nodeId),
-        });
-        const child = yield* projections.getThreadRecords(task.childThreadId, ["runs"], {
-          runIds: nodes.flatMap((node) => node.runId ?? []),
-        });
-        const taskRunIds = new Set(
-          child.runs
-            .filter(
-              (run) =>
-                run.delegatedTaskId === task.id ||
-                (run.delegatedTaskId === undefined &&
-                  child.thread.forkedFrom?.type === "node" &&
-                  child.thread.forkedFrom.nodeId === task.id),
-            )
-            .map((run) => run.id),
-        );
-        const taskNodeIds = new Set(
-          nodes
-            .filter((node) => node.runId !== null && taskRunIds.has(node.runId))
-            .map((node) => node.id),
-        );
-        yield* cancelQueuedWakes(
-          task.threadId,
-          questions
-            .filter((request) => taskNodeIds.has(request.nodeId))
-            .map((request) => request.id),
-        );
+        yield* cancelQueuedWakes(task.threadId, { taskId: task.id });
         return;
       }
-      if (event.type !== "runtime-request.updated" || event.payload.kind !== "user_input") {
+      if (event.type !== "runtime-request.updated" || !isDelegatedTaskRequest(event.payload)) {
         return;
       }
       const child = yield* projections.getThread(event.threadId);
       const parentThreadId = child.lineage.parentThreadId;
       if (parentThreadId === null) return;
       const request = yield* projections.getRuntimeRequest(event.threadId, event.payload.id);
-      if (event.payload.status !== "pending" || request?.status !== "pending") {
-        yield* cancelQueuedWakes(parentThreadId, [event.payload.id]);
+      if (event.payload.status !== "pending" || request == null || !needsParentNotice(request)) {
+        yield* cancelQueuedWakes(parentThreadId, { requestId: event.payload.id });
         return;
       }
-      const {
-        runs: [askingRun],
-      } = yield* projections.getThreadRecords(child.id, ["runs"], {
-        runIds: event.runId === undefined ? [] : [event.runId],
-      });
-      const run =
-        askingRun ??
-        (yield* projections.getThreadRecords(child.id, ["runs"], { latestRunLimit: 1 })).runs[0];
-      const taskId =
-        run?.delegatedTaskId ??
-        (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
-      if (taskId === undefined) return;
+      const owner = yield* requestOwner(child, request, event.runId);
+      if (owner?.taskId === undefined) return;
+      const taskId = owner.taskId;
       const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"], {
         subagentIds: [taskId],
+        subagentStatuses: ["idle", "pending", "running", "waiting"],
         runStatuses: ["preparing", "starting", "running"],
       });
-      const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
+      const task = parent.subagents.find(
+        (candidate) => candidate.origin === "app_owned" && owner.belongsTo(candidate),
+      );
       if (
         task === undefined ||
+        task.childThreadId !== child.id ||
+        task.completionDelivery?.state === "disposed" ||
         parent.thread.archivedAt !== null ||
         parent.thread.deletedAt !== null
       ) {
         return;
       }
-      // A blocking delegate_task wait delivers the question itself.
+      // A blocking delegate_task wait reports the live request itself.
       if (
         task.completionWake === "settled_only" &&
+        owner.reportedByWait &&
         event.payload.responseCapability.type === "live" &&
         parent.runs.some((run) => run.id === task.runId)
       ) {
@@ -250,7 +289,7 @@ const make = Effect.gen(function* () {
       case "subagent.updated":
         return Effect.succeed(event.payload.threadId);
       case "runtime-request.updated":
-        return event.payload.kind === "user_input"
+        return isDelegatedTaskRequest(event.payload)
           ? projections
               .getThread(event.threadId)
               .pipe(Effect.map((child) => child.lineage.parentThreadId))
