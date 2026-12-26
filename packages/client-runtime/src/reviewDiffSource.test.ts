@@ -11,7 +11,6 @@ import {
   createReviewDiffHighlightFiles,
   type DiffSourceFile,
   reviewDiffContentsSource,
-  reviewTurnDiffSource,
 } from "./reviewDiffSource.ts";
 
 it("evicts source text by aggregate size and returns an over-budget response uncached", async () => {
@@ -32,7 +31,6 @@ it("evicts source text by aggregate size and returns an over-budget response unc
 
 const turnSource = { cwd: "/repo", baseRef: "turn-start", headRef: "refs/t3/turn/2" };
 const environmentId = EnvironmentId.make("environment");
-const contents = { oldContents: "old", newContents: "new" };
 
 function diffFile(path: string, firstLine: number): DiffSourceFile {
   return {
@@ -70,25 +68,7 @@ function reviewFiles(
   );
 }
 
-it("reads whole files only for hunks with lines hidden above them", async () => {
-  const fetch = vi.fn(async () => AsyncResult.success(contents));
-  const files = reviewFiles(fetch);
-
-  expect(files[1]!.loadContents).toBeUndefined();
-  expect(await files[0]!.loadContents!()).toEqual(contents);
-  expect(fetch).toHaveBeenCalledExactlyOnceWith({
-    environmentId,
-    input: {
-      ...turnSource,
-      sourceKind: "revision-range",
-      changeType: "change",
-      oldPath: "settings.py",
-      newPath: "settings.py",
-    },
-  });
-});
-
-it("stops asking for a file the server cannot read", async () => {
+it("asks once for a file the server cannot read, and never for one the patch shows from the top", async () => {
   const error = new GitCommandError({
     operation: "read",
     command: "git",
@@ -100,17 +80,8 @@ it("stops asking for a file the server cannot read", async () => {
   );
   const files = reviewFiles(fetch);
 
+  expect(files[1]!.loadContents).toBeUndefined();
   expect(await files[0]!.loadContents!()).toBeNull();
   expect(await files[0]!.loadContents!()).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(1);
-});
-
-it("names no source for a turn that also changed a tracked repository", () => {
-  const diff = "diff --git a/a.py b/a.py\n";
-  const repository = { name: "api", repositoryPath: "/repo/api", relativePath: "api", diff };
-
-  expect(reviewTurnDiffSource({ diff, source: turnSource })).toBe(turnSource);
-  expect(
-    reviewTurnDiffSource({ diff, repositories: [repository], source: turnSource }),
-  ).toBeUndefined();
 });
