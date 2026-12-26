@@ -116,8 +116,9 @@ export const WRAPPED_USAGE_SCANNING: UsageSummary = {
 const at = (hour: number, minute = 0) => FIRST_DAY + hour * 3_600_000 + minute * 60_000;
 
 /**
- * Two threads' agents at work through the first afternoon's five hours without a prompt, so the
- * story has its away slide, and three prompts a day in one thread, so it has its longest thread.
+ * Two threads' agents at work through the afternoons' five hours without a prompt, so the story has
+ * its away slide, for two whole days, so it has its workday, and three prompts a day in one
+ * thread, so it has its longest thread.
  */
 export const WRAPPED_AWAY_HISTORY: WrappedHistory = {
   ...WRAPPED_HISTORY,
@@ -136,6 +137,15 @@ export const WRAPPED_AWAY_HISTORY: WrappedHistory = {
     [0, at(13), at(14, 55)],
     [1, at(10, 10), at(12, 50)],
     [1, at(13), at(14, 50)],
+    // Then both at work around the clock for two days, which makes a workday of any time zone.
+    ...Array.from(
+      { length: 16 },
+      (_, run) => [0, at(24 + run * 3), at(24 + run * 3, 174)] as const,
+    ),
+    ...Array.from(
+      { length: 15 },
+      (_, run) => [1, at(24 + run * 3), at(24 + run * 3, 174)] as const,
+    ),
   ],
 };
 

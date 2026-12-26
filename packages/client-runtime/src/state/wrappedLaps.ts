@@ -13,7 +13,7 @@ const DAY = "#2B0A1E";
 const EXTRA = "#E3006F";
 
 /** One thread's part of one lap, both ends in laps since the start. */
-interface Part {
+export interface Part {
   readonly thread: number;
   readonly lap: number;
   readonly from: number;

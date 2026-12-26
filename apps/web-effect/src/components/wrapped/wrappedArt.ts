@@ -17,6 +17,7 @@ import {
   paintThread,
   type Thread,
 } from "@t3tools/client-runtime/state/wrapped-thread";
+import { layLaps, middleOf, paintLaps, partAt } from "@t3tools/client-runtime/state/wrapped-laps";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -523,3 +524,246 @@ export const longestThreadSlide = <Msg>(
 };
 
 const tagSize = (vp: Vp) => (vp.portrait ? 24 : clamp(24, vp.w * 0.026, 46));
+
+const LAPS_START = 420;
+const LAPS_TIME = 2700;
+
+const Workday = Schema.declare(
+  (input: unknown): input is NonNullable<WrappedReport["workday"]> =>
+    typeof input === "object" && input !== null,
+);
+
+export const LapPoint = Schema.NullOr(
+  Schema.Struct({
+    thread: Schema.Number,
+    lap: Schema.Number,
+    from: Schema.Number,
+    to: Schema.Number,
+  }),
+);
+export type LapPoint = typeof LapPoint.Type;
+
+/**
+ * The workday's clock on its canvas: run once over its first seconds, painted again for each
+ * thread pointed at, and read by a pointer once it has stopped.
+ */
+export const PaintWrappedLaps = Mount.makeStream(
+  "PaintWrappedLaps",
+  {
+    args: { workday: Workday, radius: Schema.Number, thread: Schema.NullOr(Schema.Number) },
+  },
+  (node: HTMLElement, args, changes) =>
+    Stream.callback<LapPoint>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const context = node.querySelector("canvas")?.getContext("2d");
+          const parts = layLaps(args.workday);
+          const laps = args.workday.agentHours / 24;
+          let { radius, thread } = args;
+          let frame = 0;
+          const startedAt = performance.now();
+          const paint = () => {
+            cancelAnimationFrame(frame);
+            if (!context) return;
+            const ratio = Math.min(window.devicePixelRatio || 1, 2);
+            context.canvas.width = Math.round(radius * 2 * ratio);
+            context.canvas.height = Math.round(radius * 2 * ratio);
+            const tick = (now: number) => {
+              const t = prefersReducedMotion()
+                ? 1
+                : clamp(0, (now - startedAt - LAPS_START) / LAPS_TIME, 1);
+              paintLaps(context, parts, radius, ratio, easeInOut(t) * laps, thread);
+              if (t < 1) frame = requestAnimationFrame(tick);
+            };
+            tick(performance.now());
+          };
+          // Nothing can be read while the clock still runs.
+          const read = (event: PointerEvent | MouseEvent) => {
+            if (performance.now() - startedAt < LAPS_START + LAPS_TIME) return;
+            const box = node.getBoundingClientRect();
+            Queue.offerUnsafe(
+              queue,
+              partAt(parts, radius, event.clientX - box.left, event.clientY - box.top),
+            );
+          };
+          const move = (event: PointerEvent) => {
+            if (event.pointerType === "mouse") read(event);
+          };
+          const leave = () => Queue.offerUnsafe(queue, null);
+          node.addEventListener("pointermove", move);
+          node.addEventListener("click", read);
+          node.addEventListener("pointerleave", leave);
+          paint();
+          const stop = () => {
+            cancelAnimationFrame(frame);
+            node.removeEventListener("pointermove", move);
+            node.removeEventListener("click", read);
+            node.removeEventListener("pointerleave", leave);
+          };
+          const follow = (next: { readonly radius: number; readonly thread: number | null }) => {
+            if (next.radius === radius && next.thread === thread) return;
+            radius = next.radius;
+            thread = next.thread;
+            paint();
+          };
+          return { stop, follow };
+        }),
+        ({ stop }) => Effect.sync(stop),
+      ).pipe(
+        Effect.flatMap(({ follow }) =>
+          Effect.forkScoped(Stream.runForEach(changes, (next) => Effect.sync(() => follow(next)))),
+        ),
+      ),
+    ),
+);
+
+/** A clock that keeps going round: one lap is all the hours a day has. */
+export const workdaySlide = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly report: WrappedReport;
+    readonly vp: Vp;
+    readonly m: M;
+    readonly locale: string;
+    readonly title: string;
+    readonly point: LapPoint;
+    readonly threadTitle: (threadId: string) => string | undefined;
+    readonly onPoint: (point: LapPoint) => Msg;
+  },
+) => {
+  const { report, vp, m: t, locale, point } = options;
+  const { w, h: height, m, portrait } = vp;
+  const workday = report.workday!;
+  const { agentHours, threads } = workday;
+  const laps = agentHours / 24;
+  const bottom = Math.round(transportBottom(height) + 48 + (portrait ? 26 : 30));
+  const top = portrait ? vp.top + headlineSize(vp) * 4 + 28 : vp.top;
+  const radius = Math.max(
+    40,
+    Math.floor(
+      portrait
+        ? Math.min((w - m * 2) / 2, (height - top - bottom - 34) / 2)
+        : Math.min(w * 0.245, (height - top - bottom) / 2),
+    ),
+  );
+  const center = point === null ? null : middleOf(point, laps, radius);
+  const left = portrait ? (w - radius * 2) / 2 : w - m - radius * 2;
+  const pointedThread = point === null ? undefined : threads[point.thread];
+  const title =
+    pointedThread === undefined ? undefined : options.threadTitle(pointedThread.threadId);
+  const hours = pointedThread?.hours ?? 0;
+  return h.div.class("contents").children(
+    h.div
+      .class("hz-abs")
+      .style({
+        left: `${m}px`,
+        top: `${vp.top}px`,
+        width: `${portrait ? w - m * 2 : left - m - 40}px`,
+      })
+      .children(
+        h.h2
+          .style({
+            margin: "0",
+            marginLeft: "-0.03em",
+            fontSize: `${headlineSize(vp)}px`,
+            fontWeight: "700",
+            lineHeight: "1",
+            letterSpacing: "-0.05em",
+            textWrap: "balance",
+          })
+          .children(
+            h.span
+              .class("hz-mask")
+              .children(h.span.class("hz-up").style({ "--d": "60ms" }).children(options.title)),
+          ),
+      ),
+    h.div
+      .attr("data-wrapped-art", "workday")
+      .class("hz-abs")
+      .style({
+        left: `${left}px`,
+        top: `${portrait ? top : top + (height - top - bottom - radius * 2) / 2}px`,
+        width: `${radius * 2}px`,
+        height: `${radius * 2}px`,
+      })
+      .onMount(
+        PaintWrappedLaps({ workday, radius, thread: point?.thread ?? null }).pipe(
+          Mount.map(options.onPoint),
+        ),
+      )
+      .children(
+        h.canvas.attr("aria-hidden", "true").style({ width: "100%", height: "100%" }),
+        h.div
+          .class("hz-abs")
+          .style({
+            inset: "0",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            pointerEvents: "none",
+          })
+          .children(
+            h.span
+              .style({
+                fontSize: `${radius * 0.25}px`,
+                fontWeight: "700",
+                lineHeight: "1",
+                letterSpacing: "-0.05em",
+                fontVariantNumeric: "tabular-nums",
+              })
+              .children(
+                laps.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+              ),
+            label(h, vp, true, { fontSize: `${Math.max(12, radius * 0.07)}px` }, t(msg("days"))),
+          ),
+        center === null
+          ? null
+          : h.div
+              .class("hz-abs wr-tag")
+              .attr("data-pointed", "true")
+              .attr("data-wrapped-pointed", "")
+              .style({
+                left: "0",
+                top: "0",
+                maxWidth: "360px",
+                // Close to the edge of the screen, the label moves in as far as it is wide.
+                transform: `translate(${center.x}px, ${center.y - 10}px) translate(-${clamp(50, (100 * (center.x + 200 - (w - left))) / 360 + 50, 100)}%, -100%)`,
+              })
+              .children(
+                h.div.children(
+                  h.div
+                    .style({ fontSize: `${tagSize(vp) * 0.72}px` })
+                    .children(
+                      hours < 1
+                        ? format.unit(Math.max(1, Math.round(hours * 60)), "minute", locale)
+                        : format.unit(Number(hours.toFixed(1)), "hour", locale),
+                    ),
+                  title === undefined
+                    ? null
+                    : h.div
+                        .style({
+                          fontSize: `${labelSize(vp)}px`,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        })
+                        .children(title),
+                ),
+              ),
+      ),
+    h.div
+      .class("hz-abs")
+      .style({ left: `${m}px`, right: `${m}px`, bottom: `${bottom}px` })
+      .children(
+        label(
+          h,
+          vp,
+          false,
+          {},
+          t(
+            msg`${{ day: format.longDay(workday.day, locale) }}, ${plural({ count: threads.length }, { one: part`${{ threads: threads.length.toLocaleString(locale) }} thread`, other: part`${{ threads: threads.length.toLocaleString(locale) }} threads` })}`,
+          ),
+        ),
+      ),
+  );
+};

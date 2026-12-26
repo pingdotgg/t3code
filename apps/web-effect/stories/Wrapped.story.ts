@@ -20,7 +20,11 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { MeasureWrappedCanvas } from "../src/components/WrappedView.ts";
-import { PaintWrappedThread, PointWrappedArt } from "../src/components/wrapped/wrappedArt.ts";
+import {
+  PaintWrappedLaps,
+  PaintWrappedThread,
+  PointWrappedArt,
+} from "../src/components/wrapped/wrappedArt.ts";
 import { slidesOf } from "@t3tools/client-runtime/state/wrapped-slides";
 import { buildWrappedReport } from "@t3tools/shared/wrappedReport";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
@@ -690,4 +694,38 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("a pointer on a thread in the workday clock shows its hours and title, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(button("Start"));
+    yield* play.expect(heading(/^42 prompts since /)).toExist();
+    const report = buildWrappedReport(
+      [WRAPPED_AWAY_HISTORY],
+      new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    );
+    for (let index = 0; index < slidesOf(report).indexOf("workday"); index += 1) {
+      yield* play.press("ArrowRight");
+    }
+    yield* play.expect(heading(/^Your agents worked .+ hours in one day\.$/)).toExist();
+    // The second longest thread's part of the first lap.
+    yield* play.mounted(PaintWrappedLaps, { thread: 1, lap: 0, from: 0.5, to: 0.9 });
+    yield* play
+      .expect(Locator.attr("data-wrapped-pointed"))
+      .toHaveText(/hours?Fix the flaky test$/);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/wrapped",
+          primary: {
+            wrapped: { history: WRAPPED_AWAY_HISTORY },
+            shell: { threads: WRAPPED_AWAY_THREADS },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );
