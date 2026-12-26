@@ -50,6 +50,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
+  const submitting = useRef<RuntimeRequestId | null>(null);
+  const respond = (decision: ProviderApprovalDecision) => {
+    const { requestId } = props.approval;
+    // A second tap can arrive before the disabled state reaches the native buttons.
+    if (disabled || !props.canOperateThread || submitting.current === requestId) return;
+    submitting.current = requestId;
+    void props.onRespond(requestId, decision).finally(() => {
+      if (submitting.current === requestId) submitting.current = null;
+    });
+  };
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
@@ -144,7 +154,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                     : "secondary"
               }
               disabled={disabled || !props.canOperateThread}
-              onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+              onPress={() => respond(option.decision)}
               fullWidth
             />
           ))}
