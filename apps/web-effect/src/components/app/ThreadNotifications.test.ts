@@ -74,6 +74,65 @@ it.effect("threads outside the sidebar's project filter stay quiet, as apps/web 
   }),
 );
 
+it.effect("opening a side chat closes its finished notification, as apps/web (#65851)", () =>
+  Effect.gen(function* () {
+    const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+    const base = SHELL_STATE.threads[0]!;
+    const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: base.id };
+    const notification = {
+      thread,
+      projectId: base.projectId,
+      title: base.title,
+      kind: "completion" as const,
+    };
+    const s = yield* Story.make(ThreadNotificationsNoDeps, {
+      environments: [env],
+      activeThread: { environmentId: LOCAL_ENVIRONMENT_ID, threadId: ThreadId.make("parent") },
+      shownSideChat: null,
+      scopedProjects: null,
+      inAppNotifications: true,
+      notificationMode: "off",
+    });
+    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
+    const parent = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: ThreadId.make("parent") };
+    s.subscription(
+      `active::${threadKey(parent)}`,
+      ThreadNotificationsMessage.OpenedThread({ thread: parent }),
+    );
+    for (const kind of ["completion", "approval", "input", "failed", "limited", "request"]) {
+      s.sent(Toast.Owner, Toast.close(`${kind}|${threadKey(parent)}`));
+    }
+    s.resolve(CloseThreadNotification, Component.noop);
+    s.loaded("shells", env, {
+      ...SHELL_STATE,
+      threads: [{ ...base, latestRunCompletedAt: "2026-11-25T22:05:00.000Z" }],
+    }).resolve(
+      CheckPageInView,
+      ThreadNotificationsMessage.CheckedPageInView({ notification, inView: true }),
+    );
+    s.sent(
+      Toast.Owner,
+      Toast.add({
+        id: `completion|${threadKey(thread)}`,
+        variant: "success",
+        title: "Thread completed",
+        description: base.title,
+      }),
+    );
+    // The chat comes to the front of the parent's panel.
+    s.props((props) => ({ ...props, shownSideChat: thread }));
+    s.subscription(
+      `side-chat::${threadKey(thread)}`,
+      ThreadNotificationsMessage.OpenedThread({ thread }),
+    );
+    for (const kind of ["completion", "approval", "input", "failed", "limited", "request"]) {
+      s.sent(Toast.Owner, Toast.close(`${kind}|${threadKey(thread)}`));
+    }
+    s.resolve(CloseThreadNotification, Component.noop);
+    assert.deepStrictEqual(s.current.model.toasted, []);
+  }),
+);
+
 it.effect("a toast closes once the tag filter hides its thread, as apps/web (#29053)", () =>
   Effect.gen(function* () {
     const env = { environmentId: LOCAL_ENVIRONMENT_ID };
