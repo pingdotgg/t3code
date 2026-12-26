@@ -2728,24 +2728,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // Runs apart from the status that schedules it, which only needs the fetched refs. A repack
   // that fails would fail again on every poll and can leave its unfinished pack behind each
   // time, so it waits a day.
-  const scheduleFetchedObjectsRepack = Effect.fn("GitVcsDriver.scheduleFetchedObjectsRepack")(
-    function* (gitCommonDir: string) {
-      const notBefore = fetchedObjectsRepackNotBefore.get(gitCommonDir) ?? 0;
-      if ((yield* Clock.currentTimeMillis) < notBefore) return;
-      yield* deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_INTERVAL);
-      yield* repackFetchedObjects(gitCommonDir).pipe(
-        fetchedObjectsRepacks.withPermits(1),
-        Effect.catch((error) =>
-          deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN).pipe(
-            Effect.andThen(
-              Effect.logWarning("Could not repack a background Git fetch's objects", error),
-            ),
+  const scheduleFetchedObjectsRepack = Effect.fnUntraced(function* (gitCommonDir: string) {
+    const notBefore = fetchedObjectsRepackNotBefore.get(gitCommonDir) ?? 0;
+    if ((yield* Clock.currentTimeMillis) < notBefore) return;
+    yield* deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_INTERVAL);
+    yield* repackFetchedObjects(gitCommonDir).pipe(
+      fetchedObjectsRepacks.withPermits(1),
+      Effect.catch((error) =>
+        deferFetchedObjectsRepack(gitCommonDir, FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN).pipe(
+          Effect.andThen(
+            Effect.logWarning("Could not repack a background Git fetch's objects", error),
           ),
         ),
-        Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
-      );
-    },
-  );
+      ),
+      Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
+    );
+  });
 
   const statusFetchSshEnv = Effect.fn("GitVcsDriver.statusFetchSshEnv")(function* (
     cwd: string,
@@ -5804,7 +5802,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
   let gitVersionOutput: string | undefined;
-  const gitAtLeast = Effect.fn("GitVcsDriver.gitAtLeast")(function* (cwd: string, minor: number) {
+  const gitAtLeast = Effect.fnUntraced(function* (cwd: string, minor: number) {
     if (gitVersionOutput === undefined) {
       const version = yield* executeGit("GitVcsDriver.version", cwd, ["version"]).pipe(
         Effect.option,

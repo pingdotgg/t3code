@@ -1476,12 +1476,10 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const handleDownloadProgress = Effect.fn("desktop.updates.handleDownloadProgress")(function* (
-    raw: unknown,
-  ) {
+  const handleDownloadProgress = Effect.fnUntraced(function* (raw: unknown) {
     yield* decodeDownloadProgressInfo(raw).pipe(
       Effect.flatMap(
-        Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
+        Effect.fnUntraced(function* (progress) {
           const percent = Math.floor(progress.percent);
           const outcome = yield* stateMutex.withPermits(1)(
             Effect.gen(function* () {
