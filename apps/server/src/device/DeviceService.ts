@@ -78,6 +78,7 @@ import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
+import { NODE_MINIMUM, SYMLINK_HINT } from "./sshDeviceScript.ts";
 import * as EasDeviceHost from "./EasDeviceHost.ts";
 import * as SimlockDeviceHost from "./SimlockDeviceHost.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -96,14 +97,28 @@ const sshProbePrerequisites = new Map([
     "Connected over SSH, but Node is not on this host's PATH for non-interactive SSH commands.",
   ],
   [
-    "Node 22.12 or newer is required on the device host.",
-    "Connected over SSH, but this host's Node is older than 22.12. Install Node 22.12 or newer.",
+    `Node ${NODE_MINIMUM} or newer is required on the device host.`,
+    `Connected over SSH, but this host's Node is older than ${NODE_MINIMUM}. Install Node ${NODE_MINIMUM} or newer.`,
   ],
   [
     "npm is missing from the non-interactive SSH PATH.",
     "Connected over SSH, but npm is not on this host's PATH for non-interactive SSH commands.",
   ],
+  [
+    `No compatible Node ${NODE_MINIMUM}+ and npm pair.`,
+    `Connected over SSH, but this host has no npm compatible with Node ${NODE_MINIMUM}+.`,
+  ],
+  ["npm probe failed.", "Connected over SSH, but npm failed to run on this host."],
+  [SYMLINK_HINT, SYMLINK_HINT],
 ]);
+
+const sshPrerequisite = (cause: unknown) =>
+  isSshCommandError(cause) && cause.exitCode === 1
+    ? cause.stderr
+        .split(/\r?\n/u)
+        .map((line) => sshProbePrerequisites.get(line.trim()))
+        .find((message) => message !== undefined)
+    : undefined;
 
 const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
   if (SshDeviceHost.isSshConnectError(error.cause)) return error.cause.message;
@@ -117,13 +132,7 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
   )
     return "Could not connect to this host over SSH.";
 
-  const prerequisite =
-    cause.exitCode === 1
-      ? cause.stderr
-          .split(/\r?\n/u)
-          .map((line) => sshProbePrerequisites.get(line.trim()))
-          .find((message) => message !== undefined)
-      : undefined;
+  const prerequisite = sshPrerequisite(cause);
   if (prerequisite) return prerequisite;
   if (windows) return windows.message;
 
@@ -136,6 +145,7 @@ const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | unde
   if (error.step === "probe") return sshProbeFailureMessage(error);
   if (isToolchainInstallError(error.cause) && error.cause.reason === "npm_not_found")
     return error.cause.message;
+  if (error.step === "start" || error.step === "agent-start") return sshPrerequisite(error.cause);
   return undefined;
 };
 

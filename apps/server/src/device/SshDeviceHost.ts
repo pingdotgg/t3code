@@ -27,21 +27,26 @@ import * as ServerConfig from "../config.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
-import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+import { quoteRemoteArg, remoteDeviceCommand, remoteDeviceScript } from "./sshDeviceScript.ts";
 
 const UNHEALTHY_PROBE_LIMIT = 3;
 const FORWARDS_HELD = "t3-device-forwards-held";
+const HEARTBEAT_SECONDS = 10;
+const MISSED_HEARTBEATS = 6;
 // A silently lost link delivers no EOF to the host, and sshd keeps a connection whose command has
-// exited until the client closes it. So the host counts 10-second ticks since the last heartbeat
+// exited until the client closes it. So the POSIX host counts ticks since the last heartbeat
 // line and, after ssh here has given up (ServerAlive*), ends its own sshd connection ($PPID).
-const TUNNEL_HEARTBEAT = Stream.tick("10 seconds").pipe(
+const TUNNEL_HEARTBEAT = Stream.tick(`${HEARTBEAT_SECONDS} seconds`).pipe(
   Stream.map(() => "\n"),
   Stream.encodeText,
 );
 const HOLD_TUNNEL =
   `trap n=0 USR1; n=0; echo ${FORWARDS_HELD}; exec 3<&0 >/dev/null 2>&1; ` +
   "(while read -r _ <&3; do kill -USR1 $$; done; kill $$) & " +
-  "while [ $n -lt 6 ]; do sleep 10; n=$((n+1)); done; kill $!; kill $PPID";
+  `while [ $n -lt ${MISSED_HEARTBEATS} ]; do sleep ${HEARTBEAT_SECONDS}; n=$((n+1)); done; kill $!; kill $PPID`;
+// PowerShell and cmd cannot exec sh in place. Time out in Git for Windows sh without
+// assuming its parent is sshd or exposing shell variables to the login shell.
+const HOLD_WINDOWS_TUNNEL = `"echo ${FORWARDS_HELD}; while read -r -t ${HEARTBEAT_SECONDS * MISSED_HEARTBEATS} _; do :; done"`;
 
 /** The host bootstrap failed on a host identified as Windows. */
 export class SshWindowsHostError extends Schema.TaggedError<SshWindowsHostError>()(
@@ -49,7 +54,7 @@ export class SshWindowsHostError extends Schema.TaggedError<SshWindowsHostError>
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Connected over SSH, but this host runs Windows, and SSH device hosts currently need macOS or Linux. To use this machine's devices, run T3 Code on it and connect to that environment.";
+    return "Connected over SSH, but the device host check failed on this Windows host. Windows SSH device hosts need a POSIX sh, such as Git for Windows, on the PATH for non-interactive SSH commands. To use this machine's devices without one, run T3 Code on it and connect to that environment.";
   }
 }
 export const isSshWindowsHostError = Schema.is(SshWindowsHostError);
@@ -88,6 +93,7 @@ const Probe = Schema.Struct({
 });
 const Started = Schema.Struct({
   ...Probe.fields,
+  windows: Schema.Boolean,
   hubPort: Schema.Int,
   hubToken: Schema.String,
   daemonPort: Schema.optionalKey(Schema.Int),
@@ -108,11 +114,6 @@ const targetFor = (config: SshDeviceHostConfig) => ({
 });
 const identityArgs = (config: SshDeviceHostConfig) =>
   config.identityFile ? ["-i", config.identityFile] : [];
-const commandArgs = (script: string) => [
-  "sh",
-  "-c",
-  quoteRemoteArg(remoteDeviceEnvironment + script),
-];
 const bootstrap = (
   config: SshDeviceHostConfig,
   owner: string,
@@ -120,10 +121,10 @@ const bootstrap = (
 ) =>
   runSshCommand(targetFor(config), {
     preHostArgs: identityArgs(config),
-    remoteCommandArgs: commandArgs(
+    ...remoteDeviceCommand(
       'command -v node >/dev/null 2>&1 || { echo "Node is missing from the non-interactive SSH PATH" >&2; exit 1; }; exec node',
+      remoteDeviceScript(owner, mode),
     ),
-    stdin: remoteDeviceScript(owner, mode),
     timeoutMs: mode === "start" || mode === "agent-start" ? 1_300_000 : 45_000,
   }).pipe(
     Effect.mapError(
@@ -317,11 +318,11 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       runSshCommand(targetFor(config), {
         preHostArgs: identityArgs(config),
         // Match the hub cwd so relative executables and PATH entries resolve identically.
-        remoteCommandArgs: commandArgs(
+        ...remoteDeviceCommand(
           `cd "$HOME/.t3/device/hosts/${owner}" && exec ${[command, ...args].map(quoteRemoteArg).join(" ")}`,
+          options?.stdin,
         ),
         keepErrorOutputTail: true,
-        ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
         ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
       }),
     ).pipe(
@@ -427,13 +428,10 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
               ? []
               : ["-L", `127.0.0.1:${daemonPort}:127.0.0.1:${remote.daemonPort}`]),
             config.target,
-            // The server holds the only write end of this stdin, so when it exits for any
-            // reason the remote command sees EOF and ssh exits once its forwarded connections
-            // close, instead of being orphaned. `exec` makes sshd, not a login shell, its parent.
-            "exec",
-            "sh",
-            "-c",
-            quoteRemoteArg(HOLD_TUNNEL),
+            // Only the server holds stdin open. On POSIX, exec makes sshd the shell's parent.
+            ...(remote.windows
+              ? ["sh", "-c", HOLD_WINDOWS_TUNNEL]
+              : ["exec", "sh", "-c", quoteRemoteArg(HOLD_TUNNEL)]),
           ],
           { stdin: TUNNEL_HEARTBEAT, stdout: "pipe", stderr: "pipe" },
         ),
