@@ -1203,14 +1203,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     if (composerLocked || !ownsActiveDraft()) return;
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && (text === " " || text === "\u3000")) {
-                      const end = offeredPromptSuggestion.length;
                       props.onChangeDraftMessage(offeredPromptSuggestion);
                       // The typed space's caret is reported next and would be paired with the suggestion.
                       acceptedSuggestionRef.current = offeredPromptSuggestion;
-                      // UIKit places its caret after the typed space once this edit returns.
-                      requestAnimationFrame(() =>
-                        inputRef.current?.setSelection({ start: end, end }),
-                      );
                       return;
                     }
                     const previous = getComposerDraftSnapshot(composerDraftKey).text;
