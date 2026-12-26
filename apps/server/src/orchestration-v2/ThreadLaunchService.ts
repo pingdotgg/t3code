@@ -822,7 +822,7 @@ const make = Effect.gen(function* () {
         input.workspaceStrategy.type === "existing_worktree"
           ? input.workspaceStrategy.worktreePath
           : null;
-      // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
+      // Start naming now so it overlaps fetch and checkout.
       const branchName =
         reused === undefined &&
         initialMessage !== undefined &&
@@ -1229,6 +1229,9 @@ const make = Effect.gen(function* () {
         yield* stopBranchName;
       }
 
+      // Setup scripts can store state keyed by the current branch, even when they run asynchronously.
+      if (branchRename !== null) yield* Fiber.join(branchRename);
+
       if (runId !== null && worktreePath !== null) {
         yield* threads
           .dispatch({
@@ -1325,8 +1328,6 @@ const make = Effect.gen(function* () {
       } else {
         yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
       }
-      // The agent must start on the branch name the thread will show.
-      if (branchRename !== null) yield* Fiber.join(branchRename);
       yield* setupTracker.markUncancellable(threadId);
       yield* setupTracker.stageStatus(threadId, "agent", "running");
       yield* Effect.gen(function* () {
