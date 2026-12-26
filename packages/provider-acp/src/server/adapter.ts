@@ -202,6 +202,8 @@ const ACP_OPEN_REPLY_QUIET_LIMIT: Duration.Input = "2 minutes";
 // An agent shutting down can answer its prompt `cancelled` just before its process exits.
 const ACP_UNREQUESTED_CANCEL_EXIT_GRACE: Duration.Input = "3 seconds";
 const ACP_BUSY_PROMPT_RETRY_INTERVAL: Duration.Input = "1 second";
+// About 15 minutes of retries. Counting them, not clock time, leaves out host sleep.
+const ACP_BUSY_PROMPT_QUIET_RETRY_LIMIT = 900;
 // Agents such as omp advertise a loaded session's commands shortly after answering session/load.
 const ACP_LOADED_COMMANDS_WAIT: Duration.Input = "2 seconds";
 const ACP_PROMPT_INACTIVITY_SLICE_MILLIS = 60_000;
@@ -244,27 +246,30 @@ function mergeAcpAppContext(
   return merged;
 }
 
-function sendPromptWhenIdle<A>(
-  turn: { readonly interrupted: boolean; readonly finalized: boolean },
+const sendPromptWhenIdle = Effect.fnUntraced(function* <A>(
+  turn: Pick<ActiveAcpTurn, "interrupted" | "finalized" | "lastProgressAt">,
   prompt: () => Effect.Effect<A, EffectAcpErrors.AcpError>,
-  superseded: () => boolean = () => false,
-): Effect.Effect<A, EffectAcpErrors.AcpError> {
+  retryLimitPaused: Effect.Effect<boolean>,
+  superseded: () => boolean,
+): Effect.fn.Return<A, EffectAcpErrors.AcpError> {
   // A Stop or a prompt-steer can land during the wait, so both are rechecked before each resend.
   const stopped = () => turn.interrupted || turn.finalized || superseded();
-  return prompt().pipe(
-    Effect.catchIf(
-      (error) => isAgentBusyPromptError(error) && !stopped(),
-      (error) =>
-        Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL).pipe(
-          Effect.andThen(
-            Effect.suspend(() =>
-              stopped() ? Effect.fail(error) : sendPromptWhenIdle(turn, prompt, superseded),
-            ),
-          ),
-        ),
-    ),
-  );
-}
+  let quietRetries = 0;
+  let progressAt = turn.lastProgressAt;
+  while (true) {
+    const sent = yield* Effect.result(prompt());
+    if (Result.isSuccess(sent)) return sent.success;
+    if (!isAgentBusyPromptError(sent.failure) || stopped()) return yield* sent.failure;
+    if (turn.lastProgressAt !== progressAt || (yield* retryLimitPaused)) {
+      quietRetries = 0;
+      progressAt = turn.lastProgressAt;
+    } else if (++quietRetries > ACP_BUSY_PROMPT_QUIET_RETRY_LIMIT) {
+      return yield* sent.failure;
+    }
+    yield* Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL);
+    if (stopped()) return yield* sent.failure;
+  }
+});
 
 /**
  * Emit first chunks and segment-close events immediately; coalesce later chunks into full-text snapshots.
@@ -2157,7 +2162,7 @@ interface ActiveAcpTurn {
   replyOpen: boolean;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
-  /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
+  /** Clock millis of the prompt's last progress. */
   lastProgressAt: number;
   lastBackgroundProgressTokens: ReadonlyArray<string> | undefined;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
@@ -3981,12 +3986,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
-            if (
-              promptInactivityTimeoutMillis === undefined &&
-              flavor.postSettleCommandHold === undefined
-            ) {
-              return;
-            }
             if (
               notification !== undefined &&
               !ACP_PROMPT_ACTIVITY_UPDATES.has(notification.update.sessionUpdate)
@@ -11642,6 +11641,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return false;
         });
 
+        // The inactivity watchdog, where a flavor has one, also replaces the agent, so it decides.
+        const busyRetryLimitPaused = (context: ActiveAcpTurn) =>
+          promptInactivityTimeoutMillis === undefined
+            ? promptInactivityPaused(context)
+            : Effect.succeed(true);
+
         /**
          * Holds the transition permit from the deadline check through process teardown,
          * so Stop and the next turn see either a running prompt or a replaced runtime.
@@ -12940,6 +12945,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? sendPromptWhenIdle(
                       context,
                       () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      busyRetryLimitPaused(context),
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
@@ -13212,6 +13218,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                                 : Effect.void,
                             ),
                           ),
+                        busyRetryLimitPaused(context),
                         superseded,
                       ).pipe(
                         Effect.tapError(() =>
