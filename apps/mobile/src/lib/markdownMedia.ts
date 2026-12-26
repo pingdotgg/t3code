@@ -131,6 +131,7 @@ export function resolveMarkdownMediaPreview(
   }
   const media = resolveMobileMarkdownMediaSource(href, input);
   if (media === null || media.access === "unavailable") return null;
+  if (!input.imageEmbed && media.access === "direct") return null;
   if (input.captured && media.access !== "direct") return null;
   const { kind, name, mimeType, reference, srcFragment } = media;
 

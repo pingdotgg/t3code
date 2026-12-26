@@ -242,6 +242,7 @@ import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
+import { isMarkdownImageLink } from "../../lib/markdownImageSources";
 import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
 import {
   SelectableMarkdownText,
@@ -1385,7 +1386,7 @@ function ThreadMediaVisibility(props: {
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
-  readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
+  readonly onLinkPress: (href: string, reply?: MarkdownLinkReply, imageLink?: boolean) => void;
   /**
    * `checkpoints` are the latest of the thread that owns `reply` (the feed's own without one), for
    * a menu that has to follow them (Open diff).
@@ -1556,7 +1557,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     ...props.linkHandlers,
     fileContextMenu: (href) => props.linkHandlers.fileContextMenu(href, checkpoints, props.reply),
     ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
-    onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply),
+    onLinkPress: (href) =>
+      props.linkHandlers.onLinkPress(href, props.reply, isMarkdownImageLink(liveMarkdown, href)),
     onFileContextMenuAction: (href, actionId) =>
       props.linkHandlers.onFileContextMenuAction(href, actionId, props.reply),
     linkCustomization: (href) =>
@@ -3340,7 +3342,8 @@ function UserMessageContent(props: UserMessageContentProps) {
   );
   const onLinkPress = (href: string) => {
     const reference = parseComposerContextHref(href);
-    if (!reference) return props.linkHandlers.onLinkPress?.(href);
+    if (!reference)
+      return props.linkHandlers.onLinkPress(href, undefined, isMarkdownImageLink(text, href));
     if (reference.kind === "secret") {
       const secret = secrets[Number(reference.contextId)];
       if (secret)
@@ -4263,7 +4266,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         },
         standalone,
       ),
-    onLinkPress: (href, reply) => onMarkdownLinkPress(href, false, reply),
+    onLinkPress: (href, reply, imageLink) => onMarkdownLinkPress(href, imageLink, reply),
     linkCustomization: enrichedThreadLinkCustomization,
     onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
     resolveImageSource,
