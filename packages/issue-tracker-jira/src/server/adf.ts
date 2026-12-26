@@ -53,6 +53,43 @@ function codeSpan(code: string): string {
 
 const ATTACHMENT = "_(attachment, open in Jira to view)_";
 
+/**
+ * Jira's built-in Atlassian emoji (`id` like `atlassian-check_mark`) carry their shortcode in
+ * `attrs.text` instead of a Unicode character; map the ones with clear Unicode equivalents.
+ */
+const ATLASSIAN_EMOJI = new Map<string, string>([
+  ["check_mark", "✅"],
+  ["cross_mark", "❌"],
+  ["warning", "⚠️"],
+  ["info", "ℹ️"],
+  ["question_mark", "❓"],
+  ["plus", "➕"],
+  ["minus", "➖"],
+  ["light_bulb_on", "💡"],
+  ["yellow_star", "⭐"],
+  ["flag_on", "🚩"],
+  ["flag_off", "🏳️"],
+]);
+
+const SHORTCODE = /^:[^:\s]+:$/;
+
+function emoji(node: AdfNode): string {
+  const text = attr(node, "text");
+  if (text !== null && !SHORTCODE.test(text)) {
+    return text;
+  }
+  const id = attr(node, "id");
+  const shortName = attr(node, "shortName");
+  if (id !== null && id.startsWith("atlassian-")) {
+    const mapped = ATLASSIAN_EMOJI.get(id.slice("atlassian-".length));
+    if (mapped !== undefined) return mapped;
+  } else if (id === null && shortName !== null && SHORTCODE.test(shortName)) {
+    const mapped = ATLASSIAN_EMOJI.get(shortName.slice(1, -1));
+    if (mapped !== undefined) return mapped;
+  }
+  return text ?? shortName ?? "";
+}
+
 /** A link destination markdown reads back whole: parentheses escaped, spaces in angle brackets. */
 function linked(text: string, marks: NonNullable<AdfNode["marks"]>): string {
   const href = marks.find((mark) => mark.type === "link")?.attrs?.["href"];
@@ -85,7 +122,7 @@ function inline(node: AdfNode): string {
     case "mention":
       return attr(node, "text") ?? "@someone";
     case "emoji":
-      return attr(node, "text") ?? attr(node, "shortName") ?? "";
+      return emoji(node);
     case "inlineCard":
       return attr(node, "url") ?? "";
     case "status":
