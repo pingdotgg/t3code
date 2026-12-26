@@ -2,6 +2,7 @@ import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import {
+  isNonShellThreadEvent,
   isSubagentTranscriptEvent,
   toShellApplicationEvent,
   type ShellApplicationEvent,
@@ -15,6 +16,8 @@ type ProjectChange = Extract<ShellApplicationEvent, { readonly aggregateKind: "p
 interface ThreadChange {
   readonly threadId: ThreadId;
   readonly sequence: number;
+  /** The last event a regular thread's shell row keeps; 0 when none. */
+  readonly threadSequence: number;
   /** The last event a subagent's shell row keeps; 0 when none. */
   readonly subagentSequence: number;
   /** The last event that acknowledges a command; 0 when none. */
@@ -51,6 +54,7 @@ export function makeShellChangeLog(maxChanges = MAX_RETAINED_AGGREGATES) {
     return {
       threadId: event.threadId,
       sequence,
+      threadSequence: isNonShellThreadEvent(event) ? (previous?.threadSequence ?? 0) : sequence,
       subagentSequence: isSubagentTranscriptEvent(event)
         ? (previous?.subagentSequence ?? 0)
         : sequence,
@@ -136,7 +140,7 @@ export function shellReplayFromChanges(
       }
       const sequence = subagentThreadIds.has(change.threadId)
         ? change.subagentSequence
-        : change.sequence;
+        : change.threadSequence;
       if (sequence <= afterSequence) return [];
       return [
         {

@@ -1033,7 +1033,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         assert.equal(running.retry?.attempt, 2);
         assert.isAbove(running.retry?.retryDelayMs ?? 0, 3_500_000);
 
-        yield* push(ev.text("part-recovered", "msg-assistant", "Recovered"));
+        yield* push(ev.text("part-recovered", "msg-assistant", "\n\n"));
         const recoveredEvent = yield* harness.awaitEventOf(
           "turn_item.updated",
           (event) => event.turnItem.type === "error" && event.turnItem.status === "completed",
@@ -2134,6 +2134,73 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           restarted ? [2] : [1, 2],
         );
       }),
+  );
+
+  it.effect("publishes a text part only once it holds more than whitespace", () =>
+    Effect.gen(function* () {
+      const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "blank-text" });
+      const turn = yield* thread.startTurn("hello");
+      const delta = (partID: string, text: string) => ({
+        type: "message.part.delta",
+        properties: {
+          sessionID: "root",
+          messageID: "asst-msg",
+          partID,
+          field: "text",
+          delta: text,
+        },
+      });
+      const open = { time: { start: 1 } };
+      const ended = { time: { start: 1, end: 2 } };
+      yield* push(
+        ev.user(promptIds[0]!),
+        ev.status("busy"),
+        ev.asst("asst-msg", "root", promptIds[0]!),
+        // Some models send a "\n\n" text part between reasoning and each tool call.
+        ev.text("prt_blank", "asst-msg", "", "root", open),
+        delta("prt_blank", "\n\n"),
+        ev.text("prt_blank", "asst-msg", "\n\n", "root", ended),
+        ev.doneTool("read", "read", { filePath: "/a" }, "a"),
+        ev.text("prt_snapshot", "asst-msg", "\n\n", "root", ended),
+        // Left open, so only message completion and turn settlement would publish it.
+        ev.text("prt_open", "asst-msg", "\n", "root", open),
+        ev.text("prt_answer", "asst-msg", "", "root", open),
+        delta("prt_answer", "\n\n"),
+        delta("prt_answer", "Hello"),
+        ev.text("prt_answer", "asst-msg", "\n\nHello", "root", ended),
+        // A part that is already published still completes when a later update turns blank.
+        ev.text("prt_shown", "asst-msg", "Draft", "root", open),
+        ev.text("prt_shown", "asst-msg", " ", "root", ended),
+        ev.asst("asst-msg", "root", promptIds[0]!, 3),
+        ev.status("idle"),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const texts = (id: string) =>
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem: i }) =>
+            i.type === "assistant_message" && i.nativeItemRef?.nativeId === id
+              ? [[i.text, i.status]]
+              : [],
+          );
+      assert.deepEqual(texts("prt_blank"), []);
+      assert.deepEqual(texts("prt_snapshot"), []);
+      assert.deepEqual(texts("prt_open"), []);
+      assert.deepEqual(texts("prt_answer")[0], ["\n\nHello", "running"]);
+      assert.deepEqual(texts("prt_answer").at(-1), ["\n\nHello", "completed"]);
+      assert.deepEqual(texts("prt_shown").at(-1), [" ", "completed"]);
+      const kinds = harness
+        .eventsOf("node.updated")
+        .flatMap((e) =>
+          e.node.kind === "assistant_message" ? [e.node.nativeItemRef?.nativeId] : [],
+        );
+      assert.deepEqual([...new Set(kinds)], ["prt_answer", "prt_shown"]);
+      const messages = harness
+        .eventsOf("message.updated")
+        .flatMap((e) => (e.message.role === "assistant" ? [e.message.text] : []));
+      assert.notInclude(messages, "\n\n");
+      assert.notInclude(messages, "\n");
+    }),
   );
 
   it.effect("projects OpenCode read output, search titles, and MCP calls accurately", () =>
