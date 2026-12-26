@@ -20,8 +20,6 @@ export const SwitchThreadRefArgs = Schema.Struct({
   /** The project checkout's root, known while the thread works in the project folder. */
   projectCheckoutRoot: Schema.NullOr(Schema.String),
   ref: VcsRef,
-  /** The thread has a provider session, which a move to another checkout stops first. */
-  stopSession: Schema.Boolean,
   /** A turn runs: apps/web refuses to move the thread to another worktree meanwhile. */
   turnRunning: Schema.Boolean,
   locale: Schema.String,
@@ -43,7 +41,6 @@ export const threadRefSwitcher = Effect.gen(function* () {
     worktreePath,
     projectCheckoutRoot,
     ref: listed,
-    stopSession,
     turnRunning,
     locale,
   }: typeof SwitchThreadRefArgs.Type): Effect.Effect<void, string> =>
@@ -83,26 +80,22 @@ export const threadRefSwitcher = Effect.gen(function* () {
       }
       if (target.reuseExistingWorktree && !target.staysInActiveCheckout) {
         return yield* api
-          .moveThreadCheckout({
-            threadId,
-            branch: ref.name,
-            worktreePath: target.nextWorktreePath,
-            stopSession,
-          })
+          .moveThreadCheckout({ threadId, branch: ref.name, worktreePath: target.nextWorktreePath })
           .pipe(Effect.mapError(moveFailed));
       }
+      const branch = ref.isRemote
+        ? deriveLocalBranchNameFromRemoteRef(ref.name, ref.remoteName)
+        : ref.name;
+      const move = api
+        .moveThreadCheckout({ threadId, branch, worktreePath: target.nextWorktreePath })
+        .pipe(Effect.mapError(moveFailed));
+      // The server refuses a move that would end background work, so ask it before Git changes
+      // the project's checkout, which other threads can share. That move saved the branch too.
+      const movesThread = target.nextWorktreePath !== worktreePath;
+      if (movesThread) yield* move;
       yield* server
         .switchVcsRef({ cwd: target.checkoutCwd, refName: ref.name })
         .pipe(Effect.mapError(T3Server.t3ServerErrorText));
-      return yield* api
-        .moveThreadCheckout({
-          threadId,
-          branch: ref.isRemote
-            ? deriveLocalBranchNameFromRemoteRef(ref.name, ref.remoteName)
-            : ref.name,
-          worktreePath: target.nextWorktreePath,
-          stopSession: stopSession && target.nextWorktreePath !== worktreePath,
-        })
-        .pipe(Effect.mapError(moveFailed));
+      if (!movesThread) yield* move;
     });
 });

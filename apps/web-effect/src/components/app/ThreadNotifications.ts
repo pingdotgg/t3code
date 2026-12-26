@@ -575,6 +575,12 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
         `active:${threadKey(props.activeThread)}`,
         Stream.make(ThreadNotificationsMessage.OpenedThread({ thread: props.activeThread })),
       ),
+    // So does a side chat brought to the front of the open thread's panel.
+    props.shownSideChat != null &&
+      Subscription.make(
+        `side-chat:${threadKey(props.shownSideChat)}`,
+        Stream.make(ThreadNotificationsMessage.OpenedThread({ thread: props.shownSideChat })),
+      ),
     // Returning to the window reads what the notifications said, so they and the badge clear.
     hasDesktopNotifications(props.notificationMode) &&
       HtmlSubscription.onWindow("focus", () => ThreadNotificationsMessage.FocusedWindow()),

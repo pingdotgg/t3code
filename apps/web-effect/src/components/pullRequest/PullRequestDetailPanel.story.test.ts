@@ -143,9 +143,17 @@ it("a link into the pull request opens the tab its anchor names, as apps/web's r
   ).emitted(PullRequestDetailPanelEvents.ChangedTab({ tab: "code" }));
   assert.strictEqual(s.model.codeCommit, commit);
 
-  s.send(PullRequestDetailPanelMessage.ReceivedRevealLink({ seq: 3, url: `${url}/checks` }));
+  s.send(
+    PullRequestDetailPanelMessage.ReceivedRevealLink({ seq: 3, url: `${url}/checks` }),
+  ).emitted(PullRequestDetailPanelEvents.ChangedTab({ tab: "summary" }));
   assert.strictEqual(s.model.tab, "summary");
   // The Checks section opens, and scrolls into view once it renders.
   assert.notInclude(s.model.collapsedSections, "checks");
   assert.isFalse(s.model.revealLink?.shown);
+
+  // An artifacts link names a tab only; a pull request without one shows Summary instead.
+  s.send(
+    PullRequestDetailPanelMessage.ReceivedRevealLink({ seq: 4, url: `${url}/artifacts` }),
+  ).emitted(PullRequestDetailPanelEvents.ChangedTab({ tab: "artifacts" }));
+  assert.isTrue(s.model.revealLink?.shown);
 });

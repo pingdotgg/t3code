@@ -10,6 +10,7 @@ import * as Story from "effect/ui/testing/Story";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { makePlayApp, PlayServers } from "../../../testkit/PlayApp.ts";
+import { refusal } from "../../../testkit/server/Commands.ts";
 import { Toast } from "../../ui/index.ts";
 import { FailedCommits, failedCommitKey, reopenedCommit } from "./failedCommits.ts";
 import { ExpireGitSuccess, gitFailureMessage, RunGitAction } from "./gitRun.ts";
@@ -292,7 +293,6 @@ describe("SwitchThreadRef", () => {
         worktreePath: null,
         projectCheckoutRoot: "/workspace/codething-mvp",
         ref: { ...feature, current: false },
-        stopSession: true,
         turnRunning: false,
         locale: "en",
       }).effect.pipe(Effect.provide(Layer.fresh(SwitchThreadRef.layer)));
@@ -305,7 +305,6 @@ describe("SwitchThreadRef", () => {
         worktreePath: null,
         projectCheckoutRoot: "/workspace/codething-mvp",
         ref: { ...feature, current: false },
-        stopSession: true,
         turnRunning: true,
         locale: "en",
       }).effect.pipe(Effect.provide(Layer.fresh(SwitchThreadRef.layer)));
@@ -330,6 +329,53 @@ describe("SwitchThreadRef", () => {
         [{ branch: "feature", worktreePath: "/worktrees/feature" }],
       );
     }).pipe(Effect.provide(refsApp)),
+  );
+
+  const switched: Array<string> = [];
+  it.effect(
+    "asks the server to move the thread before switching the shared checkout, as apps/web (#65188)",
+    () =>
+      Effect.gen(function* () {
+        // The thread leaves its worktree for the project folder, which the server refuses while
+        // the agent's background work runs there.
+        const result = yield* SwitchThreadRef.make({
+          threadId: ThreadId.make("thread-1"),
+          cwd: "/worktrees/feature",
+          worktreePath: "/worktrees/feature",
+          projectCheckoutRoot: null,
+          ref: {
+            name: GitRefName.make("main"),
+            current: false,
+            isDefault: true,
+            worktreePath: null,
+          },
+          turnRunning: false,
+          locale: "en",
+        }).effect.pipe(Effect.provide(Layer.fresh(SwitchThreadRef.layer)));
+        assert.strictEqual(result._tag, "FailedAction");
+        assert.deepStrictEqual(switched, []);
+        const log = (yield* PlayServers).primary.commands.log;
+        assert.isFalse(log.some((command) => command.type === "provider-session.detach"));
+      }).pipe(
+        Effect.provide(
+          makePlayApp({
+            primary: {
+              answers: {
+                [WS_METHODS.vcsSwitchRef]: ({ cwd }: { readonly cwd: string }) => {
+                  switched.push(cwd);
+                  return { refName: GitRefName.make("main") };
+                },
+              },
+              commands: {
+                decide: (command) =>
+                  command.type === "thread.metadata.update"
+                    ? Effect.fail(refusal(command, "background work is running", "rejected"))
+                    : Effect.void,
+              },
+            },
+          }),
+        ),
+      ),
   );
 });
 

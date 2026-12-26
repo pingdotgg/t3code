@@ -228,3 +228,62 @@ it.effect("a hidden project icon stays hidden on Settled rows (#61423)", () =>
     ),
   ),
 );
+
+it.effect("a worktree thread on a detached HEAD shows its worktree, as apps/web (#63047)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* settings.updateClientSettings({
+      sidebarRowLayout: {
+        top: ["spacer", "time"],
+        middle: ["title:truncate"],
+        bottom: ["branch:wide"],
+        hidden: ["projectIcon", "projectName", "environment:wide"],
+      },
+    });
+    const detached = HtmlLocator.role("button", { name: /^Bisect the flake/ });
+    yield* play
+      .expect(Locator.inside(detached, Locator.text("Detached HEAD", { exact: false })))
+      .toExist();
+    // A thread with no worktree and no branch shows no branch item.
+    yield* play
+      .expect(
+        Locator.inside(
+          HtmlLocator.role("button", { name: /^Try Effect UI/ }),
+          Locator.text("Detached HEAD", { exact: false }),
+        ),
+      )
+      .toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/local/thread-1",
+          primary: {
+            shell: {
+              projects: [
+                project({ id: "proj-1", title: "acme-api", workspaceRoot: "/workspace/acme-api" }),
+              ],
+              threads: [
+                thread({
+                  id: "thread-1",
+                  projectId: "proj-1",
+                  title: "Try Effect UI",
+                  updatedAt: at("2026-01-01T03:00:00.000Z"),
+                }),
+                thread({
+                  id: "thread-5",
+                  projectId: "proj-1",
+                  title: "Bisect the flake",
+                  worktreePath: "/workspace/.worktrees/acme-api-bisect",
+                  updatedAt: at("2026-01-01T02:00:00.000Z"),
+                }),
+              ],
+            },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);

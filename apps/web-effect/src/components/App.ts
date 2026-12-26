@@ -6,7 +6,7 @@ import * as Subscription from "effect/ui/Subscription";
 import { RAW_AUDIO_HINT_TOAST_ID } from "./composer/voiceRawAudio.ts";
 import { projectScriptIdFromCommand } from "./thread/lastInvokedScripts.ts";
 import { rememberLastUsedProject, routeProjectOf } from "./newThread/lastUsedProject.ts";
-import { watchShortcutContext } from "./threadShortcutContext.ts";
+import { pagePanelShortcutId, watchShortcutContext } from "./threadShortcutContext.ts";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlHead from "effect/ui/html/HtmlHead";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
@@ -2253,12 +2253,20 @@ export const AppNoDeps = Html.component({
               ),
             ),
           ),
-        // apps/web's readRoutePanelsOpen: the shown thread's preview, which its right panel publishes.
+        // apps/web's readRoutePanelsOpen: the shown thread's preview, which its right panel
+        // publishes, or whether the Pull requests or Issues page's own panel is open.
         (() => {
           const thread = activeThreadOf(model);
+          const route = model.route._tag;
+          const id =
+            thread !== null
+              ? thread.threadId
+              : route === "PullRequests" || route === "Issues"
+                ? pagePanelShortcutId(route)
+                : null;
           return (
-            thread !== null &&
-            Subscription.make("route-shortcuts", thread.threadId, (threadId) =>
+            id !== null &&
+            Subscription.make("route-shortcuts", id, (threadId) =>
               watchShortcutContext(threadId, (values) =>
                 AppMessage.ChangedRouteShortcuts({ values }),
               ),

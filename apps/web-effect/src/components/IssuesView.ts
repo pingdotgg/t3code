@@ -108,6 +108,7 @@ import {
   type FilterGroup,
   listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
+import { publishPagePanelOpen } from "./threadShortcutContext.ts";
 import {
   ActorAvatar,
   ActorLabel,
@@ -780,6 +781,10 @@ export const IssuesView = Html.component({
           `panel-copy:${copyUrl}`,
           Stream.succeed(IssuesMessage.ResolvedPanelCopy({ url: copyUrl })),
         ),
+        publishPagePanelOpen(
+          "Issues",
+          selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
+        ),
         listPanelShortcuts({
           keybindings: props.keybindings,
           picked: selectedOf(routeOf({ props, model }).search) !== null,
@@ -1003,7 +1008,7 @@ export const IssuesView = Html.component({
                     ),
                   h.span
                     .class(
-                      `@container/pr-row-meta flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} ${MUTED}`,
+                      `@container/pr-row-meta container-unskipped flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} ${MUTED}`,
                     )
                     .children(
                       ActorLabel(h, issue.author),

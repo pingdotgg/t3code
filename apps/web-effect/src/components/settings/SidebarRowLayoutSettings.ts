@@ -49,7 +49,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { Button, Dialog, LucideIcon, Menu, RadioGroup, Settings, Tooltip } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
-import { CardLines } from "../sidebar/SidebarRows.ts";
+import { CardLines, checkoutOf } from "../sidebar/SidebarRows.ts";
 import { PR_BADGE_ICONS } from "../sidebar/sidebarLinkedItems.ts";
 import {
   isUnreadThread,
@@ -1317,6 +1317,7 @@ function Preview(
                               layout,
                               avatar: project,
                               projectName: project.title,
+                              checkout: checkoutOf(thread, undefined, null, m),
                               environmentLabel:
                                 showsEnvironments && spec.remote ? studio : props.environmentLabel,
                               driver: props.driver ?? "codex",

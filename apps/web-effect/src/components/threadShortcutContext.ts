@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Subscription from "effect/ui/Subscription";
 
 import type { ShortcutContext } from "../lib/keybindings.ts";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
@@ -155,6 +156,23 @@ export const PAGE_SHORTCUT_CONTEXT: ShortcutContext = {
   previewOpen: false,
   modelPickerOpen: false,
 };
+
+/**
+ * apps/web's PULL_REQUESTS_PANEL_REF and ISSUES_PANEL_REF: the pages' own panels, whose shortcut
+ * context App reads in place of a thread's.
+ */
+export const pagePanelShortcutId = (page: "PullRequests" | "Issues") =>
+  page === "PullRequests" ? "pull-requests-panel" : "issues-panel";
+
+/** Publishes whether the page's panel is open, for App's shortcuts limited to an open panel. */
+export const publishPagePanelOpen = (page: "PullRequests" | "Issues", open: boolean) =>
+  Subscription.make(`page-panel:${page}`, open, () =>
+    Stream.unwrap(
+      Effect.map(ThreadShortcutContext, (context) =>
+        context.publish(pagePanelShortcutId(page), "panel", { rightPanelOpen: open }),
+      ),
+    ),
+  );
 
 /** A component's subscription to a thread's shortcut context, as `toMessage` wraps it. */
 export const watchShortcutContext = <M>(

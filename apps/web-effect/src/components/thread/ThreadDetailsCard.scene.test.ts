@@ -17,7 +17,11 @@ import { Tooltip } from "../../ui/index.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { resolveThreadDetailsVisibility, setThreadDetailsItem } from "./details/items.ts";
-import { deriveThreadRelations } from "../../domain/thread/detailsData.ts";
+import {
+  deriveThreadRelations,
+  lineageWithTitles,
+  untitledLineage,
+} from "../../domain/thread/detailsData.ts";
 import { hiddenThreadIds } from "../../domain/thread/subagentsOverview.ts";
 import * as Projection from "../../../testkit/fixtures/Timeline.ts";
 import {
@@ -322,6 +326,45 @@ it("shows follow-ups queued to one linked-environment thread in that thread's on
     [["active", "running"]],
   );
   assert.strictEqual(relations.runningCount, 1);
+});
+
+it("a finished subagent whose thread was deleted leaves Lineage, as apps/web (#64832)", () => {
+  const child = {
+    ...remoteTask,
+    id: NodeId.make("node-local"),
+    remoteChild: undefined,
+    childThreadId: ThreadId.make("child-1"),
+  };
+  const parent = Projection.projection("thread-1", { subagents: [child] });
+  // The parent's own shell stands for a loaded list; the child's is missing from it.
+  const shells = [
+    decodeShell({
+      ...encodeShell(remoteThreadAtWork),
+      id: "thread-1",
+      lineage: { rootThreadId: "thread-1", parentThreadId: null, relationshipToParent: null },
+    }),
+  ];
+  const rows = (complete: boolean, titles: ReadonlyMap<string, string>, pending = false) => {
+    const relations = deriveThreadRelations(parent, shells, new Map(), null, complete);
+    return {
+      lookedUp: untitledLineage(relations),
+      titles: lineageWithTitles(relations, titles, pending).lineage.map((row) => row.title),
+    };
+  };
+  // Until the family read settles the missing shell proves nothing.
+  assert.deepStrictEqual(rows(false, new Map([["child-1", ""]])), {
+    lookedUp: [],
+    titles: ["Run the suite"],
+  });
+  // Then the title lookup decides: shown while it runs, gone once it answers without the thread.
+  assert.deepStrictEqual(rows(true, new Map(), true).titles, ["Run the suite"]);
+  assert.deepStrictEqual(rows(true, new Map([["child-1", ""]])), {
+    lookedUp: [ThreadId.make("child-1")],
+    titles: [],
+  });
+  assert.deepStrictEqual(rows(true, new Map([["child-1", "Archived suite"]])).titles, [
+    "Run the suite",
+  ]);
 });
 
 it.effect("breaks the Changes row down by kind of file, lock files as generated (#51495)", () =>

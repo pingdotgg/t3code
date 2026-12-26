@@ -718,6 +718,7 @@ function headerActions(
     canMergeSingle &&
     isOpen &&
     (primary === "enable-auto-merge" || primary === "auto-merge-armed") &&
+    detail.unresolvedThreadsBlockMerge !== true &&
     actions.has("merge") &&
     !detail.isDraft &&
     !conflicting &&
@@ -1149,6 +1150,12 @@ export function PullRequestDetailHeader(
       : actions,
     methods.length > 0,
   );
+  // apps/web: a host that won't merge over unresolved threads says so on the Merge button.
+  const mergeBlocked =
+    stackBlocked ??
+    (primaryKind === "merge" && detail.unresolvedThreadsBlockMerge === true
+      ? msg("Resolve all threads before merging")
+      : null);
   const viewerReview = viewerReviewOf(loaded);
   const menuActions = headerActions(
     model,
@@ -1434,10 +1441,10 @@ export function PullRequestDetailHeader(
               primaryKind !== "enable-auto-merge",
             detail.viewerPermissions.approvalAdvisory === true,
           ),
-        stackBlocked !== null && (primaryKind === "merge" || primaryKind === "enable-auto-merge")
+        mergeBlocked !== null && (primaryKind === "merge" || primaryKind === "enable-auto-merge")
           ? Tooltip.Trigger(h, {
               key: "merge-blocked",
-              label: m(stackBlocked),
+              label: m(mergeBlocked),
               render: (trigger) =>
                 Button(h, {
                   element: trigger(h.button),

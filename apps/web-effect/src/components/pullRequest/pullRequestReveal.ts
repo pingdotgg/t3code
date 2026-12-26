@@ -25,6 +25,8 @@ export function linkedTab(anchor: PullRequestAnchor | null): DetailTab | null {
     case "checks":
     case "summary":
       return "summary";
+    case "artifacts":
+      return "artifacts";
     default:
       return null;
   }
@@ -33,7 +35,7 @@ export function linkedTab(anchor: PullRequestAnchor | null): DetailTab | null {
 /** Whether a link names a tab only, so it is shown once that tab is. */
 export const revealsTabOnly = (url: string) => {
   const kind = parsePullRequestAnchor(url)?.kind;
-  return kind === undefined || kind === "code" || kind === "commits";
+  return kind === undefined || kind === "code" || kind === "commits" || kind === "artifacts";
 };
 
 /** The comment anchor a Timeline link names, a bare review resolved to its first line comment. */

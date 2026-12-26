@@ -90,6 +90,7 @@ import {
   type FilterOption,
   listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
+import { publishPagePanelOpen } from "./threadShortcutContext.ts";
 import {
   preferencesKey,
   preferencesOfSearch,
@@ -1649,6 +1650,10 @@ export const PullRequestsView = Html.component({
             ),
           ),
         ),
+        publishPagePanelOpen(
+          "PullRequests",
+          selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
+        ),
         listPanelShortcuts({
           keybindings: props.keybindings,
           picked: selectedOf(routeOf({ props, model }).search) !== null,
@@ -2250,7 +2255,7 @@ export const PullRequestsView = Html.component({
                     ),
                   h.span
                     .class(
-                      `@container/pr-row-meta flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} text-muted-foreground`,
+                      `@container/pr-row-meta container-unskipped flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} text-muted-foreground`,
                     )
                     .children(
                       // apps/web names the host once there is more than one to tell apart.
@@ -2338,9 +2343,21 @@ export const PullRequestsView = Html.component({
         loading ? m(msg("Checking...")) : m(msg("Check again")),
       );
 
-      // A host that refused the search is not a search that found nothing.
-      const searchError = data.errors[0];
+      // A host that refused the list or the search is not one that found nothing.
+      const projectError = data.errors[0];
       const otherErrorCount = data.errors.length - 1;
+      const errorDetail =
+        projectError === undefined || otherErrorCount === 0
+          ? projectError
+          : m(
+              msg`${{ error: projectError }} ${plural(
+                { count: otherErrorCount },
+                {
+                  one: part`${{ count: otherErrorCount }} more project could not be searched.`,
+                  other: part`${{ count: otherErrorCount }} more projects could not be searched.`,
+                },
+              )}`,
+            );
       const emptyState = () =>
         searching
           ? ListGhost(h, {
@@ -2351,11 +2368,11 @@ export const PullRequestsView = Html.component({
           : typedQuery.length > 0
             ? Empty(h, {
                 title:
-                  searchError === undefined
+                  projectError === undefined
                     ? m(msg`Nothing matches “${{ query: shownQuery }}”`)
                     : m(msg`Could not finish searching for “${{ query: shownQuery }}”`),
                 description:
-                  searchError === undefined
+                  errorDetail === undefined
                     ? canLoadMore
                       ? m(
                           msg(
@@ -2367,17 +2384,7 @@ export const PullRequestsView = Html.component({
                             "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
                           ),
                         )
-                    : otherErrorCount === 0
-                      ? searchError
-                      : m(
-                          msg`${{ error: searchError }} ${plural(
-                            { count: otherErrorCount },
-                            {
-                              one: part`${{ count: otherErrorCount }} more project could not be searched.`,
-                              other: part`${{ count: otherErrorCount }} more projects could not be searched.`,
-                            },
-                          )}`,
-                        ),
+                    : errorDetail,
                 children: [
                   h.div.class("flex flex-wrap justify-center gap-2").children(
                     Button(h, {
@@ -2391,12 +2398,17 @@ export const PullRequestsView = Html.component({
                 ],
               })
             : Empty(h, {
-                title: filtered
-                  ? m(msg("Nothing under these filters"))
-                  : m(msg("No pull requests")),
-                description: filtered
-                  ? m(msg("Widen the state, involvement or project filter to see more."))
-                  : m(msg("Pull requests from every project in this workspace appear here.")),
+                title:
+                  projectError !== undefined
+                    ? m(msg("Could not load pull requests"))
+                    : filtered
+                      ? m(msg("Nothing under these filters"))
+                      : m(msg("No pull requests")),
+                description:
+                  errorDetail ??
+                  (filtered
+                    ? m(msg("Widen the state, involvement or project filter to see more."))
+                    : m(msg("Pull requests from every project in this workspace appear here."))),
                 children: [
                   h.div
                     .class("flex flex-wrap justify-center gap-2")

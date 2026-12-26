@@ -75,7 +75,11 @@ export function shortcutOf(
       previewFocus: model.focus.previewFocus,
       terminalOpen: terminalOpenOf(model, stores),
       usagePageOpen: model.route._tag === "Usage",
-      rightPanelOpen: rightPanelOpen(model, stores),
+      // The Pull requests and Issues pages publish their own panel's.
+      rightPanelOpen:
+        model.route._tag === "PullRequests" || model.route._tag === "Issues"
+          ? model.routeShortcuts["rightPanelOpen"] === true
+          : rightPanelOpen(model, stores),
       previewOpen: model.routeShortcuts["previewOpen"] === true,
       draftThreadRoute: model.route._tag === "Draft" || model.route._tag === "NewThread",
     },

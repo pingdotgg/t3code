@@ -1653,7 +1653,6 @@ export class RestoreThreadBranch extends Command.Service<RestoreThreadBranch>()(
                         threadId,
                         branch: next,
                         worktreePath: null,
-                        stopSession: false,
                       })
                       .pipe(
                         Effect.match({
@@ -4136,6 +4135,9 @@ const ThreadViewBase = Html.component({
                   ? ThreadViewMessage.PressedFindNext()
                   : ThreadViewMessage.PressedFindPrevious();
               }
+              // A command bound to Cmd+E keeps the key, even one another listener runs.
+              if (resolveShortcutCommand(press, { keybindings, context }) !== null)
+                return undefined;
               const value = selectedTimelineText(props.threadId);
               return value === "" ? undefined : ThreadViewMessage.SelectedFindText({ value });
             },

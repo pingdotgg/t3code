@@ -132,6 +132,31 @@ it.effect(
 );
 
 it.effect(
+  "a new when condition changes nothing until a variable is picked, as apps/web (#66096)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const expression = HtmlLocator.label("When expression");
+      yield* play.type(HtmlLocator.label("Search keybindings"), "Terminal: Toggle");
+      yield* play.click(HtmlLocator.label("Edit when clause for Terminal: Toggle"));
+      yield* play.type(expression, "!terminalFocus");
+      yield* play.click(HtmlLocator.role("button", { name: "Condition" }));
+
+      yield* play.expect(expression).toHaveValue("!terminalFocus");
+      yield* play.expect(HtmlLocator.label("Negate condition")).toExist();
+
+      yield* play.click(
+        Locator.inside(
+          HtmlLocator.role("combobox", { name: "Condition" }),
+          Locator.text("Condition"),
+        ),
+      );
+      yield* play.click(HtmlLocator.role("option", { name: "terminalOpen" }));
+      yield* play.expect(expression).toHaveValue("!terminalFocus && terminalOpen");
+    }).pipe(Effect.provide(settingsApp("/settings/keybindings"))),
+);
+
+it.effect(
   "settings search finds Language by every displayed language name, as apps/web (#63861)",
   () =>
     Effect.gen(function* () {

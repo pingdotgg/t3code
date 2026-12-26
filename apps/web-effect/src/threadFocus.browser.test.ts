@@ -1,6 +1,10 @@
 import * as Router from "effect/ui/Router";
 import * as BrowserHost from "effect/ui/html/BrowserHost";
-import { expect, it } from "@effect/vitest";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
+import { expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { userEvent } from "vite-plus/test/browser";
@@ -10,6 +14,7 @@ import { AppRoute } from "./routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { makeBrowserApp } from "../testkit/PlayApp.ts";
 import { savedRightPanels } from "../testkit/fixtures/RightPanel.ts";
+import * as Turns from "../testkit/fixtures/Turns.ts";
 
 const SETUP = { timeout: 30_000 };
 
@@ -179,6 +184,61 @@ it.live(
                 isOpen: true,
               },
             }),
+          },
+        }).pipe(Layer.merge(appHostLayer)),
+      ),
+    ),
+);
+
+const { thread: _clampThread, ...clampTurn } = Turns.projection;
+
+it.live(
+  "a custom Cmd+E binding runs while conversation text is selected, as apps/web (#66085)",
+  () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel")),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      yield* mountApp;
+      const words = () => {
+        const timeline = document.querySelector('[data-thread-timeline="thread-1"]');
+        if (!timeline) return undefined;
+        const walker = document.createTreeWalker(timeline, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          if (walker.currentNode.textContent?.includes("clamp")) return walker.currentNode;
+        }
+        return undefined;
+      };
+      yield* step(() => expect.poll(words, SETUP).toBeDefined());
+      const details = () =>
+        document
+          .querySelector('[aria-label="Toggle thread details panel"]')
+          ?.getAttribute("aria-pressed");
+      const before = details();
+      expect(before).toMatch(/^(true|false)$/);
+
+      yield* step(() => userEvent.dblClick(words()!.parentElement!));
+      expect(document.getSelection()?.toString()).toBe("clamp");
+      pressMod(document.body, "e");
+      yield* step(() => expect.poll(details).toBe(before === "true" ? "false" : "true"));
+    }).pipe(
+      Effect.provide(
+        makeBrowserApp({
+          url: "/local/thread-1",
+          primary: {
+            serverConfig: {
+              keybindings: [
+                ...DEFAULT_RESOLVED_KEYBINDINGS,
+                ...compileResolvedKeybindingsConfig([
+                  { key: "mod+e", command: "threadPanel.toggle" },
+                ]),
+              ],
+            },
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: { timelines: { "thread-1": { projection: clampTurn } } },
           },
         }).pipe(Layer.merge(appHostLayer)),
       ),
