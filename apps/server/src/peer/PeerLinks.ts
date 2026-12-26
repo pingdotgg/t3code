@@ -214,6 +214,32 @@ const connectionCode = (cause: unknown) =>
     .map((error) => (Predicate.hasProperty(error, "code") ? error.code : undefined))
     .find(Predicate.isString);
 
+/** What a silent linked peer reads as, wherever it is told. */
+export const didNotAnswer = (peer: {
+  readonly label: string;
+  readonly urls: ReadonlyArray<string>;
+}) => `${peer.label} did not answer at ${peer.urls.join(", ")}.`;
+
+/**
+ * No address of a linked peer answered as that peer. It names the peer and the addresses tried,
+ * so a caller that says more about the failure builds its own sentence from them. Clients
+ * receive it as the `PeerLinkError` it is.
+ */
+export class LinkedPeerSilent extends PeerLinkError.extend<LinkedPeerSilent>("LinkedPeerSilent")({
+  label: Schema.String,
+  urls: Schema.Array(Schema.String),
+}) {
+  static at(peer: { readonly label: string; readonly urls: ReadonlyArray<string> }) {
+    return new LinkedPeerSilent({
+      reason: "unreachable",
+      message: didNotAnswer(peer),
+      label: peer.label,
+      urls: peer.urls,
+    });
+  }
+}
+export const isLinkedPeerSilent = Schema.is(LinkedPeerSilent);
+
 /** Why `origin` did not answer as T3 Code, short enough for a toast. Never echoes a body. */
 const probeFailure = (
   origin: string,
@@ -831,10 +857,7 @@ const make = Effect.gen(function* () {
               ),
             ).pipe(Effect.option);
       if (Option.isNone(answered)) {
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
-        });
+        return yield* LinkedPeerSilent.at(link);
       }
       const { url, peer } = answered.value;
       // A link made before the peer had to fence linked work, or a peer moved

@@ -103,7 +103,7 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
 }
 
 export function WrappedStory({
-  report: latest,
+  report,
   appearance,
   threadTitles,
   shareImage,
@@ -126,15 +126,9 @@ export function WrappedStory({
   const canvasRef = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState(() => metrics(window.innerWidth, window.innerHeight));
   const [at, setAt] = useState(() => ({ index: 0, run: 1 }));
-  // Other tools' history can take a while to add up. It counts until the story gets to it.
-  const [machines, setMachines] = useState(latest.machines);
-  const report = machines ? { ...latest, machines } : latest;
   const shareCopy = useShareCopy(report);
   const slides = slidesOf(report);
   const last = slides.length - 1;
-  if (latest.machines !== machines && at.index <= slides.indexOf("spend")) {
-    setMachines(latest.machines);
-  }
   const [curtain, setCurtain] = useState<{
     look: SlideLook;
     dir: "next" | "prev";

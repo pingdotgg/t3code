@@ -61,6 +61,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
@@ -134,6 +135,7 @@ function UsageScreen(props: {
   readonly tabParam: string | undefined;
 }) {
   const gt = useGT();
+  const isWrappedUnopened = useWrappedUnopened();
   const navigation = useNavigation();
   const m = useMessages();
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
@@ -334,9 +336,12 @@ function UsageScreen(props: {
               className="flex-row items-center justify-between rounded-[24px] border-continuous bg-grouped-card px-4 py-3.5 active:opacity-80"
             >
               <View className="flex-1 gap-0.5 pr-3">
-                <Text className="text-xs font-t3-semibold text-primary">
-                  <T>Wrapped 2026</T>
-                </Text>
+                <View className="flex-row items-center gap-1.5">
+                  <Text className="text-xs font-t3-semibold text-primary">
+                    <T>Wrapped 2026</T>
+                  </Text>
+                  {isWrappedUnopened ? <View className="size-2 rounded-full bg-primary" /> : null}
+                </View>
                 <Text className="text-base font-t3-medium text-foreground">
                   <T>See your year across connected machines</T>
                 </Text>

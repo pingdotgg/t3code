@@ -18,9 +18,6 @@
     "./server/SourceControlProvider": "./src/server/SourceControlProvider.ts",
     "./server/SourceControlRateLimit": "./src/server/SourceControlRateLimit.ts"
   },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
-  },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",

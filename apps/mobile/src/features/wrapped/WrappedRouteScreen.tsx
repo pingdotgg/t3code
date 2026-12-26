@@ -31,6 +31,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWrapped } from "../../state/wrapped";
+import { markWrappedOpened } from "../../state/wrapped-notice";
 import { UsageAccessCard } from "../usage/UsageAccessCard";
 import { T3Reflection } from "./WrappedHorizonVisuals";
 import wrappedBundle from "./wrappedWebBundle.generated.json";
@@ -239,6 +240,11 @@ export function WrappedRouteScreen() {
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
   const [statusBarDark, setStatusBarDark] = useState(false);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a deep link or /wrapped opens this screen without the Usage card
+  useEffect(() => {
+    markWrappedOpened();
+  }, []);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync native stack statusBarStyle with active Wrapped screen tone on iOS
   useEffect(() => {
     const dark = playing !== null && statusBarDark;
@@ -405,6 +411,10 @@ export function WrappedRouteScreen() {
           <SlideButton label={gt`Back`} onPress={handleClose} />
 
           {unread.length > 0 ? <SlideButton label={gt`Reconnect`} onPress={reconnect} /> : null}
+
+          {live.isLoading && !isBusy && !isTooFew && live.report !== null ? (
+            <SlideButton label={gt`Start anyway`} onPress={() => setPlaying(live.report)} />
+          ) : null}
         </View>
 
         <View style={{ marginLeft: "auto" }}>
@@ -417,9 +427,9 @@ export function WrappedRouteScreen() {
             />
           ) : (
             <SlideButton
-              label={isBusy ? gt`Reading your year…` : gt`Start`}
+              label={isBusy || live.isLoading ? gt`Reading your year…` : gt`Start`}
               primary
-              disabled={isBusy || live.report === null}
+              disabled={isBusy || live.isLoading || live.report === null}
               onPress={() => setPlaying(live.report)}
             />
           )}

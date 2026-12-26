@@ -181,6 +181,77 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect("scheduled runs with no reply keep the last result until the thread settles", () => {
+    const story = Story.make({ name: "lifecycle-quiet-run-keeps-result" });
+    const t1 = Thread.ref("quiet-run-keeps-result");
+    const scheduled = { scheduledTaskId: ScheduledTaskId.make("schedule:quiet") };
+    const report = [
+      Story.emit(Provider.assistantMessage(t1, "The disk is almost full.")),
+      Story.advance("1 minute"),
+      Story.emit(Provider.turnCompleted(t1)),
+    ];
+    const quietRun = (text: RegExp) => [
+      Story.turnStarts(t1, text),
+      Story.advance("1 minute"),
+      Story.emit(Provider.turnCompleted(t1)),
+    ];
+    const lastResultIs = (runIndex: number | null) =>
+      Story.projection(t1, (p) => {
+        const shell = threadShellFromProjection(p);
+        assert.isTrue(shell.latestRunQuiet);
+        assert.deepEqual(
+          shell.lastResultAt,
+          runIndex === null ? null : p.runs[runIndex]?.completedAt,
+        );
+      });
+    return story(
+      Story.runningTurn(t1, "report"),
+      ...report,
+      Story.when(Thread.send(t1, "check 1", scheduled)),
+      ...quietRun(/check 1/),
+      Story.when(Thread.send(t1, "check 2", scheduled)),
+      ...quietRun(/check 2/),
+      lastResultIs(0),
+      Story.when(Thread.visit(t1)),
+      Story.when(Thread.markUnread(t1)),
+      Story.shell(t1, (shell) => {
+        assert.deepEqual(
+          shell.lastVisitedAt,
+          DateTime.subtract(shell.lastResultAt!, { milliseconds: 1 }),
+        );
+      }),
+
+      // This report ends while the next check already waits in the queue.
+      Story.when(Thread.send(t1, "second report")),
+      Story.turnStarts(t1, "second report"),
+      Story.when(Thread.queue(t1, "check 3", scheduled)),
+      ...report,
+      ...quietRun(/check 3/),
+      lastResultIs(3),
+
+      // A failed check reopens the settled thread without bringing the report back.
+      Story.when(Thread.send(t1, "third report")),
+      Story.turnStarts(t1, "third report"),
+      ...report,
+      Story.when(Thread.settle(t1)),
+      Story.call(Provider.unloadThread, { threadId: t1 }),
+      Story.succeed(Provider.unloadThread),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 4", scheduled)),
+      Story.turnStarts(t1, /check 4/),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Provider failed",
+          class: "provider_error",
+          code: "provider_failed",
+        }),
+      ),
+      Story.when(Thread.send(t1, "check 5", scheduled)),
+      ...quietRun(/check 5/),
+      lastResultIs(null),
+    );
+  });
+
   it.effect("settles past held automatic messages but preserves a held user queue", () => {
     const story = Story.make({ name: "lifecycle-settle-held-queue" });
     const t1 = Thread.ref("settle-held");

@@ -164,6 +164,8 @@ export function wrappedWebDocument(input: {
 export interface WrappedView {
   readonly environments: readonly EnvironmentWrappedStatus[];
   readonly isPending: boolean;
+  /** A machine is still being read. The story can start without it once `isPending` ends. */
+  readonly isLoading: boolean;
   /** Everything the ready machines know, as one year. Null while `isPending`. */
   readonly report: WrappedReport | null;
   /** Agents that wait for permission before their spend outside T3 Code can count. */
@@ -181,6 +183,21 @@ const utcDay = (at: number) => UsageDay.make(DateTime.formatIsoDateUtc(DateTime.
 
 export function createWrappedViewAtom(options: WrappedAtomOptions) {
   return Atom.family((timeZone: string) => {
+    // Adding up a year takes over 100 ms with many machines, and this atom follows every
+    // connection, setting and usage update of each one.
+    let built: {
+      readonly histories: ReadonlyArray<WrappedMachineSource["history"]>;
+      readonly report: WrappedReport;
+    } | null = null;
+    const buildReport = (histories: ReadonlyArray<WrappedMachineSource["history"]>) => {
+      if (
+        built?.histories.length !== histories.length ||
+        histories.some((history, index) => history !== built?.histories[index])
+      ) {
+        built = { histories, report: buildWrappedReport(histories, timeZone) };
+      }
+      return built.report;
+    };
     const patienceAtom = Atom.make(Effect.sleep(PATIENCE));
     // An answer starts a new scan, so each number of open questions has its own wait.
     const usagePatienceAtom = Atom.family((_openQuestions: number) =>
@@ -234,17 +251,14 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       const report =
         isReading || sources.length === 0
           ? null
-          : buildWrappedReport(
-              sources.map(({ history }) => history),
-              timeZone,
-            );
+          : buildReport(sources.map(({ history }) => history));
       // Without a story, or a Spend slide to compare with, there is nothing to ask permission for.
       const since =
         report?.spend && report.prompts >= WRAPPED_MIN_PROMPTS
           ? wrappedSpendSince(sources.map(({ history }) => history))
           : null;
       const accessPrompts: UsageAccessPrompt[] = [];
-      let isCounting = false;
+      const counting = new Set<EnvironmentId>();
       const readUsage = (source: WrappedMachineSource, sinceAt: number): UsageSummary | null => {
         const { environmentId, label } = source;
         // Servers that old can read every agent's history without asking first.
@@ -260,11 +274,11 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           }),
         );
         if (session._tag === "Success" && (result._tag === "Initial" || result.waiting)) {
-          isCounting = true;
+          counting.add(environmentId);
         }
         if (result._tag !== "Success") return null;
         const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
-        if (isScanning) isCounting = true;
+        if (isScanning) counting.add(environmentId);
         for (const { instanceId, driver } of unansweredUsageAccessRequests({
           canAnswer:
             session._tag === "Success" &&
@@ -298,11 +312,15 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             });
       const isPending =
         isReading ||
-        (isCounting && get(usagePatienceAtom(accessPrompts.length))._tag !== "Success");
+        (counting.size > 0 && get(usagePatienceAtom(accessPrompts.length))._tag !== "Success");
       const machines = wrappedMachines(counted);
+      const shown = environments.map((env): EnvironmentWrappedStatus =>
+        counting.has(env.environmentId) ? { ...env, status: "loading" } : env,
+      );
       return {
-        environments,
+        environments: shown,
         isPending,
+        isLoading: shown.some(({ status }) => status === "loading"),
         accessPrompts,
         report:
           isPending || report === null ? null : { ...report, ...(machines ? { machines } : {}) },
