@@ -516,7 +516,8 @@ interface ServerTab {
     readonly timer: ReturnType<typeof setTimeout>;
   } | null;
 
-  recordingStart: Promise<Recording> | null;
+  /** Agent starts still queued or running, so a stop sent meanwhile waits its turn. */
+  pendingRecordingStarts: number;
   captureLock: Promise<void>;
   capturing: number;
 
@@ -1383,7 +1384,7 @@ const make = Effect.gen(function* () {
       crashedUrl,
       closing: false,
       recording: null,
-      recordingStart: null,
+      pendingRecordingStarts: 0,
       initialNavigation: null,
       pendingInitialRequestUrl: null,
       navigationGeneration: 0,
@@ -2570,8 +2571,9 @@ const make = Effect.gen(function* () {
     if (data !== undefined && changes === tab.desktopViewportChanges) return [data, width] as const;
   };
 
-  const startRecording = (tab: ServerTab): Promise<Recording> => {
-    const started = withCaptureLock(tab, async () => {
+  const startRecording = (tab: ServerTab, signal: AbortSignal): Promise<Recording> =>
+    withCaptureLock(tab, async () => {
+      signal.throwIfAborted();
       if (tab.recording?.crashed) {
         await retireRecording(tab, tab.recording);
         throw recorderCrashed("during the recording");
@@ -2657,6 +2659,7 @@ const make = Effect.gen(function* () {
         await opened.send("Page.startScreencast", RECORDING_SCREENCAST);
         if (tab.closing) throw new Error("The tab closed while the recording started.");
         if (encoderCrashed) throw recorderCrashed("while the recording started");
+        signal.throwIfAborted();
         recording = {
           encoder,
           session: opened,
@@ -2673,12 +2676,7 @@ const make = Effect.gen(function* () {
         await session?.detach().catch(Function.constVoid);
         throw encoderCrashed ? recorderCrashed("while the recording started") : cause;
       }
-    }).finally(() => {
-      if (tab.recordingStart === started) tab.recordingStart = null;
     });
-    tab.recordingStart = started;
-    return started;
-  };
 
   // Like viewers, recordings queue a restart behind any unanswered stop even
   // after the snapshot stops waiting for that session.
@@ -3171,7 +3169,7 @@ const make = Effect.gen(function* () {
           (candidate) =>
             candidate.threadId === request.threadId &&
             candidate.control.agentMayAct(request.agentSessionId ?? "") &&
-            (candidate.recording || candidate.recordingStart),
+            (candidate.recording || candidate.pendingRecordingStarts > 0),
         );
         const targetTabId =
           request.tabId ?? latestThreadTab(request.threadId, request.agentSessionId)?.tabId;
@@ -3235,7 +3233,7 @@ const make = Effect.gen(function* () {
         return executeTabOperation(tab, request, deadlineMs);
       });
     }
-    return tab.control.agent(
+    const acting = tab.control.agent(
       agentSessionId,
       async () => {
         if (tab.dialog)
@@ -3257,6 +3255,11 @@ const make = Effect.gen(function* () {
       },
       deadlineMs,
     );
+    if (request.operation !== "recordingStart") return acting;
+    tab.pendingRecordingStarts += 1;
+    return acting.finally(() => {
+      tab.pendingRecordingStarts -= 1;
+    });
   };
 
   const executeTabOperation = async (
@@ -3423,7 +3426,24 @@ const make = Effect.gen(function* () {
       case "waitFor":
         return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
       case "recordingStart": {
-        const recording = await startRecording(tab);
+        const abort = new AbortController();
+        const started = await runPromise(
+          Effect.promise(() => startRecording(tab, abort.signal)).pipe(
+            Effect.timeoutOption(timeoutMs),
+          ),
+        );
+        // The recording can begin just as the time runs out; then the start succeeded.
+        const recording = Option.getOrElse(started, () =>
+          tab.recording?.crashed ? null : tab.recording,
+        );
+        if (!recording) {
+          abort.abort();
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: "PreviewAutomationTimeoutError",
+            message: "The recording start timed out.",
+            detail: { reason: "The start was cancelled and will not record." },
+          });
+        }
         return { tabId: tab.tabId, recording: true, startedAt: recording.startedAt };
       }
     }
