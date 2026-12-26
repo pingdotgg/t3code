@@ -25,7 +25,7 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
-import { UsageMeter } from "../chat/UsageMeter";
+import { DitheringPreview } from "./DitheringPreview";
 import { ColorSchemePicker, ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -244,10 +244,8 @@ export function AppearanceSettingsPanel() {
             ) : null
           }
           control={
-            <div className="flex items-center gap-3">
-              <span aria-hidden dir="ltr" className="relative h-2.5 w-24 rounded-xs">
-                <UsageMeter fill={100} />
-              </span>
+            <div className="flex items-center gap-4">
+              <DitheringPreview dither={settings.usageDither} />
               <Switch
                 checked={settings.usageDither}
                 onCheckedChange={(usageDither) => updateSettings({ usageDither })}
