@@ -1,5 +1,6 @@
 import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -13,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { project, thread } from "../testkit/FakeServer.ts";
+import { CODEX_ENCODED, provider } from "../testkit/fixtures/ServerData.ts";
 import {
   DEFAULT_CAPABILITIES,
   makePlayApp,
@@ -287,4 +289,79 @@ it.effect("closing a linked task's editor focuses its task in Settings, as apps/
       ),
     ),
   ),
+);
+
+const codexWithModels = provider({
+  ...CODEX_ENCODED,
+  models: [
+    { slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null },
+    { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null },
+    { slug: "gpt-5.5", name: "GPT-5.5", isCustom: false, capabilities: null },
+  ],
+});
+
+it.effect(
+  "a task's model picker leaves out hidden models, but still names the task's own (#64643)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const trigger = HtmlLocator.role("button", { name: "GPT-5.4" });
+      yield* play.expect(trigger).toExist();
+      yield* play.click(trigger);
+      yield* play.expect(HtmlLocator.role("option", { name: "GPT-5, Codex" })).toExist();
+      yield* play.expect(HtmlLocator.role("option", { name: "GPT-5.4, Codex" })).toExist();
+      yield* play.expect(HtmlLocator.role("option", { name: "GPT-5.5, Codex" })).toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        tasksApp(
+          {
+            serverConfig: {
+              providers: [codexWithModels],
+              settings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                providerModelPreferences: {
+                  [ProviderInstanceId.make("codex")]: {
+                    hiddenModels: ["gpt-5.4", "gpt-5.5"],
+                    modelOrder: [],
+                  },
+                },
+              },
+            },
+            scheduledTasks: {
+              tasks: [
+                {
+                  id: ScheduledTaskId.make("task-1"),
+                  title: "Nightly audit",
+                  prompt: "Audit dependencies",
+                  enabled: true,
+                  schedule: { type: "interval", everyMs: 3_600_000 },
+                  projectId: ProjectId.make("proj-1"),
+                  threadId: null,
+                  threadMode: "new_thread",
+                  sendMode: "queue",
+                  workspaceStrategy: { type: "root" },
+                  modelSelection: {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: "gpt-5.4",
+                  },
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  createdBy: "user",
+                  creationSource: "web",
+                  createdAt: "2026-12-01T00:00:00.000Z",
+                  updatedAt: "2026-12-01T00:00:00.000Z",
+                  nextRunAt: null,
+                  lastRunAt: null,
+                  lastRunStatus: "never",
+                  lastRunError: null,
+                  lastRunQueued: false,
+                  runCount: 0,
+                },
+              ],
+            },
+          },
+          "/settings/scheduled-tasks?taskId=task-1",
+        ),
+      ),
+    ),
 );

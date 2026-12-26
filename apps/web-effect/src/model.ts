@@ -32,6 +32,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ScopedProjectRef, type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ThreadIssueLink } from "@t3tools/contracts/issue";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { visibleModelsForProviderInstance } from "@t3tools/client-runtime/model-ordering";
 import { contextCompactionLabel } from "@t3tools/client-runtime/work-log/presentation";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -519,15 +520,12 @@ export function extractModelOptions(
   const options: Array<ProviderModelOption> = [];
   for (const provider of config.providers) {
     if (!provider.enabled) continue;
-    const preferences = config.settings.providerModelPreferences?.[provider.instanceId];
-    const hidden = new Set(preferences?.hiddenModels);
-    const keptSlug = kept?.provider === provider.instanceId ? kept.model : null;
-    const order = new Map(preferences?.modelOrder.map((slug, index) => [slug, index]));
-    const models = provider.models
-      .filter((model) => model.isCustom || !hidden.has(model.slug) || model.slug === keptSlug)
-      .map((model, index) => ({ model, rank: order.get(model.slug) ?? Infinity, index }))
-      .toSorted((a, b) => a.rank - b.rank || a.index - b.index);
-    for (const { model } of models) {
+    const models = visibleModelsForProviderInstance(
+      provider.models,
+      config.settings.providerModelPreferences?.[provider.instanceId],
+      kept?.provider === provider.instanceId ? kept.model : null,
+    );
+    for (const model of models) {
       options.push({
         provider: provider.instanceId,
         providerLabel: provider.displayName ?? provider.driver,

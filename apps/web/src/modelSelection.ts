@@ -44,7 +44,7 @@ import {
   resolveProjectDefaultProviderModelSelection,
 } from "./providerInstances";
 import { MAX_CUSTOM_MODEL_LENGTH } from "@t3tools/client-runtime/custom-model-editor";
-import { sortModelsForProviderInstance } from "@t3tools/client-runtime/model-ordering";
+import { visibleModelsForProviderInstance } from "@t3tools/client-runtime/model-ordering";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 
 const DEFAULT_TEXT_GENERATION_INSTANCE_ID = ProviderInstanceId.make("codex");
@@ -128,23 +128,6 @@ function readInstanceModelPreferences(
   return preferences?.hiddenModels ? preferences : { hiddenModels: [], modelOrder: [] };
 }
 
-function applyInstanceModelPreferences(
-  options: ReadonlyArray<AppModelOption>,
-  preferences: {
-    readonly hiddenModels: ReadonlyArray<string>;
-    readonly modelOrder: ReadonlyArray<string>;
-  },
-  keptSlug?: string | null,
-): AppModelOption[] {
-  const hiddenModels = new Set(preferences.hiddenModels);
-  return sortModelsForProviderInstance(
-    options.filter(
-      (option) => option.isCustom || !hiddenModels.has(option.slug) || option.slug === keptSlug,
-    ),
-    { modelOrder: preferences.modelOrder },
-  );
-}
-
 function normalizeCustomModelEntries(
   models: ReadonlyArray<CustomModelDefinition>,
   builtInModelSlugs: ReadonlySet<string>,
@@ -205,7 +188,7 @@ function getAppModelOptions(
 
   const preferences = readInstanceModelPreferences(settings, defaultInstanceId);
   return appendUnavailableDynamicModelSelection(
-    applyInstanceModelPreferences(options, preferences),
+    visibleModelsForProviderInstance(options, preferences),
     rawModels,
     provider,
     selectedModel,
@@ -248,7 +231,7 @@ export function getAppModelOptionsForInstance(
 
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
   return appendUnavailableDynamicModelSelection(
-    applyInstanceModelPreferences(
+    visibleModelsForProviderInstance(
       options,
       preferences,
       listOptions?.keepHiddenSelection ? selectedModel : null,
