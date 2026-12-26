@@ -934,6 +934,51 @@ it.live("a running thread moves once its turn and subagent end, with the subagen
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a report a Stop left on hold does not keep the thread from moving", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns, Effect.never);
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.handoff.start_();
+      yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      const running = (yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      )).runs.at(-1)!;
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "server",
+        commandId: CommandId.make("command:send:report"),
+        threadId,
+        messageId: MessageId.make("message:report"),
+        text: "The build finished.",
+        attachments: [],
+        notification: { source: { kind: "monitor" }, outcome: "completed", summary: "Build done" },
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const move = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(move.state).toBe("pending");
+      yield* a.orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("command:stop"),
+        threadId,
+        runId: running.id,
+        holdQueue: true,
+      });
+      const { runs } = yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.thread.handoff?.state === "departed",
+      );
+      expect(runs.at(-1)).toMatchObject({ status: "queued", queueHeld: true });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live(
   "a message sent while the other machine is asked for its projects keeps the thread here",
   () =>
@@ -1079,18 +1124,12 @@ it.live("a thread outside git does not arrive without its files", () =>
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
       const a = yield* makeLaptop(laptopFolder, turns);
-      yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopFolder);
 
-      // The picker offers no destination it would refuse once accepted.
-      expect((yield* a.handoff.options(threadId)).options).toEqual([
-        {
-          environmentId: box.environmentId,
-          label: "Box",
-          projectId: null,
-          reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
-        },
-      ]);
+      // The picker says so before it links a machine for a move that would be refused.
+      const unmovable = yield* a.handoff.options(threadId, box.environmentId).pipe(Effect.flip);
+      expect(unmovable.message).toContain("not a Git repository with a commit");
+      yield* linkTo(a.links, b, "full-access");
       const started = yield* Effect.result(
         a.handoff.start({
           threadId,

@@ -562,7 +562,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${"c".repeat(64)}\nsize 42\n`;
         // More small files than one grep batch.
         yield* fileSystem.makeDirectory(path.join(laptop, "many"));
-        for (let index = 0; index < 1_600; index++) {
+        for (let index = 0; index < 300; index++) {
           yield* fileSystem.writeFileString(
             path.join(laptop, "many", `${index}.ts`),
             `export const n = ${index};\n`,

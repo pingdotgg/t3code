@@ -3,6 +3,7 @@ import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffAction,
   handoffCheck,
+  type HandoffMachine,
   handoffMachine,
   handoffMachines,
   type HandoffRequestItem,
@@ -21,7 +22,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { useQuietThreadShell } from "~/state/entities";
+import { readThreadShell, useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentMachines } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
@@ -122,16 +123,20 @@ export function ThreadHandoffForm(props: {
     m,
   );
 
-  const move = async (projectId?: ProjectId) => {
-    if (chosen === undefined || inFlight.current) return;
+  const begin = () => {
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
-    const stop = (message: string | null) => {
-      inFlight.current = false;
-      setSubmitting(false);
-      setError(message);
-    };
+  };
+  const stop = (message: string | null) => {
+    inFlight.current = false;
+    setSubmitting(false);
+    setError(message);
+  };
+
+  const submit = async () => {
+    if (chosen === undefined || inFlight.current) return;
+    begin();
     if (chosen.toLink !== null) {
       const failure = await linkForHandoff(
         {
@@ -139,6 +144,7 @@ export function ThreadHandoffForm(props: {
           access,
           mint: mintPairingCodeOn,
           link: (input) => link({ environmentId, input }),
+          thread: () => readThreadShell(props.threadRef),
         },
         m,
       );
@@ -147,16 +153,24 @@ export function ThreadHandoffForm(props: {
         return;
       }
       linked.refresh();
-      // Closing the dialog while it linked is a change of mind.
-      if (dialog && !dialog.isOpen()) return;
     }
+    if (project.clone) {
+      stop(null);
+      project.clone((projectId) => void move(chosen, projectId));
+    } else await move(chosen, action.projectId);
+  };
+
+  const move = async (chosen: HandoffMachine, projectId: ProjectId | undefined) => {
+    // Closing the dialog while it linked or cloned is a change of mind.
+    if (dialog && !dialog.isOpen()) return;
+    begin();
     dialog?.close();
     const result = await start({
       environmentId,
       input: {
         threadId,
         environmentId: chosen.environmentId,
-        projectId: projectId ?? action.projectId,
+        projectId,
         turnItemId: request?.id,
       },
     });
@@ -252,14 +266,7 @@ export function ThreadHandoffForm(props: {
       </>
     ),
     submit: (
-      <Button
-        size="sm"
-        disabled={disabled || !action.ready}
-        onClick={() => {
-          if (project.clone) project.clone((projectId) => void move(projectId));
-          else void move();
-        }}
-      >
+      <Button size="sm" disabled={disabled || !action.ready} onClick={() => void submit()}>
         {submitting && chosen?.toLink ? gt`Linking…` : action.label}
       </Button>
     ),

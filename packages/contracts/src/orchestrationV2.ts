@@ -865,7 +865,7 @@ export const OrchestrationV2RunStatus = Schema.Literals([
 ]);
 export type OrchestrationV2RunStatus = typeof OrchestrationV2RunStatus.Type;
 
-/** A run in any of these, held in the queue or not, keeps a move from leaving at once. */
+/** A run in any of these keeps a move from leaving at once. */
 export const ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES = [
   "preparing",
   "queued",

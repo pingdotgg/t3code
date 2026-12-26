@@ -8929,6 +8929,7 @@
   "66e4b3e778f6dc5b": ["Przenieś na ", ["machine"]],
   "71d6b85f86f3fc7f": ["Kontynuuj na: ", ["machine"], "…"],
   "73b1134b02efda15": "Kontynuuj na innym komputerze…",
+  "0d64c2f1aaf60e88": "Wiadomość wysłana w międzyczasie zatrzymuje ten wątek tutaj.",
   "db465c51ab20bcde": ["Przeniesie się do ", ["machine"], " po zakończeniu pracy"],
   "15a3ed8d82976526": "Przygotowywanie na drugim komputerze. Możesz pracować w innych wątkach.",
   "2edbd72943cb8a3d": "Wysyłanie rozmowy i plików. Możesz pracować w innych wątkach.",

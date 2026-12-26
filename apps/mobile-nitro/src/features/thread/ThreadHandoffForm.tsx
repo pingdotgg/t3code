@@ -220,6 +220,8 @@ export function ThreadHandoffForm(props: {
               { environmentId, input },
               { reportFailure: false, reportDefect: false },
             ),
+          thread: () =>
+            appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef)),
         },
         mNow,
       );

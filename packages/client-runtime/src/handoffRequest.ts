@@ -7,11 +7,14 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PeerLinkCreateInput, PeerLinkName } from "@t3tools/contracts/peerLink";
-import type { ThreadHandoffOption } from "@t3tools/contracts/rpc";
+import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
+import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
+import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
 import { linkBatchFailureLabel, linkWithMintedCode } from "./linkBatch.ts";
 import type { LinkableMachine } from "./linkRequest.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
 import { type AtomCommandResult, squashAtomCommandFailure } from "./state/runtime.ts";
 
 export type HandoffRequestItem = Extract<
@@ -149,6 +152,42 @@ export function handoffCheck(input: {
   };
 }
 
+/**
+ * The destination's project for a move that needs one: the user's pick, else the only project there
+ * with this repository. `choices` is empty when there is nothing to ask.
+ */
+export function handoffProject(input: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly source: Pick<EnvironmentProject, "repositoryIdentity"> | null;
+  readonly targetId: EnvironmentId | undefined;
+  readonly needsProject: boolean;
+  /** The matches the server named, when there were several. */
+  readonly named: ReadonlyArray<ThreadHandoffProjectChoice> | undefined;
+  readonly picked:
+    | { readonly environmentId: EnvironmentId; readonly projectId: ProjectId }
+    | undefined;
+}): {
+  readonly project: ThreadHandoffProjectChoice | undefined;
+  readonly choices: ReadonlyArray<ThreadHandoffProjectChoice>;
+} {
+  const { targetId, named, picked } = input;
+  if (!input.needsProject) return { project: undefined, choices: [] };
+  const synced = input.projects.filter((project) => project.environmentId === targetId);
+  const key = input.source?.repositoryIdentity?.canonicalKey;
+  const matches = key && !named ? projectsWithRepository(synced, key) : [];
+  if (matches.length === 1) return { project: matches[0], choices: [] };
+  const choices = named
+    ? [...named, ...synced.filter((project) => !named.some(({ id }) => id === project.id))]
+    : synced;
+  return {
+    project:
+      picked?.environmentId === targetId
+        ? choices.find((choice) => choice.id === picked?.projectId)
+        : undefined,
+    choices,
+  };
+}
+
 /** Whether the move can start, what to say about the chosen machine, and what the button does. */
 export function handoffAction(
   input: {
@@ -246,13 +285,22 @@ export const handoffMenuTarget = (id: string): EnvironmentId | null | undefined 
       ? (id.slice(TARGET_ACTION.length) as EnvironmentId)
       : undefined;
 
-/** Links the thread's machine to `machine` ahead of its move. Null once linked, else why not. */
+/**
+ * Links the thread's machine to `machine` ahead of its move. Null once the move can start, else
+ * why not.
+ */
 export async function linkForHandoff(
   input: Pick<Parameters<typeof linkWithMintedCode>[0], "machine" | "access" | "mint"> & {
     readonly link: (create: PeerLinkCreateInput) => Promise<AtomCommandResult<unknown, unknown>>;
+    readonly thread: () => Pick<EnvironmentThreadShell, "source"> | null;
   },
   resolve: M = mSource,
 ): Promise<string | null> {
+  const lastWritten = () => {
+    const at = input.thread()?.source.latestUserAuthoredMessageAt;
+    return at ? DateTime.toEpochMillis(at) : null;
+  };
+  const written = lastWritten();
   const outcome = await linkWithMintedCode({
     ...input,
     link: async (create) => {
@@ -263,7 +311,11 @@ export async function linkForHandoff(
         : Result.fail(squashAtomCommandFailure(result));
     },
   });
-  return outcome.kind === "linked"
+  if (outcome.kind !== "linked") {
+    return outcome.detail ?? linkBatchFailureLabel(outcome.failure, resolve);
+  }
+  // The server learns of the move only now, so it cannot tell that a message came after it.
+  return lastWritten() === written
     ? null
-    : (outcome.detail ?? linkBatchFailureLabel(outcome.failure, resolve));
+    : resolve(msg("A message sent in the meantime keeps this thread here."));
 }

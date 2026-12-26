@@ -3250,10 +3250,11 @@ export function threadRowItemNode(
   }
 }
 
-const isTextItem = (token: SidebarRowToken) =>
+const isTextItem = (token: SidebarRowToken, content: ThreadRowItemContent) =>
   token.id === "title" ||
   token.id === "projectName" ||
-  ((token.id === "branch" || token.id === "environment") && token.form !== "compact");
+  (token.id === "branch" && token.form !== "compact") ||
+  (token.id === "environment" && (token.form !== "compact" || !content.environmentMachine));
 
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 
@@ -3337,7 +3338,7 @@ export function ThreadRowLines(props: {
           key={token.key}
           className={cn(
             token.id === "title" ? "min-w-12" : "min-w-0",
-            grows ? "flex-1" : isTextItem(token) ? "shrink" : "shrink-0",
+            grows ? "flex-1" : isTextItem(token, content) ? "shrink" : "shrink-0",
             alignToTitleFirstLine && "justify-center",
           )}
           style={alignToTitleFirstLine ? { minHeight: metrics.titleLineHeight } : undefined}
@@ -3375,7 +3376,7 @@ export function ThreadRowLines(props: {
                     {props.error.text}
                   </Text>
                   {renderItems(
-                    shown.filter((token) => !isTextItem(token) && token.id !== "spacer"),
+                    shown.filter((token) => !isTextItem(token, content) && token.id !== "spacer"),
                     isTitleLine,
                   )}
                 </>

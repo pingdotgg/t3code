@@ -24,7 +24,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { useQuietThreadShell } from "../../state/entities";
+import { readThreadShell, useQuietThreadShell } from "../../state/entities";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { useEnvironmentQuery } from "../../state/query";
@@ -143,6 +143,7 @@ export function ThreadHandoffForm(props: {
           access,
           mint: mintPairingCodeOn,
           link: (input) => link({ environmentId, input }),
+          thread: () => readThreadShell(props.threadRef),
         },
         m,
       );

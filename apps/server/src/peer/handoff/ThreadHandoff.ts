@@ -1126,6 +1126,20 @@ const make = Effect.gen(function* () {
         );
   };
 
+  /** Refuses a thread that cannot move, wherever it is to go. */
+  const requireMovable = (thread: OrchestrationV2AppThread) => {
+    const refusal =
+      thread.archivedAt !== null
+        ? "Unarchive the thread to move it."
+        : // Moving on over a broader link would shed the limit this thread arrived with.
+          thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)
+          ? stillFenced(thread.id)
+          : undefined;
+    return refusal === undefined
+      ? Effect.void
+      : Effect.fail(new ThreadHandoffError({ reason: "refused", message: refusal }));
+  };
+
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId, environmentId) {
       const records = yield* threads.getThreadRecords(threadId, []).pipe(
@@ -1138,6 +1152,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      yield* requireMovable(records.thread);
       const now = yield* DateTime.now;
       const listed = yield* (
         environmentId === undefined
@@ -1164,12 +1179,18 @@ const make = Effect.gen(function* () {
           Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
           Effect.orElseSucceed(() => undefined),
         ));
-      // The move would refuse it once accepted, so no destination is offered.
       const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
       const scratch =
         notGit &&
         records.thread.worktreePath !== null &&
         (yield* managedFolders.isScratchProject(records.thread.projectId));
+      // The move would refuse it once accepted. Said here, no machine is linked for it either.
+      if (notGit && !scratch) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "This thread's folder is not a Git repository with a commit, so it cannot move.",
+        });
+      }
       const options = yield* Effect.forEach(
         listed,
         (link) =>
@@ -1194,14 +1215,6 @@ const make = Effect.gen(function* () {
                 Effect.as({ ...destination, projectId: null, reason: null }),
                 Effect.catch(cannotMove),
               );
-            }
-            if (notGit) {
-              return {
-                ...destination,
-                projectId: null,
-                reason:
-                  "This thread's folder is not a Git repository with a commit, so it cannot move.",
-              };
             }
             return yield* inspectRemoteProject(
               scopeFor(records.thread),
@@ -1291,19 +1304,7 @@ const make = Effect.gen(function* () {
         .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
-      if (thread.archivedAt !== null) {
-        return yield* new ThreadHandoffError({
-          reason: "refused",
-          message: "Unarchive the thread to move it.",
-        });
-      }
-      // Moving on over a broader link would shed the limit this thread arrived with.
-      if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
-        return yield* new ThreadHandoffError({
-          reason: "refused",
-          message: stillFenced(thread.id),
-        });
-      }
+      yield* requireMovable(thread);
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {
         return yield* new ThreadHandoffError({
@@ -1364,19 +1365,7 @@ const make = Effect.gen(function* () {
         .getThreadRecords(input.threadId, ["runs"])
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
-      if (thread.archivedAt !== null) {
-        return yield* new ThreadHandoffError({
-          reason: "refused",
-          message: "Unarchive the thread to move it.",
-        });
-      }
-      // Moving on over a broader link would shed the limit this thread arrived with.
-      if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
-        return yield* new ThreadHandoffError({
-          reason: "refused",
-          message: stillFenced(thread.id),
-        });
-      }
+      yield* requireMovable(thread);
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {
         return yield* new ThreadHandoffError({
@@ -1561,14 +1550,6 @@ const make = Effect.gen(function* () {
           waiting.delete(threadId);
           return;
         }
-        const live = records.runs.some(
-          (run) =>
-            run.status === "running" ||
-            run.status === "starting" ||
-            run.status === "waiting" ||
-            run.status === "preparing",
-        );
-        if (live) return;
         // Someone wrote after the user accepted, steered into the turn or queued
         // after it: new instructions win. That is the user, or an agent the
         // user works through, such as an orchestrator.
@@ -1587,13 +1568,14 @@ const make = Effect.gen(function* () {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
           return;
         }
-        // A subagent's queued report runs as a turn of its own first, so the move brings it.
-        if (
-          records.runs.some((run) => run.status === "queued") ||
-          (yield* subagentsStillWork(threadId))
-        ) {
-          return;
-        }
+        // A subagent's queued report runs as a turn of its own first, so the move brings it. One
+        // that is held, as a Stop leaves it, starts no turn.
+        const works = records.runs.some(
+          (run) =>
+            run.queueHeld !== true &&
+            ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
+        );
+        if (works || (yield* subagentsStillWork(threadId))) return;
         const { acceptedAt: _accepted, ...moving } = handoff;
         yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing");
       }
@@ -1631,6 +1613,8 @@ const make = Effect.gen(function* () {
                 ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
                   event.payload.status,
                 )) ||
+              // A message that starts or queues a turn may keep the thread here.
+              (event.type === "run.created" && waiting.has(event.threadId)) ||
               // The sweep above skips archived threads, so their moves resume once unarchived.
               event.type === "thread.unarchived",
           ),

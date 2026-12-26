@@ -8253,6 +8253,7 @@
   "66e4b3e778f6dc5b": ["Mover para ", ["machine"]],
   "71d6b85f86f3fc7f": ["Continuar em ", ["machine"], "…"],
   "73b1134b02efda15": "Continuar em outra máquina…",
+  "0d64c2f1aaf60e88": "Uma mensagem enviada nesse meio-tempo mantém esta conversa aqui.",
   "db465c51ab20bcde": ["Será movida para ", ["machine"], " quando o trabalho terminar"],
   "15a3ed8d82976526": "Preparando na outra máquina. Você pode trabalhar em outras threads.",
   "2edbd72943cb8a3d": "Enviando a conversa e os arquivos. Você pode trabalhar em outras threads.",
