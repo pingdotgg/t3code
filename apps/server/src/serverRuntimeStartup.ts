@@ -11,6 +11,7 @@ import {
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -22,6 +23,7 @@ import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -65,6 +67,7 @@ import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
+import { projectFolders } from "./workspace/WorkspaceFolders.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
   "ServerRuntimeStartupError",
@@ -245,40 +248,83 @@ export interface AutoPullPacing {
 }
 
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
-  projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
+  projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull" | "trackedFolders">>,
   settings = DEFAULT_SERVER_SETTINGS,
   pacing?: AutoPullPacing,
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
-  const workspaceRoots = [
-    ...new Set(
-      projects
-        .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
-        .map((project) => project.workspaceRoot),
+  const fileSystem = yield* FileSystem.FileSystem;
+  const enabled = new Set(
+    projects.filter(
+      (project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull,
     ),
-  ];
+  );
+  if (enabled.size === 0) return;
+
+  const canonicalPath = (cwd: string) =>
+    fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
+  const rootKey = (cwd: string) =>
+    canonicalPath(cwd).pipe(Effect.map((real) => normalizeProjectPathForComparison(real ?? cwd)));
+
+  // A tracked folder that is itself a project follows that project's setting, even via a symlink.
+  const roots = yield* Effect.forEach(
+    projects,
+    (project) => rootKey(project.workspaceRoot).pipe(Effect.map((key) => [project, key] as const)),
+    { concurrency: 8 },
+  );
+  const projectKeys = new Set(roots.map(([, key]) => key));
+  const candidates = new Map<string, string>();
+  for (const [project, key] of roots) {
+    if (enabled.has(project)) candidates.set(key, project.workspaceRoot);
+  }
+
+  // Refresh discovery on each pass so changes to ignoreRepositories take effect immediately.
+  const folders = yield* Effect.forEach(
+    enabled,
+    (project) =>
+      projectFolders({
+        workspaceRoot: project.workspaceRoot,
+        trackedFolders: project.trackedFolders ?? [],
+      }),
+    { concurrency: 4 },
+  );
+  for (const folder of folders.flat()) {
+    const cwd = yield* canonicalPath(folder.path);
+    if (cwd === null) continue;
+    const key = normalizeProjectPathForComparison(cwd);
+    if (!projectKeys.has(key) && !candidates.has(key)) candidates.set(key, cwd);
+  }
+
   const passStartedAtMs = yield* Clock.currentTimeMillis;
-  const dueRoots = pacing
-    ? workspaceRoots.filter((cwd) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs)
-    : workspaceRoots;
+  const dueRoots = [...candidates].filter(
+    ([key]) => (pacing?.roots.get(key)?.retryAtMs ?? 0) <= passStartedAtMs,
+  );
 
   yield* Effect.forEach(
     dueRoots,
-    (cwd) =>
+    ([key, cwd]) =>
       Effect.gen(function* () {
         const startedAtMs = yield* Clock.currentTimeMillis;
         // The driver reports a missing or non-Git folder as a successful non-repository status,
         // so it backs off like a failure without being logged as one.
         let notARepository = false;
         const failure = yield* Effect.gen(function* () {
+          const skip = (reason: string) =>
+            Effect.logDebug("Skipped automatic project pull", { cwd, reason });
+          // Git looks upward from a plain tracked folder. Never fetch or pull its parent.
+          if (!projectKeys.has(key)) {
+            const repoRoot = yield* workflow.repositoryRoot(cwd);
+            if (repoRoot === null || (yield* rootKey(repoRoot)) !== key) {
+              notARepository = true;
+              return yield* skip(repoRoot === null ? "not-a-repository" : "not-a-repository-root");
+            }
+          }
           // Startup checks once, so it waits for the fetch rather than reading the old references.
           // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
           const remote = yield* git
             .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
             .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
-          const skip = (reason: string) =>
-            Effect.logDebug("Skipped automatic project pull", { cwd, reason });
           if (!remote.isRepo) {
             notARepository = true;
             return yield* skip("not-a-repository");
@@ -308,7 +354,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         const finishedAtMs = yield* Clock.currentTimeMillis;
         const backOff = failure !== undefined || notARepository;
         const consecutiveFailures = backOff
-          ? (pacing.roots.get(cwd)?.consecutiveFailures ?? 0) + 1
+          ? (pacing.roots.get(key)?.consecutiveFailures ?? 0) + 1
           : 0;
         const nextDelayMs = Math.max(
           Math.min(
@@ -319,7 +365,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
             ? Duration.toMillis(remoteRefreshFailureDelay(consecutiveFailures, pacing.interval))
             : 0,
         );
-        pacing.roots.set(cwd, { consecutiveFailures, retryAtMs: finishedAtMs + nextDelayMs });
+        pacing.roots.set(key, { consecutiveFailures, retryAtMs: finishedAtMs + nextDelayMs });
         if (failure) {
           yield* Effect.logWarning("Automatic project pull failed", {
             cwd,

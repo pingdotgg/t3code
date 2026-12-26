@@ -468,9 +468,16 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       yield* fileSystem.makeDirectory(path.join(outside, ".git"), { recursive: true });
       // A link to a repository elsewhere is not inside the project.
       yield* fileSystem.symlink(outside, path.join(workspaceRoot, "linked"));
+      // Discovery sees this alias before the ignored checkout.
+      yield* fileSystem.symlink(
+        path.join(workspaceRoot, "vendor", "big"),
+        path.join(workspaceRoot, "alias"),
+      );
+      // An ignored link back to the project sorts before docs and must not hide it.
+      yield* fileSystem.symlink(workspaceRoot, path.join(workspaceRoot, "back"));
       yield* fileSystem.writeFileString(
         path.join(workspaceRoot, "t3.json"),
-        JSON.stringify({ ignoreRepositories: ["vendor/big"] }),
+        JSON.stringify({ ignoreRepositories: ["vendor/big", "back"] }),
       );
       // The stored list is only trusted for what someone added.
       const trackedFolders = [
