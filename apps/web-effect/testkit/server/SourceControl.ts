@@ -68,10 +68,14 @@ export const install = (ctx: ServerContext, options: SourceControlOptions = {}) 
     return true;
   });
   const worktreeRemovals = answer(ctx.host, WS_METHODS.vcsRemoveWorktree, () => undefined);
+  // A worktree held ahead for the next new thread, which the server creates when it is sent.
+  const worktreesAhead = answer(ctx.host, WS_METHODS.vcsCreateWorktree, ({ cwd, refName }) => ({
+    worktree: { path: `${cwd}-ahead`, refName },
+  }));
   const refreshes = answer(ctx.host, WS_METHODS.vcsRefreshStatus, () => ({
     omitted: true as const,
   }));
-  return { status, refLists, stars, worktreeRemovals, refreshes };
+  return { status, refLists, stars, worktreeRemovals, worktreesAhead, refreshes };
 };
 
 export type FakeSourceControl = ReturnType<typeof install>;

@@ -23,10 +23,11 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts/environment";
 import { ProjectId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { worktreeAheadTarget } from "@t3tools/client-runtime/state/vcs";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { type ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
-import { type VcsStatusResult } from "@t3tools/contracts/git";
+import { VcsCreateWorktreeInput, type VcsStatusResult } from "@t3tools/contracts/git";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
@@ -395,6 +396,8 @@ export const NewThreadModel = Schema.Struct({
   branchQuery: Schema.String,
   /** A New worktree starts from the base branch's remote commit. */
   startFromOrigin: Schema.Boolean,
+  /** The worktree being prepared ahead while the prompt is edited, as its request's key. */
+  worktreeAheadPending: Schema.NullOr(Schema.String),
   /** The existing worktree a picked branch moved the draft into; null runs in the project's checkout. */
   worktreePath: Schema.NullOr(Schema.String),
   /** This draft's choice of tracked repositories; null follows `remembered`. */
@@ -483,6 +486,9 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   UpdatedBranchQuery: { query: Schema.String },
   PickedBranch: { branch: Schema.String },
   ToggledStartFromOrigin: { startFromOrigin: Schema.Boolean },
+  /** apps/web onPromptEdit: the message was edited, so a New worktree can be prepared. */
+  EditedComposerPrompt: {},
+  SettledWorktreeAhead: { key: Schema.String },
   ChoseWorktreeRepositories: { repositories: Schema.Array(Schema.String) },
   UpdatedRepositoryFilter: { filter: Schema.String },
   UpdatedWorktreeBaseBranch: { branch: Schema.String },
@@ -774,6 +780,25 @@ export class LoadMoreDraftRefs extends Command.Service<LoadMoreDraftRefs>()(
         }) =>
           api.listDraftRefPage(cwd, cursor, query),
     ),
+  );
+}
+
+/** apps/web's createWorktreeAhead; a failure only means the send creates the worktree itself. */
+class CreateWorktreeAhead extends Command.Service<CreateWorktreeAhead>()(
+  "t3/NewThreadCreateWorktreeAhead",
+  {
+    args: { key: Schema.String, input: VcsCreateWorktreeInput },
+    success: NewThreadMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return ({ key, input }) =>
+        server
+          .createVcsWorktreeAhead(input)
+          .pipe(Effect.ignore, Effect.as(NewThreadMessage.SettledWorktreeAhead({ key })));
+    }),
   );
 }
 
@@ -2396,6 +2421,7 @@ export const NewThreadViewNoDeps = Html.component({
       projectScrollKey: null,
       favicons: {},
       startFromOrigin: session.startFromOrigin,
+      worktreeAheadPending: null,
       worktreePath: session.worktreePath,
       worktreeRepositories: session.worktreeRepositories,
       remembered: null,
@@ -2720,6 +2746,25 @@ export const NewThreadViewNoDeps = Html.component({
       });
     },
     ToggledStartFromOrigin: ($, { startFromOrigin }) => $.evolve({ startFromOrigin }),
+    // apps/web prepareWorktreeOnEdit; one request per target at a time, as its singleFlight.
+    EditedComposerPrompt: ($) => {
+      if ($.model.envMode !== "worktree" || $.model.worktreePath !== null) return $.model;
+      const facts = environmentFactsOf($.queries);
+      const project = projectOf($.model, $.props, facts);
+      const refName = needsDefaultWorktreeBase($.model, project, facts, $.queries)
+        ? defaultWorktreeBaseOf($.model, project)
+        : ($.model.selectedBranch ?? currentRef($.queries));
+      const target = worktreeAheadTarget(facts.config, project, refName, $.model.startFromOrigin);
+      if (target === null) return $.model;
+      const key = JSON.stringify(target);
+      return $.model.worktreeAheadPending === key
+        ? $.model
+        : $.evolve({ worktreeAheadPending: key }).run(
+            CreateWorktreeAhead.make({ key, input: target.input }),
+          );
+    },
+    SettledWorktreeAhead: ($, { key }) =>
+      $.model.worktreeAheadPending === key ? $.evolve({ worktreeAheadPending: null }) : $.model,
     ChoseWorktreeRepositories: ($, { repositories }) => {
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       if (project === undefined) return $.model;
@@ -5159,6 +5204,8 @@ export const NewThreadViewNoDeps = Html.component({
                           });
                         case "HandledRequest":
                           return NewThreadMessage.HandledComposerRequest({ seq: event.seq });
+                        case "EditedPrompt":
+                          return NewThreadMessage.EditedComposerPrompt();
                         case "ChangedAttachments":
                           return NewThreadMessage.ChangedComposerAttachments({
                             present: event.present,
@@ -5420,6 +5467,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       EnsureScratch.layer,
       MintDraft.layer,
       CreateRef.layer,
+      CreateWorktreeAhead.layer,
       CheckWorktreeLayout.layer,
       ApproveWorktreeLayout.layer,
       RememberWorktreeChoice.layer,

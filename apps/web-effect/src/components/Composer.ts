@@ -5258,7 +5258,7 @@ const writeDraft = (
     );
   }
   if (options?.placeCaret && cursor !== null) commands.push(focusPrompt());
-  return $.evolve({
+  const step = $.evolve({
     draft: text,
     cursor,
     unsavedEdits: typed ? $.model.unsavedEdits + 1 : 0,
@@ -5275,6 +5275,7 @@ const writeDraft = (
     ...review?.fields,
     ...chipFiles,
   }).run(...commands, ...(review?.commands ?? []));
+  return typed && text !== $.model.draft ? step.emit(ComposerEvents.EditedPrompt()) : step;
 };
 
 // As many as review comments keep, for the same undo depth.
