@@ -557,6 +557,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "model-picker-usage",
+    title: msg("Usage limits in the model picker"),
+    to: "/settings/labs",
+    searchTerms: [
+      msg("usage limits bars direction used remaining quota percent"),
+      msg("Show each account’s limits and reset times when choosing a model."),
+    ],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

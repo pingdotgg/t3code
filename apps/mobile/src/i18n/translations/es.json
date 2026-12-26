@@ -1,4 +1,7 @@
 {
+  "92655ead5a022afa": "Límites de uso en el selector de modelos",
+  "10fc5a1bd23b2cd4": "Muestra los límites y las horas de restablecimiento de cada cuenta al elegir un modelo.",
+  "f5293dc1049d47c1": "Redactor",
   "50b334d6f70f8d11": "Audio original",
   "e5b62c3f63ffccc9": "Adjunta la grabación sin transcribirla cuando el modelo admita audio.",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",

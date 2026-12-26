@@ -1,4 +1,6 @@
 {
+  "92655ead5a022afa": "Limity użycia w selektorze modeli",
+  "10fc5a1bd23b2cd4": "Pokazuj limity i czas do ich odnowienia dla każdego konta podczas wyboru modelu.",
   "aba00bc39c08e837": ["Już dodano w: ", ["environments"]],
   "6b938dd7b55e7e27": ["Niedostępne w: ", ["environments"]],
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",

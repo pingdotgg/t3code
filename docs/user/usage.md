@@ -58,6 +58,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
+- **In the model picker**, turn on **Settings → Labs → Usage limits in the model picker** on each device where you want to see them. Bars under each account icon show up to two limits, with session and weekly limits first. Select an account to see percentages and reset times. The small marks show even usage over time. On web and desktop, hover or focus an account to see details, or select the bars above the models to open **Usage → Limits**.
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
 - **Provider notes**:

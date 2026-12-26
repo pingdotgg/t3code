@@ -1,4 +1,7 @@
 {
+  "92655ead5a022afa": "Usage limits in the model picker",
+  "10fc5a1bd23b2cd4": "Show each account’s limits and reset times when choosing a model.",
+  "f5293dc1049d47c1": "Composer",
   "50b334d6f70f8d11": "Raw audio",
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",

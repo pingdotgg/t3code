@@ -55,6 +55,13 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
+import {
+  modelPickerUsage,
+  type ModelPickerUsage,
+} from "@t3tools/client-runtime/model-picker-usage";
+import { useNowMinuteMs, UsageSegmentFill } from "../usage/UsageLimits.tsx";
+import { useProviderColors } from "../usage/usageColors.ts";
+import { usageProviderKind } from "../usage/usageProviders.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -183,6 +190,7 @@ export function useModelSummary(ref: ThreadRef) {
 
 type RailRowMap = {
   rail: {
+    readonly usage: ModelPickerUsage;
     readonly id: Rail;
     readonly title: string;
     readonly driver: string | null;
@@ -193,6 +201,7 @@ type RailRowMap = {
 
 type MainRowMap = {
   header: {
+    readonly usage: ModelPickerUsage;
     readonly title: string;
     readonly driver: string | null;
     readonly iconUrl: string | null;
@@ -243,6 +252,18 @@ const SEARCH_FADE = 12;
 /** Below this much room (a phone in landscape) the options scroll at the end of the models. */
 const PINNED_OPTIONS_MIN_HEIGHT = 400;
 
+function sameUsage(left: ModelPickerUsage, right: ModelPickerUsage) {
+  return (
+    left.length === right.length &&
+    left.every(
+      (reading, index) =>
+        reading.description === right[index]?.description &&
+        reading.low === right[index]?.low &&
+        reading.pace === right[index]?.pace,
+    )
+  );
+}
+
 function RailItemView(props: RailRowMap["rail"]) {
   const theme = useTheme();
   const actions = useContext(ActionsContext);
@@ -250,7 +271,10 @@ function RailItemView(props: RailRowMap["rail"]) {
     <View layout={{ alignItems: "center", paddingBottom: 6 }}>
       <Pressable
         onPress={() => actions?.current.selectRail(props.id)}
-        accessibilityTitle={props.title}
+        accessibilityTitle={[
+          props.title,
+          ...props.usage.map((reading) => reading.description),
+        ].join(", ")}
         layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
         style={{
           background: props.selected ? theme.groupedCard : theme.screenClear,
@@ -272,6 +296,25 @@ function RailItemView(props: RailRowMap["rail"]) {
             opacity={props.selected ? 1 : 0.72}
           />
         )}
+        {props.usage.length > 0 ? (
+          <View layout={{ gap: 2, paddingTop: 4 }}>
+            {props.usage.map((reading) => (
+              <View
+                key={reading.label}
+                layout={{ width: 24, height: 3 }}
+                style={{ background: theme.subtleStrong, cornerRadius: 2 }}
+              >
+                <View
+                  layout={{ width: (24 * reading.percent) / 100, height: 3 }}
+                  style={{
+                    background: reading.low ? theme.warningForeground : theme.foreground,
+                    cornerRadius: 2,
+                  }}
+                />
+              </View>
+            ))}
+          </View>
+        ) : null}
       </Pressable>
     </View>
   );
@@ -283,31 +326,76 @@ const railRenderers: ListRenderers<RailRowMap> = {
 
 function SectionHeaderView(props: MainRowMap["header"]) {
   const theme = useTheme();
+  const colors = useProviderColors();
+  const color = colors[usageProviderKind(props.driver ?? "") ?? "codex"];
   return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        paddingLeft: 14,
-        paddingRight: 14,
-        paddingTop: 6,
-        paddingBottom: 6,
-      }}
-    >
-      {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
-      {props.driver !== null ? (
-        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
-      ) : null}
-      <Text
-        fontSize={13}
-        fontWeight="semibold"
-        color={theme.secondary}
-        numberOfLines={1}
-        iosRenderer="label"
+    <View>
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          paddingLeft: 14,
+          paddingRight: 14,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
       >
-        {props.title}
-      </Text>
+        {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
+        {props.driver !== null ? (
+          <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
+        ) : null}
+        <Text
+          fontSize={13}
+          fontWeight="semibold"
+          color={theme.secondary}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
+          {props.title}
+        </Text>
+      </View>
+      {props.usage.map((reading) => (
+        <View
+          key={reading.label}
+          layout={{
+            marginLeft: 14,
+            marginRight: 14,
+            marginBottom: 4,
+            paddingLeft: 6,
+            paddingRight: 6,
+            minHeight: 22,
+            overflow: "hidden",
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+          }}
+          style={{ background: theme.subtle, cornerRadius: 4 }}
+        >
+          <UsageSegmentFill
+            displayed={reading.percent}
+            color={color}
+            refillPercent={reading.hatch}
+            showUsed={reading.showUsed}
+            pace={reading.pace}
+          />
+          <Text layout={{ flex: 1 }} fontSize={11} numberOfLines={1} color={theme.foreground}>
+            {reading.label}
+          </Text>
+          <Text
+            fontSize={11}
+            fontWeight="semibold"
+            color={reading.low ? theme.warningForeground : theme.foreground}
+          >
+            {reading.value}
+          </Text>
+          {reading.refill ? (
+            <Text fontSize={11} color={theme.foreground}>
+              {reading.refill}
+            </Text>
+          ) : null}
+        </View>
+      ))}
     </View>
   );
 }
@@ -701,6 +789,20 @@ function ModelPickerContent() {
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
+  const now = useNowMinuteMs();
+  const showUsage = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.modelPickerUsageEnabled,
+  );
+  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
+  const usageByInstance = new Map<string, ModelPickerUsage>(
+    showUsage
+      ? providers.map((provider) => [
+          provider.instanceId,
+          modelPickerUsage(provider, now, showUsed, m),
+        ])
+      : [],
+  );
   // A favorite saved under an alias sits on its catalog row.
   const favoriteKeys = new Set(
     favorites.map(
@@ -837,6 +939,7 @@ function ModelPickerContent() {
       new ListDataSource<RailRowMap>({
         isContentEqualByType: {
           rail: (left, right) =>
+            sameUsage(left.data.usage, right.data.usage) &&
             left.data.id === right.data.id &&
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
@@ -851,6 +954,7 @@ function ModelPickerContent() {
       new ListDataSource<MainRowMap>({
         isContentEqualByType: {
           header: (left, right) =>
+            sameUsage(left.data.usage, right.data.usage) &&
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
             left.data.iconUrl === right.data.iconUrl &&
@@ -907,6 +1011,7 @@ function ModelPickerContent() {
       key: "favorites",
       data: {
         id: "favorites" as Rail,
+        usage: [],
         title: m(msg({ context: "section heading for favorite models" })`Favorites`),
         driver: null,
         iconUrl: null,
@@ -918,6 +1023,7 @@ function ModelPickerContent() {
       key: `provider:${group.providerKey}`,
       data: {
         id: group.providerKey as Rail,
+        usage: usageByInstance.get(group.providerKey) ?? [],
         title: group.providerLabel,
         driver: group.driver as string | null,
         iconUrl: group.providerIconUrl,
@@ -948,6 +1054,7 @@ function ModelPickerContent() {
         type: "header",
         key: "header:favorites",
         data: {
+          usage: [],
           title: m(msg({ context: "section heading for favorite models" })`Favorites`),
           driver: null,
           iconUrl: null,
@@ -959,6 +1066,7 @@ function ModelPickerContent() {
         type: "header",
         key: `header:${activeGroup.providerKey}`,
         data: {
+          usage: usageByInstance.get(activeGroup.providerKey) ?? [],
           title: activeGroup.providerLabel,
           driver: activeGroup.driver,
           iconUrl: activeGroup.providerIconUrl,

@@ -59,6 +59,7 @@
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",
+    "./model-picker-usage": "./src/modelPickerUsage.ts",
     "./speech-model-search": "./src/speechModelSearch.ts",
     "./upload-progress": "./src/uploadProgress.ts",
     "./lone-video-frame": "./src/loneVideoFrame.ts",
