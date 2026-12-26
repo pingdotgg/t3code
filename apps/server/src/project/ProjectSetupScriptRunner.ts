@@ -240,6 +240,38 @@ function wrapPosixCommand(command: string, sentinel: string): string {
   return lines.join("\r ");
 }
 
+// Parse inside eval: a parse error would leave the input and the marker in fish's line editor.
+// The block ends local exports. Command substitution and bracketed paste are out: both drop
+// scripts over fish_read_limit. The script is typed inside open quotes, so its own newlines and
+// a backslash between two quoted parts keep every line within the canonical TTY limit.
+function wrapFishCommand(body: string, sentinel: string): string {
+  const continuation = "'\\\r'";
+  const suffix = `'; end; printf '\\n${sentinel}%s\\n' $status`;
+  const maxBytes = POSIX_MAX_LINE_BYTES - utf8.encode(`${suffix}\r`).byteLength;
+  let typed = `printf '\\n${sentinel}\\n'; begin; eval '`;
+  let lineBytes = utf8.encode(` ${typed}`).byteLength;
+  for (const character of body) {
+    if (character === "\r") {
+      typed += character;
+      lineBytes = 0;
+      continue;
+    }
+    const encoded = character.replace(/['\\\x00-\x1f\x7f]/, (char) =>
+      char === "'" || char === "\\"
+        ? `\\${char}`
+        : `'\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}'`,
+    );
+    const bytes = utf8.encode(encoded).byteLength;
+    if (lineBytes + bytes > maxBytes) {
+      typed += continuation;
+      lineBytes = 1;
+    }
+    typed += encoded;
+    lineBytes += bytes;
+  }
+  return `${typed}${suffix}`;
+}
+
 function wrapCommandForCompletion(
   command: string,
   shell: CompletionShell,
@@ -263,17 +295,8 @@ function wrapCommandForCompletion(
         `Write-Host "${sentinel}$__t3c"`,
       ].join("; ");
     }
-    case "fish": {
-      // Parse inside eval: a parse error would leave the input and the marker in fish's line editor.
-      // The block ends local exports. Command substitution and bracketed paste are out: both drop
-      // scripts over fish_read_limit. Newlines are typed inside the open quote, because one joined
-      // line could pass the canonical TTY limit while fish is still starting.
-      const script = body.replace(
-        /['\\\x00-\x0c\x0e-\x1f\x7f]/g,
-        (char) => `'\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}'`,
-      );
-      return `printf '\\n${sentinel}\\n'; begin; eval '${script}'; end; printf '\\n${sentinel}%s\\n' $status`;
-    }
+    case "fish":
+      return wrapFishCommand(body, sentinel);
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
