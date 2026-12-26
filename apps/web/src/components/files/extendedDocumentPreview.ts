@@ -895,8 +895,15 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
           if (data[mime]) {
             const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
-            if (base64ImageFits(base64))
-              return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
+            if (base64ImageFits(base64)) {
+              // This text is optional; when oversized, keep the image instead of failing the preview.
+              const raw = notebookText(data["text/plain"], Infinity);
+              return {
+                kind: "image" as const,
+                text: `data:${mime};base64,${base64}`,
+                fallback: raw.length > NOTEBOOK_TEXT_LIMIT ? "" : terminalOutputPlainText(raw),
+              };
+            }
           }
         }
         const html = notebookText(data["text/html"]);
