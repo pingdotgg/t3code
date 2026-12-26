@@ -3,6 +3,7 @@ import type { M } from "gt-i18n";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import {
+  isListedThreadLineage,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
@@ -36,7 +37,9 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
+import { arrayElementsEqual } from "./entities.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
+import * as ForegroundLoads from "./foregroundLoads.ts";
 import {
   type EnvironmentRpcInput,
   subscribeDynamicWithInput,
@@ -151,9 +154,16 @@ export function shellErrorText(_error: ShellSyncError, resolve: M = mSource): st
 
 /**
  * Replay does not refresh the older-settled cut, rows that left the newest window, or
- * projections the server rebuilt, so drift grows with the age of the last server snapshot.
+ * projections the server rebuilt, so held rows drift from the server's. They stay usable while
+ * that happens: once this old, or after a server update, they are renewed in the background.
  */
-const CACHE_RESUME_MAX_AGE_MILLIS = 12 * 60 * 60 * 1000;
+const RENEW_AFTER_MILLIS = 8 * 60 * 60 * 1000;
+// A large list on a slow link takes longer than a load the user waits for may.
+const RENEWAL_TIMEOUT_MS = 180_000;
+const FIRST_RENEWAL_RETRY_MILLIS = 2 * 60 * 1000;
+const LONGEST_RENEWAL_RETRY_MILLIS = 60 * 60 * 1000;
+// A phone's timers can stand still while it sleeps, so the clock is read again this often.
+const RENEWAL_CHECK_MILLIS = 15 * 60 * 1000;
 
 /**
  * Maximum idle wait for a live session's shell subscription to emit `synchronized` before
@@ -228,14 +238,130 @@ function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity
   );
 }
 
+/** What every full load leaves out; a renewal must ask for the same rows as the first load. */
+function requestedOmissions(identity: ShellOriginIdentity | null) {
+  return {
+    omitIdleSubagents: identity?.omitIdleSubagents === true,
+    omitOlderSettled: identity?.omitOlderSettled === true,
+  };
+}
+
+/**
+ * Whether replay can continue the held rows. A server expects a resumed client to hold every row
+ * its snapshot would have had, so rows loaded with an omission the server no longer makes cannot
+ * continue. Rows from another build or a migrated database can: they are due for renewal.
+ */
 function canResumeFrom(
   origin: Persistence.ShellCacheOrigin | undefined,
   identity: ShellOriginIdentity | null,
   now: number,
 ): boolean {
-  if (origin === undefined || identity === null) return false;
-  const age = now - origin.snapshotAt;
-  return sameShellIdentity(origin, identity) && age >= 0 && age < CACHE_RESUME_MAX_AGE_MILLIS;
+  return (
+    origin !== undefined &&
+    identity !== null &&
+    origin.snapshotAt <= now &&
+    (identity.omitIdleSubagents || !origin.omitIdleSubagents) &&
+    (identity.omitOlderSettled || !origin.omitOlderSettled)
+  );
+}
+
+function shellDeltaId(delta: Exclude<ShellStreamEvent, { readonly kind: "cursor" }>): string {
+  switch (delta.kind) {
+    case "project.updated":
+      return delta.project.id;
+    case "project.removed":
+      return delta.projectId;
+    case "thread.updated":
+      return delta.thread.id;
+    case "thread.patched":
+    case "thread.removed":
+      return delta.threadId;
+  }
+}
+
+/** Rows that a renewal's snapshot left out. They stay on screen and leave the saved copy. */
+interface LeftOutShells {
+  readonly threads: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
+  readonly olderSettled: OrchestrationV2ShellSnapshot["olderSettled"];
+}
+
+/** Whether a server's snapshot can leave the row out although the thread still exists. */
+function mayBeLeftOut(thread: OrchestrationV2ThreadShell): boolean {
+  return thread.settledOverride === "settled" || !isListedThreadLineage(thread.lineage);
+}
+
+/**
+ * Repairs the held rows with a snapshot loaded beside them. Held rows keep their place, and rows
+ * the socket sent since the load began win. A row the server may have left out stays: dropping it
+ * would also drop what expanded subagents and older pages show with it.
+ */
+function renewShellRows(
+  held: OrchestrationV2ShellSnapshot,
+  loaded: OrchestrationV2ShellSnapshot,
+  changed: ReadonlySet<string>,
+  options: { readonly keepPendingLinks: boolean },
+): { readonly snapshot: OrchestrationV2ShellSnapshot; readonly leftOut: LeftOutShells } {
+  const fresh = mergeShellSnapshotProjects(held, reuseUnchangedThreadShells(held, loaded, options));
+  const leftOut = new Map<ThreadId, OrchestrationV2ThreadShell>();
+  const renewRows = <Row extends { readonly id: string }>(
+    heldRows: ReadonlyArray<Row>,
+    freshRows: ReadonlyArray<Row>,
+    keepsMissing: (row: Row) => boolean,
+  ): ReadonlyArray<Row> => {
+    const freshById = new Map(freshRows.map((row) => [row.id, row]));
+    const heldIds = new Set(heldRows.map((row) => row.id));
+    const rows = heldRows.flatMap((row) => {
+      if (changed.has(row.id)) return [row];
+      const freshRow = freshById.get(row.id);
+      return freshRow !== undefined ? [freshRow] : keepsMissing(row) ? [row] : [];
+    });
+    const added = freshRows.filter((row) => !heldIds.has(row.id) && !changed.has(row.id));
+    const renewed = [...rows, ...added];
+    return arrayElementsEqual(renewed, heldRows) ? heldRows : renewed;
+  };
+  return {
+    snapshot: {
+      ...held,
+      projects: renewRows(held.projects, fresh.projects, () => false),
+      threads: renewRows(held.threads, fresh.threads, (thread) => {
+        if (!mayBeLeftOut(thread)) return false;
+        leftOut.set(thread.id, thread);
+        return true;
+      }),
+    },
+    leftOut: { threads: leftOut, olderSettled: fresh.olderSettled },
+  };
+}
+
+/** What a client that loaded the renewal's snapshot and followed it since would hold. */
+function withoutLeftOutShells(
+  snapshot: OrchestrationV2ShellSnapshot,
+  leftOut: LeftOutShells | undefined,
+): OrchestrationV2ShellSnapshot {
+  if (leftOut === undefined) return snapshot;
+  const { olderSettled: _cut, ...rest } = snapshot;
+  const cut = leftOut.olderSettled === undefined ? {} : { olderSettled: leftOut.olderSettled };
+  if (leftOut.threads.size === 0) return { ...rest, ...cut };
+  const byId = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
+  // A row that changed since is a new object, which that client would have received.
+  const kept = new Set(
+    snapshot.threads.flatMap((thread) =>
+      leftOut.threads.get(thread.id) === thread ? [] : [thread.id],
+    ),
+  );
+  // The set grows while it is read, so every ancestor of a kept child stays too.
+  for (const id of kept) {
+    const lineage = byId.get(id)?.lineage;
+    if (lineage === undefined) continue;
+    for (const ancestor of [lineage.parentThreadId, lineage.rootThreadId]) {
+      if (ancestor !== null && byId.has(ancestor)) kept.add(ancestor);
+    }
+  }
+  return {
+    ...rest,
+    ...cut,
+    threads: snapshot.threads.filter((thread) => kept.has(thread.id)),
+  };
 }
 
 type HttpShellOutcome =
@@ -262,6 +388,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
+  const loads = yield* ForegroundLoads.ForegroundLoads;
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
@@ -308,6 +435,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const origin = yield* Ref.make(cachedOrigin);
   const reloadRequests = yield* Queue.unbounded<void>();
   let defectRetries = 0;
+  // The projects and threads the socket sent while a renewal loads; those rows are the newer ones.
+  let changedDuringRenewal: Set<string> | undefined;
+  // For a renewal the socket subscribes again without showing a sync: from the repaired rows, or
+  // for a whole snapshot when HTTP cannot supply one.
+  let quietResubscribe: "resume" | "snapshot" | undefined;
+  let failedRenewalLoads = 0;
+  let quietAttemptId: number | undefined;
   const latestLive = yield* Ref.make<Option.Option<LiveShell>>(Option.none());
   const persistence = yield* Queue.sliding<OrchestrationV2ShellSnapshot>(1);
 
@@ -321,6 +455,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // Rows still waiting for their deferred pull request links, which must not be saved:
   // the cache would keep them without links until the next server refresh.
   let pendingLinkRows: ReadonlySet<OrchestrationV2ThreadShell> = new Set();
+  let leftOut: LeftOutShells | undefined;
   const persistLatest = Effect.fn("EnvironmentShellState.persistLatest")(function* (
     flush: boolean,
   ) {
@@ -344,7 +479,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         lastPersisted = latest.value;
         return;
       }
-      const saved = yield* cache.saveShell(environmentId, snapshot, origin).pipe(
+      const rows = withoutLeftOutShells(snapshot, leftOut);
+      const saved = yield* cache.saveShell(environmentId, rows, origin).pipe(
         Effect.as(true),
         Effect.catch((error) =>
           Effect.logWarning("Could not persist environment shell cache.").pipe(
@@ -544,6 +680,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const fromHttp = pendingLinkIds !== undefined;
     const disconnected = initial.status === "empty" || initial.status === "cached";
     let waiting = yield* Ref.get(awaitingCompletion);
+    const quiet =
+      quietAttemptId !== undefined && quietAttemptId === syncAttemptId && initial.status === "live";
     let next = initial;
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
@@ -563,6 +701,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         let removedAt: Map<ThreadId, number> | undefined;
         for (const delta of deltas) {
           if (delta.sequence <= sequence || delta.sequence > appliedSequence) continue;
+          if (changedDuringRenewal !== undefined && delta.kind !== "cursor") {
+            changedDuringRenewal.add(shellDeltaId(delta));
+          }
           switch (delta.kind) {
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
@@ -600,7 +741,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ...next,
           removedAt: removedAt ?? next.removedAt,
           snapshot: Option.some(applied.snapshot),
-          status: waiting ? "synchronizing" : "live",
+          status: waiting && !quiet ? "synchronizing" : "live",
           error: Option.none(),
         };
       }
@@ -688,7 +829,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ? undefined
           : { resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots },
       );
-      if (authoritative) receivedAuthoritativeSnapshot = true;
+      if (authoritative) {
+        receivedAuthoritativeSnapshot = true;
+        leftOut = undefined;
+      }
       const generation = authoritative ? ++lastShellGeneration : next.generation;
       // An early HTTP load may publish before a socket claims it. In that case the
       // synchronization marker identifies the replacement session once it catches up.
@@ -718,7 +862,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           : {}),
         snapshot: Option.some(nextSnapshot),
         status:
-          fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
+          fromHttp && disconnected
+            ? "cached"
+            : (waiting && !quiet) || fromHttp
+              ? "synchronizing"
+              : "live",
         error: Option.none(),
         generation,
         removedAt: authoritative ? EMPTY_REMOVALS : next.removedAt,
@@ -766,6 +914,48 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     return receivedAuthoritativeSnapshot;
   });
 
+  /**
+   * Repairs the held rows with a new server snapshot while the list stays live. The server patches
+   * rows against the version this socket last sent, so the caller subscribes again afterwards: from
+   * the held cursor it sends whole rows, and nothing between the two versions is missed.
+   */
+  const repairLocked = Effect.fnUntraced(function* (
+    loaded: OrchestrationV2ShellSnapshot,
+    identity: ShellOriginIdentity,
+    changed: ReadonlySet<string>,
+    options: { readonly keepPendingLinks: boolean },
+  ) {
+    const current = yield* SubscriptionRef.get(state);
+    // The connection was lost, or the server restarted, maybe with a restored backup, before its
+    // old socket was found dead.
+    if (
+      current.status !== "live" ||
+      Option.isNone(current.snapshot) ||
+      loaded.eventLogId !== current.snapshot.value.eventLogId
+    ) {
+      return undefined;
+    }
+    const renewed = renewShellRows(current.snapshot.value, loaded, changed, options);
+    leftOut = renewed.leftOut;
+    // Without an input, what the old subscription still sends is dropped. A patch against
+    // the version it sent before would move the cursor past what the new one repeats.
+    yield* Ref.update(activeSubscription, (active) => {
+      if (active === null) return active;
+      const { input: _input, ...rest } = active;
+      return rest;
+    });
+    const nextOrigin = { ...identity, snapshotAt: yield* Clock.currentTimeMillis };
+    yield* Ref.set(origin, nextOrigin);
+    yield* Ref.set(latestLive, Option.some({ snapshot: renewed.snapshot, origin: nextOrigin }));
+    yield* SubscriptionRef.set(state, { ...current, snapshot: Option.some(renewed.snapshot) });
+    yield* Queue.offer(persistence, renewed.snapshot);
+    return renewed.snapshot;
+  });
+  const resumeQuietly = Effect.suspend(() => {
+    quietResubscribe = "resume";
+    return Queue.offer(reloadRequests, undefined);
+  });
+
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
     entries: ReadonlyArray<readonly [ShellSubscribeInput, OrchestrationV2ShellStreamItem]>,
   ) {
@@ -800,6 +990,27 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           input === subscription.input ? [item] : [],
         );
         if (matchedItems.length === 0) return;
+        const { identity } = subscription;
+        if (
+          identity !== null &&
+          subscription.attemptId === quietAttemptId &&
+          subscription.input.afterSequence === undefined &&
+          subscription.receivedAuthoritativeSnapshot !== true
+        ) {
+          const loaded = matchedItems.find(
+            (item) =>
+              item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined,
+          );
+          if (
+            loaded?.kind === "snapshot" &&
+            (yield* repairLocked(loaded.snapshot, identity, new Set(), {
+              keepPendingLinks: false,
+            })) !== undefined
+          ) {
+            yield* resumeQuietly;
+            return;
+          }
+        }
         const receivedAuthoritativeSnapshot = yield* applyLocked(
           matchedItems,
           subscription.identity,
@@ -918,6 +1129,100 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
   }, Effect.uninterruptible);
 
+  /** Loads a snapshot in the background and repairs the held rows with it. */
+  const renew = Effect.fn("EnvironmentShellState.renew")(
+    function* () {
+      const prepared = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
+      const identity = (yield* Ref.get(activeSubscription))?.identity ?? null;
+      const heldOrigin = yield* Ref.get(origin);
+      if (prepared === null || identity === null) return;
+      const changed = new Set<string>();
+      changedDuringRenewal = changed;
+      const answer = yield* snapshotLoader.load(prepared, {
+        ...requestedOmissions(identity),
+        timeoutMs: RENEWAL_TIMEOUT_MS,
+      });
+      if (Option.isNone(answer)) {
+        // One failure may be a bad moment. A proxy that blocks /api but passes /ws fails each time,
+        // and a list sent over the socket holds back what the user does meanwhile.
+        failedRenewalLoads += 1;
+        if (failedRenewalLoads < 2) return;
+        quietResubscribe = "snapshot";
+        yield* Queue.offer(reloadRequests, undefined);
+        return;
+      }
+      failedRenewalLoads = 0;
+      if ("resumable" in answer.value) return;
+      const { projectIdentities: _identities, ...loaded } = answer.value;
+      yield* snapshotWriteLock
+        .withPermit(
+          Effect.gen(function* () {
+            // A full reload replaced the rows meanwhile.
+            if ((yield* Ref.get(origin)) !== heldOrigin) return undefined;
+            return yield* repairLocked(withoutDeferredPullRequests(loaded), identity, changed, {
+              keepPendingLinks: true,
+            });
+          }),
+        )
+        .pipe(
+          Effect.flatMap((snapshot) =>
+            snapshot === undefined
+              ? Effect.void
+              : fillDeferredPullRequests(
+                  { ...loaded, threads: loaded.threads.filter((row) => !changed.has(row.id)) },
+                  snapshot,
+                ).pipe(Effect.andThen(resumeQuietly)),
+          ),
+          Effect.uninterruptible,
+        );
+    },
+    Effect.ensuring(
+      Effect.sync(() => {
+        changedDuringRenewal = undefined;
+      }),
+    ),
+  );
+  // Every try can cost a whole list, so one that does not finish holds the next one back, twice as
+  // long each time. Reconnecting does not clear this; opening the app does.
+  let renewalRetry = { notBefore: 0, waitMillis: FIRST_RENEWAL_RETRY_MILLIS };
+  const resetRenewalRetry = Effect.sync(() => {
+    renewalRetry = { notBefore: 0, waitMillis: FIRST_RENEWAL_RETRY_MILLIS };
+  });
+  const tryRenewal = Effect.suspend(() => {
+    const started = renewalRetry;
+    return renew().pipe(
+      Effect.ensuring(
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          // The app was opened while this try was still being cancelled.
+          if (renewalRetry !== started) return;
+          renewalRetry = {
+            notBefore: now + started.waitMillis,
+            waitMillis: Math.min(2 * started.waitMillis, LONGEST_RENEWAL_RETRY_MILLIS),
+          };
+        }),
+      ),
+    );
+  });
+  /** Milliseconds until the held rows are due; undefined when the server cannot renew them. */
+  const renewalDelay = Effect.gen(function* () {
+    const heldOrigin = yield* Ref.get(origin);
+    const identity = (yield* Ref.get(activeSubscription))?.identity ?? null;
+    if (heldOrigin === undefined || identity === null) return undefined;
+    return sameShellIdentity(heldOrigin, identity)
+      ? Math.max(0, heldOrigin.snapshotAt + RENEW_AFTER_MILLIS - (yield* Clock.currentTimeMillis))
+      : 0;
+  });
+  const keepRenewed = Effect.gen(function* () {
+    for (;;) {
+      const dueIn = yield* renewalDelay;
+      if (dueIn === undefined) return;
+      if (dueIn > 0) yield* resetRenewalRetry;
+      const delay = Math.max(dueIn, renewalRetry.notBefore - (yield* Clock.currentTimeMillis));
+      if (delay > 0) yield* Effect.sleep(Math.min(delay, RENEWAL_CHECK_MILLIS));
+      else yield* loads.whenCalm(tryRenewal);
+    }
+  });
+
   /**
    * One request to the HTTP shell route. Held rows that may resume are named, so the server
    * answers that they still can, in a few bytes, or sends the snapshot that replaces them.
@@ -935,8 +1240,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         : undefined;
     // HTTP and the socket must agree, or omitted children would return through the socket.
     const answer = yield* snapshotLoader.load(prepared, {
-      omitIdleSubagents: identity?.omitIdleSubagents === true,
-      omitOlderSettled: identity?.omitOlderSettled === true,
+      ...requestedOmissions(identity),
       ...(resumable === undefined ? {} : { resumeFrom: resumable.snapshotSequence }),
       ...(resumable?.eventLogId === undefined ? {} : { eventLogId: resumable.eventLogId }),
     });
@@ -1181,6 +1485,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               ? earlyExit.value
               : ({ kind: "failed" } satisfies HttpShellOutcome)
             : null;
+        let renewsOverSocket = false;
         const attemptId = yield* snapshotWriteLock.withPermit(
           Effect.gen(function* () {
             if (!(yield* isCurrentSession(session))) return null;
@@ -1198,7 +1503,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               }
             }
             yield* Ref.set(awaitingCompletion, true);
-            yield* setSynchronizing;
+            const isLive = (yield* SubscriptionRef.get(state)).status === "live";
+            quietAttemptId = quietResubscribe !== undefined && isLive ? nextAttemptId : undefined;
+            renewsOverSocket = quietResubscribe === "snapshot" && isLive;
+            quietResubscribe = undefined;
+            if (quietAttemptId === undefined) yield* setSynchronizing;
             yield* armSyncWatchdog(session, nextAttemptId);
             return nextAttemptId;
           }),
@@ -1214,15 +1523,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           return { ...omission, requestCompletionMarker: true as const };
         }
 
-        // Rows from a recent server snapshot with the same omissions and server build resume
-        // from their cursor, in memory or from the cache. Anything else reloads the HTTP
-        // snapshot so a valid cursor cannot preserve stale or incomplete data. A `resumable`
-        // answer is checked again too: the rows can pass their age limit while the socket opens.
+        // Held rows resume from their cursor, in memory or from the cache, unless they lack rows
+        // the server expects a resumed client to hold; those reload the HTTP snapshot. A
+        // `resumable` answer is checked again too: the live config can differ from the descriptor.
         const resumingHeldRows =
+          !renewsOverSocket &&
           loaded?.kind !== "snapshot" &&
           Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
           canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis);
-        if (!resumingHeldRows && loaded === null && !canPipelineDirectSocket(currentPrepared)) {
+        const loadsOverSocket = renewsOverSocket || canPipelineDirectSocket(currentPrepared);
+        if (!resumingHeldRows && loaded === null && !loadsOverSocket) {
           const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
             Effect.flatMap(
               Option.match({
@@ -1250,8 +1560,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                   ? {}
                   : { eventLogId: current.snapshot.value.eventLogId }),
                 // Only rows the client already held may be refused; a cursor from the snapshot just
-                // loaded falls back to the socket snapshot, so a refusal cannot loop.
-                ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
+                // loaded falls back to the socket snapshot, so a refusal cannot loop. A client that
+                // would load over this socket anyway gets the snapshot without asking again.
+                ...(resumingHeldRows && !loadsOverSocket
+                  ? { httpSnapshotFallback: true as const }
+                  : {}),
                 // No stream item has touched the snapshot just loaded, so its identities still hold.
                 ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
                   ? { knownProjectIdentities: loaded.projectIdentities }
@@ -1320,6 +1633,30 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         ),
       ),
     ),
+  );
+  // A machine that is off tries to connect again and again. Its list loads once something answers.
+  yield* Effect.addFinalizer(() => loads.report("list", environmentId, false));
+  yield* Stream.zipLatestWith(
+    SubscriptionRef.changes(state),
+    SubscriptionRef.changes(supervisor.prepared),
+    ({ status }, prepared) => status === "synchronizing" && Option.isSome(prepared),
+  ).pipe(
+    Stream.changes,
+    Stream.runForEach((loading) => loads.report("list", environmentId, loading)),
+    Effect.forkScoped,
+  );
+  const isLive = SubscriptionRef.get(state).pipe(Effect.map(({ status }) => status === "live"));
+  // Leaving "live" stops a renewal. Coming back or opening the app starts over with what is due then.
+  yield* Stream.merge(
+    SubscriptionRef.changes(state).pipe(
+      Stream.map((current) => current.status === "live"),
+      Stream.changes,
+    ),
+    loads.openings.pipe(Stream.mapEffect(() => Effect.andThen(resetRenewalRetry, isLive))),
+  ).pipe(
+    Stream.switchMap((live) => (live ? Stream.fromEffectDrain(keepRenewed) : Stream.empty)),
+    Stream.runDrain,
+    Effect.forkScoped,
   );
   yield* SubscriptionRef.changes(supervisor.state).pipe(
     Stream.runForEach((connectionState) => {

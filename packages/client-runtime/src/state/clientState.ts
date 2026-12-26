@@ -4,6 +4,7 @@ import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import * as EnvironmentServers from "./environmentServers.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
+import * as ForegroundLoads from "./foregroundLoads.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
 import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
@@ -20,4 +21,4 @@ export const layer = (subscription?: EnvironmentServers.ServerConfigSubscription
     VcsStatuses.layer,
     PullRequestRefreshes.layer,
     ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
-  );
+  ).pipe(Layer.provideMerge(ForegroundLoads.layer));
