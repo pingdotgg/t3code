@@ -43,6 +43,8 @@ const withFakeSystemd = <A, E>(
     readonly scope: Effect.Success<typeof make>;
     readonly units: Map<string, FakeUnit>;
     readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+    /** The next call with this argument, for work that reads real files before it runs. */
+    readonly nextCall: (argument: string) => Effect.Effect<ReadonlyArray<string>>;
     /** The calls that have exited. */
     readonly completed: ReadonlyArray<ReadonlyArray<string>>;
     readonly failingVerbs: Set<string>;
@@ -52,6 +54,8 @@ const withFakeSystemd = <A, E>(
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
+    /** Stands in for /proc: `<pid>/fd/<n>` links are the process's open files. */
+    readonly procRoot: string;
     readonly memory: { total: number; swapKb: number };
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
@@ -70,13 +74,22 @@ const withFakeSystemd = <A, E>(
 ) =>
   Effect.gen(function* () {
     const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
-    for (const name of ["systemd-run", "systemctl", "agent"]) {
+    for (const name of ["systemd-run", "systemctl", "busctl", "agent"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
+    const procRoot = NodePath.join(bin, "proc");
+    const hostPath = (path: string) =>
+      path.replace(/^\/sys\/fs\/cgroup/, cgroupRoot).replace(/^\/proc/, procRoot);
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const completed: Array<ReadonlyArray<string>> = [];
+    const awaited = new Map<string, Deferred.Deferred<ReadonlyArray<string>>>();
+    const nextCall = Effect.fnUntraced(function* (argument: string) {
+      const call = yield* Deferred.make<ReadonlyArray<string>>();
+      awaited.set(argument, call);
+      return yield* Deferred.await(call);
+    });
     const firstCall = yield* Deferred.make<void>();
     const failingVerbs = new Set<string>();
     const timingOutVerbs = new Set<string>();
@@ -97,6 +110,9 @@ const withFakeSystemd = <A, E>(
       run: ({ command, args }) =>
         Effect.gen(function* () {
           calls.push(args);
+          for (const [argument, call] of awaited) {
+            if (args.includes(argument)) yield* Deferred.succeed(call, args);
+          }
           if (timingOutVerbs.has(args[1]!)) {
             return yield* new ProcessRunner.ProcessTimeoutError({
               command,
@@ -149,13 +165,13 @@ const withFakeSystemd = <A, E>(
             if (path === "/proc/meminfo") {
               return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`;
             }
-            const target = path.replace("/sys/fs/cgroup", cgroupRoot);
+            const target = hostPath(path);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
-        readDirectory: (path, options) =>
-          fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
+        readDirectory: (path, options) => fileSystem.readDirectory(hostPath(path), options),
+        readLink: (path) => fileSystem.readLink(hostPath(path)),
         writeFileString: (path, data, options) =>
-          fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
+          fileSystem.writeFileString(hostPath(path), data, options),
       }),
     );
     const running = acquire.pipe(
@@ -164,12 +180,14 @@ const withFakeSystemd = <A, E>(
           scope,
           units,
           calls,
+          nextCall,
           completed,
           failingVerbs,
           timingOutVerbs,
           oomdKills,
           stateDir,
           cgroupRoot,
+          procRoot,
           memory,
         }),
       ),
@@ -636,6 +654,48 @@ describe("AgentScope service", () => {
       leftovers: true,
       liveOwner: true,
     }),
+  );
+
+  it.effect("moves a mount server that outlives the stop out of the scope, and nothing else", () =>
+    withFakeSystemd(({ scope, units, calls, nextCall, cgroupRoot, procRoot }) =>
+      Effect.gen(function* () {
+        const unit = unitOf(
+          yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
+        );
+        exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0, procs: [200, 201] });
+        for (const [pid, file] of [
+          [200, "/dev/null"],
+          [201, "/dev/fuse"],
+        ] as const) {
+          NodeFS.mkdirSync(NodePath.join(procRoot, String(pid), "fd"), { recursive: true });
+          NodeFS.symlinkSync(file, NodePath.join(procRoot, String(pid), "fd", "3"));
+        }
+        const moves = () => calls.filter((args) => args.includes("StartTransientUnit"));
+
+        yield* scope.stop(unit);
+        yield* TestClock.adjust("4 seconds");
+        expect(moves()).toEqual([]);
+        const move = yield* Effect.forkChild(nextCall("StartTransientUnit"));
+        yield* TestClock.adjust("1 second");
+        const moved = yield* Fiber.join(move);
+        expect(moved.slice(moved.indexOf("PIDs"))).toEqual([
+          "PIDs",
+          "au",
+          "1",
+          "201",
+          "CollectMode",
+          "s",
+          "inactive-or-failed",
+          "0",
+        ]);
+
+        // The usual stop: everything exited on the signal.
+        exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0 });
+        yield* scope.stop(unit);
+        yield* TestClock.adjust("5 seconds");
+        expect(moves()).toHaveLength(1);
+      }),
+    ),
   );
 
   it.effect("stops leftover processes only in an active agent scope", () =>

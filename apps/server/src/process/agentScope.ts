@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
@@ -117,6 +118,8 @@ const OOMD_KILL_MESSAGE_ID = "d989611b15e44c9dbf31e3c81256e4ed";
 const SHUTDOWN_STOP_GRACE = "2 seconds";
 // Past TimeoutStopSec, when systemd has killed whatever ignored the stop.
 const STOPPED_UNIT_RETENTION = "15 seconds";
+// Half of TimeoutStopSec: time to exit on the stop signal, then time to move before the kill.
+const BUSY_MOUNT_GRACE = "5 seconds";
 const STOP_RETRY_INTERVAL = "5 seconds";
 const STOP_RETRY_ATTEMPTS = 5;
 const STOPPING_POLL_INTERVAL = "100 millis";
@@ -743,6 +746,68 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const servesMount = (pid: string) =>
+    fileSystem.readDirectory(`/proc/${pid}/fd`).pipe(
+      Effect.flatMap(
+        Effect.findFirst((fd) =>
+          fileSystem.readLink(`/proc/${pid}/fd/${fd}`).pipe(
+            Effect.map((target) => target === "/dev/fuse"),
+            Effect.orElseSucceed(() => false),
+          ),
+        ),
+      ),
+      Effect.map(Option.isSome),
+      Effect.orElseSucceed(() => false),
+    );
+
+  /**
+   * A FUSE server that outlives the stop signal has a mount in use, often by another thread:
+   * the kill at TimeoutStopSec would break that mount. It moves to a scope of its own instead.
+   */
+  const keepBusyMounts = Effect.fn("agentScope.keepBusyMounts")(function* (
+    unit: string,
+    controlGroup: string,
+  ) {
+    yield* Effect.sleep(BUSY_MOUNT_GRACE);
+    const remaining = (yield* readCgroupFile(controlGroup, "cgroup.procs"))
+      .split("\n")
+      .filter((pid) => /^\d+$/.test(pid));
+    const pids = yield* Effect.filter(remaining, servesMount);
+    if (pids.length === 0) return;
+    const busctl = yield* resolve("busctl", hostEnvironment);
+    // systemd-run cannot adopt a running process; the manager's D-Bus call can.
+    const moved =
+      busctl === null
+        ? undefined
+        : yield* run(busctl, [
+            "--user",
+            "call",
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "StartTransientUnit",
+            "ssa(sv)a(sa(sv))",
+            unitName("mount", "scope"),
+            "fail",
+            "2",
+            "PIDs",
+            "au",
+            String(pids.length),
+            ...pids,
+            "CollectMode",
+            "s",
+            "inactive-or-failed",
+            "0",
+          ]);
+    const kept = moved !== undefined && moved._tag === "Some" && moved.value.code === 0;
+    yield* Effect.logWarning(
+      kept
+        ? "Kept a mount server that was still in use out of a stopped agent scope"
+        : "Could not keep a mount server that is still in use; its agent scope will kill it",
+      { unit, pids },
+    );
+  });
+
   /** Succeeds with false when systemctl failed, so the scope may still be loaded. */
   const stopExited = Effect.fn("agentScope.stopExited")(function* (
     scope: { readonly systemctl: string; readonly supportsOomPolicy: boolean },
@@ -783,6 +848,9 @@ export const make = Effect.gen(function* () {
       return true;
     if (options?.stopDelay !== undefined) yield* Effect.sleep(options.stopDelay);
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
+    if (stopped._tag === "Some" && stopped.value.code === 0 && state.controlGroup.length > 0) {
+      yield* keepBusyMounts(unit, state.controlGroup).pipe(Effect.forkIn(layerScope));
+    }
     // systemctl exits 5 for a unit that has unloaded since the read above.
     return stopped._tag === "Some" && (stopped.value.code === 0 || stopped.value.code === 5);
   });
