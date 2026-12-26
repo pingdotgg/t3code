@@ -52,7 +52,11 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import {
+  COMMAND_KEY_DOWN_CHANNEL,
+  QUIT_SHORTCUT_CHANNEL,
+  SNAP_SHOT_EVENT_CHANNEL,
+} from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
@@ -1269,6 +1273,17 @@ describe("DesktopWindow", () => {
         yield* Effect.promise(() => Promise.resolve());
 
         assert.deepEqual(fakeWindow.send.mock.calls, [
+          [
+            COMMAND_KEY_DOWN_CHANNEL,
+            {
+              key: "q",
+              code: "KeyQ",
+              metaKey: true,
+              ctrlKey: false,
+              shiftKey: false,
+              altKey: false,
+            },
+          ],
           [QUIT_SHORTCUT_CHANNEL, { state: "down", mode: "hold" }],
         ]);
 

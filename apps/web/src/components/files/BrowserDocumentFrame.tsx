@@ -7,6 +7,7 @@ import {
 } from "~/lib/selectionActions";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DesktopCommandKey } from "@t3tools/contracts/ipc";
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
@@ -400,6 +401,19 @@ export function HtmlRenderDocument(props: {
     chord: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>;
     held: KeybindingShortcut;
   } | null>(null);
+  const commandKey = useRef<DesktopCommandKey | null>(null);
+  const hasSelection = selection !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows Command chords from the desktop shell while a selection can be cited
+  useEffect(() => {
+    if (!hasSelection) return;
+    const unsubscribe = window.desktopBridge?.onCommandKeyDown?.((key) => {
+      commandKey.current = key;
+    });
+    return () => {
+      unsubscribe?.();
+      commandKey.current = null;
+    };
+  }, [hasSelection]);
   const selectionAction = (action: ((text: string) => boolean) | undefined) =>
     action &&
     (() => {
@@ -648,8 +662,15 @@ export function HtmlRenderDocument(props: {
             // Both physical keys can release the same modifier before the trigger key.
             const modifier = normalizeModifierKey(event.key);
             if (modifier && pending.chord[modifier]) {
-              // macOS sends no key-up for a letter released while Command is held.
-              if (mac && modifier === "metaKey" && !event.metaKey) {
+              // macOS sends no key-up for a letter released while Command is held, so the desktop
+              // app's record of the last Command chord confirms the page's report instead.
+              const pressed = commandKey.current;
+              if (
+                modifier === "metaKey" &&
+                !event.metaKey &&
+                pressed &&
+                resolveShortcutCommand(pressed, keybindings) === "chat.citeSelection"
+              ) {
                 pendingCite.current = null;
                 citeButtonRef.current?.click();
                 return;
