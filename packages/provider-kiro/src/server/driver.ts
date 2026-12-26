@@ -3,6 +3,8 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -28,6 +30,7 @@ import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapt
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import type { KiroAdapterDriverEnv } from "./adapter.ts";
 import { KiroProviderCapabilities } from "./constants.ts";
+import { discoverKiroSkills } from "./skills.ts";
 import {
   buildInitialKiroProviderSnapshot,
   checkKiroProviderStatus,
@@ -83,6 +86,8 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const processEnv = yield* mergeProviderInstanceEnvironment(
       environment,
       yield* HostProcess.Environment,
@@ -156,6 +161,16 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       accentColor,
       enabled,
       snapshot,
+      snapshotForCwd: (cwd) =>
+        !effectiveConfig.enabled
+          ? snapshot.getSnapshot
+          : Effect.all([
+              snapshot.getSnapshot,
+              discoverKiroSkills({ cwd, environment: processEnv }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              ),
+            ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
     } satisfies ProviderInstance;
