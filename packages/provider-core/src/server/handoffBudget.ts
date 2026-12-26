@@ -354,6 +354,7 @@ export function selectHistory(input: {
     if (cost > remaining) return;
     selected.add(index);
     remaining -= cost;
+    // Only conversation messages carry attached context, and they are all placed before it is asked for.
     if (input.attached !== undefined) unasked.push(index);
   };
   const expanded = new Map<number, OrchestrationV2HistoricalMessage>();
@@ -367,9 +368,10 @@ export function selectHistory(input: {
   };
   const unasked: Array<number> = [];
   const excerpts: Array<readonly [index: number, attachedExcerpts: string]> = [];
-  // Comments are the user's words, so they go in before tool activity can take their room. They
-  // are added to a message that already has its place, never weighed with it.
-  const addComments = () => {
+  // What the user attached goes in before later picks can take its room: no read recovers it,
+  // unlike an omitted item. It is added to a message that already has its place, never weighed
+  // with it. Within a batch every comment comes before any excerpt.
+  const addAttached = () => {
     for (const index of unasked.splice(0)) {
       const { attachedComments, attachedExcerpts } =
         input.attached?.(index, messages[index]!) ?? {};
@@ -377,6 +379,9 @@ export function selectHistory(input: {
       if (attachedComments !== undefined && !expand(index, { attachedComments }, attachedComments))
         continue;
       if (attachedExcerpts !== undefined) excerpts.push([index, attachedExcerpts]);
+    }
+    for (const [index, attachedExcerpts] of excerpts.splice(0)) {
+      expand(index, { attachedExcerpts }, attachedExcerpts);
     }
   };
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
@@ -393,16 +398,12 @@ export function selectHistory(input: {
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
   );
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
-  addComments();
+  addAttached();
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }
-  addComments();
+  addAttached();
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
-  addComments();
-  for (const [index, attachedExcerpts] of excerpts) {
-    expand(index, { attachedExcerpts }, attachedExcerpts);
-  }
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
     .map((message) => message.itemId);

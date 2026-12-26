@@ -129,7 +129,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         : coverage;
     const selected = selectHistory({
       messages,
-      attached,
+      ...(stored.some(
+        (message) => (message.attachedComments ?? message.attachedExcerpts) !== undefined,
+      )
+        ? { attached }
+        : {}),
       coverage: fullCoverage,
       omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),

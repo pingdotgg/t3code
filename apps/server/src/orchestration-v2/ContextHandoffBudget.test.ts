@@ -478,7 +478,7 @@ describe("handoff budget", () => {
     assert.equal(full.context, baseline.context);
   });
 
-  it("keeps the user's comments ahead of tool activity when history is over budget", () => {
+  it("keeps the user's comments and excerpts ahead of tool activity when history is over budget", () => {
     const comment = `[Review comment c]\ncomment:\n  ${"Please rename this to grandTotal73. ".repeat(10)}`;
     const history = [
       message("item:first", "user", "Build the cart."),
@@ -507,18 +507,17 @@ describe("handoff budget", () => {
           };
         },
       });
+    const excerpt = "[Terminal t zsh lines 1-200]\n" + "FAIL cart.test.ts\n".repeat(40);
     const prepared = select(8_192, [
       ...history.slice(0, -1),
-      { ...commented, attachedExcerpts: "+x\n".repeat(200) },
+      { ...commented, attachedExcerpts: excerpt },
     ]);
     assert.isAbove(prepared.omittedItems, 0);
-    assert.equal(prepared.messages.at(-1)?.attachedComments, comment);
-    // The excerpt waits until tool activity has taken its room.
-    assert.isUndefined(prepared.messages.at(-1)?.attachedExcerpts);
+    assert.deepEqual(prepared.messages.at(-1), { ...commented, attachedExcerpts: excerpt });
     assert.isAtMost(historyCost(prepared.messages, prepared.context), 8_192);
     // Delivery selects again from what preparation stored, under a smaller budget.
     const delivered = select(4_096, prepared.messages);
-    assert.deepEqual(delivered.messages.at(-1), commented);
+    assert.deepEqual(delivered.messages.at(-1), prepared.messages.at(-1));
     assert.isAtMost(historyCost(delivered.messages, delivered.context), 4_096);
   });
 
