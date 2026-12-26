@@ -371,6 +371,67 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
+  it.effect("reads history and linked pull requests past Linear's first page", () =>
+    Effect.gen(function* () {
+      const renamed = (id: string, toTitle: string) => ({
+        id,
+        createdAt: "2026-07-01T01:00:00.000Z",
+        actor: JULIUS,
+        botActor: null,
+        fromState: null,
+        toState: null,
+        fromAssignee: null,
+        toAssignee: null,
+        addedLabels: null,
+        removedLabels: null,
+        fromTitle: "Before",
+        toTitle,
+      });
+      const pullRequest = (number: number) => ({
+        url: `https://github.com/acme/web/pull/${number}`,
+        title: `PR ${number}`,
+        sourceType: "github",
+        metadata: {},
+      });
+      const page = (nodes: ReadonlyArray<unknown>, endCursor: string | null) => ({
+        nodes,
+        pageInfo: { hasNextPage: endCursor !== null, endCursor },
+      });
+      const first = {
+        T3Viewer: () => ({
+          viewer: JULIUS,
+          organization: { urlKey: "acme" },
+          teams: { nodes: [] },
+        }),
+        T3Issue: () => ({
+          issue: {
+            ...bareDetail("ENG-7"),
+            history: page([renamed("h2", "Newest")], "history_cur"),
+            attachments: page([pullRequest(2)], "attachments_cur"),
+          },
+        }),
+      };
+      // Any other operation is a continuation, whatever it is called: it answers the last page.
+      const { tracker } = fakeLinear(
+        new Proxy<Record<string, () => unknown>>(first, {
+          get: (answers, operation: string) =>
+            answers[operation] ??
+            (() => ({
+              issue: {
+                history: page([renamed("h1", "Oldest")], null),
+                attachments: page([pullRequest(1)], null),
+              },
+            })),
+        }),
+      );
+      const detail = yield* (yield* tracker).getIssue({ ...target, key: "ENG-7" });
+      expect({
+        events: detail.events.map((event) => event.detail),
+        pullRequests: detail.linkedPullRequests.map((link) => link.number),
+      }).toEqual({ events: ["Newest", "Oldest"], pullRequests: [2, 1] });
+    }),
+  );
+
   it.effect("reports a failed viewer lookup when removing a reaction", () =>
     Effect.gen(function* () {
       let limited = true;
