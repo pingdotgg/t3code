@@ -214,7 +214,11 @@ const folderProbes = Effect.fnUntraced(function* (declaredSubmodules?: DeclaredS
     folder: ProjectTrackedFolder,
   ): Effect.fn.Return<WorkspaceFolder> {
     if (yield* exists(path.join(folder.path, ".git"))) return { ...folder, state: "git" };
-    return { ...folder, state: (yield* exists(folder.path)) ? "plain" : "missing" };
+    const isDirectory = yield* fileSystem.stat(folder.path).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.orElseSucceed(() => false),
+    );
+    return { ...folder, state: isDirectory ? "plain" : "missing" };
   });
 
   const stat = (target: string) =>
