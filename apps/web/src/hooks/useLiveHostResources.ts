@@ -1,29 +1,22 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useSyncExternalStore } from "react";
 
+import { isPageInView, subscribePageInView } from "../lib/documentActivity";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 
-function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-}
-
-function readDocumentVisible(): boolean {
-  return typeof document === "undefined" || document.visibilityState !== "hidden";
-}
-
-const readServerDocumentVisible = () => true;
+const readServerPageInView = () => true;
 
 export function useLiveHostResources(environmentId: EnvironmentId, active = true) {
-  const visible = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    readDocumentVisible,
-    readServerDocumentVisible,
+  const view = useOwnerWindow();
+  const inView = useSyncExternalStore(
+    (listener) => subscribePageInView(listener, view),
+    () => isPageInView(view),
+    readServerPageInView,
   );
   return useEnvironmentQuery(
-    active && visible
+    active && inView
       ? serverEnvironment.liveHostResources({ environmentId, input: { includeGpu: true } })
       : null,
   );
