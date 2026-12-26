@@ -344,6 +344,13 @@ export function CommandPalette(props: {
         run: () => runCommand("newTask"),
       },
       {
+        key: "arrangeThreads",
+        kind: "action",
+        title: gt`Arrange threads`,
+        searchTerms: ["reorder", "organize", "pin", "group", "sort"],
+        run: () => runCommand("arrangeThreads"),
+      },
+      {
         key: "addProject",
         kind: "action",
         title: gt`Add project`,
