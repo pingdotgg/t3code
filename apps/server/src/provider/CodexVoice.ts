@@ -1,6 +1,6 @@
 /** Thread-scoped WebRTC signaling; audio stays between the client and OpenAI.
  * Client handoffs start Codex turns, then append their final answer to live speech. */
-import type { ProviderVoiceSessionEvent } from "@t3tools/contracts";
+import type { ProviderVoiceSessionEvent } from "@t3tools/contracts/provider";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -8,7 +8,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexErrors from "effect-codex-app-server/errors";
@@ -109,6 +109,7 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
 ) {
   const activeRef = yield* Ref.make<ActiveVoice | undefined>(undefined);
   const transition = yield* Semaphore.make(1);
+  let runtimeClosed = false;
 
   const withActive = (
     threadId: string,
@@ -126,6 +127,22 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
       active.closed = true;
       return offer(active, event).pipe(Effect.andThen(Queue.end(active.queue)), Effect.asVoid);
     });
+
+  yield* Scope.addFinalizer(
+    runtimeScope,
+    Effect.suspend(() => {
+      runtimeClosed = true;
+      return Ref.getAndSet(activeRef, undefined).pipe(
+        Effect.flatMap((active) => {
+          if (!active) return Effect.void;
+          active.stopped = true;
+          return Deferred.succeed(active.stopConfirmed, undefined).pipe(
+            Effect.andThen(finish(active, { type: "closed", reason: "provider-session-ended" })),
+          );
+        }),
+      );
+    }),
+  );
 
   yield* client.handleServerNotification("thread/realtime/started", (payload) =>
     withActive(payload.threadId, (active) => offer(active, { type: "started" })),
@@ -255,9 +272,12 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
     active.closed = true;
     if (!active.stopped) {
       // A timed-out append may already be queued; stop confirmation is the replacement barrier.
+      const closed = Deferred.await(active.stopConfirmed);
       yield* Effect.raceFirst(
-        client.raw.request("thread/realtime/stop", { threadId: active.providerThreadId }),
-        Deferred.await(active.stopConfirmed),
+        client.raw
+          .request("thread/realtime/stop", { threadId: active.providerThreadId })
+          .pipe(Effect.andThen(closed)),
+        closed,
       ).pipe(
         Effect.timeoutOrElse({
           duration: "10 seconds",
@@ -319,6 +339,10 @@ export const makeCodexVoice = Effect.fn("makeCodexVoice")(function* (
                   yield* finish(previous, { type: "closed", reason: "replaced" });
                 yield* restore(stop(previous));
               }
+              if (runtimeClosed)
+                return yield* new CodexVoiceSessionError({
+                  detail: "The Codex provider session ended.",
+                });
               yield* Ref.set(activeRef, active);
               yield* onAcquired;
               yield* restore(

@@ -1,5 +1,5 @@
 import { getMessages, msg } from "gt-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   VoiceModeController,
@@ -14,7 +14,7 @@ import {
   type VoiceSessionTarget,
 } from "@t3tools/client-runtime/voice-mode";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useSyncExternalStore } from "react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";

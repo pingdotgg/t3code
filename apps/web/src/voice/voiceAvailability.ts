@@ -1,4 +1,5 @@
-import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /**
  * Whether a thread can hold a voice conversation. `unsupported` hides every

@@ -1602,14 +1602,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event.stopPropagation();
       if (!event.repeat) toggleVoice();
     };
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
+    view.addEventListener("keydown", handler, true);
+    return () => view.removeEventListener("keydown", handler, true);
   }, [
     backgroundThread,
     getShortcutContext,
     isComposerModelPickerOpen,
     keybindings,
     toggleVoice,
+    view,
     voiceSupported,
   ]);
 

@@ -1061,9 +1061,11 @@ export function useComposerSend(input: ComposerSendInput) {
       // An active conversation always stops, even if the provider stopped offering voice.
       if (voiceAvailability.kind !== "unsupported" || voiceMode.isActiveFor(voiceTarget)) {
         toggleThreadVoice(voiceTarget, voiceAvailability);
-        promptRef.current = "";
         clearComposerDraftContent(composerDraftTarget);
-        composerRef.current?.resetCursorState();
+        if (isCurrentRouteThread()) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
         return;
       }
     }

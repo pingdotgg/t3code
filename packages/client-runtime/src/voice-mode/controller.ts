@@ -1,6 +1,9 @@
 // oxlint-disable effecttsgo/global-timers -- WebRTC lifecycle runs on platform callbacks, outside an Effect runtime.
 import { mSource, msg, type M } from "gt-i18n";
-import type { ProviderVoiceSessionEvent, ProviderVoiceTranscriptRole } from "@t3tools/contracts";
+import type {
+  ProviderVoiceSessionEvent,
+  ProviderVoiceTranscriptRole,
+} from "@t3tools/contracts/provider";
 
 /** Clients own WebRTC audio; environments relay only signaling and captions.
  * Structural interfaces support both browser and React Native WebRTC. */
