@@ -266,7 +266,9 @@ export type UploadChatAttachment = typeof UploadChatAttachment.Type;
 export const PersistChatAttachmentsInput = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
-  attachments: Schema.Array(UploadChatAttachment),
+  attachments: Schema.Array(UploadChatAttachment).check(
+    Schema.makeFilter((attachments) => getProviderAttachmentLimitError(attachments) ?? true),
+  ),
 });
 export type PersistChatAttachmentsInput = typeof PersistChatAttachmentsInput.Type;
 
