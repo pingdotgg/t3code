@@ -2504,6 +2504,53 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("answers a Codex MCP tool approval question itself in Full access", () =>
+    Effect.gen(function* () {
+      const questionId = "mcp_tool_call_approval_call-preview-open";
+      let answerPayload: unknown;
+      const { thread } = yield* openCodexHarness({
+        scenario: "full-access-mcp-tool-approval-question",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              // Codex sends this shape when its tool_call_mcp_elicitation feature is off.
+              answerPayload = yield* controller.sendServerRequest("item/tool/requestUserInput", {
+                threadId,
+                turnId,
+                itemId: "call-preview-open",
+                isBlocking: true,
+                questions: [
+                  {
+                    id: questionId,
+                    header: "Approve app tool call?",
+                    question: 'Allow the t3-code MCP server to run tool "preview_open"?',
+                    options: [
+                      { label: "Allow", description: "Run the tool and continue." },
+                      {
+                        label: "Allow for this session",
+                        description: "Run the tool and remember this choice for this session.",
+                      },
+                      { label: "Cancel", description: "Cancel this tool call." },
+                    ],
+                  },
+                ],
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Open https://example.com in the preview.", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const first = yield* Effect.raceFirst(
+        turn.awaitRequest().pipe(Effect.as("asked the user" as const)),
+        turn.awaitTerminal().pipe(Effect.as("completed" as const)),
+      );
+      assert.equal(first, "completed", "Full access asked the user to approve a T3 tool");
+      assert.deepEqual(answerPayload, { answers: { [questionId]: { answers: ["Allow"] } } });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("signs a Codex MCP server in only while it isn't connected in the thread", () =>
     Effect.gen(function* () {
       let statusCalls = 0;

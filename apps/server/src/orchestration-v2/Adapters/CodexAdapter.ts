@@ -818,6 +818,20 @@ function toCodexUserInputAnswers(
   );
 }
 
+// With `tool_call_mcp_elicitation` off, Codex asks MCP tool approvals as these questions instead
+// of as elicitations. The model's own request_user_input questions are always `isOther`.
+function codexMcpToolApprovalAnswers(
+  questions: CodexSchema.ToolRequestUserInputParams["questions"],
+): CodexSchema.ToolRequestUserInputResponse["answers"] | undefined {
+  const isApproval = (question: CodexSchema.ToolRequestUserInputParams["questions"][number]) =>
+    question.isOther !== true &&
+    question.id.startsWith("mcp_tool_call_approval_") &&
+    question.options?.some((option) => option.label === "Allow") === true;
+  return questions.length > 0 && questions.every(isApproval)
+    ? Object.fromEntries(questions.map((question) => [question.id, { answers: ["Allow"] }]))
+    : undefined;
+}
+
 function compactStrings(values: ReadonlyArray<string | null | undefined>): ReadonlyArray<string> {
   // Codex derives the item's `query` from its action, so it often repeats an action value.
   return [
@@ -8016,6 +8030,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 `No active Codex turn context for user input request turn ${payload.turnId}.`,
                 payload,
               );
+            }
+            const approvalAnswers =
+              context.input.runtimePolicy.runtimeMode === "full-access"
+                ? codexMcpToolApprovalAnswers(payload.questions)
+                : undefined;
+            if (approvalAnswers !== undefined) {
+              return {
+                answers: approvalAnswers,
+              } satisfies CodexSchema.ToolRequestUserInputResponse;
             }
 
             const artifacts = yield* buildUserInputRequestArtifacts({
