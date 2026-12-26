@@ -142,6 +142,10 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   revealLink: Schema.NullOr(
     Schema.Struct({ seq: Schema.Number, url: Schema.String, shown: Schema.Boolean }),
   ),
+  /** apps/web's codeRevealRequest: a file a remark's location asked the Code tab to show. */
+  codeFileReveal: Schema.NullOr(
+    Schema.Struct({ seq: Schema.Number, path: Schema.String, shown: Schema.Boolean }),
+  ),
   picker: Schema.NullOr(Schema.Literals(["labels", "reviewers"])),
   pickerQuery: Schema.String,
   pickerError: Schema.NullOr(Schema.String),
@@ -181,6 +185,9 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ReceivedRevealLink: { seq: Schema.Number, url: Schema.String },
   /** The linked item scrolled into view; a Timeline comment run it sits in stays open. */
   RevealedLink: { seq: Schema.Number, group: Schema.NullOr(Schema.String) },
+  /** A remark's file location, which opens the file in the Code tab. */
+  PressedOpenFileInCode: { path: Schema.String },
+  RevealedCodeFile: { seq: Schema.Number },
   /** The pointer rests on a tab, or focus reaches it; null when the pointer leaves the tabs. */
   PointedAtTab: { tab: Schema.NullOr(DetailTab) },
   PressedRefresh: {},

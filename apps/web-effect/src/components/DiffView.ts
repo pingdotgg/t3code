@@ -3156,7 +3156,9 @@ export const DiffViewNoDeps = Html.component({
                     line: 0,
                     preview: event.preview,
                   })
-                : DiffViewMessage.RequestedMentionFromPanel({ path: event.path }),
+                : event._tag === "RequestedMention"
+                  ? DiffViewMessage.RequestedMentionFromPanel({ path: event.path })
+                  : undefined,
           });
         case "file":
           if (surface.attachment !== undefined) {

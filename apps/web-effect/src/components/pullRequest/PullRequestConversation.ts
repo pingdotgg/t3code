@@ -65,6 +65,7 @@ import {
   Alert,
   Badge,
   Button,
+  InlineButton,
   Input,
   LinkButton,
   LucideIcon,
@@ -148,6 +149,29 @@ export function Markdown<Msg>(
   return PullRequestMarkdown(h, input);
 }
 
+/**
+ * apps/web's CommentLocation: a remark's file, which opens it in the Code tab where the host
+ * serves a diff, and is plain text elsewhere.
+ */
+function FileLocation<Out>(
+  h: Html.H<Out>,
+  input: { readonly path: string; readonly label: string; readonly opens: boolean },
+  className: string,
+  m: M,
+  wrap: (message: PullRequestDetailPanelMessage) => Out,
+) {
+  return input.opens
+    ? InlineButton(h, {
+        tone: "muted",
+        onPress: wrap(Msg.PressedOpenFileInCode({ path: input.path })),
+      })
+        .class(`min-w-0 shrink ${className}`)
+        .attr("aria-label", m(msg`Open ${{ path: input.label }} in Code`))
+        .attr("title", input.label)
+        .children(h.span.class("truncate font-mono font-normal").children(input.label))
+    : h.span.class(`truncate font-mono ${className}`).children(input.label);
+}
+
 export function CommentCard(
   h: DetailH,
   model: DetailState,
@@ -156,7 +180,12 @@ export function CommentCard(
   theme: "dark" | "light",
   m: M,
   /** apps/web's Timeline run: no border, and "{name} commented" over the time. */
-  options: { readonly bare?: boolean; readonly collapse?: CollapseTrigger } = {},
+  options: {
+    readonly bare?: boolean;
+    readonly collapse?: CollapseTrigger;
+    /** apps/web's Summary: the location opens its file in the Code tab. */
+    readonly opensFile?: boolean;
+  } = {},
 ) {
   const { detail } = loaded;
   const bare = options.bare === true;
@@ -194,7 +223,15 @@ export function CommentCard(
           state && options.collapse === undefined
             ? Badge(h, { variant: "outline", size: "sm" }).children(m(state))
             : null,
-          comment.path ? h.span.class(`truncate font-mono ${MUTED}`).children(comment.path) : null,
+          comment.path
+            ? FileLocation(
+                h,
+                { path: comment.path, label: comment.path, opens: options.opensFile === true },
+                MUTED,
+                m,
+                Function.identity,
+              )
+            : null,
         ),
         h.span.class("flex shrink-0 items-center gap-1").children(
           options.collapse ? FinishedTrigger(h, options.collapse, m, Function.identity) : null,
@@ -464,9 +501,19 @@ function FinishedCard(
       ),
       path === null
         ? null
-        : h.p
-            .class(`mt-1 truncate font-mono text-[11px] ${MUTED}`)
-            .children(line === null ? path : `${path}:${line}`),
+        : h.p.class("mt-1 flex min-w-0 text-[11px]").children(
+            FileLocation(
+              h,
+              {
+                path,
+                label: line === null ? path : `${path}:${line}`,
+                opens: detail.capabilities.diff,
+              },
+              MUTED,
+              m,
+              Function.identity,
+            ),
+          ),
       body.length > 0
         ? PlainButton(h, { onPress: Msg.PressedFinishedPreview({ key: collapse.key }) })
             .attr("dir", markdownProseDirection(body))
@@ -523,6 +570,8 @@ export function ThreadCard<Out>(
   m: M,
   wrap: (message: PullRequestDetailPanelMessage) => Out,
   collapse?: CollapseTrigger,
+  /** apps/web's Summary: the location opens its file in the Code tab. */
+  opensFile = false,
 ) {
   const replying = model.replyThreadId === thread.id;
   const canResolve =
@@ -542,13 +591,19 @@ export function ThreadCard<Out>(
     )
     .children(
       h.div.class(`mb-2 flex items-center justify-between gap-2 text-[11px] ${MUTED}`).children(
-        h.span
-          .class("truncate font-mono")
-          .children(
-            thread.path === null
-              ? m(msg("Conversation"))
-              : `${thread.path}${thread.line === null ? "" : `:${thread.line}`}`,
-          ),
+        thread.path === null
+          ? h.span.class("truncate font-mono").children(m(msg("Conversation")))
+          : FileLocation(
+              h,
+              {
+                path: thread.path,
+                label: `${thread.path}${thread.line === null ? "" : `:${thread.line}`}`,
+                opens: opensFile,
+              },
+              "",
+              m,
+              wrap,
+            ),
         h.span.class("flex shrink-0 items-center gap-1.5").children(
           thread.isOutdated
             ? Badge(h, { variant: "outline", size: "sm" }).children(
@@ -1355,15 +1410,10 @@ export function SummaryTab(
                   return FinishedCard(h, model, loaded, item, collapse, m);
                 }
                 return item.kind === "comment"
-                  ? CommentCard(
-                      h,
-                      model,
-                      loaded,
-                      item.comment,
-                      theme,
-                      m,
-                      collapse ? { collapse } : {},
-                    )
+                  ? CommentCard(h, model, loaded, item.comment, theme, m, {
+                      ...(collapse ? { collapse } : {}),
+                      opensFile: detail.capabilities.diff,
+                    })
                   : ThreadCard(
                       h,
                       model,
@@ -1373,6 +1423,7 @@ export function SummaryTab(
                       m,
                       Function.identity,
                       collapse,
+                      detail.capabilities.diff,
                     );
               }),
             ),

@@ -40,6 +40,7 @@ import {
   ChevronDown,
   Code2,
   Copy,
+  Download,
   Eye,
   FolderTree,
   MessageCircle,
@@ -93,7 +94,16 @@ import { FileBreadcrumbs } from "./FileBreadcrumbs.ts";
 import { FileBrowser } from "./FileBrowser.ts";
 import { FileSaveActions } from "./FileSaveActions.ts";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
-import { isMarkdownPath, OpenFileInEditor, workspaceHostPath } from "./fileActions.ts";
+import {
+  DOWNLOAD_TOAST,
+  downloadFailedToast,
+  downloadToast,
+  DownloadWorkspaceFile,
+  isMarkdownPath,
+  OpenFileInEditor,
+  workspaceHostPath,
+} from "./fileActions.ts";
+import * as Toast from "../../ui/Toast.ts";
 import {
   GetRemoteCapableEditors,
   LiveRemoteOpen,
@@ -218,6 +228,10 @@ export const FilePreviewModel = Schema.Struct({
   clearTextSelection: Schema.Number,
   /** Bumped by each Cmd/Ctrl+F the rendered Markdown takes, which opens its find. */
   findRequest: Schema.Number,
+  /** apps/web's selectedFiles: the files selected in the explorer, which Save saves together. */
+  selectedFiles: Schema.Array(Schema.String),
+  /** The selection being saved, whose Save waits until it is done. */
+  savingFiles: Schema.NullOr(Schema.Array(Schema.String)),
 });
 export type FilePreviewModel = typeof FilePreviewModel.Type;
 
@@ -272,6 +286,14 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   ChangedWriteAccess: { writable: Schema.Boolean },
   PressedFindShortcut: {},
   Reconnected: {},
+  ChangedExplorerSelection: { paths: Schema.Array(Schema.String) },
+  PressedSaveSelection: {},
+  ElapsedSelectionSaveWait: { paths: Schema.Array(Schema.String) },
+  SettledSaveSelection: {
+    paths: Schema.Array(Schema.String),
+    failed: Schema.Array(Schema.String),
+    message: Schema.String,
+  },
 });
 export type FilePreviewMessage = typeof FilePreviewMessage.Type;
 
@@ -291,6 +313,18 @@ export const FilePreviewEvents = UiSchema.TaggedEnum({
   SettledReveal: { line: Schema.Number },
 });
 export type FilePreviewEvents = typeof FilePreviewEvents.Type;
+
+const sameFiles = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+  a.length === b.length && a.every((path, index) => path === b[index]);
+
+const WaitBeforeSelectionSaveToast = Command.make(
+  "t3/files/WaitBeforeSelectionSaveToast",
+  { args: { paths: Schema.Array(Schema.String) } },
+  ({ paths }) =>
+    Effect.sleep("300 millis").pipe(
+      Effect.as(FilePreviewMessage.ElapsedSelectionSaveWait({ paths })),
+    ),
+);
 
 // apps/web loads its archive, Office and large-text viewers on first use.
 const BinaryPreview = Component.lazy("BinaryPreview", () =>
@@ -1013,6 +1047,8 @@ export const FilePreviewNoDeps = Html.component({
       textSelection: null,
       clearTextSelection: 0,
       findRequest: 0,
+      selectedFiles: [],
+      savingFiles: null,
     });
     return previewKindOf($.props.relativePath) !== "text" ||
       showsPage($.props.relativePath, sourceShown)
@@ -1168,6 +1204,42 @@ export const FilePreviewNoDeps = Html.component({
         },
       }),
     PressedToggleExplorer: ($) => $.emit(FilePreviewEvents.RequestedToggleExplorer()),
+    ChangedExplorerSelection: ($, { paths }) =>
+      sameFiles(paths, $.model.selectedFiles) ? $.model : $.evolve({ selectedFiles: paths }),
+    // apps/web's useFileDownload over the selection: a file on this computer is usually saved
+    // before a toast could be read, so only it waits before showing one.
+    PressedSaveSelection: ($) => {
+      const paths = $.model.selectedFiles;
+      if ($.model.savingFiles !== null && sameFiles($.model.savingFiles, paths)) return $.model;
+      const local = Option.match(AsyncResult.value($.queries.remoteOpen), {
+        onNone: () => false,
+        onSome: ({ state }) => state.mode === "local-exec",
+      });
+      const step = $.evolve({ savingFiles: paths });
+      return (
+        local
+          ? step.run(WaitBeforeSelectionSaveToast.make({ paths }))
+          : step.send(Toast.Owner, downloadToast($.reads.i18n.locale, paths.length))
+      ).run(
+        DownloadWorkspaceFile.make({ cwd: $.props.cwd, relativePaths: paths }).pipe(
+          Command.map(({ failed, message }) =>
+            FilePreviewMessage.SettledSaveSelection({ paths, failed, message }),
+          ),
+        ),
+      );
+    },
+    ElapsedSelectionSaveWait: ($, { paths }) =>
+      $.model.savingFiles !== null && sameFiles($.model.savingFiles, paths)
+        ? $.send(Toast.Owner, downloadToast($.reads.i18n.locale, paths.length))
+        : $.model,
+    SettledSaveSelection: ($, { paths, failed, message }) => {
+      const step = $.evolve({
+        savingFiles: (saving) => (saving !== null && sameFiles(saving, paths) ? null : saving),
+      });
+      return failed.length === 0
+        ? step.send(Toast.Owner, Toast.close(DOWNLOAD_TOAST))
+        : step.send(Toast.Owner, downloadFailedToast($.reads.i18n.locale, message, failed));
+    },
     SelectedCommentLines: ($, { start, end }) =>
       $.evolve({ commentDraft: { start, end, text: "" }, textSelection: null }),
     SelectedFileText: ($, selection) => $.evolve({ textSelection: selection }),
@@ -1418,6 +1490,8 @@ export const FilePreviewNoDeps = Html.component({
     });
     // The browser's PDF viewer has its own Save, and the in-app one shows it in its toolbar.
     const rendersOwnSave = kind === "pdf";
+    // apps/web: with more than the open file selected in the explorer, Save saves them all.
+    const savesSelection = props.explorerOpen && model.selectedFiles.length > 1;
     const largeText = isLargeText(props.relativePath, file);
     const tips: Tips<FilePreviewMessage> = {
       openId: model.tooltip,
@@ -1650,6 +1724,18 @@ export const FilePreviewNoDeps = Html.component({
           : null,
         // apps/web's Save file, and a large file's Copy that reads it whole. Documents and
         // binaries keep theirs here too, with no second header row of their own.
+        savesSelection
+          ? IconButton(h, tips, {
+              id: "save-selection",
+              label: m(
+                msg`${plural({ count: model.selectedFiles.length }, { one: part`Save ${{ count: model.selectedFiles.length }} file`, other: part`Save ${{ count: model.selectedFiles.length }} files` })}`,
+              ),
+              onPress: FilePreviewMessage.PressedSaveSelection(),
+              disabled:
+                model.savingFiles !== null && sameFiles(model.savingFiles, model.selectedFiles),
+              children: icon(Download),
+            })
+          : null,
         rendersOwnSave
           ? null
           : FileSaveActions(h, {
@@ -1659,6 +1745,7 @@ export const FilePreviewNoDeps = Html.component({
                 cwd: props.cwd,
                 relativePath: props.relativePath,
                 copyUrl: largeText ? model.mediaUrl : null,
+                hideSave: savesSelection,
               },
             }),
         IconToggle(h, tips, {
@@ -2264,6 +2351,10 @@ export const FilePreviewNoDeps = Html.component({
                           return FilePreviewMessage.RequestedMentionFromExplorer({
                             path: event.path,
                           });
+                        case "ChangedSelectedFiles":
+                          return FilePreviewMessage.ChangedExplorerSelection({
+                            paths: event.paths,
+                          });
                       }
                     },
                   }),
@@ -2295,5 +2386,7 @@ export const FilePreview = FilePreviewNoDeps.pipe(
       DropFileEdits.layer,
     ).pipe(Layer.provideMerge(FileSaves.layer)),
   ),
-  Component.provide(Layer.mergeAll(OpenFileInEditor.layer, OpenRemoteEditorUrl.layer)),
+  Component.provide(
+    Layer.mergeAll(OpenFileInEditor.layer, OpenRemoteEditorUrl.layer, DownloadWorkspaceFile.layer),
+  ),
 );

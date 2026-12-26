@@ -5,6 +5,7 @@ import { compactCount } from "../../lib/diffStats.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
+import { CodeTop, sameCodeTop, TrackCodeTop } from "../pullRequest/codeViewTop.ts";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
@@ -294,8 +295,8 @@ export const DiffPanelModel = Schema.Struct({
   /** The repository the Git scopes read, by its tracked path; null is the thread's folder. */
   gitRepositoryPath: Schema.NullOr(Schema.String),
   gitRepositoryMenuOpen: Schema.Boolean,
-  /** The file each scope was last scrolled to, kept for this tab like apps/web's. */
-  anchors: Schema.Record(Schema.String, Schema.String),
+  /** Where each scope was last scrolled, kept for this tab like apps/web's. */
+  anchors: Schema.Record(Schema.String, CodeTop),
   /**
    * `collapsed` and `anchors` are not taken over yet: the session's (`DiffViewSession`) stand in,
    * as a component reads shared state only after `init`.
@@ -304,7 +305,14 @@ export const DiffPanelModel = Schema.Struct({
   /** The tree's selected file: the one last picked there, or asked for by a reveal. */
   treeSelected: Schema.NullOr(Schema.String),
   /** The file the tree last jumped to; a new `id` scrolls the list to it again. */
-  jump: Schema.NullOr(Schema.Struct({ key: Schema.String, id: Schema.Number })),
+  jump: Schema.NullOr(
+    Schema.Struct({
+      key: Schema.String,
+      id: Schema.Number,
+      /** A saved place being put back, until TrackCodeTop reports it done. */
+      top: Schema.optional(CodeTop),
+    }),
+  ),
   tooltip: OpenTooltip,
   /** The file a reveal request asked for; it stays shown while test files are hidden. */
   requestedPath: Schema.NullOr(Schema.String),
@@ -349,7 +357,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   /** The thread's repositories or its folder's Git status changed. */
   ObservedRepositories: {},
   ChangedWorkspaceRevision: { revision: Schema.NullOr(Schema.String) },
-  ScrolledFiles: { first: Schema.Number, last: Schema.Number, scrolling: Schema.Boolean },
+  ScrolledToTop: { top: CodeTop },
   PickedLayout: { layout: DiffLayout },
   ToggledWrap: {},
   ToggledWhitespace: {},
@@ -820,12 +828,17 @@ const patchArgs = (
   diff: ShownDiff | null,
   gitCwd: string | null,
   ignoreWhitespace: boolean,
+  restoringTop: CodeTop | null,
 ) => {
   const source = gitSourceOf(model.scope);
   if (diff === null || !diff.lazy || source === null || gitCwd === null) return [];
   const asked = new Set(lazyPaths(model, diff).slice(0, patchLimitOf(model, diff)));
+  // apps/web's loadPlaceholderFile: a file a saved line is put back in loads for it.
+  const restoring = restoringTop?.line == null ? null : restoringTop.path;
   return diff.files.flatMap((file) =>
-    asked.has(file.path) || model.collapsed[`${model.scope}:${file.path}`] === false
+    asked.has(file.path) ||
+    model.collapsed[`${model.scope}:${file.path}`] === false ||
+    restoring === `${model.scope}:${file.path}`
       ? [
           {
             environmentId: props.environmentId,
@@ -1233,9 +1246,20 @@ const revealRequested = (props: DiffPanelProps, model: DiffPanelModel, diff: Sho
   };
 };
 
+/** The saved place being put back: the panel's own jump's, else the session's for a new panel. */
+const restoringTopOf = (
+  model: DiffPanelModel,
+  reads: { readonly diffView: DiffViewSessionState },
+  props: Pick<DiffPanelProps, "environmentId" | "threadId" | "cwd">,
+) =>
+  model.jump?.top ??
+  (model.viewFromSession && model.jump === null
+    ? (withView(model, reads, props).anchors[model.scope] ?? null)
+    : null);
+
 const anchorJump = (model: Pick<DiffPanelModel, "anchors" | "jump">, scope: string) => {
-  const key = model.anchors[scope];
-  return key === undefined ? null : { key, id: (model.jump?.id ?? 0) + 1 };
+  const top = model.anchors[scope];
+  return top === undefined ? null : { key: top.path, id: (model.jump?.id ?? 0) + 1, top };
 };
 
 /**
@@ -1456,6 +1480,7 @@ export const DiffPanelNoDeps = Html.component({
               shownDiff(props, model, queries),
               repositoriesOf(props, model, queries).gitCwd,
               ignoreWhitespaceOf(model, reads),
+              restoringTopOf(model, reads, props),
             ),
       onChange: (_, changes) =>
         changes.some(({ result }) => settled(result))
@@ -1749,15 +1774,21 @@ export const DiffPanelNoDeps = Html.component({
       };
       return $.evolve(selection).run(...persistSelection($.props, selection));
     },
-    ScrolledFiles: ($, { first, scrolling }) => {
-      const { visible } = shownFiles($.model, diffOf($));
-      const anchor = visible[first]?.id;
+    // TrackCodeTop reports once a restore is done, the user took over, or a scroll settles.
+    ScrolledToTop: ($, { top }) => {
       const view = withView($.model, $.reads, $.props);
-      if (scrolling || anchor === undefined || view.anchors[view.scope] === anchor) return $;
-      const anchors = { ...view.anchors, [view.scope]: anchor };
-      return $.evolve({ collapsed: view.collapsed, anchors, viewFromSession: false }).run(
-        persistView($.props, { collapsed: view.collapsed, anchors }),
-      );
+      const { top: _restored, ...jump } = $.model.jump ?? { key: "", id: 0 };
+      const step = $.evolve({
+        jump: $.model.jump === null ? null : jump,
+        collapsed: view.collapsed,
+        anchors: view.anchors,
+        viewFromSession: false,
+      });
+      if (sameCodeTop(view.anchors[view.scope] ?? null, top)) return step;
+      const anchors = { ...view.anchors, [view.scope]: top };
+      return step
+        .evolve({ anchors })
+        .run(persistView($.props, { collapsed: view.collapsed, anchors }));
     },
     PickedLayout: ($, { layout }) =>
       $.evolve({ diffLayout: layout }).run(SaveDiffLayout.make({ layout })),
@@ -3357,47 +3388,54 @@ export const DiffPanelNoDeps = Html.component({
                         m(msg("Show test files")),
                       ),
                     )
-                : h.div.class("flex min-h-0 flex-1 overflow-hidden").children(
-                    VirtualList.Root(h, {
-                      key: "files",
-                      props: {
-                        keys: visible.map((file) => file.id),
-                        itemSize: 32,
-                        initialCount: 24,
-                        overscan: 4,
-                        dataset: model.scope,
-                        ...(jump === null
-                          ? {}
-                          : {
-                              scrollTo: {
-                                target: VirtualList.ScrollTarget.Key({ key: jump.key }),
-                                align: "start" as const,
-                                id: jump.id,
-                              },
-                            }),
-                      },
-                      onEmit: ({ first, last, scrolling }) =>
-                        DiffPanelMessage.ScrolledFiles({ first, last, scrolling }),
-                      view: (virtualList) =>
-                        VirtualList.Viewport(h, virtualList)
-                          .attr("data-diff-scroll", "")
-                          .attr("aria-keyshortcuts", "Space Shift+Space")
-                          .class("min-w-0 flex-1")
-                          .children(
-                            VirtualList.List(h, virtualList).children(
-                              virtualList.items.map((index) => {
-                                const file = visible[index]!;
-                                return VirtualList.Item(h, virtualList, {
-                                  index,
-                                  key: file.id,
-                                }).children(fileSection(file));
+                : h.div
+                    .class("flex min-h-0 flex-1 overflow-hidden")
+                    .onMount(
+                      // apps/web's useCodeViewScrollRestore: a list drawn again, as when its
+                      // thread is shown again, goes back to the scope's place.
+                      TrackCodeTop({
+                        restore: jump?.top ?? model.anchors[model.scope] ?? null,
+                      }).pipe(Mount.map((top) => DiffPanelMessage.ScrolledToTop({ top }))),
+                    )
+                    .children(
+                      VirtualList.Root(h, {
+                        key: "files",
+                        props: {
+                          keys: visible.map((file) => file.id),
+                          itemSize: 32,
+                          initialCount: 24,
+                          overscan: 4,
+                          dataset: model.scope,
+                          ...(jump === null
+                            ? {}
+                            : {
+                                scrollTo: {
+                                  target: VirtualList.ScrollTarget.Key({ key: jump.key }),
+                                  align: "start" as const,
+                                  id: jump.id,
+                                },
                               }),
+                        },
+                        view: (virtualList) =>
+                          VirtualList.Viewport(h, virtualList)
+                            .attr("data-diff-scroll", "")
+                            .attr("aria-keyshortcuts", "Space Shift+Space")
+                            .class("min-w-0 flex-1")
+                            .children(
+                              VirtualList.List(h, virtualList).children(
+                                virtualList.items.map((index) => {
+                                  const file = visible[index]!;
+                                  return VirtualList.Item(h, virtualList, {
+                                    index,
+                                    key: file.id,
+                                  }).children(fileSection(file));
+                                }),
+                              ),
+                              loadingBoundary,
                             ),
-                            loadingBoundary,
-                          ),
-                    }),
-                    model.preferences.fileTreeOpen ? fileTree : null,
-                  ),
+                      }),
+                      model.preferences.fileTreeOpen ? fileTree : null,
+                    ),
       );
 
     const body =

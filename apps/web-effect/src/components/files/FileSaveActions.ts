@@ -108,6 +108,8 @@ export const FileSaveActionsProps = Schema.Struct({
   ...FileRef,
   /** A large file's download URL: Copy reads the whole file from it. Null offers Save only. */
   copyUrl: Schema.NullOr(Schema.String),
+  /** The explorer's selection is saved instead, from the panel's own Save. */
+  hideSave: Schema.optional(Schema.Boolean),
 });
 
 export const FileSaveActionsMessage = UiSchema.TaggedEnum({
@@ -214,13 +216,15 @@ export const FileSaveActionsNoDeps = Html.component({
             onPress: Msg.PressedCopy(),
             children: model.copied ? Icons.check(h, 13) : icon(Copy),
           }),
-      IconButton(h, tips, {
-        id: "save",
-        label: model.saving ? m(msg("Preparing file…")) : m(msg("Save file")),
-        onPress: Msg.PressedSave(),
-        disabled: model.saving,
-        children: icon(Download),
-      }),
+      h.props.hideSave === true
+        ? null
+        : IconButton(h, tips, {
+            id: "save",
+            label: model.saving ? m(msg("Preparing file…")) : m(msg("Save file")),
+            onPress: Msg.PressedSave(),
+            disabled: model.saving,
+            children: icon(Download),
+          }),
     );
   },
 });

@@ -8,6 +8,12 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import {
+  isHTMLElementOfAnyWindow,
+  onPopoutWindowsChange,
+  openPopoutWindows,
+} from "../../lib/ownerWindow.ts";
+
 const AREA_SELECTOR = "[data-workspace-area]";
 const SIDE_CHAT_PANE_SELECTOR = "[data-side-chat-pane]";
 const DIALOG_SELECTOR =
@@ -81,7 +87,8 @@ function focusArea(
   ]) {
     if (!target) continue;
     target.focus({ preventScroll: true });
-    if (document.activeElement === target || target.contains(document.activeElement)) return true;
+    const { activeElement } = target.ownerDocument;
+    if (activeElement === target || target.contains(activeElement)) return true;
   }
   return false;
 }
@@ -165,7 +172,7 @@ function focusNamedArea(
  */
 function recoverFocus(doc: Document, history: FocusHistory, event: FocusEvent): void {
   const lost = event.target;
-  if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
+  if (!isHTMLElementOfAnyWindow(lost) || event.relatedTarget) return;
   const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
   const area = lost.closest<HTMLElement>(AREA_SELECTOR);
   const areaName = area?.dataset.workspaceArea;
@@ -216,7 +223,7 @@ function recoverFocus(doc: Document, history: FocusHistory, event: FocusEvent): 
     // A side chat whose chat went away keeps focus, or the rest of a sentence would go to the main
     // composer.
     else if (
-      pane instanceof HTMLElement &&
+      isHTMLElementOfAnyWindow(pane) &&
       !paneArea &&
       pane.isConnected &&
       pane.hasAttribute("tabindex")
@@ -315,24 +322,53 @@ export class WorkspaceFocus extends Context.Service<
         });
       const doc = document;
       const history: FocusHistory = { lastFocused: new Map(), lastArea: undefined };
-      const onFocusIn = (event: FocusEvent) => {
-        if (!(event.target instanceof HTMLElement)) return;
-        const name = event.target.closest<HTMLElement>(AREA_SELECTOR)?.dataset.workspaceArea;
-        if (name === undefined) return;
-        history.lastArea = name;
-        history.lastFocused.set(name, event.target);
+      // apps/web's controller per window: this page's, and each thread pop-out's, which this page
+      // draws into, so its focus is lost and recovered there.
+      const watchFocus = (target: Document, targetHistory: FocusHistory) => {
+        const onFocusIn = (event: FocusEvent) => {
+          // A pop-out's markup parsed from HTML is made by the pop-out's window.
+          if (!isHTMLElementOfAnyWindow(event.target)) return;
+          const name = event.target.closest<HTMLElement>(AREA_SELECTOR)?.dataset.workspaceArea;
+          if (name === undefined) return;
+          targetHistory.lastArea = name;
+          targetHistory.lastFocused.set(name, event.target);
+        };
+        const onFocusOut = (event: FocusEvent) => recoverFocus(target, targetHistory, event);
+        target.addEventListener("focusin", onFocusIn);
+        target.addEventListener("focusout", onFocusOut);
+        return () => {
+          target.removeEventListener("focusin", onFocusIn);
+          target.removeEventListener("focusout", onFocusOut);
+        };
       };
-      const onFocusOut = (event: FocusEvent) => recoverFocus(doc, history, event);
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          doc.addEventListener("focusin", onFocusIn);
-          doc.addEventListener("focusout", onFocusOut);
+          const stopMain = watchFocus(doc, history);
+          const popouts = new Map<Window, () => void>();
+          const syncPopouts = () => {
+            const open = openPopoutWindows();
+            for (const [popout, stop] of popouts) {
+              if (open.includes(popout)) continue;
+              stop();
+              popouts.delete(popout);
+            }
+            for (const popout of open) {
+              if (popouts.has(popout)) continue;
+              popouts.set(
+                popout,
+                watchFocus(popout.document, { lastFocused: new Map(), lastArea: undefined }),
+              );
+            }
+          };
+          syncPopouts();
+          const stopPopouts = onPopoutWindowsChange(syncPopouts);
+          return () => {
+            stopPopouts();
+            for (const stop of popouts.values()) stop();
+            stopMain();
+          };
         }),
-        () =>
-          Effect.sync(() => {
-            doc.removeEventListener("focusin", onFocusIn);
-            doc.removeEventListener("focusout", onFocusOut);
-          }),
+        (stop) => Effect.sync(stop),
       );
       const context = Stream.callback<FocusContext>((queue) =>
         Effect.acquireRelease(
