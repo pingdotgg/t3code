@@ -1,7 +1,12 @@
 import type { McpAppToolInfo, McpAppToolInfoInput } from "@t3tools/contracts/mcpApps";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { mcpAppFileName, type McpAppReference } from "@t3tools/shared/mcpApp";
+import {
+  mcpAppFileName,
+  mcpAppToolResourceUri,
+  type McpAppReference,
+} from "@t3tools/shared/mcpApp";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 
@@ -17,11 +22,12 @@ export function mcpAppDocument(
 ) {
   const info = AsyncResult.isSuccess(result) ? result.value : undefined;
   return {
-    pending: AsyncResult.isInitial(result),
+    pending: AsyncResult.isInitial(result) || result.waiting,
     toolDefinition: info?.tool,
+    refreshedBorder: info?.refreshedDocument?.prefersBorder,
     resource: {
       _tag: "attachment" as const,
-      attachmentId: info?.refreshedAttachmentId ?? app.attachmentId,
+      attachmentId: info?.refreshedDocument?.attachmentId ?? app.attachmentId,
       fileName: mcpAppFileName(app),
       mimeType: "text/html",
       disposition: "inline" as const,
@@ -52,13 +58,31 @@ export function createMcpAppEnvironmentAtoms<R, E>(
         threadId,
         itemId,
         name,
-      }: McpAppToolInfoInput & { readonly documentId: string }) =>
-        request(WS_METHODS.mcpAppsToolInfo, { threadId, itemId, name, resolveDocument: true }).pipe(
-          Effect.timeoutOrElse({
-            duration: "2 seconds",
-            orElse: () => Effect.succeed({ callable: false, readOnly: false }),
-          }),
-        ),
+        resourceUri,
+      }: McpAppToolInfoInput & {
+        readonly documentId: string;
+        readonly resourceUri: string;
+      }) => {
+        const target = { threadId, itemId, name };
+        // Keep the host definition even when the viewer consumes the rest of the
+        // two-second budget. Only a changed URI needs another request. The server
+        // independently checks the current tool and policy under the card lock.
+        let fallback: McpAppToolInfo = { callable: false, readOnly: false };
+        return Effect.gen(function* () {
+          const info = yield* request(WS_METHODS.mcpAppsToolInfo, target);
+          const uri = Predicate.isObject(info.tool)
+            ? mcpAppToolResourceUri(info.tool._meta)
+            : undefined;
+          if (!uri || uri === resourceUri) return info;
+          fallback = info;
+          return yield* request(WS_METHODS.mcpAppsToolInfo, {
+            ...target,
+            resolveDocument: true,
+          }).pipe(Effect.orElseSucceed(() => info));
+        }).pipe(
+          Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed(fallback) }),
+        );
+      },
     }),
     readResource: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:mcp-apps:read-resource",

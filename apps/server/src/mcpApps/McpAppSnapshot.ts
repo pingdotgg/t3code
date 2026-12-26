@@ -135,7 +135,8 @@ export const refreshMcpApp = Effect.fn("McpAppSnapshot.refresh")(function* (inpu
   const fs = yield* FileSystem.FileSystem;
   const current = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined));
   if (current !== document.html) {
-    yield* writeFileStringAtomically({ filePath, contents: document.html });
+    // A cancellation must not release the thread lock while the rename is in flight.
+    yield* Effect.uninterruptible(writeFileStringAtomically({ filePath, contents: document.html }));
   }
-  return attachmentId;
+  return { attachmentId, prefersBorder: document.prefersBorder === true };
 });

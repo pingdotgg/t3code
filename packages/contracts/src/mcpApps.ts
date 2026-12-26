@@ -33,7 +33,9 @@ export type McpAppToolInfoInput = typeof McpAppToolInfoInput.Type;
 export const McpAppToolInfo = Schema.Struct({
   callable: Schema.Boolean,
   readOnly: Schema.Boolean,
-  refreshedAttachmentId: Schema.optionalKey(Schema.String),
+  refreshedDocument: Schema.optionalKey(
+    Schema.Struct({ attachmentId: Schema.String, prefersBorder: Schema.Boolean }),
+  ),
   title: Schema.optional(Schema.String),
   tool: Schema.optional(Schema.Unknown),
 });

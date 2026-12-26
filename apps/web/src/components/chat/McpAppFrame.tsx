@@ -134,21 +134,34 @@ export function McpAppFrame(props: {
   const documentInfo = useAtomValue(
     mcpAppEnvironment.toolInfoQuery({
       environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool, documentId },
+      input: {
+        threadId: props.threadId,
+        itemId: props.itemId,
+        name: app.tool,
+        resourceUri: app.resourceUri,
+        documentId,
+      },
     }),
   );
-  const { pending, resource, toolDefinition } = mcpAppDocument(app, documentId, documentInfo);
-  // The frame keeps its first URL: a re-minted one would reload the app.
-  const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
-  const asset = useLongLivedAssetUrl(
-    appDocument === null && !pending ? props.environmentId : null,
-    resource,
+  const { pending, resource, toolDefinition, refreshedBorder } = mcpAppDocument(
+    app,
+    documentId,
+    documentInfo,
   );
-  if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
+  // The frame keeps its first URL: a re-minted one would reload the app.
+  const [appDocument, setAppDocument] = useState<{
+    src: string;
+    proof: string;
+    refreshedBorder: boolean | undefined;
+  } | null>(null);
+  const prefersBorder = appDocument?.refreshedBorder ?? app.prefersBorder ?? false;
+  const mintDocument = appDocument === null && !pending;
+  const asset = useLongLivedAssetUrl(mintDocument ? props.environmentId : null, resource);
+  if (mintDocument && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     // The app paints before `ui/initialize`, so it reads the initial scheme from its URL.
     const url = new URL(asset.url);
     url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
-    setAppDocument({ src: url.toString(), proof: asset.mcpAppDocumentProof });
+    setAppDocument({ src: url.toString(), proof: asset.mcpAppDocumentProof, refreshedBorder });
   }
 
   const detail = useTurnItemDetail({
@@ -480,7 +493,7 @@ export function McpAppFrame(props: {
   // Only a server that binds the app to its document gets a bridge; without one the app cannot run.
   if (
     bridgeMissing ||
-    (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined)
+    (mintDocument && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined)
   ) {
     return (
       <p className="rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs">
@@ -498,9 +511,7 @@ export function McpAppFrame(props: {
     <div
       // Content-box keeps the iframe at the height the app reported.
       className={
-        app.prefersBorder === true
-          ? "box-content overflow-hidden rounded-lg border border-border"
-          : undefined
+        prefersBorder ? "box-content overflow-hidden rounded-lg border border-border" : undefined
       }
       style={{ height }}
     >

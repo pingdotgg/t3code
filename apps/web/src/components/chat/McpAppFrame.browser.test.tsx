@@ -84,10 +84,19 @@ import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
-  it("waits for the current document before loading any app scripts", async () => {
+  it("waits through a reconnect and frames the refreshed document with its own border", async () => {
     using lookup = setup(NAVIGATING_APP_HTML);
     const info = Promise.withResolvers<McpAppToolInfo>();
-    lookup.mockReturnValue(Atom.make(Effect.promise(() => info.promise)));
+    const failed = AsyncResult.fail(
+      new McpAppRequestError({ threadId: ThreadId.make("thread"), reason: "request-failed" }),
+    );
+    lookup.mockReturnValue(
+      Atom.make(Effect.promise(() => info.promise)).pipe(
+        Atom.map((result) =>
+          AsyncResult.isInitial(result) ? AsyncResult.waiting(failed) : result,
+        ),
+      ),
+    );
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -101,9 +110,17 @@ describe("McpAppFrame", () => {
     );
     expect(screen.getByTitle("Demo app").query()).toBeNull();
     expect(asset.requested.size).toBe(0);
-    info.resolve({ callable: false, readOnly: false, refreshedAttachmentId: "current" });
+    info.resolve({
+      callable: false,
+      readOnly: false,
+      refreshedDocument: { attachmentId: "current", prefersBorder: true },
+    });
     await expect.element(screen.getByTitle("Demo app")).toBeInTheDocument();
     expect([...asset.requested]).toEqual(["current"]);
+    const frame = screen.getByTitle("Demo app").element();
+    await expect
+      .element(frame.parentElement!.parentElement!)
+      .toHaveStyle({ borderTopWidth: "1px" });
   });
 
   it("opens the saved viewer when the session stopped and disconnects it on navigation", async () => {

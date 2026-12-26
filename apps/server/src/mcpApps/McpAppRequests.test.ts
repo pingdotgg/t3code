@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  EventId,
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
@@ -14,13 +15,16 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { refreshedMcpAppId, threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import {
   makeProviderSession,
@@ -237,7 +241,7 @@ describe("McpAppRequests", () => {
     const { calls, mcpApps } = makeMcpApps();
     const reads: string[] = [];
     let resourceUri = app.resourceUri;
-    let ui: Record<string, unknown> = {};
+    let ui: Record<string, unknown> = { prefersBorder: true };
     const provider: ProviderAdapter.ProviderAdapterMcpApps = {
       ...mcpApps,
       listTools: () =>
@@ -261,15 +265,17 @@ describe("McpAppRequests", () => {
       yield* fs.writeFileString(original, "saved viewer");
       const target = { threadId, itemId, name: app.tool };
       const open = () => requests.toolInfo({ ...target, resolveDocument: true });
-      assert.isUndefined((yield* open()).refreshedAttachmentId);
+      assert.isUndefined((yield* open()).refreshedDocument);
       resourceUri = "ui://other/v2";
-      assert.isUndefined((yield* open()).refreshedAttachmentId);
+      assert.isUndefined((yield* open()).refreshedDocument);
       resourceUri = "ui://weather/v2";
       yield* requests.toolInfo(target);
       assert.deepEqual(reads, []);
 
-      const { refreshedAttachmentId } = yield* open();
-      assert.isDefined(refreshedAttachmentId);
+      const { refreshedDocument } = yield* open();
+      assert.isDefined(refreshedDocument);
+      assert.isTrue(refreshedDocument.prefersBorder);
+      const { attachmentId: refreshedAttachmentId } = refreshedDocument;
       assert.deepEqual(reads, ["weather ui://weather/v2"]);
       const html = yield* fs.readFileString(`${attachmentsDir}/${refreshedAttachmentId}.html`);
       assert.include(html, "Content-Security-Policy");
@@ -280,13 +286,117 @@ describe("McpAppRequests", () => {
       ]);
 
       ui = { csp: { connectDomains: ["https://other.example"] } };
-      assert.isUndefined((yield* open()).refreshedAttachmentId);
+      assert.isUndefined((yield* open()).refreshedDocument);
       ui = { permissions: { camera: {} } };
-      assert.isUndefined((yield* open()).refreshedAttachmentId);
+      assert.isUndefined((yield* open()).refreshedDocument);
       assert.equal(yield* fs.readFileString(original), "saved viewer");
       assert.deepEqual(calls, []);
     }).pipe(Effect.provide(makeLayer({ mcpApps: provider })));
   });
+
+  const openCard = { threadId, itemId, name: app.tool, resolveDocument: true };
+  const delayedViewer = Effect.fn("test.delayedViewer")(function* () {
+    const reading = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let lookups = 0;
+    const provider: ProviderAdapter.ProviderAdapterMcpApps = {
+      ...makeMcpApps().mcpApps,
+      listTools: () =>
+        Effect.sync(() => [
+          {
+            name: app.tool,
+            inputSchema: {},
+            _meta: { ui: { resourceUri: `ui://weather/v${++lookups}` } },
+          },
+        ]),
+      readResource: ({ uri }) =>
+        Effect.gen(function* () {
+          if (uri === "ui://weather/v1") {
+            yield* Deferred.succeed(reading, undefined);
+            yield* Deferred.await(release);
+          }
+          return { contents: [{ uri, mimeType: MCP_APP_MIME_TYPE, text: `<p>${uri}</p>` }] };
+        }),
+    };
+    return { provider, reading, release, lookups: () => lookups };
+  });
+
+  it.effect("queues the next viewer lookup until the prior read and write finish", () =>
+    Effect.gen(function* () {
+      const viewer = yield* delayedViewer();
+      yield* Effect.gen(function* () {
+        yield* seedAppThread();
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const first = yield* requests.toolInfo(openCard).pipe(Effect.forkChild);
+        yield* Deferred.await(viewer.reading);
+        const second = yield* requests
+          .toolInfo(openCard)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust(0);
+        assert.equal(viewer.lookups(), 1);
+        yield* Deferred.succeed(viewer.release, undefined);
+        const original = (yield* Fiber.join(first)).refreshedDocument;
+        const latest = (yield* Fiber.join(second)).refreshedDocument;
+        assert.isDefined(latest);
+        assert.equal(latest.attachmentId, original?.attachmentId);
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        assert.include(
+          yield* fs.readFileString(`${attachmentsDir}/${latest.attachmentId}.html`),
+          "ui://weather/v2",
+        );
+      }).pipe(Effect.provide(makeLayer({ mcpApps: viewer.provider })));
+    }),
+  );
+
+  it.effect("does not recreate a deleted thread's viewer after a late provider read", () =>
+    Effect.gen(function* () {
+      const viewer = yield* delayedViewer();
+      yield* Effect.gen(function* () {
+        yield* seedAppThread();
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const refresh = yield* requests.toolInfo(openCard).pipe(Effect.forkChild);
+        yield* Deferred.await(viewer.reading);
+        const copy = refreshedMcpAppId(threadId, app.attachmentId);
+        assert.include(yield* store.getThreadAttachmentIds(threadId), copy);
+        const { thread } = yield* store.getThreadRecords(threadId, []);
+        yield* store.apply({
+          id: EventId.make("event:deleted"),
+          type: "thread.deleted",
+          threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...thread, deletedAt: now },
+        });
+        yield* Deferred.succeed(viewer.release, undefined);
+        assert.isUndefined((yield* Fiber.join(refresh)).refreshedDocument);
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        assert.isFalse(yield* fs.exists(`${attachmentsDir}/${copy}.html`));
+      }).pipe(Effect.provide(makeLayer({ mcpApps: viewer.provider })));
+    }),
+  );
+
+  it.effect("retains the tool definition when the provider never answers the UI read", () =>
+    Effect.gen(function* () {
+      const viewer = yield* delayedViewer();
+      yield* Effect.gen(function* () {
+        yield* seedAppThread();
+        const requests = yield* McpAppRequests.McpAppRequests;
+        const refresh = yield* requests.toolInfo(openCard).pipe(Effect.forkChild);
+        yield* Deferred.await(viewer.reading);
+        yield* TestClock.adjust("2 seconds");
+        const result = yield* Fiber.join(refresh);
+        assert.isUndefined(result.refreshedDocument);
+        assert.deepEqual(result.tool, {
+          name: app.tool,
+          inputSchema: {},
+          _meta: { ui: { resourceUri: "ui://weather/v1" } },
+        });
+      }).pipe(Effect.provide(makeLayer({ mcpApps: viewer.provider })));
+    }),
+  );
 
   it.effect("calls tools on the app's own server and reports their read-only hint", () => {
     const { calls, mcpApps } = makeMcpApps();

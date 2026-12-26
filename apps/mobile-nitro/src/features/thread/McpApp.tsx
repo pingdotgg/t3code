@@ -137,7 +137,11 @@ export function McpAppFrame(props: {
   const [height, setHeight] = useState(INLINE_MAX_HEIGHT);
   const [documentIdentity, setDocumentIdentity] = useState(newDocumentIdentity);
   // The view keeps its first relay page: a re-minted URL would reload the app.
-  const [source, setSource] = useState<{ readonly html: string } | null>(null);
+  const [appDocument, setAppDocument] = useState<{
+    readonly source: { readonly html: string };
+    readonly refreshedBorder: boolean | undefined;
+  } | null>(null);
+  const source = appDocument?.source ?? null;
   const [loaded, setLoaded] = useState(false);
   const [navigatedAway, setNavigatedAway] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
@@ -147,7 +151,7 @@ export function McpAppFrame(props: {
   if (!mcpAppReferencesEqual(app, props.app)) {
     setApp(props.app);
     setHeight(INLINE_MAX_HEIGHT);
-    setSource(null);
+    setAppDocument(null);
     setLoaded(false);
     setNavigatedAway(false);
     setBridgeMissing(false);
@@ -168,30 +172,36 @@ export function McpAppFrame(props: {
         threadId: props.threadId,
         itemId: props.itemId,
         name: app.tool,
+        resourceUri: app.resourceUri,
         documentId: documentIdentity.id,
       },
     }),
   );
-  const { pending, resource, toolDefinition } = mcpAppDocument(
+  const { pending, resource, toolDefinition, refreshedBorder } = mcpAppDocument(
     app,
     documentIdentity.id,
     documentInfo,
   );
-  const asset = useAssetUrlState(pending ? null : props.environmentId, resource);
-  if (source === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
-    setSource({
-      html: mcpAppRelayDocument(
-        asset.url,
-        mcpAppAllowAttribute(app.permissions),
-        documentIdentity.relaySecret,
-        asset.mcpAppDocumentProof,
-      ),
+  const prefersBorder = appDocument?.refreshedBorder ?? app.prefersBorder ?? false;
+  const mintDocument = appDocument === null && !pending;
+  const asset = useAssetUrlState(mintDocument ? props.environmentId : null, resource);
+  if (mintDocument && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
+    setAppDocument({
+      refreshedBorder,
+      source: {
+        html: mcpAppRelayDocument(
+          asset.url,
+          mcpAppAllowAttribute(app.permissions),
+          documentIdentity.relaySecret,
+          asset.mcpAppDocumentProof,
+        ),
+      },
     });
   }
   // Only a server that binds the app to its document gives it a bridge.
   const unsupported =
     bridgeMissing ||
-    (source === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined);
+    (mintDocument && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined);
   const [generation, setGeneration] = useState(0);
   const [crashed, setCrashed] = useState(false);
   // Every document gets a new identity, so its proof and secret never outlive it.
@@ -199,7 +209,7 @@ export function McpAppFrame(props: {
     setLoaded(false);
     setHeight(INLINE_MAX_HEIGHT);
     setNavigatedAway(false);
-    setSource(null);
+    setAppDocument(null);
     setBridgeMissing(false);
     setDocumentIdentity(newDocumentIdentity());
   };
@@ -239,6 +249,7 @@ export function McpAppFrame(props: {
     props,
     insets,
     toolDefinition,
+    prefersBorder,
     navigation,
     openInspectorPreview,
   };
@@ -251,6 +262,7 @@ export function McpAppFrame(props: {
       previous.theme !== live.theme ||
       previous.insets !== live.insets ||
       previous.toolDefinition !== live.toolDefinition ||
+      previous.prefersBorder !== live.prefersBorder ||
       previous.props.width !== live.props.width ||
       previous.props.height !== live.props.height ||
       previous.props.displayMode !== live.props.displayMode
@@ -307,7 +319,7 @@ export function McpAppFrame(props: {
           ? { width: current.props.width, height: current.props.height ?? INLINE_MAX_HEIGHT }
           : {
               // A framed row's border sits inside its width.
-              width: Math.max(0, current.props.width - (app.prefersBorder === true ? 2 : 0)),
+              width: Math.max(0, current.props.width - (current.prefersBorder ? 2 : 0)),
               maxHeight: INLINE_MAX_HEIGHT,
             },
         platform: "mobile",
@@ -541,11 +553,11 @@ export function McpAppFrame(props: {
   };
 
   // Layout borders sit inside a view's height, as in React Native, so a framed row adds it back.
-  const framed = app.prefersBorder === true && !fullscreen && !unsupported;
+  const framed = prefersBorder && !fullscreen && !unsupported;
   const frame = fullscreen
     ? { flex: 1 }
     : {
-        height: app.prefersBorder === true ? height + 2 : height,
+        height: prefersBorder ? height + 2 : height,
         marginBottom: ROW_BOTTOM_MARGIN,
         marginLeft: 16,
         marginRight: 16,

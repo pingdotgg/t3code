@@ -10,6 +10,7 @@ import {
   type McpAppUpdateModelContextInput,
 } from "@t3tools/contracts/mcpApps";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
@@ -29,6 +30,7 @@ import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpAppModelContext from "./McpAppModelContext.ts";
 import { refreshMcpApp } from "./McpAppSnapshot.ts";
@@ -68,6 +70,8 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const modelContext = yield* McpAppModelContext.McpAppModelContext;
+  const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const refreshes = yield* KeyedLock.make<string>();
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 
@@ -146,27 +150,45 @@ const make = Effect.gen(function* () {
       server: app.server,
       uri: resourceUri,
     });
-    return yield* refreshMcpApp({ attachmentsDir, threadId, app, resourceUri, contents });
+    // Deletion plans attachment cleanup under this same lock. Only the local commit
+    // needs to exclude it, never the provider round trip.
+    return yield* threadCommands.withLock(
+      threadId,
+      Effect.gen(function* () {
+        const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+        if (thread.deletedAt !== null) return undefined;
+        return yield* refreshMcpApp({ attachmentsDir, threadId, app, resourceUri, contents });
+      }),
+    );
   });
 
-  const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
+  const lookupTool = Effect.fn("McpAppRequests.lookupTool")(function* (input: McpAppToolInfoInput) {
     const resolved = yield* resolve(input);
     const tool = yield* findTool(input.threadId, resolved, input.name);
     const title = tool === undefined ? undefined : toolTitle(tool);
-    const refreshedAttachmentId =
+    const refreshedDocument =
       input.resolveDocument && tool
         ? yield* refreshDocument(input.threadId, resolved, tool).pipe(
             Effect.provide(services),
+            Effect.timeout("2 seconds"),
             Effect.orElseSucceed(() => undefined),
           )
         : undefined;
     return {
       callable: tool !== undefined && mcpAppToolCallableByApp(tool._meta),
       readOnly: tool !== undefined && readOnlyHint(tool),
-      ...(refreshedAttachmentId === undefined ? {} : { refreshedAttachmentId }),
+      ...(refreshedDocument === undefined ? {} : { refreshedDocument }),
       ...(title === undefined ? {} : { title }),
       ...(tool === undefined ? {} : { tool }),
     } satisfies McpAppToolInfo;
+  });
+
+  const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function (input: McpAppToolInfoInput) {
+    // Queue before looking up the provider and its advertised URI. Otherwise the
+    // last response to arrive could roll back a newer document for this card.
+    return input.resolveDocument
+      ? refreshes.withLock(JSON.stringify([input.threadId, input.itemId]), lookupTool(input))
+      : lookupTool(input);
   });
 
   const callTool = Effect.fn("McpAppRequests.callTool")(function* (input: McpAppCallToolInput) {
