@@ -127,9 +127,18 @@ function AccountChip(props: { readonly email: string }) {
       layout={{ width: 20, height: 20, justifyContent: "center", alignItems: "center" }}
       style={{ background: `hsl(${hue}, 45%, 82%)`, cornerRadius: 10 }}
     >
-      <Text fontSize={9} fontWeight="bold" color={`hsl(${hue}, 45%, 28%)`}>
-        {emailInitials(props.email)}
-      </Text>
+      {/* Wider than the chip, so initials scaled past its width stay on one line. */}
+      <View layout={{ width: 40, alignItems: "center" }}>
+        <Text
+          fontSize={9}
+          fontWeight="bold"
+          color={`hsl(${hue}, 45%, 28%)`}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
+          {emailInitials(props.email)}
+        </Text>
+      </View>
     </View>
   );
 }
