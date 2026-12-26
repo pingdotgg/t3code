@@ -880,8 +880,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
     const pendingChecks = detail.checks.filter((check) => check.status === "pending").length;
     const running = pendingChecks > 0;
-    // GitHub's rollup can miss approval changes until the workflow creates jobs.
+    // Until jobs start, the rollup can miss both a run and its approval state.
     const unsettled =
+      detail.unfinishedRunsUnavailable === true ||
       detail.mergeability === "unknown" ||
       detail.checks.some((check) => check.status === "action-required" && !check.placeholder);
     lastReads.set(group.key, {
@@ -894,13 +895,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       detailAt: now,
       fingerprint: group.fingerprint,
       inFlight: unsettled || running,
-      // An incomplete read cannot rule out a workflow that has yet to start its jobs.
       onlyPending:
-        unsettled ||
-        detail.unfinishedRunsUnavailable ||
-        detail.checks.some((check) => check.placeholder)
-          ? null
-          : pendingChecks,
+        unsettled || detail.checks.some((check) => check.placeholder) ? null : pendingChecks,
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),
