@@ -75,7 +75,7 @@ import {
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
-import { useAtomRefresh } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
@@ -95,7 +95,7 @@ import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { projectEnvironment } from "../../state/projects";
+import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 
@@ -386,6 +386,7 @@ export function useComposerCommandMenu({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const repositoryLabel = useAtomValue(environmentProjects.repositoryLabelAtom);
   const [localSelection, setLocalSelection] = useState(() => ({
     ownerKey,
     ...composerSelectionAtEnd(draftMessage),
@@ -510,7 +511,7 @@ export function useComposerCommandMenu({
         description: `${entry.isDraft ? gt({ context: "pull request state" })`Draft` : messages(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
           entry.repository.toLowerCase() === pullRequestRepository?.toLowerCase()
             ? ""
-            : `${entry.repository} · `
+            : `${repositoryLabel(entry.host, entry.repository)} · `
         }${entry.title}`,
       }));
     }

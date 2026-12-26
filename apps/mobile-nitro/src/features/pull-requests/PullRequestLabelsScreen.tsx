@@ -20,6 +20,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -96,6 +97,7 @@ export function SelectionRow(props: {
 export function PullRequestLabelsScreen() {
   const theme = useTheme();
   const m = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const params = useRoute().params as DetailRoutes["PullRequestLabels"];
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
@@ -165,7 +167,7 @@ export function PullRequestLabelsScreen() {
       <NavigationBar
         title={{
           text: m(msg({ context: "pull request labels sheet title" })`Labels`),
-          subtitle: `#${params.number} · ${params.repository}`,
+          subtitle: `#${params.number} · ${repositoryLabel(params.host, params.repository)}`,
         }}
         search={{ placeholder: m(msg("Search labels")), onChange: setQuery }}
       />

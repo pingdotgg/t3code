@@ -8,7 +8,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("../../state/projects", () => ({ environmentProjects: {} }));
 vi.mock("../../state/threads", async () => {
   const { Atom: ReactivityAtom } = await import("effect/reactivity");
   return {
@@ -39,7 +38,17 @@ vi.mock("../../state/use-composer-drafts", async () => {
   };
 });
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
-vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn() } }));
+vi.mock("../../state/projects", async () => {
+  const { Atom: ReactivityAtom } = await import("effect/reactivity");
+  return {
+    environmentProjects: {
+      repositoryLabelAtom: ReactivityAtom.make(
+        () => (_host: string, repository: string) => repository,
+      ),
+    },
+    projectEnvironment: { readFile: vi.fn() },
+  };
+});
 vi.mock("../../state/server", async () => {
   const { Atom: ReactivityAtom } = await import("effect/reactivity");
   return {

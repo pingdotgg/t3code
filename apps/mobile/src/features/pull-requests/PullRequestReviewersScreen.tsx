@@ -33,6 +33,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { useRepositoryLabel } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { useDebouncedValue } from "../../state/queries";
@@ -65,6 +66,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const contentTopInset = useContentTopInset();
   const listRef = useRef<LegendListRef>(null);
   const target = pullRequestTarget(route.params);
@@ -223,7 +225,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
     <View className="flex-1 bg-sheet">
       <AppBar
         title={gt`Request review`}
-        subtitle={`#${route.params.number} · ${route.params.repository}`}
+        subtitle={`#${route.params.number} · ${repositoryLabel(route.params.host, route.params.repository)}`}
         onClose={() => navigation.goBack()}
         closeAccessibilityLabel={gt`Close request review`}
         search={reviewerSearch}

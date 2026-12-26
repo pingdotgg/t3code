@@ -37,7 +37,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { useProject } from "../state/entities";
+import { useProject, useRepositoryLabel } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
   openFirstPullRequestListLines,
@@ -938,12 +938,13 @@ function LinkedPullRequestMiniListItem({
   onOpenPullRequest: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
 }) {
   const m = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const pr = useLinkedPullRequestStatus(environmentId, projectId, line.link)?.pr ?? null;
   return (
     <ThreadPullRequestMiniListItem
       number={line.link.number}
       url={line.link.url}
-      title={pr?.title ?? line.link.repository}
+      title={pr?.title ?? repositoryLabel(line.link.host, line.link.repository)}
       presentation={
         pr === null
           ? null

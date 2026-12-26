@@ -6,6 +6,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { getClientSettings } from "~/hooks/useSettings";
+import { environmentProjects } from "~/state/projects";
 import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRequests";
 import {
   hasDesktopNotifications,
@@ -98,7 +99,7 @@ function watchGuideRun(
     const body =
       watch.title ??
       observedPullRequestTitle(registry, watch.environmentId, watch.reference) ??
-      `${watch.reference.repository} #${watch.reference.number}`;
+      `${registry.get(environmentProjects.repositoryLabelAtom)(watch.reference.host, watch.reference.repository)} #${watch.reference.number}`;
     const open = () => {
       useGuideRunStore.getState().showPageDetailTab(runKey, "guide");
       void router.navigate({

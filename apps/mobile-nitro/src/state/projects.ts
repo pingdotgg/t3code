@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { createProjectEnvironmentAtoms } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -27,6 +28,11 @@ export const projectGroupsAtom = Atom.make((get) =>
     mNow,
   ),
 ).pipe(Atom.withLabel("nitro:project-groups"));
+
+/** Names a repository for people: without the path its server is mounted below. */
+export function useRepositoryLabel() {
+  return useAtomValue(environmentProjects.repositoryLabelAtom);
+}
 
 /**
  * Resolves the project once it reaches this device: a create command can succeed before its

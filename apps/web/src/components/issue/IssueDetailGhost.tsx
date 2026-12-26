@@ -3,6 +3,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { useRepositoryLabel } from "~/state/entities";
 import { textDirection } from "~/textDirection";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
@@ -20,6 +21,7 @@ import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
   const gt = useGT();
   const messages = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const tracker = seed ? issueTrackerPresentation(seed.tracker) : null;
   return (
     <div
@@ -39,7 +41,7 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
             </span>
             <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
               <tracker.Icon aria-hidden className="mr-1 inline size-3 align-[-2px]" />
-              {seed.scope}
+              {repositoryLabel(seed.host, seed.scope)}
             </span>
             <Button
               size="icon-xs"

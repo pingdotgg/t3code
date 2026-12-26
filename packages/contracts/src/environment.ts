@@ -345,7 +345,10 @@ export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
   return identity.origin?.canonicalKey ?? identity.canonicalKey;
 }
 
-/** `repository` as its server names it: without the path that starts its web address. */
+/**
+ * `repository` as its server names it and people read it: without the path that starts its web
+ * address. Keys and links keep it whole.
+ */
 export function repositoryLabel(repository: string, serverPath: string | undefined): string {
   if (!serverPath || !repository.toLowerCase().startsWith(`${serverPath.toLowerCase()}/`)) {
     return repository;
@@ -356,9 +359,15 @@ export function repositoryLabel(repository: string, serverPath: string | undefin
 }
 
 export function repositoryGroupingDisplayNameOf(identity: RepositoryIdentity): string | undefined {
-  return identity.origin
-    ? (identity.origin.displayName ?? identity.origin.canonicalKey)
-    : identity.displayName;
+  const { origin } = identity;
+  const name = origin ? (origin.displayName ?? origin.canonicalKey) : identity.displayName;
+  // Only a web address on the same server contains the path. Elsewhere, and in an SSH remote, a
+  // first part called like it is a group.
+  const containsPath =
+    origin === undefined ||
+    (/^https?:/iu.test(origin.remoteUrl ?? "") &&
+      origin.canonicalKey.split("/")[0] === identity.canonicalKey.split("/")[0]);
+  return name && containsPath ? repositoryLabel(name, identity.serverPath) : name;
 }
 
 export const ScopedProjectRef = Schema.Struct({

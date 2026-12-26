@@ -17,6 +17,7 @@ import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { useRepositoryLabel } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import type { ReviewParsedDiff, ReviewRenderableFile } from "../review/reviewModel";
@@ -492,6 +493,7 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const files = useChangedFiles(params);
   const { diff, filter, viewed, parsed, loading } = files;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -506,7 +508,7 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
         title={gt`Changed files`}
-        subtitle={`#${params.number} · ${params.commit?.slice(0, 7) ?? params.repository}`}
+        subtitle={`#${params.number} · ${params.commit?.slice(0, 7) ?? repositoryLabel(params.host, params.repository)}`}
         onClose={() => navigation.goBack()}
         menus={[
           {

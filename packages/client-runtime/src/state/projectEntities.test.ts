@@ -56,6 +56,39 @@ function makeHarness(withConfig = true) {
   return { registry: AtomRegistry.make(), projects, configAtom, snapshotAtom, catalogValueAtom };
 }
 
+// regression: #20226
+it("names a repository without the path its own server is mounted below", () => {
+  const { registry, projects, snapshotAtom } = makeHarness(false);
+  try {
+    const snapshot = registry.get(snapshotAtom(environmentId));
+    registry.set(snapshotAtom(environmentId), {
+      ...snapshot,
+      projects: [
+        {
+          ...v2Project,
+          repositoryIdentity: {
+            canonicalKey: "code.example.test/team/app",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "git@code.example.test:team/app.git",
+            },
+            serverPath: "gitlab",
+          },
+        },
+      ],
+    });
+    const label = registry.get(projects.repositoryLabelAtom);
+    expect(label("code.example.test", "gitlab/team/app")).toBe("team/app");
+    expect(label("code.example.test", "gitlab/gitlab/app")).toBe("gitlab/app");
+    // `gitlab/app` is a group called like the path: no web address there is that short.
+    expect(label("code.example.test", "gitlab/app")).toBe("gitlab/app");
+    expect(label("gitlab.com", "gitlab/team/app")).toBe("gitlab/team/app");
+  } finally {
+    registry.dispose();
+  }
+});
+
 describe("project scratch identity", () => {
   it("updates a loaded project when config arrives, preserving unrelated projects and snapshots", () => {
     const { registry, projects, configAtom, snapshotAtom } = makeHarness();
