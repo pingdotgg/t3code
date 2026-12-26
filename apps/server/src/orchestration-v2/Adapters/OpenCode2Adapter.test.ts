@@ -1983,11 +1983,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...interruptSeq(),
       ]);
       yield* thread.startTurn("hi").pipe(Effect.ignore);
-      assert.equal(
-        (yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 1)).status,
-        "failed",
-      );
-      assert.equal((yield* thread.turn("hi")).terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
+      const first = yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 1);
+      assert.equal(first.status, "failed");
+      assert.isUndefined(first.promptDropped);
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
+      assert.isTrue(terminal.promptDropped);
+      assert.isTrue(harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.promptDropped);
     }),
   );
 
