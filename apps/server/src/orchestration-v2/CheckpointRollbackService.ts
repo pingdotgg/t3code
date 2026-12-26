@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   isIntermediateCheckpointBaseline,
+  isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   type OrchestrationV2DomainEvent,
@@ -665,6 +666,76 @@ export const layer: Layer.Layer<
                 payload: { ...plan, status: "superseded" },
               }),
             );
+          }
+          // A question left open by a discarded turn would take the next prompt as its answer.
+          const { runtimeRequests } = yield* projections.getThreadRecords(
+            input.threadId,
+            ["runtimeRequests"],
+            { runtimeRequestStatuses: ["pending"] },
+          );
+          if (runtimeRequests.length > 0) {
+            const discardedRunIds = new Set(freshContext.runsToRollback.map((run) => run.id));
+            const { nodes, turnItems } = yield* projections.getThreadRecords(
+              input.threadId,
+              ["nodes", "turnItems"],
+              {
+                nodeIds: runtimeRequests.map((request) => request.nodeId),
+                turnItemRequestIds: runtimeRequests.map((request) => request.id),
+                turnItemTypes: ["user_input_request", "approval_request"],
+                turnItemStatuses: ["pending", "running", "waiting"],
+              },
+            );
+            for (const request of runtimeRequests) {
+              const node = nodes.find((candidate) => candidate.id === request.nodeId);
+              if (node === undefined || node.runId === null || !discardedRunIds.has(node.runId)) {
+                continue;
+              }
+              const base = {
+                threadId: input.threadId,
+                runId: node.runId,
+                nodeId: node.id,
+                occurredAt: now,
+              };
+              events.push(
+                yield* makeEvent({
+                  ...base,
+                  type: "runtime-request.updated",
+                  payload: {
+                    ...request,
+                    status: "cancelled",
+                    responseCapability: {
+                      type: "not_resumable",
+                      reason: "The run was rolled back.",
+                    },
+                    resolvedAt: now,
+                  },
+                }),
+              );
+              if (isOrchestrationV2WorkActive(node.status)) {
+                events.push(
+                  yield* makeEvent({
+                    ...base,
+                    type: "node.updated",
+                    payload: { ...node, status: "cancelled", completedAt: now },
+                  }),
+                );
+              }
+              for (const item of turnItems) {
+                if (
+                  (item.type !== "user_input_request" && item.type !== "approval_request") ||
+                  item.requestId !== request.id
+                ) {
+                  continue;
+                }
+                events.push(
+                  yield* makeEvent({
+                    ...base,
+                    type: "turn-item.updated",
+                    payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
+                  }),
+                );
+              }
+            }
           }
           const rootNodesById = new Map(freshContext.rootNodes.map((node) => [node.id, node]));
           for (const run of freshContext.runsToRollback) {

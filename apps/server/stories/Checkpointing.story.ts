@@ -8,7 +8,7 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
   const story = Story.make({ name: "checkpoint-rollback" });
 
   it.effect(
-    "rolls back later completed runs, retires their plans and task lists, and keeps earlier plans active",
+    "retires plans, task lists and pending questions only for the runs being rolled back",
     () => {
       const t1 = Thread.ref("rollback-plans");
       return story(
@@ -21,6 +21,7 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
           }),
         ),
         Story.emit(Provider.assistantMessage(t1, "Turn 1 done")),
+        Story.emit(Provider.userInputRequest(t1, { id: "kept", responseMode: "message" })),
         Story.emit(Provider.turnCompleted(t1)),
 
         Story.when(Thread.send(t1, "turn 2")),
@@ -39,6 +40,7 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
             markdown: "# Discarded plan",
           }),
         ),
+        Story.emit(Provider.userInputRequest(t1, { id: "discarded", responseMode: "message" })),
         Story.emit(Provider.turnCompleted(t1)),
 
         // Roll back to after turn 1 (ordinal 1) without touching workspace files.
@@ -52,6 +54,18 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
           assert.equal(byId.get("plan-kept-tasks"), "active");
           assert.equal(byId.get("plan-discarded-tasks"), "superseded");
           assert.equal(byId.get("plan-discarded-proposed"), "superseded");
+          assert.deepEqual(
+            Object.fromEntries(p.runtimeRequests.map((request) => [request.id, request.status])),
+            { kept: "pending", discarded: "cancelled" },
+          );
+          assert.deepEqual(
+            Object.fromEntries(
+              p.turnItems
+                .filter((item) => item.type === "user_input_request")
+                .map((item) => [item.requestId, item.status]),
+            ),
+            { kept: "waiting", discarded: "cancelled" },
+          );
         }),
       );
     },
