@@ -19,7 +19,13 @@ import * as OpenCodeServerOwner from "../OpenCodeServerOwner.ts";
 import * as OpenCode2Client from "./OpenCode2ClientService.ts";
 
 const INFO_TIMEOUT_MS = 5_000;
-const STARTUP_TIMEOUT_MS = 20_000;
+/**
+ * OpenCode waits 5 seconds for the database lock before it listens, so only a start this slow can
+ * have lost it. Probing every start would boot a project location while a turn waits.
+ */
+const LOCK_SUSPECTED_STARTUP_MS = 4_000;
+/** Each request to such a server can wait for the lock again, server info included. */
+const LOCK_SUSPECTED_TIMEOUT_MS = 20_000;
 const STORAGE_IN_USE = "Storage is in use by another process";
 
 export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
@@ -115,10 +121,10 @@ const describeInfoFailure = (cause: unknown) => {
 };
 
 /** Only server info proves readiness; keep credential-bearing failure details out of client text. */
-const verifyServer = (client: OpenCodeClient, environment?: NodeJS.ProcessEnv) =>
+const verifyServer = (client: OpenCodeClient, timeoutMs: number, environment?: NodeJS.ProcessEnv) =>
   client.server.info().pipe(
     Effect.timeoutOrElse({
-      duration: resolveProviderProbeTimeoutMs("opencode", INFO_TIMEOUT_MS, environment),
+      duration: resolveProviderProbeTimeoutMs("opencode", timeoutMs, environment),
       orElse: () =>
         Effect.fail(
           new OpenCodeRuntime.OpenCodeRuntimeError({
@@ -151,36 +157,29 @@ const verifyServer = (client: OpenCodeClient, environment?: NodeJS.ProcessEnv) =
 
 /**
  * OpenCode answers server info even after its startup lost the shared database lock, then fails
- * every other request until it exits. Other failures pass: they may belong to one project.
+ * every location request until it exits. Other failures pass: they may belong to one project.
  */
-const rejectLockedStartup = Effect.fn("OpenCode2Server.rejectLockedStartup")(
-  function* (client: OpenCodeClient, directory: string, _environment: NodeJS.ProcessEnv) {
-    yield* client.provider.list({ location: { directory } }).pipe(
-      Effect.catch((cause) =>
-        Effect.gen(function* () {
-          const response = httpFailureOf(cause)?.response;
-          if (response?.status !== 500) return;
-          const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
-          if (!body.includes(STORAGE_IN_USE)) return;
-          return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
-            operation: "server.startup",
-            detail: "The OpenCode server could not start because its database is locked.",
-            reason: "databaseLocked",
-            cause,
-          });
-        }),
-      ),
-    );
-  },
-  // Covers the error body too, which is still being read after the response arrives.
-  (probe, _client, _directory, environment) =>
-    probe.pipe(
-      Effect.timeoutOrElse({
-        duration: resolveProviderProbeTimeoutMs("opencode", STARTUP_TIMEOUT_MS, environment),
-        orElse: () => Effect.void,
+const rejectLockedStartup = Effect.fn("OpenCode2Server.rejectLockedStartup")(function* (
+  client: OpenCodeClient,
+  directory: string,
+) {
+  yield* client.provider.list({ location: { directory } }).pipe(
+    Effect.catch((cause) =>
+      Effect.gen(function* () {
+        const response = httpFailureOf(cause)?.response;
+        if (response?.status !== 500) return;
+        const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+        if (!body.includes(STORAGE_IN_USE)) return;
+        return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
+          operation: "server.startup",
+          detail: "The OpenCode server could not start because its database is locked.",
+          reason: "databaseLocked",
+          cause,
+        });
       }),
     ),
-);
+  );
+});
 
 export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   readonly binaryPath: string;
@@ -195,9 +194,10 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     url: string,
     password: Redacted.Redacted,
     external: boolean,
+    infoTimeoutMs = INFO_TIMEOUT_MS,
   ) {
     const api = yield* opencode.connect({ baseUrl: url, password });
-    const version = yield* verifyServer(api.client, input.environment);
+    const version = yield* verifyServer(api.client, infoTimeoutMs, input.environment);
     return {
       ...api,
       url,
@@ -245,11 +245,18 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     environment: Effect.map(input.disableBackgroundCompaction ?? Effect.succeed(false), (disable) =>
       serverEnvironment(input.environment, password, disable),
     ),
-    verify: (url) =>
-      connectTo(url, password, false).pipe(
-        Effect.tap(({ client }) => rejectLockedStartup(client, input.directory, input.environment)),
-        Effect.flatMap(remember),
-      ),
+    verify: Effect.fnUntraced(function* (url, startupMs) {
+      if (startupMs < LOCK_SUSPECTED_STARTUP_MS) {
+        return yield* remember(yield* connectTo(url, password, false));
+      }
+      const connection = yield* connectTo(url, password, false, LOCK_SUSPECTED_TIMEOUT_MS);
+      yield* rejectLockedStartup(connection.client, input.directory).pipe(
+        Effect.timeoutOption(
+          resolveProviderProbeTimeoutMs("opencode", LOCK_SUSPECTED_TIMEOUT_MS, input.environment),
+        ),
+      );
+      return yield* remember(connection);
+    }),
   });
   return OpenCode2Server.of({
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {

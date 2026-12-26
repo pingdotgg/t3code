@@ -16,6 +16,7 @@ import type {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
@@ -346,7 +347,11 @@ export class OpenCodeRuntime extends Context.Service<
       readonly port?: number;
       readonly hostname?: string;
       readonly timeoutMs?: number;
-      readonly verify?: (url: string) => Effect.Effect<string, OpenCodeRuntimeError>;
+      /** `startupMs` is how long the process took to announce its URL. */
+      readonly verify?: (
+        url: string,
+        startupMs: number,
+      ) => Effect.Effect<string, OpenCodeRuntimeError>;
     }) => Effect.Effect<OpenCodeServerProcess, OpenCodeRuntimeError, Scope.Scope>;
     readonly connectToOpenCodeServer: (input: {
       readonly binaryPath: string;
@@ -786,8 +791,10 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       Effect.forkIn(runtimeScope),
     );
 
-    const readyExit = yield* Effect.exit(
-      Deferred.await(readyDeferred).pipe(Effect.timeoutOption(timeoutMs)),
+    const [startup, readyExit] = yield* Deferred.await(readyDeferred).pipe(
+      Effect.timeoutOption(timeoutMs),
+      Effect.exit,
+      Effect.timed,
     );
 
     if (Exit.isFailure(readyExit) || Option.isNone(readyExit.value)) {
@@ -819,7 +826,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
 
     const url = readyOption.value;
     const version = yield* (
-      input.verify?.(url) ??
+      input.verify?.(url, Duration.toMillis(startup)) ??
       createOpenCodeSdkClient({
         baseUrl: url,
         directory: input.directory,

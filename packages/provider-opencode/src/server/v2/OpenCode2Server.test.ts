@@ -1,7 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as Shell from "@opencode/schema/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -116,64 +115,24 @@ server.listen(0, "127.0.0.1", () => {
 });
 `;
 
-// OpenCode 2.6.7 whose first launch lost the shared database lock: it keeps answering server info
-// and fails everything else. Later launches are healthy and no longer have the earlier shell.
-const LOCKED_ONCE_SERVER = `import { appendFileSync, readFileSync } from "node:fs";
-import { createServer } from "node:http";
-const launches = new URL("./launches", import.meta.url);
-appendFileSync(launches, process.pid + "\\n");
-const locked = readFileSync(launches, "utf8").trim().split("\\n").length === 1;
-const server = createServer((request, response) => {
-  const reply = (status, body) => {
-    response.writeHead(status, { "content-type": "application/json" });
-    response.end(JSON.stringify(body));
-  };
-  const { pathname } = new URL(request.url, "http://127.0.0.1");
-  if (pathname === "/api/info") {
-    return reply(200, { version: "2.6.7", pid: process.pid, urls: [], paths: { tmp: "/tmp" } });
-  }
-  if (locked) {
-    return reply(500, { _tag: "UnknownError", message: "Storage is in use by another process", ref: "err_1" });
-  }
-  if (pathname.startsWith("/api/shell/")) {
-    return reply(404, { _tag: "ShellNotFoundError", id: "sh_pending", message: "Shell command not found" });
-  }
-  reply(200, { location: { directory: process.cwd() }, data: [] });
-});
-server.listen(0, "127.0.0.1", () => {
-  process.stdout.write("server listening on http://127.0.0.1:" + server.address().port + "\\n");
-});
-`;
-
-const writeFakeOpenCode = Effect.fnUntraced(function* (script: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode2-fake-" });
-  const isWindows = (yield* HostProcess.Platform) === "win32";
-  const binaryPath = path.join(directory, isWindows ? "opencode.cmd" : "opencode");
-  const scriptPath = path.join(directory, "opencode.mjs");
-  yield* fs.writeFileString(scriptPath, script);
-  yield* fs.writeFileString(
-    binaryPath,
-    isWindows
-      ? `@echo off\r\n"${yield* HostProcess.ExecutablePath}" "${scriptPath}" %*\r\n`
-      : `#!/bin/sh\nexec "${yield* HostProcess.ExecutablePath}" "${scriptPath}" "$@"\n`,
-  );
-  if (!isWindows) yield* fs.chmod(binaryPath, 0o755);
-  return { directory, binaryPath, launches: path.join(directory, "launches") };
-});
-
-const layerSpawned = Layer.mergeAll(
-  OpenCode2Client.layer,
-  OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
-).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
-);
-
 describe("OpenCode2Server spawned server", () => {
   it.live("is ready once /api/info accepts the generated password", () =>
     Effect.gen(function* () {
-      const { directory, binaryPath } = yield* writeFakeOpenCode(FAKE_SERVER);
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const platform = yield* HostProcess.Platform;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode2-fake-" });
+      const isWindows = platform === "win32";
+      const binaryPath = path.join(directory, isWindows ? "opencode.cmd" : "opencode");
+      const scriptPath = path.join(directory, "opencode.mjs");
+      yield* fs.writeFileString(scriptPath, FAKE_SERVER);
+      yield* fs.writeFileString(
+        binaryPath,
+        isWindows
+          ? `@echo off\r\n"${yield* HostProcess.ExecutablePath}" "${scriptPath}" %*\r\n`
+          : `#!/bin/sh\nexec "${yield* HostProcess.ExecutablePath}" "${scriptPath}" "$@"\n`,
+      );
+      if (!isWindows) yield* fs.chmod(binaryPath, 0o755);
 
       const server = yield* OpenCode2Server.make({
         binaryPath,
@@ -190,30 +149,97 @@ describe("OpenCode2Server spawned server", () => {
       if (first.processExit === undefined)
         return yield* Effect.die("Missing owned process lifetime");
       return first.processExit;
-    }).pipe(Effect.scoped, Effect.flatten, Effect.provide(layerSpawned)),
+    }).pipe(
+      Effect.scoped,
+      Effect.flatten,
+      Effect.provide(
+        Layer.mergeAll(
+          OpenCode2Client.layer,
+          OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
+        ).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
+          ),
+        ),
+      ),
+    ),
   );
+});
 
-  it.live("replaces a server whose startup lost the database lock before lending it", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { directory, binaryPath, launches } = yield* writeFakeOpenCode(LOCKED_ONCE_SERVER);
+describe("OpenCode2Server startup lock", () => {
+  // OpenCode 2.6.7 that lost the shared database lock: server info answers late, the rest fails.
+  const startLocked = Effect.fnUntraced(function* (startupMs: number) {
+    const requests: Array<string> = [];
+    const layerLocked = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) => {
+        const path = new URL(request.url).pathname;
+        requests.push(path);
+        const response =
+          path === "/api/info"
+            ? Response.json({ version: "2.6.7", pid: 1, urls: [], paths: { tmp: "/tmp" } })
+            : Response.json(
+                { _tag: "UnknownError", message: "Storage is in use by another process" },
+                { status: 500 },
+              );
+        return Effect.succeed(HttpClientResponse.fromWeb(request, response)).pipe(
+          Effect.delay(startupMs > 1_000 ? "5100 millis" : "0 millis"),
+        );
+      }),
+    );
+    const layerRuntime = Layer.effect(
+      OpenCodeRuntime.OpenCodeRuntime,
+      Effect.map(OpenCodeRuntime.OpenCodeRuntime, (runtime) => ({
+        ...runtime,
+        startOpenCodeServerProcess: ({ verify }) =>
+          Effect.gen(function* () {
+            const url = "http://127.0.0.1:4096";
+            const version = verify ? yield* verify(url, startupMs) : "2.6.7";
+            return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
+          }),
+      })),
+    ).pipe(
+      Layer.provide(OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest))),
+    );
+    const start = yield* Effect.gen(function* () {
       const server = yield* OpenCode2Server.make({
-        binaryPath,
+        binaryPath: "opencode",
         serverUrl: "",
         serverPassword: "",
-        directory,
-        environment: yield* HostProcess.Environment,
+        directory: "/project",
+        environment: {},
       });
-      // The locked server answers this with a 500; only a healthy one can say the shell is gone.
-      const pendingShell = yield* server.withConnection(({ client }) =>
-        client.shell
-          .output({ id: Shell.ID.make("sh_pending"), location: { directory } })
-          .pipe(Effect.flip),
+      return yield* server.withConnection(() => Effect.void);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(OpenCode2Client.layer.pipe(Layer.provide(layerLocked)), layerRuntime).pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
+          ),
+        ),
+      ),
+      Effect.result,
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("11 seconds");
+    return { result: yield* Fiber.join(start), requests };
+  });
+
+  it.effect("reports a slow start that lost the database lock as retryable", () =>
+    Effect.gen(function* () {
+      const { result } = yield* startLocked(5_400);
+      assert.strictEqual(
+        result._tag === "Failure" ? result.failure.reason : undefined,
+        "databaseLocked",
       );
-      assert.strictEqual(pendingShell._tag, "ShellNotFoundError");
-      const pids = (yield* fs.readFileString(launches)).trim().split("\n").map(Number);
-      assert.lengthOf(pids, 2);
-      assert.throws(() => process.kill(pids[0]!, 0), /ESRCH/);
-    }).pipe(Effect.scoped, Effect.provide(layerSpawned)),
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("adds no request to a normal start", () =>
+    Effect.gen(function* () {
+      const { requests } = yield* startLocked(400);
+      assert.deepStrictEqual(requests, ["/api/info"]);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 });
