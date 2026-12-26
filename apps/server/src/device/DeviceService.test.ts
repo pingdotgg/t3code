@@ -178,6 +178,7 @@ const fixture = Effect.fn("fixture")(function* (
     online: true,
     kind: "local" as "local" | "ssh",
     failShutdown: false,
+    shutdownErrors: undefined as ReadonlyArray<{ message: string }> | undefined,
     shutdownDelay: undefined as Duration.Input | undefined,
     adbDevices: undefined as { code: number; stdout: string; stderr: string } | undefined,
   };
@@ -222,7 +223,10 @@ const fixture = Effect.fn("fixture")(function* (
         yield* Deferred.succeed(shutdownRequested, undefined);
         if (connection.shutdownDelay !== undefined) yield* Effect.sleep(connection.shutdownDelay);
         if (connection.failShutdown)
-          return HttpClientResponse.fromWeb(request, Response.json({ ok: false }));
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ ok: false, errors: connection.shutdownErrors }),
+          );
         shutDown = true;
         booted = false;
         return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
@@ -1156,6 +1160,25 @@ describe("Android close with shutdown", () => {
 
       endDevice();
       yield* service.close({ threadId, shutdown: true });
+      expect((yield* service.state).sessions).toEqual([]);
+    }),
+  );
+
+  it.effect("waits for an emulator that saves its snapshot longer than the hub waits", () =>
+    Effect.gen(function* () {
+      const { service, connection, endDevice, shutdownRequested, threadId } = yield* openEmulator();
+      connection.failShutdown = true;
+      connection.shutdownErrors = [
+        { message: "emulator-5554 did not exit within 30s of the shutdown" },
+      ];
+      const closing = yield* Effect.forkChild(service.close({ threadId, shutdown: true }));
+      yield* Deferred.await(shutdownRequested);
+      yield* TestClock.adjust("20 seconds");
+      expect((yield* service.state).sessions).toHaveLength(1);
+
+      endDevice();
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(closing);
       expect((yield* service.state).sessions).toEqual([]);
     }),
   );

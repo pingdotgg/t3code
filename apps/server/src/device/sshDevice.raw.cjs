@@ -364,6 +364,8 @@ async function install(name, version, entry) {
             detached: true,
             stdio: ["ignore", log, log],
             env: {
+              // The emulator kills itself 20 s into saving its quick boot snapshot, so the next boot is cold.
+              ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: "60",
               ...process.env,
               EXPO_DEVICE_HUB_STATE_DIR: state,
               EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: emulatorExtraArgs,
