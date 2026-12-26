@@ -13,6 +13,7 @@ import {
   comparePullRequestSummaries,
   createLinkedPullRequestSummaryAtomFamily,
   newestPullRequestSummary,
+  withNewerPullRequestDraft,
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
   pullRequestPendingEditsFor,
@@ -269,6 +270,31 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
   return row;
 }
 
+/** A held row with the draft flag of a newer saved link or host answer, unless an edit sets it. */
+export function withKnownDraft<Entry extends PullRequestListEntry>(
+  get: <A>(atom: Atom.Atom<A>) => A,
+  environmentId: EnvironmentId,
+  entry: Entry,
+): Entry {
+  if (entry.state !== "open") return entry;
+  const reference = entry.repository.includes("/")
+    ? entry
+    : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
+  const known = withNewerPullRequestDraft(
+    entry,
+    newestPullRequestSummary(
+      get(savedPullRequestSummariesAtom).summaries.get(
+        savedPullRequestKey(environmentId, reference),
+      ) ?? null,
+      get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference))) ?? null,
+    ),
+  );
+  return known !== entry &&
+    get(pullRequestPendingEditsFor(environmentId, entry)).some((edit) => edit.isDraft !== undefined)
+    ? entry
+    : known;
+}
+
 export function observePullRequestChecks(
   current: PullRequestObservations,
   incoming: ObservedPullRequestChecks,
@@ -520,6 +546,16 @@ export function subscribePullRequestFilesViewedAnswers(
 
 // Answers are stamped on arrival: older servers leave no other ordering for same-dated reads.
 export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
+  // The patched detail keeps its old read time, which a newer saved link would outrank.
+  actionReply: ({ environmentId, input }, reply, registry) =>
+    Effect.map(Clock.currentTimeMillis, (at) =>
+      observePullRequestSummary(
+        registry,
+        checkoutObservationKey(registry, environmentId, input),
+        reply,
+        at,
+      ),
+    ),
   acceptedEdit: ({ environmentId, input }, edit, registry) =>
     Effect.map(Clock.currentTimeMillis, (observedAt) => {
       const reference = pullRequestObservationReference(
@@ -628,6 +664,8 @@ export function threadPullRequestLinkToSummary(
     url: link.url,
     // Undated links supply fallback fields and can still establish a final merged state.
     updatedAt: link.snapshot.updatedAt ?? UNDATED_PULL_REQUEST_UPDATED_AT,
+    // Azure DevOps never moves an open pull request's date, so only the read time orders those.
+    observedAt: Date.parse(link.snapshot.syncedAt),
   };
 }
 
@@ -796,9 +834,10 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
   return Atom.make((get) => {
     const identity = projectRepositoryIdentity(get, environmentId, reference);
     const observationReference = pullRequestObservationReference(reference, identity);
-    const observed = observedPullRequestSummary(
-      get(pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference))),
+    const observations = get(
+      pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference)),
     );
+    const observed = observedPullRequestSummary(observations);
     const saved = get(
       savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference)),
     );
@@ -811,9 +850,17 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
       summary !== null && summary.isDraft === undefined && remembered?.isDraft !== undefined
         ? { ...summary, isDraft: remembered.isDraft }
         : summary;
+    const { checks } = observations;
+    // Checks are reread more often, so a newer saved link can still hold older ones.
+    const withChecks =
+      withDraft !== null &&
+      checks?.readAt !== undefined &&
+      checks.readAt > (withDraft.observedAt ?? Infinity)
+        ? { ...withDraft, checksState: checks.checksState }
+        : withDraft;
     return applyPullRequestSummaryEdits(
       reference,
-      withDraft,
+      withChecks,
       get(pullRequestPendingEditsFor(environmentId, reference)),
     );
   }).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));

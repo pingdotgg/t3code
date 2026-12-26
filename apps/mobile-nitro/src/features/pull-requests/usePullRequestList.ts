@@ -32,6 +32,7 @@ import {
   pullRequestListStatsFamily,
   pullRequests,
 } from "../../state/forge.ts";
+import { withKnownPullRequestDrafts } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   appendPullRequestListPage,
@@ -61,6 +62,19 @@ function currentPages(read: Read, target: PullRequestListTarget): PullRequestLis
   );
 }
 
+// Its own atom, so an answer that changes no row here does not re-derive the list.
+const heldEntriesFamily = Atom.family((key: string) => {
+  const target: PullRequestListTarget = JSON.parse(key);
+  return Atom.make((get) =>
+    withKnownPullRequestDrafts(get, target.environmentId, currentPages(get, target)?.entries ?? []),
+  ).pipe(
+    Atom.withEquality(
+      (previous: PullRequestListPages["entries"], next) =>
+        previous.length === next.length && previous.every((row, index) => row === next[index]),
+    ),
+  );
+});
+
 const sourcesFamily = Atom.family((key: string) => {
   const targets: ReadonlyArray<PullRequestListTarget> = JSON.parse(key);
   return Atom.make((get) =>
@@ -75,8 +89,11 @@ const sourcesFamily = Atom.family((key: string) => {
             ? null
             : {
                 ...pages,
-                entries: editHeldPullRequestListEntries(target.input, pages.entries, (entry) =>
-                  editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
+                entries: editHeldPullRequestListEntries(
+                  target.input,
+                  get(heldEntriesFamily(JSON.stringify(target))),
+                  (entry) =>
+                    editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
                 ),
               },
         stats: get(pullRequestListStatsFamily(target.environmentId)),

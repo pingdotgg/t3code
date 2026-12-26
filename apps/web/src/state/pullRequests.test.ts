@@ -55,8 +55,10 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
   };
 });
 import { environmentProjects } from "./projects";
+import { environmentThreadShells } from "./threads";
 import {
   deriveSavedPullRequestSummaries,
+  withKnownDraft,
   withObservedMergeability,
   newestPullRequestObservation,
   observedPullRequestSummary,
@@ -324,6 +326,51 @@ describe("pull request list answers across a reload", () => {
     }),
   );
 
+  it("held rows take a newer saved link's draft flag, and keep one object for it", () => {
+    const updatedAt = "2026-09-10T00:00:00.000Z";
+    const row = {
+      ...listEntry(44),
+      isDraft: true,
+      updatedAt,
+      observedAt: Date.parse(updatedAt) + 10_000,
+    };
+    const link = {
+      host: row.host,
+      repository: row.repository,
+      number: row.number,
+      url: row.url,
+      source: "manual" as const,
+      linkedAt: updatedAt,
+      stack: null,
+      snapshot: {
+        title: row.title,
+        state: "open" as const,
+        isDraft: false,
+        headBranch: row.headBranch,
+        baseBranch: row.baseBranch,
+        updatedAt,
+        syncedAt: "2026-09-10T00:00:20.000Z",
+      },
+    };
+    const shells = vi
+      .spyOn(environmentThreadShells, "threadShellsAtom", "get")
+      .mockReturnValue(
+        Atom.make([
+          { environmentId: local, projectId: row.projectId, pullRequests: [link] },
+        ]) as never,
+      );
+    try {
+      const read = (entry: PullRequestListEntry) =>
+        withKnownDraft((atom) => registry.get(atom), local, entry);
+      expect(read(row).isDraft).toBe(false);
+      expect(read(row)).toBe(read(row));
+      const reread = { ...row, observedAt: row.observedAt + 20_000 };
+      expect(read(reread)).toBe(reread);
+    } finally {
+      shells.mockRestore();
+    }
+  });
+
   effectIt.effect("uses arrival order for an Azure checkout row without server timestamps", () =>
     Effect.gen(function* () {
       const provider = SourceControlProviderKind.make("azure-devops");
@@ -475,7 +522,9 @@ describe("pull request list answers across a reload", () => {
       ],
       null,
     );
-    expect(first.summaries.size).toBe(1);
+    expect([...first.summaries.values()].map((saved) => saved.observedAt)).toEqual([
+      Date.parse("2026-09-10T00:00:00Z"),
+    ]);
 
     // Adding or updating threads without PR links, or keeping the same pullRequests reference,
     // preserves the exact state and summary Map reference.

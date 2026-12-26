@@ -22,6 +22,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, getMessages, msg, useMessages } from "gt-react-native";
 import { use, useMemo, useState } from "react";
 import { environmentCatalog } from "../../connection/catalog";
+import { withKnownPullRequestDrafts } from "../../state/pull-request-observations";
 import {
   composerPullRequests,
   pullRequestListPagesFamily,
@@ -60,6 +61,19 @@ function currentPages(read: Read, target: ListTarget): PullRequestListPages | nu
   );
 }
 
+// Its own atom, so an answer that changes no row here does not re-derive the list.
+const heldEntriesFamily = Atom.family((key: string) => {
+  const target: ListTarget = JSON.parse(key);
+  return Atom.make((get) =>
+    withKnownPullRequestDrafts(get, target.environmentId, currentPages(get, target)?.entries ?? []),
+  ).pipe(
+    Atom.withEquality(
+      (previous: PullRequestListPages["entries"], next) =>
+        previous.length === next.length && previous.every((row, index) => row === next[index]),
+    ),
+  );
+});
+
 const sourcesFamily = Atom.family((key: string) => {
   const targets: readonly ListTarget[] = JSON.parse(key);
   return Atom.make((get) =>
@@ -76,8 +90,11 @@ const sourcesFamily = Atom.family((key: string) => {
             ? null
             : {
                 ...pages,
-                entries: editHeldPullRequestListEntries(target.input, pages.entries, (entry) =>
-                  editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
+                entries: editHeldPullRequestListEntries(
+                  target.input,
+                  get(heldEntriesFamily(JSON.stringify(target))),
+                  (entry) =>
+                    editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
                 ),
               },
         stats: get(pullRequestListStatsFamily(target.environmentId)),

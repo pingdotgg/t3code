@@ -1,14 +1,18 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { expect, it } from "@effect/vitest";
 
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
+  indexThreadPullRequestStatuses,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
   pullRequestRefreshMatchesStack,
+  reconcileThreadPullRequestSnapshots,
+  withNewerPullRequestDraft,
 } from "./pullRequests.ts";
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
@@ -596,4 +600,52 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
   expect(pullRequestRefreshMatchesListStats(coldAzureMutation, { refs: [otherOrgLegacyRef] })).toBe(
     false,
   );
+});
+
+it("orders same-dated Azure DevOps draft readings by when the host was read", () => {
+  const updatedAt = "2026-09-10T00:00:00.000Z";
+  const reading = (isDraft: boolean, second: number) => ({
+    state: "open" as const,
+    isDraft,
+    title: "Improve widget",
+    updatedAt,
+    observedAt: Date.parse(updatedAt) + second * 1_000,
+  });
+  const saved = (isDraft: boolean, second: number): ThreadPullRequestLink => ({
+    host: "dev.azure.com",
+    repository: "acme/tools/_git/widget",
+    number: 42,
+    url: "https://dev.azure.com/acme/tools/_git/widget/pullrequest/42",
+    source: "manual",
+    linkedAt: updatedAt,
+    stack: null,
+    snapshot: {
+      state: "open",
+      isDraft,
+      title: "Improve widget",
+      headBranch: "improve-widget",
+      baseBranch: "main",
+      updatedAt,
+      syncedAt: `2026-09-10T00:00:${String(second).padStart(2, "0")}.000Z`,
+    },
+  });
+
+  const published = saved(false, 20);
+  expect(reconcileThreadPullRequestSnapshots([published], () => reading(true, 10))).toEqual([
+    published,
+  ]);
+  const [acted] = reconcileThreadPullRequestSnapshots([saved(true, 20)], () => reading(false, 30));
+  expect(acted?.snapshot?.isDraft).toBe(false);
+
+  const threads = [{ pullRequests: [saved(true, 5)] }, { pullRequests: [published] }];
+  const index = indexThreadPullRequestStatuses(threads, null);
+  const [newest] = index.statuses.values();
+  expect(index.statuses.size).toBe(1);
+  expect(indexThreadPullRequestStatuses([{}, ...threads], index)).toBe(index);
+  expect(withNewerPullRequestDraft(reading(true, 10), newest).isDraft).toBe(false);
+  expect(withNewerPullRequestDraft(reading(true, 30), newest).isDraft).toBe(true);
+  // Hover card previews: GitHub's carry no host date, and older servers stamp nothing.
+  const { observedAt, state, isDraft } = reading(true, 10);
+  expect(withNewerPullRequestDraft({ state, isDraft, observedAt }, newest).isDraft).toBe(false);
+  expect(withNewerPullRequestDraft({ state, isDraft }, newest).isDraft).toBe(true);
 });

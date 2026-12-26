@@ -22,9 +22,14 @@ export function resolvePullRequestDetailChecks(
     !checks.checks.some((check) => check.status === "action-required")
       ? 0
       : detail.workflowApprovalsRequired);
+  const state = detail.state === "merged" ? "merged" : checks.state;
   return {
     ...detail,
-    state: detail.state === "merged" ? "merged" : checks.state,
+    state,
+    // A state the checks read found must outrank a link saved between the two reads.
+    ...(state === detail.state || checks.observedAt === undefined
+      ? {}
+      : { observedAt: checks.observedAt }),
     checks: checks.checks,
     ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
   };

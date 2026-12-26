@@ -69,6 +69,8 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
   // Rows on pages past each listing's head; the head itself is patched where it is cached.
   actionReply: (target, reply, registry) =>
     Effect.sync(() => {
+      // The patched detail keeps its old read time, which a newer saved link would outrank.
+      observePullRequestSummary(registry, target.environmentId, reply);
       for (const atom of registry.getNodes().keys()) {
         const listing =
           typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);

@@ -132,6 +132,7 @@ import {
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import {
   pullRequestEnvironment,
+  withKnownDraft,
   withObservedMergeability,
   usePullRequestHostList,
   usePullRequestListStats,
@@ -201,7 +202,13 @@ function usePendingListEntries(
           readers.set(key, reader);
         }
         const [row] = AsyncResult.getOrElse(get(reader), () => []);
-        return row === undefined ? [] : [withObservedMergeability(get, entry.environmentId, row)];
+        if (row === undefined) return [];
+        const drafted = withKnownDraft(get, entry.environmentId, row);
+        const wanted = input.filters?.draft;
+        if (drafted !== row && wanted !== undefined && (wanted === "only") !== drafted.isDraft) {
+          return [];
+        }
+        return [withObservedMergeability(get, entry.environmentId, drafted)];
       }),
     ).pipe(
       // A detail answer records an observation for its row; unchanged rows must not re-render the page.

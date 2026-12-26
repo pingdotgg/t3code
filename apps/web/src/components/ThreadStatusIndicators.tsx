@@ -118,6 +118,8 @@ export type ThreadPr = VcsStatusResult["pr"];
 
 export interface LinkedThreadPullRequestStatus {
   readonly pr: NonNullable<ThreadPr>;
+  /** The dated summary `pr` comes from. */
+  readonly summary?: PullRequestSummary;
   readonly sourceControlProvider: NonNullable<VcsStatusResult["sourceControlProvider"]>;
 }
 
@@ -169,6 +171,7 @@ export function useLinkedThreadPullRequest(
 function summaryStatus(detail: PullRequestSummary): LinkedThreadPullRequestStatus {
   return {
     pr: pullRequestDetailToVcsStatus(detail),
+    summary: detail,
     sourceControlProvider: {
       kind: detail.provider,
       name: sourceControlClients.get(detail.provider).label,
@@ -223,6 +226,7 @@ export function useThreadDisplayedPullRequest(
     currentLink,
     badge,
     pr,
+    summary: linkedStatus?.summary,
     status: prStatusIndicator(
       pr,
       linkedStatus?.sourceControlProvider ?? branchSourceControlProvider,
