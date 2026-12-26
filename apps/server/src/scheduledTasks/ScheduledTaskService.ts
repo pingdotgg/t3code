@@ -2914,9 +2914,8 @@ export const layer = Layer.effect(
     /** Sliding one-minute window for deliveries that can start work. */
     const takeRateSlot = (
       id: ScheduledTaskId,
-      nowMs: number,
+      reservation: { readonly at: number },
       rateWindows = webhookRateWindows,
-      reservation = { at: nowMs },
     ) =>
       Ref.modify(
         rateWindows,
@@ -2927,7 +2926,9 @@ export const layer = Layer.effect(
           ReadonlyMap<ScheduledTaskId, RateWindow>,
         ] => {
           const current = windows.get(id);
-          const recent = (current?.accepted ?? []).filter((entry) => nowMs - entry.at < 60_000);
+          const recent = (current?.accepted ?? []).filter(
+            (entry) => reservation.at - entry.at < 60_000,
+          );
           if (recent.length >= WEBHOOK_RATE_LIMIT_PER_MINUTE) {
             const first = current?.rejectedLogged !== true;
             return [
@@ -3221,12 +3222,11 @@ export const layer = Layer.effect(
 
           // Reject floods before signature work or rejection-log writes; valid
           // deliveries give this reservation back once validation succeeds.
-          const rejectionReservation = { at: DateTime.toEpochMillis(now) };
+          const reservation = { at: DateTime.toEpochMillis(now) };
           const rejectionSlot = yield* takeRateSlot(
             task.id,
-            DateTime.toEpochMillis(now),
+            reservation,
             webhookRejectedRateWindows,
-            rejectionReservation,
           );
           if (rejectionSlot !== "allowed") {
             if (rejectionSlot === "first_rejected") return yield* reject("rate_limited");
@@ -3259,14 +3259,15 @@ export const layer = Layer.effect(
             return yield* reject("expired", { signatureVerified: signature !== null });
           }
 
-          const refundRejectionSlot = Ref.update(webhookRejectedRateWindows, (windows) => {
+          const refund = (windows: ReadonlyMap<ScheduledTaskId, RateWindow>) => {
             const current = windows.get(task.id);
             if (current === undefined) return windows;
             return new Map(windows).set(task.id, {
               ...current,
-              accepted: current.accepted.filter((entry) => entry !== rejectionReservation),
+              accepted: current.accepted.filter((entry) => entry !== reservation),
             });
-          });
+          };
+          const refundRejectionSlot = Ref.update(webhookRejectedRateWindows, refund);
 
           const failedFilter = findFailedWebhookFilter(schedule.filters ?? [], request);
           if (failedFilter !== null) {
@@ -3284,15 +3285,15 @@ export const layer = Layer.effect(
           const runWindow = (yield* Ref.get(webhookRateWindows)).get(task.id);
           if (
             schedule.dedupe === undefined &&
-            (runWindow?.accepted.filter((entry) => DateTime.toEpochMillis(now) - entry.at < 60_000)
-              .length ?? 0) >= WEBHOOK_RATE_LIMIT_PER_MINUTE
+            (runWindow?.accepted.filter((entry) => reservation.at - entry.at < 60_000).length ??
+              0) >= WEBHOOK_RATE_LIMIT_PER_MINUTE
           ) {
-            if ((yield* takeRateSlot(task.id, DateTime.toEpochMillis(now))) === "first_rejected")
+            if ((yield* takeRateSlot(task.id, reservation)) === "first_rejected")
               return yield* reject("rate_limited");
             yield* observe("rate_limited");
             return { _tag: "rate_limited", outcome: "rate_limited" } as const;
           }
-          const reserve = takeRateSlot(task.id, DateTime.toEpochMillis(now)).pipe(
+          const reserve = takeRateSlot(task.id, reservation).pipe(
             Effect.flatMap((slot) => (slot === "allowed" ? Effect.void : Effect.fail(slot))),
           );
           const checkCapacity = Effect.gen(function* () {
@@ -3366,6 +3367,10 @@ export const layer = Layer.effect(
               cause === "first_rejected" || cause === "rejected" || cause === "queue_full"
                 ? Effect.succeed(cause)
                 : Effect.fail(isScheduledTaskError(cause) ? cause : dedupeError(cause)),
+            ),
+            // A SQLite rollback cannot undo the slots this request took in memory.
+            Effect.onError(() =>
+              Effect.andThen(refundRejectionSlot, Ref.update(webhookRateWindows, refund)),
             ),
           );
           // Coalesced requests retain their validation slot to bound writes to an open window.
