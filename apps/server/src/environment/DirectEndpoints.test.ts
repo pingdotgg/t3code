@@ -12,6 +12,7 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -22,6 +23,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as DirectEndpoints from "./DirectEndpoints.ts";
 import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
@@ -186,26 +188,25 @@ const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
 });
 
+const makeExitedProcess = (stdout: string, code = 0) =>
+  ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(1),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    unref: Effect.succeed(Effect.void),
+    stdin: Sink.drain,
+    stdout: Stream.make(new TextEncoder().encode(stdout)),
+    stderr: Stream.empty,
+    all: Stream.empty,
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+  });
+
 const layerTailscaleUp = Layer.succeed(
   ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() =>
-    Effect.succeed(
-      ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-      }),
-    ),
-  ),
+  ChildProcessSpawner.make(() => Effect.succeed(makeExitedProcess(TAILSCALE_STATUS_JSON))),
 );
 
 const T3_DESCRIPTOR_BODY = JSON.stringify({
@@ -283,6 +284,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
               layerConnect(),
               NodeFileSystem.layer,
               layerTailscaleUp,
+              ProcessRunner.layer.pipe(Layer.provide(layerTailscaleUp)),
               Layer.succeed(
                 HttpClient.HttpClient,
                 HttpClient.make((request) =>
@@ -377,6 +379,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
                 }),
               ),
               layerTailscaleUp,
+              ProcessRunner.layer.pipe(Layer.provide(layerTailscaleUp)),
               Layer.succeed(
                 HttpClient.HttpClient,
                 HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
@@ -424,9 +427,22 @@ describe("DirectEndpoints Tailscale Serve", () => {
 });
 
 describe("DirectEndpoints over T3 Connect", () => {
+  // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
+  const skipCloudMetadataProbe = Effect.acquireRelease(
+    Effect.sync(() =>
+      vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+        this: NodeNet.Socket,
+      ) {
+        return this.destroy();
+      }),
+    ),
+    (spy) => Effect.sync(() => spy.mockRestore()),
+  );
+
   const makeLinked = Effect.fnUntraced(function* (
     platform: NodeJS.Platform,
     files: Readonly<Record<string, string>> = {},
+    layerSpawner: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner> = layerTailscaleUp,
   ) {
     const tunnelWanted = yield* Queue.unbounded<boolean>();
     const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
@@ -458,7 +474,8 @@ describe("DirectEndpoints over T3 Connect", () => {
             exists: () => Effect.succeed(false),
             readFileString: (path) => Effect.succeed(files[path] ?? ""),
           }),
-          layerTailscaleUp,
+          layerSpawner,
+          ProcessRunner.layer.pipe(Layer.provide(layerSpawner)),
           Layer.succeed(
             HttpClient.HttpClient,
             HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
@@ -471,17 +488,7 @@ describe("DirectEndpoints over T3 Connect", () => {
 
   effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
     Effect.gen(function* () {
-      // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
-            this: NodeNet.Socket,
-          ) {
-            return this.destroy();
-          }),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
+      yield* skipCloudMetadataProbe;
       const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);
@@ -512,6 +519,48 @@ describe("DirectEndpoints over T3 Connect", () => {
       yield* Queue.offer(tunnelWanted, true);
       expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
     }),
+  );
+
+  effectIt.effect.each([
+    ["mirrored", Effect.succeed(makeExitedProcess("mirrored\n")), ["192.168.1.10"]],
+    ["bridged", Effect.succeed(makeExitedProcess("bridged\n")), ["192.168.1.10"]],
+    ["wsl1", Effect.succeed(makeExitedProcess("wsl1\n")), ["192.168.1.10"]],
+    ["nat", Effect.succeed(makeExitedProcess("nat\n")), []],
+    ["unknown because wslinfo fails", Effect.succeed(makeExitedProcess("mirrored\n", 1)), []],
+    [
+      "unknown because wslinfo is missing",
+      Effect.fail(
+        PlatformError.systemError({
+          _tag: "NotFound",
+          module: "ChildProcess",
+          method: "spawn",
+          pathOrDescriptor: "wslinfo",
+        }),
+      ),
+      [],
+    ],
+  ] as const)(
+    "opens WSL's LAN only when it shares the Windows network, keeping Tailscale: %s",
+    ([, wslinfo, lanAddresses]) =>
+      Effect.gen(function* () {
+        yield* skipCloudMetadataProbe;
+        const { tunnelWanted, listened } = yield* makeLinked(
+          "linux",
+          {
+            "/proc/sys/kernel/osrelease": "6.6.87.2-microsoft-standard-WSL2\n",
+            "/proc/cpuinfo": "flags\t\t: fpu sse2 hypervisor lahf_lm\n",
+          },
+          Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) => {
+              expect(command).toMatchObject({ command: "wslinfo", args: ["--networking-mode"] });
+              return wslinfo;
+            }),
+          ),
+        );
+        yield* Queue.offer(tunnelWanted, true);
+        expect(yield* Queue.take(listened)).toEqual([...lanAddresses, "100.101.102.103"]);
+      }),
   );
 });
 

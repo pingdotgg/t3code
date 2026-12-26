@@ -29,6 +29,7 @@ import {
 
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import { isLinuxVirtualMachine } from "./ServerEnvironmentMachine.ts";
@@ -70,7 +71,7 @@ export function resolveBoundEndpoints(input: {
   readonly host: string | undefined;
   readonly port: number;
   readonly interfaces: NetworkInterfacesMap;
-  /** A cloud VM's private network is its provider's, which no client shares. */
+  /** The private network is not the user's LAN: a cloud provider's, or WSL's NAT. */
   readonly onCloudVm?: boolean;
   readonly isolatedBridges?: ReadonlySet<string>;
 }): ReadonlyArray<ServerDirectEndpoint> {
@@ -188,6 +189,7 @@ export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const httpClient = yield* HttpClient.HttpClient;
   const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -197,10 +199,13 @@ export const make = Effect.gen(function* () {
   const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
   // Only a listener nobody asked for checks once whether it runs in a cloud. Not every provider
   // serves metadata, so one that T3 Connect opens stays off the LAN of any virtual machine; `--lan`
-  // opens it at home.
+  // opens it at home. WSL2 without mirrored or bridged networking counts as one.
   const isVirtualMachine =
     config.loopbackByDefault && platform === "linux"
-      ? isLinuxVirtualMachine().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
+      ? isLinuxVirtualMachine().pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+        )
       : Effect.succeed(false);
   const onCloudVm =
     config.privateNetworkOnly || config.loopbackByDefault
@@ -310,7 +315,7 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(DirectEndpoints, make);
+export const layer = Layer.effect(DirectEndpoints, make).pipe(Layer.provide(ProcessRunner.layer));
 
 /**
  * Starts one full discovery in the caller's scope for a config subscription.
