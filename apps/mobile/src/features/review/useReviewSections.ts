@@ -31,6 +31,7 @@ import {
   buildReviewSectionItems,
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
+  LATEST_TURN_SECTION_ID,
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
   reviewTurnDiffsBySectionId,
@@ -246,6 +247,7 @@ export function useReviewSections(input: {
         : (selectedGitPreview?.isPending ?? false),
     reviewSections,
     selectedSection,
+    followsLatestTurn: reviewCache.selectedSectionId === LATEST_TURN_SECTION_ID,
     refreshSelectedSection,
     selectSection,
   };

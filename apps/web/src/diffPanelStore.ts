@@ -53,6 +53,7 @@ interface DiffPanelStoreState {
   /** A tracked repository the Git scopes read instead of the thread's folder. */
   gitRepositoryPathByThreadKey: Record<string, string>;
   selectGitScope: (ref: ScopedThreadRef, scope: "branch" | "unstaged") => void;
+  selectLatestTurn: (ref: ScopedThreadRef) => void;
   selectDefaultScope: (ref: ScopedThreadRef) => void;
   setDefaultScope: (scope: DiffPanelDefaultScope) => void;
   selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
@@ -120,6 +121,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
       selectGitScope: (ref, scope) => set((state) => withScope(state, ref, scope)),
+      selectLatestTurn: (ref) => set((state) => withScope(state, ref, "latest-turn")),
       selectDefaultScope: (ref) => set((state) => withScope(state, ref, state.defaultScope)),
       setDefaultScope: (defaultScope) => set({ defaultScope }),
       selectBranchBaseRef: (ref, baseRef) =>

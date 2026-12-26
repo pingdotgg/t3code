@@ -678,11 +678,15 @@ export function getDefaultReviewSectionId(
   );
 }
 
+/** Stored when Latest turn is picked, so the selection moves to each new turn. */
+export const LATEST_TURN_SECTION_ID = "latest-turn";
+
 /** Sections are newest turn first, so the first turn is the latest one. */
 export function reviewDefaultSectionFor(
   sections: ReadonlyArray<ReviewSectionItem>,
   sectionId: string,
 ): ReviewDefaultSection | null {
+  if (sectionId === LATEST_TURN_SECTION_ID) return "latest-turn";
   const section = sections.find((item) => item.id === sectionId);
   if (section?.kind === "branch-range" || section?.kind === "working-tree") return section.kind;
   return section !== undefined && section === sections.find((item) => item.kind === "turn")
@@ -700,6 +704,9 @@ export function resolveReviewSelectedSectionId(
   storedSectionId: string | null,
   preferred?: ReviewDefaultSection,
 ): string | null {
+  if (storedSectionId === LATEST_TURN_SECTION_ID) {
+    return getDefaultReviewSectionId(sections, "latest-turn");
+  }
   return storedSectionId !== null && sections.some((section) => section.id === storedSectionId)
     ? storedSectionId
     : getDefaultReviewSectionId(sections, preferred);
