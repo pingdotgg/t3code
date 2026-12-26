@@ -80,6 +80,7 @@ const shell = (
   environmentId,
   snapshot: value,
   serverSequence: value?.snapshotSequence ?? null,
+  early: false,
   status: phase === "live" ? "live" : phase === "synchronizing" ? "synchronizing" : "cached",
   generation,
   active: phase !== "disconnected" && phase !== "offline",
@@ -133,6 +134,38 @@ describe("stepSteadyShells", () => {
     expect(shown(state, A)).toBe(cached);
     state = stepSteadyShells(state, [shell(A, snapshot(9), "synchronizing")], 20);
     expect(shown(state, A)).toBe(cached);
+  });
+
+  it("shows early HTTP changes of two environments together, before either socket is live", () => {
+    const [cachedA, cachedB] = [rows(1, [thread("a1")]), rows(2, [thread("b1")])];
+    // The socket's cursor stays, so only `serverSequence` tells these from a local edit.
+    const changedA = rows(1, [thread("a1"), thread("a2")]);
+    const changedB = rows(2, [thread("b1"), thread("b2")]);
+    const early = (input: SteadyShellInput, serverSequence: number): SteadyShellInput => ({
+      ...input,
+      serverSequence,
+      early: true,
+    });
+    let state = stepSteadyShells(
+      EMPTY_STEADY_SHELLS_STATE,
+      [shell(A, cachedA, "connecting"), shell(B, cachedB, "connecting")],
+      0,
+    );
+    const earlyA = early(shell(A, changedA, "connecting"), 5);
+    state = stepSteadyShells(state, [earlyA, shell(B, cachedB, "connecting")], 200);
+    expect(shown(state, A)).toBe(cachedA);
+
+    const earlyB = early(shell(B, changedB, "connecting"), 6);
+    state = stepSteadyShells(state, [earlyA, earlyB], 800);
+    expect([shown(state, A), shown(state, B)]).toEqual([changedA, changedB]);
+    expect(state.releaseAt).toBeNull();
+
+    // The socket's replay waits like any other until it is complete.
+    const replayed = rows(4, [thread("a1", "replayed"), thread("a2")]);
+    state = stepSteadyShells(state, [shell(A, replayed, "synchronizing"), earlyB], 900);
+    expect(shown(state, A)).toBe(changedA);
+    state = stepSteadyShells(state, [shell(A, replayed, "live"), earlyB], 950);
+    expect(shown(state, A)).toBe(replayed);
   });
 
   it("stops waiting for a slow environment when the window ends, then shows it on its own", () => {
@@ -538,6 +571,14 @@ describe("createSteadyShellAtoms", () => {
     expect(registry.get(steady.holdingAtom)).toBe(true);
 
     vi.advanceTimersByTime(WINDOW);
+    expect(registry.get(steady.snapshotAtom(A))).toBe(liveA);
+    release();
+  });
+
+  it("stops waiting for an environment once HTTP brought its rows up to date", () => {
+    const { registry, steady, cached, liveA, shellStates, release } = setup(retry("connecting"));
+    expect(registry.get(steady.snapshotAtom(A))).toBe(cached.get(A));
+    registry.set(shellStates(B), { ...EMPTY_SHELL_STATE, status: "cached", earlySequence: 2 });
     expect(registry.get(steady.snapshotAtom(A))).toBe(liveA);
     release();
   });

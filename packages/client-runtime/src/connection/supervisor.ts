@@ -352,6 +352,11 @@ export class EnvironmentSupervisor extends Context.Service<
     /** Socket that is synchronizing initial config; lets shell sync pipeline on open. */
     readonly openingSession?: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
     readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
+    /**
+     * The connection whose socket is still opening. Unlike `prepared`, it also names the one that
+     * replaces a live session whose resume probe is unanswered.
+     */
+    readonly connecting?: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
     readonly retryNow: Effect.Effect<void>;
@@ -415,6 +420,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Option.none(),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
+  const connecting = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
   const closed = yield* Deferred.make<void>();
   const activeLease = yield* Ref.make<Option.Option<ConnectedLease>>(Option.none());
   const lastHttpOriginCheck = yield* Ref.make<
@@ -803,6 +809,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       setLease(session, Option.none()),
       setLease(openingSession, Option.none()),
       setLease(prepared, Option.none()),
+      // A running replacement outlives the session it replaces.
+      Effect.suspend(() =>
+        replacement === undefined ? setLease(connecting, Option.none()) : Effect.void,
+      ),
     ],
     { discard: true },
   );
@@ -860,6 +870,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     if ("prepared" in progress) {
       yield* setLease(prepared, Option.some(progress.prepared));
+      yield* setLease(connecting, Option.some(progress.prepared));
       yield* setLease(
         openingSession,
         progress.stage === "synchronizing"
@@ -1045,9 +1056,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
     return yield* connectBeside(lease, plan.entry, plan.options, (progress) =>
-      progress.stage === "synchronizing"
-        ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-        : Effect.void,
+      ("prepared" in progress
+        ? setLease(connecting, Option.some(progress.prepared))
+        : Effect.void
+      ).pipe(
+        Effect.andThen(
+          progress.stage === "synchronizing"
+            ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
+            : Effect.void,
+        ),
+      ),
     );
   });
   // Uninterruptible: an interrupt between taking the fiber and closing its
@@ -1069,6 +1087,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* closeReplacement(losing).pipe(
       Effect.forkScoped({ startImmediately: true, uninterruptible: true }),
     );
+    yield* setLease(connecting, Option.none());
   }).pipe(Effect.uninterruptible);
   const keepOrClearLease = Effect.suspend(() => (replacementReady ? Effect.void : clearLease));
   const dropReplacement = Effect.suspend(() => {
@@ -1077,9 +1096,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const kept = replacementReady;
     replacement = undefined;
     replacementReady = false;
-    return (running === undefined ? Effect.void : closeReplacement(running)).pipe(
-      Effect.andThen(kept ? clearLease : Effect.void),
-    );
+    return (
+      running === undefined
+        ? Effect.void
+        : closeReplacement(running).pipe(Effect.andThen(setLease(connecting, Option.none())))
+    ).pipe(Effect.andThen(kept ? clearLease : Effect.void));
   }).pipe(Effect.uninterruptible);
 
   /** Connects a better route beside the live session, which ends only once the route works. */
@@ -1690,6 +1711,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* setLease(prepared, Option.some(connectedLease.prepared));
     yield* setLease(session, Option.some(connectedLease.session));
     yield* setLease(openingSession, Option.none());
+    yield* setLease(connecting, Option.none());
     if (learner !== undefined) {
       yield* learner.subscribe.pipe(Effect.forkScoped);
     }
@@ -2116,6 +2138,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     session,
     openingSession,
     prepared,
+    connecting,
     connect,
     disconnect,
     retryNow,

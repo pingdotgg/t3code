@@ -35,10 +35,12 @@ export interface SteadyShellInput {
   readonly environmentId: EnvironmentId;
   readonly snapshot: OrchestrationV2ShellSnapshot | null;
   /**
-   * The snapshot's server sequence. It moves with new server data and with nothing else, and
-   * it comes from the snapshot itself: a second atom could be one update behind the rows.
+   * The server sequence of the rows. It moves with new server data and with nothing else. It is
+   * the snapshot's own, or the shell state's `earlySequence` while HTTP is ahead of the socket.
    */
   readonly serverSequence: number | null;
+  /** HTTP brought the rows up to date while the socket opens. */
+  readonly early: boolean;
   readonly status: EnvironmentShellStatus;
   /** The shell state's generation: it grows with each server snapshot. */
   readonly generation: number;
@@ -101,7 +103,7 @@ interface SteadyShell {
   readonly shownGeneration: number;
   readonly held: HeldRows | null;
   readonly mode: SteadyShellMode;
-  /** A server snapshot came while the connection synchronizes, so the rows are current. */
+  /** A server snapshot or early changes came before the socket caught up, so the rows are current. */
   readonly caughtUp: boolean;
   /**
    * Read live when the app came back, and has not shown since that it still works: a socket
@@ -323,7 +325,8 @@ export function stepSteadyShells(
       input.confirmedResumes === current.confirmedResumes &&
       (resumed ? input.active : current.unconfirmed);
     const live = input.status === "live" && !unconfirmed;
-    const caughtUp = input.status === "synchronizing" && (current.caughtUp || newSnapshot);
+    const caughtUp =
+      input.early || (input.status === "synchronizing" && (current.caughtUp || newSnapshot));
     const isReady = live || caughtUp;
     // Replayed events are complete only when the environment is live or a server snapshot came.
     const complete = input.status !== "synchronizing" || caughtUp;
@@ -542,7 +545,8 @@ export function createSteadyShellAtoms<E>(input: {
       inputs.push({
         environmentId,
         snapshot,
-        serverSequence: snapshot?.snapshotSequence ?? null,
+        serverSequence: shell.earlySequence ?? snapshot?.snapshotSequence ?? null,
+        early: shell.earlySequence !== undefined,
         status: shell.status,
         generation: shell.generation,
         // A machine that is often offline (`alwaysOn: false`) is not waited for until it connects.

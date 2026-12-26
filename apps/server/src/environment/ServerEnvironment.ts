@@ -335,6 +335,7 @@ export const make = Effect.gen(function* () {
       mcpHostedApproval: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,
+      shellChanges: true,
       wrappedHistory: true,
       htmlPreviewTheme: true,
       agentFeedback: true,

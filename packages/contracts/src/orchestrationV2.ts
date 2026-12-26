@@ -3220,6 +3220,16 @@ export const OrchestrationV2ShellStreamItem = withCompactShellStreamItemWire(
 );
 export type OrchestrationV2ShellStreamItem = typeof OrchestrationV2ShellStreamItem.Type;
 
+/**
+ * What the socket would replay after a cursor, for a client whose socket is still opening. A
+ * replay ends in a `cursor`; a client that is already current gets an empty array. Null when the
+ * changes cannot be sent without the whole list, which the client then gets over its socket.
+ */
+export const OrchestrationV2ShellChanges = Schema.Struct({
+  changes: Schema.NullOr(Schema.Array(OrchestrationV2ShellStreamItem)),
+});
+export type OrchestrationV2ShellChanges = typeof OrchestrationV2ShellChanges.Type;
+
 export const OrchestrationV2StoredEvent = Schema.Struct({
   sequence: NonNegativeInt,
   commandId: Schema.NullOr(CommandId),
