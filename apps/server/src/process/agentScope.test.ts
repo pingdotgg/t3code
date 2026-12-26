@@ -8,16 +8,16 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Context from "effect/Context";
-import * as Exit from "effect/Exit";
-import * as Scope from "effect/Scope";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -597,7 +597,7 @@ describe("AgentScope service", () => {
   );
 
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
-    "on macOS leaves what an idle ACP session detached until its thread closes or T3 shuts down",
+    "on macOS stops the processes a stopped ACP agent detached",
     () =>
       Effect.gen(function* () {
         const server = yield* Scope.make();
@@ -611,49 +611,28 @@ describe("AgentScope service", () => {
                 env,
                 stdio: ["ignore", "pipe", "ignore"],
               });
-              const ended = new Promise((resolve) => stdout.once("close", resolve));
-              const pid = Number(
-                String(await new Promise((resolve) => stdout.once("data", resolve))),
-              );
-              return { pid, ended };
+              return Number(String(await new Promise((resolve) => stdout.once("data", resolve))));
             }),
-            ({ pid }) => Effect.sync(() => isProcessAlive(pid) && process.kill(pid, "SIGKILL")),
+            (pid) => Effect.sync(() => isProcessAlive(pid) && process.kill(pid, "SIGKILL")),
           );
-        const detachJob = Effect.fnUntraced(function* (threadId: string) {
-          const agent = yield* scope.wrap({
-            command: "/bin/sh",
-            args: ["-c", 'nohup "$0" -e "$1" &', process.execPath, report],
-            name: "acp",
-            threadId,
-            env: process.env,
-          });
-          assert(agent.unit !== undefined);
-          return { unit: agent.unit, ...(yield* start(agent.command, agent.args, agent.env)) };
+        const agent = yield* scope.wrap({
+          command: "/bin/sh",
+          args: ["-c", 'nohup "$0" -e "$1" &', process.execPath, report],
+          name: "acp",
+          env: process.env,
         });
-        const idle = yield* detachJob("idle");
-        const resumed = yield* detachJob("resumed");
-        const closed = yield* detachJob("closed");
+        assert(agent.unit !== undefined);
+        const orphan = yield* start(agent.command, agent.args, agent.env);
         const argvOnly = yield* start(process.execPath, [
           "-e",
           report,
-          `T3CODE_AGENT_SCOPE_UNIT=${closed.unit}`,
+          `T3CODE_AGENT_SCOPE_UNIT=${agent.unit}`,
         ]);
-
-        for (const [threadId, { unit }] of Object.entries({ idle, resumed })) {
-          yield* scope.detachedJobs!.leave(threadId);
-          yield* scope.stop(unit);
-        }
-        yield* scope.stop(closed.unit);
-        yield* Effect.promise(() => closed.ended);
-        expect([idle, resumed].map((job) => isProcessAlive(job.pid))).toEqual([true, true]);
-
-        yield* scope.detachedJobs!.stopLeft("resumed");
-        yield* Effect.promise(() => resumed.ended);
-        expect(isProcessAlive(idle.pid)).toBe(true);
-
+        yield* scope.stop(agent.unit);
+        // The scan runs after `stop` returns, and shutdown waits for it.
         yield* Scope.close(server, Exit.void);
-        expect(isProcessAlive(idle.pid)).toBe(false);
-        expect(isProcessAlive(argvOnly.pid)).toBe(true);
+        expect(isProcessAlive(orphan)).toBe(false);
+        expect(isProcessAlive(argvOnly)).toBe(true);
       }).pipe(
         Effect.provide(
           ServerConfig.layerTest(process.cwd(), { prefix: "scope-" }).pipe(

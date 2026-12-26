@@ -55,7 +55,6 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -2193,48 +2192,6 @@ it.effect.each(["completed", "interrupted"] as const)(
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
     }),
 );
-it.effect.each(["idle release", "close", "detach"] as const)(
-  "ProviderSessionManagerV2 leaves an agent's detached jobs on idle release and stops them after (%s)",
-  (ending) =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const threadId = ThreadId.make("thread-detached-job");
-      const jobs: Array<readonly [string, string, number]> = [];
-      const record = (action: string) => (id: string) =>
-        Ref.get(state).pipe(
-          Effect.map(({ closeCount }) => void jobs.push([action, id, closeCount])),
-        );
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const now = yield* DateTime.now;
-        const providerSessionId = yield* idAllocator.allocate.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-        });
-        yield* eventSink.write({
-          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-        });
-        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-        if (ending === "close") yield* manager.close(providerSessionId);
-        else if (ending === "detach") yield* manager.detach({ providerSessionId, threadId });
-        else yield* TestClock.adjust("2 seconds");
-        assert.equal((yield* Ref.get(state)).closeCount, 1);
-      }).pipe(
-        Effect.provide(
-          layerTest({ state, idleTimeoutMs: 1_000, capabilities: ExclusiveCapabilities }),
-        ),
-        Effect.provideService(AgentScope, {
-          ...AgentScope.defaultValue(),
-          detachedJobs: { leave: record("leave"), stopLeft: record("stopLeft") },
-        }),
-      );
-      // Before the session closes, which is what stops its agent scope.
-      assert.deepEqual(jobs, [[ending === "idle release" ? "leave" : "stopLeft", threadId, 0]]);
-    }),
-);
-
 it.effect("ProviderSessionManagerV2 interrupts event subscriptions on server shutdown", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

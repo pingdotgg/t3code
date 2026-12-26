@@ -654,6 +654,8 @@ function killClaudeDescendant(row: ClaudeProcessRow) {
   } catch {}
 }
 
+const MACOS_APP_BUNDLE_EXECUTABLE = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
+
 function parseMarkedMacOsPsPids(psEnvOutput: string, marker: string): ReadonlySet<number> {
   return new Set(
     psEnvOutput.split("\n").flatMap((line) => {
@@ -701,7 +703,7 @@ export function selectMarkedMacOsDescendants(
       return candidates.flatMap(({ row, root }) => {
         if (root.ppid !== 1) return [row];
         const executable = executables.get(root.pid);
-        return executable === undefined || MacProcessEnvironment.MAC_APP_EXECUTABLE.test(executable)
+        return executable === undefined || MACOS_APP_BUNDLE_EXECUTABLE.test(executable)
           ? []
           : [row];
       });

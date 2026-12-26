@@ -2062,24 +2062,6 @@ export const layerWithOptions = (
         return closeExit;
       });
 
-      const settleDetachedJobs = Effect.fn("ProviderSessionManager.settleDetachedJobs")(function* (
-        entry: LiveSessionEntry,
-        input: {
-          readonly reason: ProviderSessionReleaseReason;
-          readonly detachedThreadId?: ThreadId;
-        },
-      ) {
-        const { detachedJobs } = agentScope;
-        if (detachedJobs === undefined) return;
-        if (input.reason === "idle_timeout") {
-          yield* Effect.forEach(entry.attachedThreadIds, detachedJobs.leave, { discard: true });
-        } else if (input.reason === "manual_shutdown") {
-          const threadIds = new Set(entry.attachedThreadIds);
-          if (input.detachedThreadId !== undefined) threadIds.add(input.detachedThreadId);
-          yield* Effect.forEach(threadIds, detachedJobs.stopLeft, { discard: true });
-        }
-      });
-
       const releaseEntry = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly reason: ProviderSessionReleaseReason;
@@ -2094,12 +2076,7 @@ export const layerWithOptions = (
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
       }) =>
         Effect.acquireUseRelease(
-          // Settled with the removal, so jobs of a session that replaces this one are not included.
-          removeLiveEntry(input).pipe(
-            Effect.tap(([entry]) =>
-              Option.isSome(entry) ? settleDetachedJobs(entry.value, input) : Effect.void,
-            ),
-          ),
+          removeLiveEntry(input),
           ([entry, releasedAt]) =>
             Option.match(entry, {
               onNone: () => Effect.void,

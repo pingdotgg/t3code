@@ -12,7 +12,6 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -158,6 +157,23 @@ function makeWindows(): AgentScopeShape {
 const MAC_UNIT_ENV = "T3CODE_AGENT_SCOPE_UNIT";
 const MAC_STOP_POLL_INTERVAL = "50 millis";
 const MAC_STOP_POLL_ATTEMPTS = 10;
+// `ps` reports whole seconds.
+const MAC_AGE_SLACK_SECONDS = 2;
+/**
+ * An executable in an app bundle: once launchd is its parent, it is an app the agent opened and
+ * belongs to the user. A bundle inside a framework is a command-line runtime, such as Homebrew's
+ * `Python.app`.
+ */
+const MAC_APP_EXECUTABLE = /^\/(?:(?!\.framework\/).)*[^/]\.app\/(?:.+\/)?Contents\/MacOS\/.+/i;
+
+/** Seconds in the `[[dd-]hh:]mm:ss` that `ps` prints for `etime`. */
+function parsePsElapsed(elapsed: string): number {
+  const [clockTime = "", days = "0"] = elapsed.split("-").toReversed();
+  return (
+    clockTime.split(":").reduce((total, part) => total * 60 + Number(part), 0) +
+    Number(days) * 86_400
+  );
+}
 
 /** False when the process has already exited. */
 function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
@@ -175,65 +191,73 @@ const makeMac = Effect.gen(function* () {
   const roots = new Map<number, AgentProcess>();
 
   const layerScope = yield* Effect.scope;
-  const threadByLiveUnit = new Map<string, string | undefined>();
-  const threadByLeftUnit = new Map<string, string>();
+  const launchedAtByUnit = new Map<string, number>();
 
-  const signalUnits = Effect.fn("AgentScope.signalMacUnits")(function* (
-    units: ReadonlyArray<string>,
+  const signalUnit = Effect.fn("AgentScope.signalMacUnit")(function* (
+    unit: string,
+    launchedAt: number,
     signal: "SIGTERM" | "SIGKILL",
   ) {
     const ps = yield* runner
       .run({
         command: "/bin/ps",
-        args: ["-xww", "-o", "pid=,ppid=,comm="],
+        args: ["-xww", "-o", "pid=,ppid=,etime=,comm="],
         timeout: "5 seconds",
       })
       .pipe(Effect.option);
     if (Option.isNone(ps)) return [];
-    const byPid = new Map<number, { pid: number; ppid: number; executable: string }>();
-    for (const [, pid, ppid, executable] of ps.value.stdout.matchAll(
-      /^ *(\d+) +(\d+) +(.+?) *$/gm,
+    const agentAgeSeconds = (clock.currentTimeMillisUnsafe() - launchedAt) / 1000;
+    const byPid = new Map<
+      number,
+      { pid: number; ppid: number; ageSeconds: number; executable: string }
+    >();
+    for (const [, pid, ppid, elapsed, executable] of ps.value.stdout.matchAll(
+      /^ *(\d+) +(\d+) +([\d:-]+) +(.+?) *$/gm,
     )) {
-      byPid.set(Number(pid), { pid: Number(pid), ppid: Number(ppid), executable: executable! });
+      byPid.set(Number(pid), {
+        pid: Number(pid),
+        ppid: Number(ppid),
+        ageSeconds: parsePsElapsed(elapsed!),
+        executable: executable!,
+      });
     }
-    // An app the agent opened belongs to the user.
     const candidates = [...byPid.values()].filter((row) => {
+      // Reading an environment blocks the server, so skip what ran before the agent did.
+      if (row.ageSeconds > agentAgeSeconds + MAC_AGE_SLACK_SECONDS) return false;
       const root = MacProcessEnvironment.findMacProcessRoot(row, byPid);
-      return root.ppid !== 1 || !MacProcessEnvironment.MAC_APP_EXECUTABLE.test(root.executable);
+      return root.ppid !== 1 || !MAC_APP_EXECUTABLE.test(root.executable);
     });
     const marked = yield* MacProcessEnvironment.readMacProcessArguments(
       candidates.map((row) => row.pid),
-      new Set(units.map((unit) => `${MAC_UNIT_ENV}=${unit}`)),
+      `${MAC_UNIT_ENV}=${unit}`,
     );
     return [...marked.keys()].filter((pid) => signalProcess(pid, signal));
   });
 
-  const reap = Effect.fn("AgentScope.reapMacUnits")(function* (units: ReadonlyArray<string>) {
-    if (units.length === 0) return;
-    const signalled = yield* signalUnits(units, "SIGTERM");
+  const reap = Effect.fn("AgentScope.reapMacUnit")(function* (unit: string, launchedAt: number) {
+    const signalled = yield* signalUnit(unit, launchedAt, "SIGTERM");
     if (signalled.length === 0) return;
     for (let attempt = 0; attempt < MAC_STOP_POLL_ATTEMPTS; attempt++) {
       if (!signalled.some(isProcessAlive)) break;
       yield* Effect.sleep(MAC_STOP_POLL_INTERVAL);
     }
     // Scans again: a pid may be reused, and a process may have started another on SIGTERM.
-    yield* signalUnits(units, "SIGKILL");
+    yield* signalUnit(unit, launchedAt, "SIGKILL");
   });
-  yield* Effect.addFinalizer(() => reap([...threadByLeftUnit.keys()]));
-
-  // Closing a session does not wait for the scan. Uninterruptible, so shutdown does.
-  const reapInBackground = (units: ReadonlyArray<string>, delay: Duration.Input = 0) =>
-    reap(units).pipe(
-      Effect.delay(delay),
-      Effect.uninterruptible,
-      Effect.forkIn(layerScope),
-      Effect.asVoid,
-    );
 
   const stop: AgentScopeShape["stop"] = (unit, options) =>
-    Effect.suspend(() =>
-      threadByLiveUnit.delete(unit) ? reapInBackground([unit], options?.stopDelay) : Effect.void,
-    );
+    Effect.suspend(() => {
+      const launchedAt = launchedAtByUnit.get(unit);
+      if (launchedAt === undefined) return Effect.void;
+      launchedAtByUnit.delete(unit);
+      // Closing a session does not wait for the scan. Uninterruptible, so shutdown does.
+      return reap(unit, launchedAt).pipe(
+        Effect.delay(options?.stopDelay ?? 0),
+        Effect.uninterruptible,
+        Effect.forkIn(layerScope),
+        Effect.asVoid,
+      );
+    });
 
   return {
     ...AgentScope.defaultValue(),
@@ -247,32 +271,14 @@ const makeMac = Effect.gen(function* () {
         };
       },
     },
-    wrap: ({ command, args, name, threadId, env }) =>
+    wrap: ({ command, args, name, env }) =>
       Effect.sync(() => {
         // Only the shared ACP runtime launches with the returned environment.
         if (name !== "acp") return { command, args };
         const unit = unitName(name, "scope");
-        threadByLiveUnit.set(unit, threadId);
+        launchedAtByUnit.set(unit, clock.currentTimeMillisUnsafe());
         return { command, args, unit, env: { ...env, [MAC_UNIT_ENV]: unit } };
       }),
-    detachedJobs: {
-      leave: (threadId) =>
-        Effect.sync(() => {
-          for (const [unit, owner] of threadByLiveUnit) {
-            if (owner !== threadId) continue;
-            threadByLiveUnit.delete(unit);
-            threadByLeftUnit.set(unit, threadId);
-          }
-        }),
-      stopLeft: (threadId) =>
-        Effect.suspend(() => {
-          const units = [...threadByLeftUnit].flatMap(([unit, owner]) =>
-            owner === threadId ? [unit] : [],
-          );
-          for (const unit of units) threadByLeftUnit.delete(unit);
-          return units.length === 0 ? Effect.void : reapInBackground(units);
-        }),
-    },
     stop,
   } satisfies AgentScopeShape;
 });
