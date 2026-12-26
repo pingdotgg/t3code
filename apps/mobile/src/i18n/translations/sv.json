@@ -3286,6 +3286,7 @@
   "be8d454af1a073e6": "Nyckeln togs bort från ditt utkast. Klistra in den igen för att försöka på nytt.",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
+  "799e9b9abc5c0cfe": "YubiKey-koden togs bort. Inget skickades.",
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
   "a033a865a7861bfe": ["Autentiserad som ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autentiserad som ", ["account"]],

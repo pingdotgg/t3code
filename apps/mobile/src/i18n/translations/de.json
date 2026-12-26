@@ -3320,6 +3320,7 @@
   "be8d454af1a073e6": "Der Schlüssel wurde aus deinem Entwurf entfernt. Füge ihn erneut ein, um es noch einmal zu versuchen.",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
+  "799e9b9abc5c0cfe": "YubiKey-Code entfernt. Es wurde nichts gesendet.",
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
   "a033a865a7861bfe": ["Authentifiziert als ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifiziert als ", ["account"]],

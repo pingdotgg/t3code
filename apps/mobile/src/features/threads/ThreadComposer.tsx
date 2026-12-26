@@ -93,7 +93,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import {
+  pastedSecretReferenceFiles,
+  removeYubiKeyOtp,
+  YUBIKEY_OTP_REMOVED,
+} from "@t3tools/client-runtime/secret-request";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -792,6 +796,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    const cleaned = removeYubiKeyOtp(
+      draftAtSend.text,
+      () => captureComposerDraftInsertion(composerDraftKey).end,
+    );
+    if (cleaned) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      onChangeDraftMessage(cleaned.text);
+      const caret = { start: cleaned.cursor, end: cleaned.cursor };
+      rememberComposerDraftSelection(composerDraftKey, cleaned.text, caret);
+      composerMenu.onSelectionChange(caret);
+      Dialog.alert(messages(YUBIKEY_OTP_REMOVED));
+      return;
+    }
     if (
       handlesFork &&
       draftAtSend.attachments.length === 0 &&

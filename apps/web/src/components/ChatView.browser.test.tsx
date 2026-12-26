@@ -677,6 +677,31 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
+it("a YubiKey's Enter removes only the code and waits for a deliberate send", async () => {
+  const thread = threadWithHistory("yubikey", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  const editor = page.getByTestId("composer-editor");
+  const otp = "ccccbcdefghi" + "cbdefghijklnrtuv".repeat(2);
+  const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await userEvent.click(editor);
+  await userEvent.keyboard(`Review the build${otp}{Enter}`);
+  await expect.element(editor).toHaveTextContent("Review the build");
+  expect(sent()).toHaveLength(0);
+
+  await insertText(otp);
+  await expect.element(editor).toHaveTextContent(`Review the build${otp}`);
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await expect.element(editor).toHaveTextContent("Review the build");
+  expect(sent()).toHaveLength(0);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(sent().map((command) => command.text)).toEqual(["Review the build"]),
+  );
+});
+
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
   using _environment = installFakeEnvironment([thread], {

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   detectPastedSecret,
   detectPastedSecrets,
+  removeYubiKeyOtp,
   pastedSecretsInEdit,
   secretForUrl,
   secretForUrlOrSaved,
@@ -233,6 +234,30 @@ describe("configuredSecretSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+});
+
+describe("removeYubiKeyOtp", () => {
+  const otp = "ccccbcdefghi" + "cbdefghijklnrtuv".repeat(2);
+
+  it("removes the 44 modhex characters before the caret even between two modhex letters", () => {
+    const before = "Review the build";
+    const after = "file changes";
+    expect(removeYubiKeyOtp(before + otp + after, () => before.length + otp.length)).toEqual({
+      text: before + after,
+      cursor: before.length,
+    });
+    expect(removeYubiKeyOtp(otp.toUpperCase())).toEqual({ text: "", cursor: 0 });
+  });
+
+  it("still catches a standalone code after the caret moves, without eating ordinary text", () => {
+    expect(removeYubiKeyOtp(`Check ${otp} later`, () => 0)).toEqual({
+      text: "Check  later",
+      cursor: 6,
+    });
+    expect(removeYubiKeyOtp(otp.slice(1))).toBeNull();
+    expect(removeYubiKeyOtp(otp.slice(1) + "0")).toBeNull();
+    expect(removeYubiKeyOtp("b".repeat(50))).toBeNull();
   });
 });
 

@@ -92,7 +92,9 @@ import {
   detectPastedSecrets,
   pastedSecretReference,
   pastedSecretReferenceFiles,
+  removeYubiKeyOtp,
   secretRequestFailureMessage,
+  YUBIKEY_OTP_REMOVED,
   type PastedSecretSource,
 } from "@t3tools/client-runtime/secret-request";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -3017,6 +3019,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       staysInThread: followsUp && (isFollowUpDraft(composerDraftTarget) || threadOwesWork()),
     };
   };
+  const removeAccidentalOtp = () => {
+    const prompt = promptRef.current;
+    const cleaned = removeYubiKeyOtp(prompt, () => readComposerSnapshot().expandedCursor);
+    if (!cleaned) return false;
+    applyPromptReplacement(0, prompt.length, cleaned.text, {
+      expandedCursorAfterReplace: cleaned.cursor,
+    });
+    toastManager.add({ type: "info", title: m(YUBIKEY_OTP_REMOVED) });
+    return true;
+  };
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -3029,6 +3041,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly staysInThread?: boolean;
     },
   ) => {
+    if (removeAccidentalOtp()) {
+      event?.preventDefault();
+      return false;
+    }
     const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
@@ -5064,6 +5080,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <form
       ref={composerFormRef}
       onSubmit={submitComposerStable}
+      onKeyDownCapture={(event) => {
+        // Bare Enter may insert a newline or accept a menu item instead of reaching submit.
+        if (
+          event.key === "Enter" &&
+          !event.nativeEvent.isComposing &&
+          event.nativeEvent.keyCode !== 229 &&
+          !event.shiftKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          event.target instanceof Element &&
+          event.target.matches('[data-testid="composer-editor"]') &&
+          removeAccidentalOtp()
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&

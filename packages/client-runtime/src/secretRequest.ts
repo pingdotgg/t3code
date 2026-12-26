@@ -473,6 +473,30 @@ export function secretRequestFailureMessage(failure: unknown, resolve: M = mSour
   return resolve(msg("Could not answer the request. Try again."));
 }
 
+export const YUBIKEY_OTP_REMOVED = msg("YubiKey code removed. Nothing was sent.");
+
+// A standard Yubico OTP is a 12-character public ID and 32 encrypted characters in modhex.
+// A key types directly against existing words, so prefer the caret over word boundaries.
+export function removeYubiKeyOtp(text: string, readCursor: () => number = () => text.length) {
+  if (text.length < 44 || !/[cbdefghijklnrtuv]{44}/i.test(text)) return null;
+  const cursor = readCursor();
+  const before = text.slice(Math.max(0, cursor - 44), cursor);
+  // Don't delete held keys or hex-only test data (only b through f overlap with modhex).
+  const plausible = (code: string) => new Set(code.toLowerCase()).size >= 6;
+  if (/^[cbdefghijklnrtuv]{44}$/i.test(before) && plausible(before)) {
+    return { text: text.slice(0, cursor - 44) + text.slice(cursor), cursor: cursor - 44 };
+  }
+  for (const match of text.matchAll(/\b[cbdefghijklnrtuv]{44}\b/gi)) {
+    if (plausible(match[0])) {
+      return {
+        text: text.slice(0, match.index) + text.slice(match.index + 44),
+        cursor: match.index,
+      };
+    }
+  }
+  return null;
+}
+
 interface PastedKeyShape {
   readonly name: string;
   /** Group 1 is the documented prefix; group 2, if any, is the random part. */

@@ -179,7 +179,9 @@ import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
+  removeYubiKeyOtp,
   secretRequestPrivacyNote,
+  YUBIKEY_OTP_REMOVED,
 } from "@t3tools/client-runtime/secret-request";
 import {
   assistantCitationDraftWithinLimit,
@@ -1501,6 +1503,12 @@ export const Composer = memo(function Composer(props: {
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
     const typed = draftRef.current;
+    const cleaned = removeYubiKeyOtp(typed, () => selection.current?.end ?? typed.length);
+    if (cleaned) {
+      replaceDraft(cleaned.text, cleaned.cursor);
+      void showAlert(m(YUBIKEY_OTP_REMOVED), "");
+      return;
+    }
     const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
     const sendingReviewCommentIds = new Set(
