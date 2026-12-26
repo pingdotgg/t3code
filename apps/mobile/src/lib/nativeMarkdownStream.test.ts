@@ -100,11 +100,7 @@ describe("nativeMarkdown", () => {
 });
 
 describe("the native parser", () => {
-  it.each([
-    ["$$ with a lone =", "$$\nx_a\n=\ny_b + z_c\n$$"],
-    ["$$ with a lone -", "$$\nx_a\n-\ny_b + z_c\n$$"],
-    ["\\[ with a lone =", "\\[ x_a\n=\ny_b + z_c \\]"],
-  ])("keeps a math block whole: %s", async (_name, reply) => {
+  const blockTypes = async (reply: string) => {
     const parserUrl = new URL(
       "src/web/wasm/md4c.js",
       import.meta.resolve("react-native-enriched-markdown/package.json"),
@@ -121,8 +117,22 @@ describe("the native parser", () => {
         [markdown, ...Object.values(flags)],
       ),
     );
-    expect(document.children.map((block: { type: string }) => block.type)).toEqual([
-      "LatexMathDisplay",
-    ]);
+    return document.children.map((block: { type: string }) => block.type);
+  };
+
+  it.each([
+    ["$$ with a lone =", "$$\nx_a\n=\ny_b + z_c\n$$"],
+    ["$$ with a lone -", "$$\nx_a\n-\ny_b + z_c\n$$"],
+    ["\\[ with a lone =", "\\[ x_a\n=\ny_b + z_c \\]"],
+  ])("keeps a math block whole: %s", async (_name, reply) => {
+    expect(await blockTypes(reply)).toEqual(["LatexMathDisplay"]);
+  });
+
+  it.each([
+    "The meaning of $$\n=================\nIn Bash, $$ expands to the shell PID.",
+    "The meaning of $$\n=\nIn Bash, $$ expands to the shell PID.",
+    "**Cheap** $$\n---\nTacos and ramen.\n**Fancy** $$\nSushi.",
+  ])("keeps a heading between literal dollars: %j", async (reply) => {
+    expect(await blockTypes(reply)).toEqual(["Heading", "Paragraph"]);
   });
 });

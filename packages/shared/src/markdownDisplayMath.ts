@@ -3,11 +3,10 @@ import { blankMarkdownCode } from "./markdownLinks.ts";
 // Display math delimiters, the end of a line before a blank one, and the escapes that keep `\\[`
 // and `\$$` literal.
 const DISPLAY_MATH_TOKEN = /\\[\\$]|\$\$|\\[[\]]|\n(?=[ \t\r]*\n)/g;
-// A line Markdown reads as a Setext underline, or as a rule, where TeX has an operator. It ends
-// the paragraph, which the formula has to stay inside.
-const UNDERLINE = /^[ \t]*(?:=+|-+)[ \t]*\r?$/;
-const UNDERLINE_BREAK = /\n(?=[ \t]*(?:=+|-+)[ \t]*\r?$)/gm;
-const DASHES_OR_BLANK_LINE = /[ \t]*-*[ \t]*\r?\n/y;
+// A lone TeX operator, which Markdown reads as a Setext underline: it ends the paragraph, and the
+// formula has to stay inside one. Longer runs are left to Markdown.
+const UNDERLINE = /^[ \t]*[=-][ \t]*\r?$/;
+const UNDERLINE_BREAK = /\n(?=[ \t]*[=-][ \t]*\r?$)/gm;
 // A line that starts another block: a list item, a quote or a heading. What holds one is not one
 // formula, like two list items that each end in a literal `$$`.
 const BLOCK_START = /^[ \t]*(?:[-+*][ \t]+[^ \t\r\n]|\d{1,9}[.)][ \t]|>|#{1,6}[ \t])/m;
@@ -78,11 +77,8 @@ export function markdownWithWholeDisplayMath(markdown: string, inlineOnly: boole
   for (const token of prose.matchAll(DISPLAY_MATH_TOKEN)) {
     const text = token[0];
     if (text === "\n") {
-      // Code blocks are blanked like blank lines and end a formula like one; `---` is blanked as
-      // a rule, and is the underline to join.
-      DASHES_OR_BLANK_LINE.lastIndex = token.index + 1;
-      const line = DASHES_OR_BLANK_LINE.exec(markdown)?.[0];
-      if (line === undefined || !line.includes("-")) open = undefined;
+      // A code block is blanked like a blank line, and ends a formula like one.
+      open = undefined;
     } else if (open === undefined) {
       if (opens(text)) open = { closer: text === "$$" ? "$$" : "\\]", start: token.index };
     } else if (text === open.closer) {
@@ -93,6 +89,16 @@ export function markdownWithWholeDisplayMath(markdown: string, inlineOnly: boole
       // Alone on its line, the opener already starts a block for a parser that has math blocks.
       if (!inlineOnly && markdown.slice(start, lineEnd).trim() === "") continue;
       const lineStart = markdown.lastIndexOf("\n", start - 2) + 1;
+      // Prose pairs literal `$$` (a price, a shell PID), so only `$$` lines make a formula.
+      if (text === "$$") {
+        const closerEnd = markdown.indexOf("\n", token.index);
+        const opener = markdown.slice(lineStart, lineEnd);
+        const closer = markdown.slice(
+          markdown.lastIndexOf("\n", token.index) + 1,
+          closerEnd === -1 ? undefined : closerEnd,
+        );
+        if (opener.trim() !== "$$" || closer.trim() !== "$$") continue;
+      }
       // Joining a comment's line would comment out the next, and a heading is one line long.
       if (
         TEX_COMMENT.test(markdown.slice(start, token.index)) ||
