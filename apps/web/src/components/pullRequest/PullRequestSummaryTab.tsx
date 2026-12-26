@@ -730,7 +730,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const location = parsePullRequestAnchor(revealUrl);
+  // An artifacts link only stays on Summary when there is no Artifacts tab.
+  const location = parsePullRequestAnchor(revealUrl, false);
   const nextChecksReveal = location?.kind === "checks" ? 1 : 0;
   const nextDescriptionReveal = location?.kind === "summary" && location.anchor !== "top" ? 1 : 0;
   const [reveals, setReveals] = useState(() => ({
