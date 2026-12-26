@@ -2406,8 +2406,14 @@ const make = Effect.gen(function* () {
         reason: "unavailable",
         ...(cause === undefined ? {} : { cause }),
       });
+    const {
+      thread: { activeProviderThreadId },
+    } = yield* orchestrator.getThreadRecords(input.threadId, []).pipe(Effect.mapError(unavailable));
+    // Without the filter this also reads the provider thread of every subagent the thread ever had.
     const records = yield* orchestrator
-      .getThreadRecords(input.threadId, ["providerThreads"])
+      .getThreadRecords(input.threadId, ["providerThreads"], {
+        providerThreadIds: activeProviderThreadId === null ? [] : [activeProviderThreadId],
+      })
       .pipe(Effect.mapError(unavailable));
     const providerThread = records.providerThreads.find(
       (candidate) =>

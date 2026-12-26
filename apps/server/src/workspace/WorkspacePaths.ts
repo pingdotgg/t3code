@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as CliError from "effect/cli/CliError";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -22,6 +23,10 @@ export class WorkspaceRootNotExistsError extends Schema.TaggedError<WorkspaceRoo
 ) {
   override get message(): string {
     return `Workspace root does not exist: ${this.normalizedWorkspaceRoot}`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -61,6 +66,10 @@ export class WorkspaceRootNotDirectoryError extends Schema.TaggedError<Workspace
 ) {
   override get message(): string {
     return `Workspace root is not a directory: ${this.normalizedWorkspaceRoot}`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
