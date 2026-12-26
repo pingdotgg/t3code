@@ -53,7 +53,7 @@ import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -104,6 +104,7 @@ import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
 import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
+import * as ServerConfig from "../../config.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import {
@@ -13669,4 +13670,103 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
     );
   });
+});
+
+const captureBashEnvFiles = Effect.fn("captureBashEnvFiles")(function* (
+  environment: ReadonlyArray<{ name: string; value: string; sensitive: boolean }>,
+  serverBaseDir: string,
+  host: { platform?: NodeJS.Platform; environment?: NodeJS.ProcessEnv } = {},
+) {
+  const bashEnvFiles: Array<string | undefined> = [];
+  const fake = yield* makeFakeClaudeQueryRunner({ sessionId: NATIVE_SESSION, manual: true });
+  const adapter = yield* ClaudeAdapter.createClaudeAdapter(
+    {
+      instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+      displayName: undefined,
+      environment,
+      enabled: true,
+      config: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath: "claude" },
+    },
+    {},
+  ).pipe(
+    Effect.provide(ServerConfig.layerTest(process.cwd(), serverBaseDir)),
+    Effect.provideService(ClaudeAdapter.ClaudeAgentSdkQueryRunner, {
+      ...fake.runner,
+      open: (input) => {
+        bashEnvFiles.push(input.options.env?.CLAUDE_ENV_FILE);
+        return fake.runner.open(input);
+      },
+    }),
+    Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+      offer: () => Effect.void,
+      take: Effect.never,
+    }),
+    Effect.provideService(HostProcess.Platform, host.platform ?? "linux"),
+    Effect.provideService(HostProcess.Environment, host.environment ?? {}),
+  );
+  const harness = yield* AdapterHarness.open(adapter, {
+    threadId: ThreadId.make("thread-claude-bash-env"),
+    providerSessionId: ProviderSessionId.make("provider-session-claude-bash-env"),
+    modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+    runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+  });
+  const thread = yield* harness.ensureThread({
+    threadId: ThreadId.make("thread-claude-bash-env"),
+    title: "Claude Bash env",
+    modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+    runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+  });
+  const attemptId = RunAttemptId.make("attempt-claude-bash-env");
+  yield* harness.session.startTurn({
+    appThread: thread.appThread,
+    threadId: thread.appThread.id,
+    runId: RunId.make(`run-${attemptId}`),
+    runOrdinal: 1,
+    providerTurnOrdinal: 1,
+    attemptId,
+    rootNodeId: NodeId.make(`node-${attemptId}`),
+    providerThread: thread.currentProviderThread(),
+    message: {
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make(`message-${attemptId}`),
+      text: "hello",
+      attachments: [],
+    },
+    modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+    runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+  });
+  return bashEnvFiles;
+});
+
+describe("ClaudeAdapter Bash stdin", () => {
+  it.effect("closes stdin in every Bash command unless CLAUDE_ENV_FILE is set", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverBaseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-claude-bash-stdin-",
+        });
+
+        // PowerShell drops the whole session environment when the file holds this script.
+        const windows = yield* captureBashEnvFiles([], serverBaseDir, { platform: "win32" });
+        assert.deepEqual(windows, [undefined]);
+
+        const envFile = (yield* Path.Path).join(serverBaseDir, "userdata", "t3-claude-bash-env.sh");
+        assert.deepEqual(yield* captureBashEnvFiles([], serverBaseDir), [envFile]);
+        assert.strictEqual(yield* fileSystem.readFileString(envFile), "exec 0</dev/null\n");
+
+        const preset = yield* captureBashEnvFiles(
+          [{ name: "CLAUDE_ENV_FILE", value: "/home/dev/venv.sh", sensitive: false }],
+          serverBaseDir,
+        );
+        assert.deepEqual(preset, ["/home/dev/venv.sh"]);
+
+        const nestedServer = yield* captureBashEnvFiles([], serverBaseDir, {
+          environment: { CLAUDE_ENV_FILE: "/outer/userdata/t3-claude-bash-env.sh" },
+        });
+        assert.deepEqual(nestedServer, [envFile]);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerAdapterTest, ProviderInstallationGate.layer))),
+  );
 });

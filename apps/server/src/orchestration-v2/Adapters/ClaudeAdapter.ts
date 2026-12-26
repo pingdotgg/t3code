@@ -19905,6 +19905,36 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   });
 });
 
+const CLAUDE_BASH_ENV_FILE_NAME = "t3-claude-bash-env.sh";
+const CLAUDE_BASH_ENV_SCRIPT = "exec 0</dev/null\n";
+
+// The SDK's stdin pipe stays open for the whole session, so a Bash command
+// reading it would wait for the tool timeout.
+const withClaudeBashStdinClosed = Effect.fn("withClaudeBashStdinClosed")(function* (
+  environment: NodeJS.ProcessEnv,
+  stateDir: string,
+) {
+  // PowerShell drops the whole session environment when CLAUDE_ENV_FILE holds a non-assignment.
+  if ((yield* HostProcess.Platform) === "win32") return environment;
+  const path = yield* Path.Path;
+  const presetEnvFile = environment.CLAUDE_ENV_FILE;
+  // A server started from a T3 Claude session inherits the outer server's file, which may go away.
+  if (presetEnvFile && path.basename(presetEnvFile) !== CLAUDE_BASH_ENV_FILE_NAME) {
+    return environment;
+  }
+  const envFile = path.join(stateDir, CLAUDE_BASH_ENV_FILE_NAME);
+  const fileSystem = yield* FileSystem.FileSystem;
+  // Not atomic: the first send waits for this, and a torn read only leaves one command's stdin open.
+  return yield* fileSystem.writeFileString(envFile, CLAUDE_BASH_ENV_SCRIPT).pipe(
+    Effect.as({ ...environment, CLAUDE_ENV_FILE: envFile }),
+    Effect.catch((cause) =>
+      Effect.logWarning("orchestration-v2.claude-bash-env-unwritable", { envFile, cause }).pipe(
+        Effect.as(environment),
+      ),
+    ),
+  );
+});
+
 export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
   function* (
     input: ProviderAdapterDriverCreateInput<ClaudeSettings>,
@@ -19926,7 +19956,10 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       environment,
       hostEnvironment,
     );
-    const claudeEnvironment = yield* makeClaudeEnvironment(config, baseEnvironment);
+    const claudeEnvironment = yield* withClaudeBashStdinClosed(
+      yield* makeClaudeEnvironment(config, baseEnvironment),
+      serverConfig.stateDir,
+    );
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
     const binaryPath = yield* resolveClaudeSdkExecutablePath(
