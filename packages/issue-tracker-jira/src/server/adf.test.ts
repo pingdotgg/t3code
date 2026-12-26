@@ -33,6 +33,15 @@ describe("adf", () => {
     ]);
   });
 
+  it("keeps footnote labels with their references and definitions as plain text", () => {
+    const document = markdownToAdf(
+      "**Retry[^API]** or wait[^2].\n\n[^API]: Check *limits*.\n\n[^2]:\n    - Pause",
+    );
+    expect(adfToMarkdown(document)).toBe(
+      "**Retry\\[^API\\]** or wait\\[^2\\].\n\n\\[^API\\]: Check *limits*.\n\n\\[^2\\]:\n\n- Pause",
+    );
+  });
+
   it("reads what markdown cannot say as text and reports it as unwritable", () => {
     const text = (value: string) => ({ type: "text", text: value });
     const paragraph = (value: string) => ({ type: "paragraph", content: [text(value)] });

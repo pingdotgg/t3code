@@ -279,8 +279,12 @@ interface Mdast {
   readonly url?: string;
   readonly alt?: string | null;
   readonly identifier?: string;
+  readonly label?: string;
   readonly children?: ReadonlyArray<Mdast>;
 }
+
+// Keep both ends of a footnote as text, with the label's original capitalization.
+const footnoteMarker = (node: Mdast) => `[^${node.label ?? node.identifier ?? ""}]`;
 
 type Mark = NonNullable<AdfNode["marks"]>[number];
 
@@ -353,6 +357,18 @@ function toBlocks(node: Mdast, nested: boolean): AdfNode[] {
   switch (node.type) {
     case "paragraph":
       return [paragraph(node)];
+    case "footnoteDefinition": {
+      const label = `${footnoteMarker(node)}:`;
+      const children = node.children ?? [];
+      const first = children[0];
+      const startsWithParagraph = first?.type === "paragraph";
+      return [
+        startsWithParagraph
+          ? paragraph(first, `${label} `)
+          : { type: "paragraph", content: text(label, []) },
+        ...children.slice(startsWithParagraph ? 1 : 0).flatMap((child) => toBlocks(child, nested)),
+      ];
+    }
     case "heading":
       return nested
         ? [paragraph(node)]
@@ -425,6 +441,25 @@ function toBlocks(node: Mdast, nested: boolean): AdfNode[] {
   }
 }
 
+// Keep a reference in the same text run as its neighbors. Separate bold runs would read
+// back as `**word****[^1]**`, leaving literal asterisks on the next edit.
+function inlineFootnotes(children: ReadonlyArray<Mdast>): ReadonlyArray<Mdast> {
+  if (!children.some((child) => child.type === "footnoteReference")) return children;
+  const result: Mdast[] = [];
+  let pending = "";
+  for (const child of children) {
+    if (child.type === "text") pending += child.value ?? "";
+    else if (child.type === "footnoteReference") pending += footnoteMarker(child);
+    else {
+      if (pending) result.push({ type: "text", value: pending });
+      pending = "";
+      result.push(child);
+    }
+  }
+  if (pending) result.push({ type: "text", value: pending });
+  return result;
+}
+
 /** ADF has no link definitions, so a reference becomes the link it names; the first one wins. */
 function inlineReferences(root: Mdast): Mdast {
   const urls = new Map<string, string>();
@@ -440,7 +475,9 @@ function inlineReferences(root: Mdast): Mdast {
     return {
       ...node,
       ...(type !== null && url !== undefined ? { type, url } : {}),
-      ...(node.children === undefined ? {} : { children: node.children.map(resolve) }),
+      ...(node.children === undefined
+        ? {}
+        : { children: inlineFootnotes(node.children).map(resolve) }),
     };
   };
   collect(root);
