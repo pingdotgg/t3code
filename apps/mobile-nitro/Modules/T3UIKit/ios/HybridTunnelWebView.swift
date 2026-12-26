@@ -6,8 +6,8 @@ internal import UIKit
 internal import WebKit
 
 // apps/mobile/modules/t3-preview-tunnel/ios/T3TunnelWebView.swift behind a HybridView: the same
-// proxy, data store and loopback stand-in, with Nitro callbacks in place of Expo events.
-// T3SocksListener.swift is linked from that module unchanged.
+// proxy and data store, with Nitro callbacks in place of Expo events. T3SocksListener.swift,
+// which also holds the loopback stand-ins, is linked from that module unchanged.
 
 final class HybridTunnelWebView: HybridTunnelWebViewSpec {
   typealias AllowedChildrenType = Never
@@ -368,8 +368,8 @@ private final class T3EnvironmentProxy {
     var proxy = ProxyConfiguration(
       socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: proxyPort)!)
     )
-    // Only the stand-in host belongs to the environment; everything else loads directly.
-    proxy.matchDomains = [T3Loopback.standInHost]
+    // Only the stand-in hosts belong to the environment; everything else loads directly.
+    proxy.matchDomains = T3Loopback.hosts.map { $0.standIn }
     proxy.allowFailover = false
     store.proxyConfigurations = [proxy]
     dataStore = store
@@ -440,38 +440,4 @@ private final class T3EnvironmentProxy {
 
 private struct WeakTunnelView {
   weak var view: TunnelHostView?
-}
-
-/// Real iPhones never send loopback addresses to a webview's proxy (the simulator does), so the
-/// view loads them under a stand-in host the proxy does carry, and shows `localhost` instead.
-/// It is as long as `localhost`, so the proxy can swap the two in plain HTTP without
-/// changing a message's length.
-enum T3Loopback {
-  static let standInHost = "t3lo.test"
-
-  static func isLoopbackHost(_ host: String) -> Bool {
-    let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-    if host == "localhost" || host.hasSuffix(".localhost") { return true }
-    if let address = IPv4Address(host) { return address.rawValue.first == 127 }
-    if let address = IPv6Address(host) { return address.isLoopback }
-    return false
-  }
-
-  static func standIn(_ url: URL) -> URL {
-    guard let host = url.host(percentEncoded: false), isLoopbackHost(host) else { return url }
-    return replacingHost(url, with: standInHost)
-  }
-
-  static func shown(_ url: URL) -> URL {
-    guard url.host(percentEncoded: false)?.lowercased() == standInHost else { return url }
-    return replacingHost(url, with: "localhost")
-  }
-
-  private static func replacingHost(_ url: URL, with host: String) -> URL {
-    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-      return url
-    }
-    components.host = host
-    return components.url ?? url
-  }
 }

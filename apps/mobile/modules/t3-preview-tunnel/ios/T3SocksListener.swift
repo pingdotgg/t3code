@@ -98,14 +98,14 @@ private func socksReply(_ code: UInt8) -> Data { Data([5, code, 0, 1, 0, 0, 0, 0
 private func isLoopbackName(_ name: String) -> Bool {
   let name = name.lowercased()
   if name == "localhost" || name.hasSuffix(".localhost") { return true }
-  if name == T3Loopback.standInHost { return true }
+  if T3Loopback.hosts.contains(where: { $0.standIn == name }) { return true }
   if let address = IPv4Address(name) { return address.rawValue.first == 127 }
   if let address = IPv6Address(name) { return address.isLoopback }
   return false
 }
 
 private enum SocksRequest {
-  case connect(port: UInt16, consumed: Int)
+  case connect(port: UInt16, numeric: Bool, consumed: Int)
   case refuse(UInt8)
 }
 
@@ -124,14 +124,20 @@ private func parseConnect(_ data: [UInt8]) -> SocksRequest? {
   guard data[0] == 5, data[1] == 1 else { return .refuse(replyCommandNotSupported) }
   let host = Array(data[4..<(4 + hostLength)])
   let loopback: Bool
+  var numeric = false
   switch data[3] {
-  case 1: loopback = host[0] == 127
+  case 1:
+    loopback = host[0] == 127
+    numeric = host == [127, 0, 0, 1]
   case 4: loopback = IPv6Address(Data(host))?.isLoopback ?? false
-  default: loopback = isLoopbackName(String(decoding: host.dropFirst(), as: UTF8.self))
+  default:
+    let name = String(decoding: host.dropFirst(), as: UTF8.self).lowercased()
+    loopback = isLoopbackName(name)
+    numeric = name == T3Loopback.numeric.real || name == T3Loopback.numeric.standIn
   }
   guard loopback else { return .refuse(replyNotAllowed) }
   let port = UInt16(data[end - 2]) << 8 | UInt16(data[end - 1])
-  return .connect(port: port, consumed: end)
+  return .connect(port: port, numeric: numeric, consumed: end)
 }
 
 private final class T3SocksConnection {
@@ -144,9 +150,12 @@ private final class T3SocksConnection {
   private var greeted = false
   private var tunnel: URLSessionWebSocketTask?
   private var closed = false
-  // Plain HTTP only: the page names the stand-in host, the environment's servers expect localhost.
-  private var toServer = T3HostSwap(from: T3Loopback.standInHost, to: "localhost")
-  private var toPage = T3HostSwap(from: "localhost", to: T3Loopback.standInHost)
+  // Plain HTTP only: the page names a stand-in host, the environment's servers expect the real one.
+  private var toServer = T3HostSwap(T3Loopback.hosts.map { (from: $0.standIn, to: $0.real) })
+  // Only a connection to `127.0.0.1` swaps that address; other pages keep it where they print it.
+  private var toPage = T3HostSwap([
+    (from: T3Loopback.localhost.real, to: T3Loopback.localhost.standIn)
+  ])
 
   init(
     connection: NWConnection,
@@ -210,8 +219,11 @@ private final class T3SocksConnection {
       case .refuse(let code):
         T3TunnelDiagnostics.shared.note { $0.refused = "\(code)" }
         finish(socksReply(code))
-      case .connect(let port, let consumed):
+      case .connect(let port, let numeric, let consumed):
         received.removeFirst(consumed)
+        if numeric {
+          toPage = T3HostSwap(T3Loopback.hosts.map { (from: $0.real, to: $0.standIn) })
+        }
         T3TunnelDiagnostics.shared.note { $0.asked += 1 }
         requestAccess { [weak self] url in
           T3TunnelDiagnostics.shared.note { url == nil ? ($0.denied += 1) : ($0.granted += 1) }
@@ -327,19 +339,28 @@ private final class T3SocksConnection {
   }
 }
 
-/// Swaps one string for another of the same length within each chunk. Holding back a partial
+/// Swaps each host for another of the same length within each chunk. Holding back a partial
 /// match could stall a reply ending in its first letters, so one split across chunks is missed;
 /// the Host header always arrives whole.
 struct T3HostSwap {
-  private let from: [UInt8]
-  private let to: [UInt8]
+  private static let length = 9
+  private let pairs: [(from: [UInt8], to: [UInt8], isAddress: Bool)]
+  /// Whether a byte starts one of the hosts, so the scan does one lookup for most bytes.
+  private let starts: [Bool]
   private(set) var isDecided = false
   private(set) var isEnabled = false
 
-  init(from: String, to: String) {
-    self.from = Array(from.utf8)
-    self.to = Array(to.utf8)
-    precondition(self.from.count == self.to.count, "a swap must keep message lengths")
+  init(_ pairs: [(from: String, to: String)]) {
+    self.pairs = pairs.map { pair in
+      let from = Array(pair.from.utf8)
+      let to = Array(pair.to.utf8)
+      precondition(
+        from.count == Self.length && to.count == Self.length, "a swap must keep message lengths")
+      return (from, to, pair.from == T3Loopback.numeric.real)
+    }
+    var starts = [Bool](repeating: false, count: 256)
+    for pair in self.pairs { starts[Int(pair.from[0])] = true }
+    self.starts = starts
   }
 
   mutating func decide(_ enabled: Bool) {
@@ -348,17 +369,89 @@ struct T3HostSwap {
   }
 
   func apply(_ data: Data) -> Data {
-    var bytes = [UInt8](data)
-    var index = 0
-    while index + from.count <= bytes.count {
-      if bytes[index..<(index + from.count)].elementsEqual(from) {
-        bytes.replaceSubrange(index..<(index + from.count), with: to)
-        index += from.count
-      } else {
-        index += 1
+    var data = data
+    data.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+      let bytes = raw.bindMemory(to: UInt8.self)
+      let last = bytes.count - Self.length
+      starts.withUnsafeBufferPointer { starts in
+        var index = 0
+        while index <= last {
+          if starts[Int(bytes[index])], let to = match(bytes, at: index) {
+            for offset in 0..<Self.length { bytes[index + offset] = to[offset] }
+            index += Self.length
+          } else {
+            index += 1
+          }
+        }
       }
     }
-    return Data(bytes)
+    return data
+  }
+
+  private func match(_ bytes: UnsafeMutableBufferPointer<UInt8>, at index: Int) -> [UInt8]? {
+    for pair in pairs where bytes[index] == pair.from[0] {
+      var offset = 1
+      while offset < Self.length, bytes[index + offset] == pair.from[offset] { offset += 1 }
+      guard offset == Self.length else { continue }
+      if pair.isAddress && !Self.isWholeAddress(bytes, at: index) { continue }
+      return pair.to
+    }
+    return nil
+  }
+
+  /// `127.0.0.10`, `10.127.0.0.1` and `127.0.0.1.nip.io` are other addresses.
+  private static func isWholeAddress(_ bytes: UnsafeMutableBufferPointer<UInt8>, at index: Int)
+    -> Bool
+  {
+    let isDigit = { (byte: UInt8) in byte >= 0x30 && byte <= 0x39 }
+    let isLetter = { (byte: UInt8) in (byte | 0x20) >= 0x61 && (byte | 0x20) <= 0x7a }
+    let dot = UInt8(ascii: ".")
+    if index > 0, isDigit(bytes[index - 1]) || bytes[index - 1] == dot { return false }
+    let end = index + length
+    guard end < bytes.count else { return true }
+    if isDigit(bytes[end]) { return false }
+    if bytes[end] == dot, end + 1 < bytes.count {
+      return !isDigit(bytes[end + 1]) && !isLetter(bytes[end + 1])
+    }
+    return true
+  }
+}
+
+/// Real iPhones never send loopback addresses to a webview's proxy (the simulator does), so the
+/// views load them under a stand-in host the proxy does carry, and show the real one instead.
+/// `127.0.0.1` has its own, so a server that checks Host sees the address that was opened; every
+/// other loopback host is `localhost`. A stand-in is as long as its host, so the proxy can swap
+/// the two in plain HTTP without changing a message's length.
+enum T3Loopback {
+  static let localhost = (real: "localhost", standIn: "t3lo.test")
+  static let numeric = (real: "127.0.0.1", standIn: "t3ip.test")
+  static let hosts = [localhost, numeric]
+
+  static func isLoopbackHost(_ host: String) -> Bool {
+    let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    if host == "localhost" || host.hasSuffix(".localhost") { return true }
+    if let address = IPv4Address(host) { return address.rawValue.first == 127 }
+    if let address = IPv6Address(host) { return address.isLoopback }
+    return false
+  }
+
+  static func standIn(_ url: URL) -> URL {
+    guard let host = url.host(percentEncoded: false), isLoopbackHost(host) else { return url }
+    return replacingHost(url, with: (host == numeric.real ? numeric : localhost).standIn)
+  }
+
+  static func shown(_ url: URL) -> URL {
+    let host = url.host(percentEncoded: false)?.lowercased()
+    guard let real = hosts.first(where: { $0.standIn == host })?.real else { return url }
+    return replacingHost(url, with: real)
+  }
+
+  private static func replacingHost(_ url: URL, with host: String) -> URL {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+      return url
+    }
+    components.host = host
+    return components.url ?? url
   }
 }
 
