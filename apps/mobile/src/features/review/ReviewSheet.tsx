@@ -6,7 +6,11 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { getReviewSectionIdForCheckpoint, type ReviewSectionItem } from "./reviewModel";
+import {
+  getReviewSectionIdForCheckpoint,
+  LATEST_TURN_SECTION_ID,
+  type ReviewSectionItem,
+} from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
 import {
@@ -172,7 +176,8 @@ function ReviewHeader(
                             id: `section:${section.id}`,
                             title: section.title,
                             subtitle: section.subtitle ?? undefined,
-                            selected: section.id === props.selectedSection?.id,
+                            selected:
+                              !props.followsLatestTurn && section.id === props.selectedSection?.id,
                             onPress: () => props.onSelectSection(section.id),
                           })),
                         },
@@ -540,13 +545,17 @@ export function ReviewSheet(props: ReviewSheetProps) {
     sections: reviewSections,
     selectedSectionId: selectedSection?.id ?? null,
   });
+  const followsLatestTurn =
+    selectedSection?.kind === "turn" && selectedSection.id !== reviewCache.selectedSectionId;
+  // Shared by every turn Latest turn moves through, so the filter follows with it.
+  const repositoryScope = followsLatestTurn ? LATEST_TURN_SECTION_ID : selectedSection?.id;
   const [repositorySelection, setRepositorySelection] = useState<{
-    readonly sectionId: string;
+    readonly scope: string;
     readonly key: string;
   } | null>(null);
   const repositoryGroups = selectedSection?.repositoryGroups;
   const selectedRepository =
-    repositorySelection !== null && repositorySelection.sectionId === selectedSection?.id
+    repositorySelection !== null && repositorySelection.scope === repositoryScope
       ? (repositoryGroups?.find((group) => group.key === repositorySelection.key) ?? null)
       : null;
   // A file link's Open diff names a file of one turn; it stays shown even as a hidden test file.
@@ -678,7 +687,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const handleSelectRepository = (key: string | null) => {
     commentSelection.clearSelection();
     setRepositorySelection(
-      key === null || !selectedSection ? null : { sectionId: selectedSection.id, key },
+      key === null || repositoryScope === undefined ? null : { scope: repositoryScope, key },
     );
   };
   const handleSelectFile = async (fileId: string | null) => {
@@ -856,9 +865,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         androidSubtitle={androidHeaderSubtitle}
         selectedThreadCwd={selectedThreadCwd}
         sectionMenu={sectionMenu}
-        followsLatestTurn={
-          selectedSection?.kind === "turn" && selectedSection.id !== reviewCache.selectedSectionId
-        }
+        followsLatestTurn={followsLatestTurn}
         selectedSection={selectedSection}
         showSectionToolbar={showSectionToolbar}
         showChangedFilesToggle={showChangedFilesToggle}

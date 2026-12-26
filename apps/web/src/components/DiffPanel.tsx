@@ -1437,7 +1437,7 @@ export default function DiffPanel({
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
                   <DropdownMenuRadioGroup
-                    value={selectedTurnValue}
+                    value={selectedScopeValue}
                     onValueChange={selectScopeValue}
                   >
                     {orderedTurnDiffSummaries.map((summary) => {
