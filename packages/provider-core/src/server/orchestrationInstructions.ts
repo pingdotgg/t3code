@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- prompts are wrapped synchronously; Crypto.digest is effectful.
+import * as NodeCrypto from "node:crypto";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
@@ -133,6 +135,17 @@ export function t3AcpInstructions(state: T3AcpInstructionState): string {
   ].join("\n\n");
 }
 
+const T3_REQUEST_OPEN = "<user_request>\n";
+const T3_REQUEST_CLOSE = "\n</user_request>\n\n<t3_code_instructions>\n";
+const T3_INSTRUCTIONS_CLOSE = "\n</t3_code_instructions>";
+
+/**
+ * Ends the guidance with its digest. Replay can then tell T3's block from one a user pasted and
+ * edited, also after an update changes the guidance.
+ */
+const signed = (guidance: string) =>
+  `${guidance}\n\n[T3 Code ${NodeCrypto.createHash("sha256").update(guidance).digest("hex").slice(0, 16)}]`;
+
 /**
  * ACP lacks system/developer fields; inject context on first prompt and tool/mode changes.
  * The request goes first: Antigravity's compaction keeps only the start of each user message.
@@ -151,18 +164,10 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-  return `<user_request>\n${input.prompt}\n</user_request>\n\n<t3_code_instructions>\n${t3AcpInstructions(input.state)}\n</t3_code_instructions>`;
+  return `${T3_REQUEST_OPEN}${input.prompt}${T3_REQUEST_CLOSE}${signed(t3AcpInstructions(input.state))}${T3_INSTRUCTIONS_CLOSE}`;
 }
 
 const T3_PROMPT_START = /^<(?:user_request|t3_code(?:_orchestration)?_instructions)>/;
-const T3_REQUEST_OPEN = "<user_request>\n";
-const T3_INSTRUCTIONS_CLOSE = "</t3_code_instructions>";
-// The whole mode text identifies T3's envelope, so a user's own tags stay. Agents replay old
-// prompts: when a mode text changes, keep the previous wording here.
-const T3_REQUEST_CLOSES = [
-  T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-  T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS,
-].map((mode) => `\n</user_request>\n\n<t3_code_instructions>\n${mode}\n`);
 // Instructions-first: Cursor's envelope, and ACP conversations from before the request went first.
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
   /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/d;
@@ -200,17 +205,16 @@ function isT3RuntimeBlock(text: string): boolean {
 /** The request in T3's request-first envelope; the last close wins because a request can quote an envelope. */
 function requestFirstRange(text: string): readonly [start: number, end: number] | undefined {
   if (!text.startsWith(T3_REQUEST_OPEN)) return undefined;
-  const [end, close] = T3_REQUEST_CLOSES.map(
-    (close) => [text.lastIndexOf(close), close] as const,
-  ).reduce((last, next) => (next[0] > last[0] ? next : last));
+  const end = text.lastIndexOf(T3_REQUEST_CLOSE);
   if (end < T3_REQUEST_OPEN.length) return undefined;
-  const afterMode = text.slice(end + close.length);
-  if (!afterMode.startsWith(T3_INSTRUCTIONS_CLOSE) && !afterMode.startsWith("\n## T3 Code ")) {
+  const block = text.slice(end + T3_REQUEST_CLOSE.length);
+  const blockEnd = block.indexOf(T3_INSTRUCTIONS_CLOSE);
+  if (blockEnd === -1) return undefined;
+  const guidanceEnd = block.lastIndexOf("\n\n[T3 Code ", blockEnd);
+  if (guidanceEnd === -1 || block.slice(0, blockEnd) !== signed(block.slice(0, guidanceEnd))) {
     return undefined;
   }
-  const instructionsEnd = afterMode.indexOf(T3_INSTRUCTIONS_CLOSE);
-  if (instructionsEnd === -1) return undefined;
-  const rest = afterMode.slice(instructionsEnd + T3_INSTRUCTIONS_CLOSE.length).trimStart();
+  const rest = block.slice(blockEnd + T3_INSTRUCTIONS_CLOSE.length).trimStart();
   return rest === "" || isT3RuntimeBlock(rest) ? [T3_REQUEST_OPEN.length, end] : undefined;
 }
 

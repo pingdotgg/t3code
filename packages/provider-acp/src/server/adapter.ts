@@ -2663,9 +2663,10 @@ const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): s
   if (uncut === undefined) return stripT3PromptInstructions(text);
   // The cut can clip a quoted block or split a real one, so only the uncut text can be judged.
   const [start, end] = t3UserTextRange(uncut.text);
-  const shown = text.slice(shownOffset(uncut.parts, start), shownOffset(uncut.parts, end));
-  // Text ahead of the request uses up display limit, and a cut chunk leaves a hole before the next.
   const recovered = boundedContentText(uncut.text.slice(start, end));
+  if (recovered.length === end - start) return recovered;
+  // Chunks are cut one by one, so together they can show more, unless a cut left a hole.
+  const shown = text.slice(shownOffset(uncut.parts, start), shownOffset(uncut.parts, end));
   return shown.length > recovered.length && uncut.text.startsWith(shown, start) ? shown : recovered;
 };
 
