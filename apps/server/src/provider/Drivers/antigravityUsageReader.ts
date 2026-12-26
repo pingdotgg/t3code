@@ -285,6 +285,46 @@ class AntigravityDatabaseDecodeError extends Schema.TaggedError<AntigravityDatab
   }
 }
 
+const readErrorProperty = (value: object, key: string): unknown => {
+  try {
+    return (value as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+};
+
+// Reading a database with a hot rollback journal fails on a read-only connection because SQLite
+// must write to roll the journal back before the first query can run.
+function isRollbackRequiredError(cause: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = cause;
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (typeof current === "string") {
+      return current.toLowerCase().includes("attempt to write a readonly database");
+    }
+    if (typeof current !== "object") return false;
+    const errcode = readErrorProperty(current, "errcode");
+    if (typeof errcode === "number" && (errcode === 775 || errcode === 776)) return true;
+    const message = readErrorProperty(current, "message");
+    if (
+      typeof message === "string" &&
+      message.toLowerCase().includes("attempt to write a readonly database")
+    ) {
+      return true;
+    }
+    const errstr = readErrorProperty(current, "errstr");
+    if (
+      typeof errstr === "string" &&
+      errstr.toLowerCase().includes("attempt to write a readonly database")
+    ) {
+      return true;
+    }
+    current = readErrorProperty(current, "cause");
+  }
+  return false;
+}
+
 /** Bound each turn by rows and blob bytes; blobs over INLINE_BLOB_BYTES are fetched alone by rowid. */
 const GENERATION_BATCH_ROWS = 64;
 const STEP_BATCH_ROWS = 256;
@@ -536,11 +576,17 @@ export interface AntigravityUsageFile {
   readonly records: readonly UsageRecord[];
 }
 
+export interface AntigravityDatabaseError {
+  readonly path: string;
+  readonly rollbackRequired: boolean;
+}
+
 export interface AntigravityResolvedSnapshot {
   readonly rootsKey: string;
   readonly signature: string;
   readonly files: readonly AntigravityUsageFile[];
   readonly errors: readonly string[];
+  readonly databaseErrors: readonly AntigravityDatabaseError[];
   readonly existingDirs: ReadonlySet<string>;
 }
 
@@ -968,6 +1014,7 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
     return {
       files: filterFilesBySinceMs(cache.resolved.files, sinceMs),
       errors: cache.resolved.errors,
+      databaseErrors: cache.resolved.databaseErrors,
       existingDirs: cache.resolved.existingDirs,
     };
   }
@@ -1012,6 +1059,7 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
   return {
     files: filterFilesBySinceMs(files, sinceMs),
     errors: [] as readonly string[],
+    databaseErrors: [] as readonly AntigravityDatabaseError[],
     existingDirs,
   };
 });
@@ -1030,6 +1078,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       : conversationsDirectories;
   const rootsKey = roots.join("\0");
   const errors: string[] = [];
+  const databaseErrors: AntigravityDatabaseError[] = [];
   const existingDirs = new Set<string>();
   const visited = new Set<string>();
   const discovered: DiscoveredDb[] = [];
@@ -1174,6 +1223,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   for (const item of statted) {
     if (item.fingerprint === null) {
       errors.push(item.path);
+      databaseErrors.push({ path: item.path, rollbackRequired: false });
       allCacheHit = false;
       if (cache?.databases.delete(item.canonical)) cache.dirty = true;
       continue;
@@ -1190,8 +1240,12 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         item.mtimeMs,
       ).pipe(
         Effect.map((value) => ({ ok: true as const, value })),
-        Effect.catch(() => {
+        Effect.catch((error) => {
           errors.push(item.path);
+          databaseErrors.push({
+            path: item.path,
+            rollbackRequired: isRollbackRequiredError(error),
+          });
           return Effect.succeed({ ok: false as const });
         }),
       );
@@ -1245,6 +1299,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     return {
       files: filterFilesBySinceMs(cache.resolved.files, sinceMs),
       errors: cache.resolved.errors,
+      databaseErrors: cache.resolved.databaseErrors,
       existingDirs,
     };
   }
@@ -1257,8 +1312,14 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       signature,
       files: allFiles,
       errors: [...errors],
+      databaseErrors: [...databaseErrors],
       existingDirs,
     };
   }
-  return { files: filterFilesBySinceMs(allFiles, sinceMs), errors, existingDirs };
+  return {
+    files: filterFilesBySinceMs(allFiles, sinceMs),
+    errors,
+    databaseErrors,
+    existingDirs,
+  };
 });

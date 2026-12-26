@@ -1,5 +1,6 @@
+import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -710,6 +711,74 @@ describe("readAntigravityUsage", () => {
         records(yield* readAntigravityUsageFromCache([dir], 0, reloaded)),
         before,
       );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("classifies readonly rollback failures separately from malformed database errors", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.realPath(yield* tempDir);
+      const healthyDb = path.join(dir, "a-healthy.db");
+      const malformedDb = path.join(dir, "b-malformed.db");
+      const rollbackDb = path.join(dir, "c-rollback.db");
+      const rollbackCodeDb = path.join(dir, "d-rollback-code.db");
+      const stamp = protoNumber(1, 1780000000);
+      const usage = [...protoNumber(2, 50), ...protoNumber(3, 10), ...protoText(11, "r-ok")];
+      const generation = protoBytes(1, [
+        ...protoBytes(4, usage),
+        ...protoText(19, "Gemini 3 Pro"),
+        ...protoBytes(9, protoBytes(4, stamp)),
+      ]);
+
+      yield* seedDatabase(healthyDb, (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, new Uint8Array(generation)]);
+        }),
+      );
+      yield* seedDatabase(malformedDb, (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, 1]);
+        }),
+      );
+      yield* seedDatabase(rollbackDb, (db) => createTables(db));
+      yield* seedDatabase(rollbackCodeDb, (db) => createTables(db));
+
+      const prepare = NodeSqlite.DatabaseSync.prototype.prepare;
+      const spy = vi
+        .spyOn(NodeSqlite.DatabaseSync.prototype, "prepare")
+        .mockImplementation(function (this: NodeSqlite.DatabaseSync, sql: string) {
+          if (sql.includes("sqlite_master")) {
+            const location = this.location();
+            if (location === rollbackDb) {
+              throw new Error("attempt to write a readonly database");
+            }
+            if (location === rollbackCodeDb) {
+              throw Object.assign(new Error("SQLITE_READONLY_ROLLBACK"), { errcode: 776 });
+            }
+          }
+          return Reflect.apply(prepare, this, [sql]);
+        });
+
+      const cache = makeAntigravityUsageCache();
+      const result = yield* readAntigravityUsage(dir, 0, cache).pipe(
+        Effect.ensuring(Effect.sync(() => spy.mockRestore())),
+      );
+
+      assert.strictEqual(records(result).length, 1);
+      assert.strictEqual(records(result)[0]?.sessionId, "a-healthy");
+      assert.deepStrictEqual(result.errors, [malformedDb, rollbackDb, rollbackCodeDb]);
+      assert.deepStrictEqual(result.databaseErrors, [
+        { path: malformedDb, rollbackRequired: false },
+        { path: rollbackDb, rollbackRequired: true },
+        { path: rollbackCodeDb, rollbackRequired: true },
+      ]);
+
+      const cached = yield* readAntigravityUsageFromCache([dir], 0, cache);
+      assert.deepStrictEqual(cached.errors, result.errors);
+      assert.deepStrictEqual(cached.databaseErrors, result.databaseErrors);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

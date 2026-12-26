@@ -26,6 +26,7 @@ import * as Semaphore from "effect/Semaphore";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
+  type AntigravityDatabaseError,
   antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
@@ -35,6 +36,8 @@ import {
 } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
+const ROLLBACK_REQUIRED_MESSAGE =
+  "Some Antigravity history could not be read: a database has an unresolved recovery journal. Open the conversation database once in a writable SQLite client (or restart the Antigravity app that owns it) to let SQLite roll it back.";
 const decodeCacheFile = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
 );
@@ -186,6 +189,7 @@ const make = Effect.gen(function* () {
         readonly records: readonly import("@t3tools/provider-core/server/usage").UsageRecord[];
       }[];
       readonly errors: readonly string[];
+      readonly databaseErrors: readonly AntigravityDatabaseError[];
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
@@ -193,8 +197,11 @@ const make = Effect.gen(function* () {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
       const exists = result.existingDirs.has(dir);
-      const failed = result.errors.some(
-        (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
+      const matchesDir = (errorPath: string) =>
+        errorPath === dir || errorPath.startsWith(`${dir}${path.sep}`);
+      const failed = result.errors.some(matchesDir);
+      const rollbackRequired = result.databaseErrors.some(
+        (error) => error.rollbackRequired && matchesDir(error.path),
       );
       const filesForDir =
         !exists && !failed ? null : result.files.filter((file) => file.root === dir);
@@ -204,7 +211,13 @@ const make = Effect.gen(function* () {
         dir,
         files: filesForDir,
         status: failed ? "partial" : "ok",
-        ...(failed ? { message: "Some Antigravity history could not be read." } : {}),
+        ...(failed
+          ? {
+              message: rollbackRequired
+                ? ROLLBACK_REQUIRED_MESSAGE
+                : "Some Antigravity history could not be read.",
+            }
+          : {}),
         ...(markRefreshing && hasRecords ? { refreshing: true as const } : {}),
       });
     }
