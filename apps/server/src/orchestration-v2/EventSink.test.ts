@@ -107,7 +107,7 @@ it.effect(
       const messageId = MessageId.make("message:reply");
       const itemId = TurnItemId.make("item:reply");
       yield* sink.write({ events: [threadCreatedEvent("created", makeThread(threadId, now))] });
-      const prefix = "First paragraph.\n\n".repeat(512);
+      const prefix = "First paragraph.\n\n".repeat(1024);
       const rewritten = "B" + prefix.slice(1);
       for (const [index, text] of [
         prefix,
@@ -143,12 +143,26 @@ it.effect(
         const projection = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"]);
         assert.deepEqual(projection.messages, [message]);
         assert.deepEqual(projection.turnItems, [item]);
+        const padding = yield* sql<{ bytes: number | null }>`
+          SELECT length(reply_padding) AS bytes FROM orchestration_v2_projection_messages
+          WHERE message_id = ${messageId}
+          UNION ALL
+          SELECT length(reply_padding) FROM orchestration_v2_projection_turn_items
+          WHERE turn_item_id = ${itemId}
+        `;
+        for (const { bytes } of padding) {
+          if (streaming) assert.isTrue(bytes !== null && bytes >= 0 && bytes < 8192);
+          else assert.isNull(bytes);
+        }
       }
     }).pipe(
       Effect.provide(layerTest),
       Effect.provideService(
         ConfigProvider.ConfigProvider,
-        ConfigProvider.fromUnknown({ T3CODE_COMPACT_REPLY_EVENTS: true }),
+        ConfigProvider.fromUnknown({
+          T3CODE_COMPACT_REPLY_EVENTS: true,
+          T3CODE_PAD_REPLY_PROJECTIONS: true,
+        }),
       ),
     ),
 );
