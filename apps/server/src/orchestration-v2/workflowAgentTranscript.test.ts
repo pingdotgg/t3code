@@ -11,6 +11,7 @@ import {
   initialWorkflowAgentTranscriptCursor,
   readWorkflowAgentTranscript,
 } from "./workflowAgentTranscript.ts";
+import { readContainedWorkflowFile } from "./workflowFileRead.ts";
 
 const line = (value: unknown) => `${JSON.stringify(value)}\n`;
 const assistant = (uuid: string, text: string) =>
@@ -61,5 +62,137 @@ it.layer(NodeServices.layer)("readWorkflowAgentTranscript", (it) => {
       const shrunk = yield* read(replaced.cursor);
       assert.deepEqual(uuids(shrunk.lines), ["d"], "a shrunk file reads from 0");
     }),
+  );
+
+  it.effect("reads tool-result lines longer than one 512 KiB chunk and defers partial ones", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "wf-transcript-" });
+      const transcriptDir = NodePath.join(configDir, "projects", "test");
+      yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+      const file = NodePath.join(transcriptDir, "agent-a1.jsonl");
+
+      const toolUse = (id: string) =>
+        line({
+          type: "assistant",
+          uuid: `${id}-use`,
+          message: {
+            role: "assistant",
+            id,
+            content: [{ type: "tool_use", id, name: "Read", input: { file_path: `/${id}.png` } }],
+          },
+        });
+      const toolResult = (id: string, base64Length: number) =>
+        line({
+          type: "user",
+          uuid: `${id}-result`,
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: id,
+                content: [
+                  {
+                    type: "image",
+                    source: {
+                      type: "base64",
+                      media_type: "image/png",
+                      data: "A".repeat(base64Length),
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+
+      const prefix = toolUse("small") + toolResult("small", 500 * 1024) + toolUse("large");
+      const largeLine = toolResult("large", 600 * 1024);
+      const splitAt = 550 * 1024;
+      NodeFS.writeFileSync(file, prefix + largeLine.slice(0, splitAt));
+
+      const drain = (start: typeof initialWorkflowAgentTranscriptCursor) =>
+        Effect.gen(function* () {
+          let cursor = start;
+          const seen: Array<string> = [];
+          for (let drained = false; !drained;) {
+            const read = yield* readWorkflowAgentTranscript({
+              transcriptDir,
+              agentId: "a1",
+              cursor,
+              configDir,
+            });
+            seen.push(...uuids(read.lines));
+            const advanced = read.cursor.offset !== cursor.offset;
+            cursor = read.cursor;
+            drained = !read.truncated || !advanced;
+          }
+          return { cursor, seen };
+        });
+
+      // A half-written line > 512 KiB is deferred rather than skipped.
+      const beforeFlush = yield* drain(initialWorkflowAgentTranscriptCursor);
+      assert.deepEqual(beforeFlush.seen, ["small-use", "small-result", "large-use"]);
+      assert.equal(beforeFlush.cursor.offset, Buffer.byteLength(prefix));
+
+      NodeFS.appendFileSync(file, largeLine.slice(splitAt) + assistant("answer", "done"));
+      const afterFlush = yield* drain(beforeFlush.cursor);
+      assert.deepEqual(afterFlush.seen, ["large-result", "answer"]);
+      assert.equal(afterFlush.cursor.offset, NodeFS.statSync(file).size);
+    }),
+  );
+
+  it.effect(
+    "skips a single line past maxLineBytes through its newline without leaking fragments",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "wf-transcript-" });
+        const transcriptDir = NodePath.join(configDir, "projects", "test");
+        yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+        const file = NodePath.join(transcriptDir, "agent-a1.jsonl");
+
+        const tail = "after\n";
+        const drain = (
+          start: {
+            offset: number;
+            identity: { readonly dev: number; readonly ino: number } | null;
+          },
+          contents: Array<string>,
+        ) =>
+          Effect.gen(function* () {
+            let cursor = start;
+            for (let drained = false; !drained;) {
+              const read = yield* readContainedWorkflowFile({
+                path: file,
+                extension: ".jsonl",
+                byteCap: 64,
+                maxLineBytes: 128,
+                fromOffset: cursor,
+                configDir,
+              });
+              if (read.contents.length > 0) contents.push(read.contents);
+              const advanced = read.endOffset !== cursor.offset;
+              cursor = { offset: read.endOffset, identity: read.identity };
+              drained = !read.truncated || !advanced;
+            }
+            return cursor;
+          });
+
+        const contents: Array<string> = [];
+        NodeFS.writeFileSync(file, "x".repeat(178));
+        let cursor = yield* drain({ offset: 0, identity: null }, contents);
+        assert.deepEqual(contents, []);
+
+        NodeFS.appendFileSync(file, "x".repeat(15));
+        cursor = yield* drain(cursor, contents);
+        assert.deepEqual(contents, []);
+
+        NodeFS.appendFileSync(file, `${"x".repeat(50)}\n${tail}`);
+        cursor = yield* drain(cursor, contents);
+        assert.equal(cursor.offset, NodeFS.statSync(file).size);
+        assert.deepEqual(contents, [tail]);
+      }),
   );
 });
