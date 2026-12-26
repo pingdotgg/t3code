@@ -14,6 +14,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -3342,6 +3343,72 @@ describe("AntigravityAdapter workspace change", () => {
     Effect.gen(function* () {
       assert.deepEqual(yield* openAfterMove("new"), [NATIVE_SESSION_ID]);
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter empty model catalog recovery", () => {
+  // regression: #48385 an offline-booted Antigravity worker returns empty model configOptions;
+  // retrying after reconnect must restart that worker instead of failing locally forever.
+  it.effect.each(["gemini-test-low", ANTIGRAVITY_DEFAULT_MODEL] as const)(
+    "restarts an offline-booted worker with empty model configOptions on the next turn (%s)",
+    (model) =>
+      Effect.gen(function* () {
+        const emptyResult = (id: string) => ({
+          ...agyStartResult(id, { omitConfig: true }),
+          sessionSetupResult: {
+            sessionId: id,
+            modes: agyModes(),
+            models: agyModels(),
+            configOptions: [],
+          },
+        });
+        const instanceId = ProviderInstanceId.make("antigravity-test");
+        const agy = yield* openAgyHarness({
+          instanceId,
+          modelSelection: { instanceId, model },
+          runtime: (index) =>
+            index === 1 || index === 2
+              ? {
+                  configOptions: [],
+                  onLoadSession: (id) => Effect.succeed(emptyResult(id)),
+                  onResumeSession: (id) => Effect.succeed(emptyResult(id)),
+                }
+              : {},
+        });
+        assert.equal(agy.spawnCount(), 1);
+
+        // Simulate the first online worker exiting when network drops.
+        yield* agy.controller().terminate(acpTransportError("offline"));
+
+        // Turn 1 spawns replacement generation 2 while offline (empty model catalog).
+        const offlineError = yield* agy.thread.turn("Retry while offline").pipe(Effect.flip);
+        assert.equal(agy.spawnCount(), 2);
+        assert.instanceOf(offlineError, ProviderAdapter.ProviderAdapterTurnStartError);
+        const startError = offlineError as ProviderAdapter.ProviderAdapterTurnStartError;
+        assert.isTrue(startError.refusedBeforePrompt);
+        assert.equal((startError.cause as { _tag?: string })._tag, "AcpRequestError");
+        assert.equal((startError.cause as { code?: number }).code, -32603);
+
+        // A second offline retry goes through resumeThread and must keep the native session intact.
+        const offlineResumeError = yield* agy.thread.resume().pipe(Effect.flip);
+        assert.equal(agy.spawnCount(), 3);
+        assert.instanceOf(offlineResumeError, ProviderAdapter.ProviderAdapterResumeThreadError);
+        const resumeError = offlineResumeError as ProviderAdapter.ProviderAdapterResumeThreadError;
+        assert.isTrue(resumeError.nativeSessionIntact);
+        assert.equal((resumeError.cause as { _tag?: string })._tag, "AcpRequestError");
+        assert.equal((resumeError.cause as { code?: number }).code, -32603);
+
+        // Retrying after connectivity returns spawns generation 4, resumes the same session, and succeeds.
+        const resumed = yield* agy.thread.resume();
+        assert.equal(agy.spawnCount(), 4);
+        assert.equal(resumed.status, "idle");
+
+        assert.equal(
+          (yield* agy.thread.turn("Retry after reconnect")).terminal.status,
+          "completed",
+        );
+        assert.equal(agy.spawnCount(), 4);
+      }).pipe(Effect.provide(layerSession)),
   );
 });
 

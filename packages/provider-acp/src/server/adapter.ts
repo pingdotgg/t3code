@@ -849,6 +849,8 @@ export interface AcpAdapterFlavor {
   readonly restartRuntimeAfterInterrupt?: boolean;
   /** `session/cancel` leaves session-owned work (such as subagents) running; Stop also closes the session. */
   readonly closeSessionOnStop?: true;
+  /** Session configuration failures after which the agent process must be replaced. */
+  readonly restartRuntimeAfterConfigurationError?: (error: unknown) => boolean;
   /** Prompt failures after which the agent process keeps failing until replaced. */
   readonly restartRuntimeAfterPromptError?: (error: unknown) => boolean;
   readonly preserveRuntimeOnSettledInterrupt?: boolean;
@@ -10484,7 +10486,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
-        const configureSession = Effect.fnUntraced(function* (
+        const configureSessionInner = Effect.fnUntraced(function* (
           startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           modelSelection: ModelSelection,
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
@@ -10761,6 +10763,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
         });
+        const configureSession = (
+          startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+          modelSelection: ModelSelection,
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+          unsetOptionDefaults: NonNullable<ModelSelection["options"]> = [],
+        ) =>
+          configureSessionInner(
+            startResult,
+            modelSelection,
+            runtimePolicy,
+            unsetOptionDefaults,
+          ).pipe(
+            Effect.tapError((error) =>
+              flavor.restartRuntimeAfterConfigurationError?.(error) === true
+                ? requireRuntimeRestart
+                : Effect.void,
+            ),
+          );
 
         yield* configureSession(
           started,
@@ -13096,7 +13116,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     cause,
                     // The prompt is sent from a forked fiber, and its failures settle the turn
                     // instead of reaching here, so no prompt was sent when this fails.
-                    ...(refusedWithSessionIntact(cause) ? { refusedBeforePrompt: true } : {}),
+                    ...(refusedWithSessionIntact(cause) ||
+                    flavor.restartRuntimeAfterConfigurationError?.(cause) === true
+                      ? { refusedBeforePrompt: true }
+                      : {}),
                   }),
               ),
             ),
@@ -13709,6 +13732,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       providerSessionId: input.providerSessionId,
                       providerThreadId: threadInput.providerThread.id,
                       cause,
+                      ...(refusedWithSessionIntact(cause) ||
+                      flavor.restartRuntimeAfterConfigurationError?.(cause) === true
+                        ? { nativeSessionIntact: true }
+                        : {}),
                     }),
                 ),
               ),

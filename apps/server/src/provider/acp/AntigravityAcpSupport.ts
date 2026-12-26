@@ -324,6 +324,18 @@ function resolveAntigravityModel(input: {
     : legacyAntigravityFamily(listed, input.defaultModel);
 }
 
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const ANTIGRAVITY_EMPTY_MODEL_CATALOG_MESSAGE =
+  "Antigravity did not advertise any available models. Check your connection and retry.";
+
+export function isAntigravityEmptyModelCatalogError(error: unknown): boolean {
+  return (
+    isAcpRequestError(error) &&
+    error.code === -32603 &&
+    error.errorMessage === ANTIGRAVITY_EMPTY_MODEL_CATALOG_MESSAGE
+  );
+}
+
 /** Never replace a saved selection with the default returned by a cold resume. */
 export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpModelSelection")(
   function* <E>(input: {
@@ -338,13 +350,21 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     const configOptions = yield* input.runtime.getConfigOptions;
     const modelConfig = configOptions.find((option) => option.id === "model");
     const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
+    const listed = antigravityModelOptions(configOptions).map((option) => option.value);
+    if (listed.length === 0) {
+      // Offline startup leaves agy's model catalog empty; invalidParams would keep that worker alive.
+      return yield* Effect.fail(
+        input.mapError(
+          EffectAcpErrors.AcpRequestError.internalError(ANTIGRAVITY_EMPTY_MODEL_CATALOG_MESSAGE),
+        ),
+      );
+    }
     const resolved = resolveAntigravityModel({
       configOptions,
       model: input.model,
       defaultModel: input.defaultModel,
     });
     if (resolved === undefined) return current;
-    const listed = antigravityModelOptions(configOptions).map((option) => option.value);
     const unlisted = !listed.includes(resolved);
     yield* input.runtime
       .setConfigOption("model", resolved, {
