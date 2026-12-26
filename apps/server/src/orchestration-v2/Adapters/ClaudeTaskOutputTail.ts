@@ -11,6 +11,7 @@ import * as Path from "effect/Path";
 const CLAUDE_TASK_OUTPUT_POLL_MS = 250;
 /** Bound discovery when Claude never writes the file. */
 const MAX_LOCATE_ATTEMPTS = 40;
+const FALLBACK_ROOTS_TIMEOUT_MS = 2_000;
 /** Skip ahead of fast writers; only the tail is displayed. */
 const MAX_READ_BYTES = 256 * 1024;
 
@@ -85,8 +86,14 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
   let roots: ReadonlyArray<string> = [input.root];
   let file = yield* locate({ roots, sessionId, taskId });
   if (Option.isNone(file)) {
-    // Not raced with stop: the final read needs these roots.
-    roots = [...new Set([input.root, ...(yield* input.fallbackRoots)])];
+    // Not raced with stop: the final read needs these roots. Bounded, since settling a command waits.
+    const fallbackRoots = yield* input.fallbackRoots.pipe(
+      Effect.timeoutOrElse({
+        duration: FALLBACK_ROOTS_TIMEOUT_MS,
+        orElse: () => Effect.succeed([]),
+      }),
+    );
+    roots = [...new Set([input.root, ...fallbackRoots])];
   }
   for (let attempt = 0; Option.isNone(file); attempt += 1) {
     file = yield* locate({ roots, sessionId, taskId });
