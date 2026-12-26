@@ -443,6 +443,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
     },
   },
+  socialDock: {
+    clearStorageData: () => ipcRenderer.invoke(IpcChannels.SOCIAL_DOCK_CLEAR_STORAGE_DATA_CHANNEL),
+  } satisfies DesktopBridge["socialDock"],
   preview: {
     setForwardedShortcuts: (shortcuts) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_SET_FORWARDED_SHORTCUTS_CHANNEL, shortcuts),

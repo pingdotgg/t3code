@@ -1,0 +1,153 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toastManager } from "~/components/ui/toast";
+import { useSettings } from "~/hooks/useSettings";
+import { runningThreadKeepAliveAtom } from "~/state/threads";
+import { playNotificationSound } from "~/threadNotifications";
+import { SOCIAL_DOCK_APPS, type SocialDockAppId } from "./socialDockApps";
+import { SocialDockPanel } from "./SocialDockPanel";
+
+function countRunningThreads(kept: ReadonlyMap<string, ReadonlySet<string>>): number {
+  let count = 0;
+  for (const threadIds of kept.values()) {
+    count += threadIds.size;
+  }
+  return count;
+}
+
+export function SocialDockRoot() {
+  const { settings } = useSettings();
+  const keptThreads = useAtomValue(runningThreadKeepAliveAtom);
+  const runningCount = useMemo(() => countRunningThreads(keptThreads), [keptThreads]);
+
+  const [isDockVisible, setIsDockVisible] = useState(false);
+  const [activeAppId, setActiveAppId] = useState<SocialDockAppId | null>(null);
+  const [pauseTrigger, setPauseTrigger] = useState(0);
+
+  const prevRunningCountRef = useRef(runningCount);
+
+  const sideDockEnabled = Boolean(
+    (settings as unknown as Record<string, unknown>).sideDockEnabled,
+  );
+
+  const enabledApps = useMemo(() => {
+    const record = settings as unknown as Record<string, unknown>;
+    return SOCIAL_DOCK_APPS.filter((app) => Boolean(record[app.settingKey]));
+  }, [settings]);
+
+  const activeApp = useMemo(
+    () => (activeAppId ? enabledApps.find((app) => app.id === activeAppId) ?? null : null),
+    [activeAppId, enabledApps],
+  );
+
+  // Close panel if the active app gets disabled.
+  useEffect(() => {
+    if (activeAppId && !activeApp) {
+      setActiveAppId(null);
+    }
+  }, [activeAppId, activeApp]);
+
+  // Agent lifecycle integration: slide out when work starts; pause & notify when work finishes.
+  useEffect(() => {
+    const prev = prevRunningCountRef.current;
+    prevRunningCountRef.current = runningCount;
+
+    if (!sideDockEnabled || enabledApps.length === 0) {
+      return;
+    }
+
+    if (prev === 0 && runningCount > 0) {
+      setIsDockVisible(true);
+    } else if (prev > 0 && runningCount === 0) {
+      if (activeAppId !== null) {
+        setPauseTrigger((n) => n + 1);
+      }
+      toastManager.add({
+        type: "success",
+        title: "Work complete",
+        description: "Your agent finished working.",
+      });
+      playNotificationSound("completion", () => true);
+    }
+  }, [runningCount, sideDockEnabled, enabledApps.length, activeAppId]);
+
+  // Tuck dock back in when user clicks or focuses the chat composer (while panel is closed).
+  useEffect(() => {
+    const handleInteract = (event: Event) => {
+      if (activeAppId !== null) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('[data-slot="composer-shell"]')) {
+        setIsDockVisible(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", handleInteract, true);
+    document.addEventListener("focusin", handleInteract, true);
+    return () => {
+      document.removeEventListener("pointerdown", handleInteract, true);
+      document.removeEventListener("focusin", handleInteract, true);
+    };
+  }, [activeAppId]);
+
+  const handleClosePanel = useCallback(() => {
+    setActiveAppId(null);
+    setIsDockVisible(false);
+  }, []);
+
+  if (!sideDockEnabled || enabledApps.length === 0) {
+    return null;
+  }
+
+  const dockShown = isDockVisible || activeApp !== null;
+
+  return (
+    <>
+      {/* Right-edge invisible hover zone */}
+      <div
+        aria-hidden="true"
+        className="fixed top-1/2 right-0 z-[47] h-48 w-3 -translate-y-1/2"
+        onMouseEnter={() => setIsDockVisible(true)}
+      />
+
+      {/* Floating compact macOS-style mini-dock */}
+      <nav
+        aria-label="Social side dock"
+        onMouseEnter={() => setIsDockVisible(true)}
+        className={`glass-backdrop fixed top-1/2 right-2.5 z-[47] flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-2xl border border-border bg-card/85 p-1.5 shadow-xl transition-transform duration-300 ease-[var(--ease-drawer)] ${
+          dockShown ? "translate-x-0" : "translate-x-[calc(100%+16px)]"
+        }`}
+      >
+        {enabledApps.map((app) => {
+          const Icon = app.Icon;
+          const isActive = activeApp?.id === app.id;
+          return (
+            <button
+              key={app.id}
+              type="button"
+              title={app.label}
+              aria-label={app.label}
+              aria-pressed={isActive}
+              onClick={() => setActiveAppId((current) => (current === app.id ? null : app.id))}
+              className={`flex h-9 w-9 items-center justify-center rounded-xl transition-transform duration-150 hover:scale-110 ${
+                isActive
+                  ? "bg-accent text-foreground ring-1 ring-border"
+                  : "text-muted-foreground hover:bg-accent/70 hover:text-foreground"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Slide-out embedded panel (unmounted when closed to free RAM) */}
+      {activeApp ? (
+        <SocialDockPanel
+          app={activeApp}
+          pauseTrigger={pauseTrigger}
+          onClose={handleClosePanel}
+        />
+      ) : null}
+    </>
+  );
+}
