@@ -220,7 +220,6 @@ import {
   planSidebarGroupMove,
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
-  resolveForwardNavigationCandidates,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
@@ -1927,18 +1926,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
+    const orderedKeys = orderedThreadKeysRef.current;
+    const settledKeys = settledThreadKeysRef.current;
+    const snoozedKeys = snoozedThreadKeysRef.current;
     const anchorKey = routeThreadKey === threadKey ? routeRowThreadKey : null;
-    const nextCandidates = resolveForwardNavigationCandidates({
-      orderedKeys: orderedThreadKeysRef.current,
-      currentKey: anchorKey ?? threadKey,
-      settledKeys: settledThreadKeysRef.current,
-      snoozedKeys: snoozedThreadKeysRef.current,
-      coParkingKeys,
-      wrap,
-    }).flatMap(({ key, snoozed }) => {
-      const thread = threadByKeyRef.current.get(key);
-      return thread ? [{ ref: scopeThreadRef(thread.environmentId, thread.id), snoozed }] : [];
-    });
+    const currentKey = anchorKey ?? threadKey;
+    const currentIndex = orderedKeys.indexOf(currentKey);
+    // Leaving a snoozed row opens its nearest neighbor. Wrapping to the first row would scroll the list to the top.
+    const fromSnoozed = wrap && snoozedKeys.has(currentKey);
+    const rowsAbove = wrap ? orderedKeys.slice(0, currentIndex) : [];
+    const nextCandidates =
+      currentIndex === -1
+        ? []
+        : [
+            ...orderedKeys.slice(currentIndex + 1),
+            ...(fromSnoozed ? rowsAbove.toReversed() : rowsAbove),
+          ].flatMap((key) => {
+            const thread = threadByKeyRef.current.get(key);
+            const snoozed = snoozedKeys.has(key);
+            return thread &&
+              !settledKeys.has(key) &&
+              (fromSnoozed || !snoozed) &&
+              !coParkingKeys?.has(key)
+              ? [{ ref: scopeThreadRef(thread.environmentId, thread.id), snoozed }]
+              : [];
+          });
     return () => {
       // Another client can delete, settle, wake or snooze a candidate while the park is pending.
       const now = new Date().toISOString();

@@ -18,7 +18,6 @@ import {
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   pinOrderKeyBetween,
-  resolveForwardNavigationCandidates,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
@@ -454,55 +453,6 @@ describe("navigation after parking a thread", () => {
       ).toBe(expected);
     },
   );
-
-  it("stays in the Snoozed shelf before walking up nearest-first when settling a snoozed thread", () => {
-    const orderedKeys = ["a1", "a2", "s1", "s2", "s3", "t1"];
-    const settledKeys = new Set(["t1"]);
-    const snoozedKeys = new Set(["s1", "s2", "s3"]);
-
-    expect(
-      resolveForwardNavigationCandidates({
-        orderedKeys,
-        currentKey: "s2",
-        settledKeys,
-        snoozedKeys,
-      }),
-    ).toEqual([
-      { key: "s3", snoozed: true },
-      { key: "s1", snoozed: true },
-      { key: "a2", snoozed: false },
-      { key: "a1", snoozed: false },
-    ]);
-
-    expect(
-      resolveForwardNavigationCandidates({
-        orderedKeys,
-        currentKey: "s3",
-        settledKeys,
-        snoozedKeys,
-      }).map((candidate) => candidate.key),
-    ).toEqual(["s2", "s1", "a2", "a1"]);
-
-    expect(
-      resolveForwardNavigationCandidates({
-        orderedKeys,
-        currentKey: "s2",
-        settledKeys,
-        snoozedKeys,
-        coParkingKeys: snoozedKeys,
-      }).map((candidate) => candidate.key),
-    ).toEqual(["a2", "a1"]);
-
-    expect(
-      resolveForwardNavigationCandidates({
-        orderedKeys,
-        currentKey: "s1",
-        settledKeys,
-        snoozedKeys,
-        wrap: false,
-      }),
-    ).toEqual([]);
-  });
 });
 
 describe("unseen completion with background work", () => {

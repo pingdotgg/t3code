@@ -77,34 +77,6 @@ export function shouldNavigateAfterThreadPark(input: {
   );
 }
 
-export function resolveForwardNavigationCandidates(input: {
-  readonly orderedKeys: readonly string[];
-  readonly currentKey: string;
-  readonly settledKeys: ReadonlySet<string>;
-  readonly snoozedKeys: ReadonlySet<string>;
-  readonly coParkingKeys?: ReadonlySet<string> | undefined;
-  readonly wrap?: boolean | undefined;
-}): ReadonlyArray<{ readonly key: string; readonly snoozed: boolean }> {
-  const wrap = input.wrap ?? true;
-  const currentIndex = input.orderedKeys.indexOf(input.currentKey);
-  if (currentIndex === -1) return [];
-  // Parking a snoozed thread stays in the Snoozed shelf, then walks up nearest-first so the list stays in place.
-  const fromSnoozed = wrap && input.snoozedKeys.has(input.currentKey);
-  const before = wrap
-    ? fromSnoozed
-      ? input.orderedKeys.slice(0, currentIndex).reverse()
-      : input.orderedKeys.slice(0, currentIndex)
-    : [];
-  return [...input.orderedKeys.slice(currentIndex + 1), ...before].flatMap((key) => {
-    const snoozed = input.snoozedKeys.has(key);
-    return !input.settledKeys.has(key) &&
-      (fromSnoozed || !snoozed) &&
-      !input.coParkingKeys?.has(key)
-      ? [{ key, snoozed }]
-      : [];
-  });
-}
-
 export const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
 
 export function resolveSidebarRowAccessibility(input: {
