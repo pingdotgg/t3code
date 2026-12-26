@@ -11,6 +11,23 @@ on:
     paths:
       - apps/mobile-nitro/**
       - packages/**
+      # Exclude workspace packages outside @t3tools/mobile-nitro's runtime graph,
+      # server-only entrypoints, and unit tests so unrelated pushes skip heavy CD boots.
+      - "!packages/audio-cpp/**"
+      - "!packages/effect-codex-app-server/**"
+      - "!packages/issue-tracker-jira/**"
+      - "!packages/provider-testing/**"
+      - "!packages/source-control-testing/**"
+      - "!packages/ssh/**"
+      - "!packages/tailscale/**"
+      - "!packages/terminal-ghostty/**"
+      - "!packages/*/src/server/**"
+      - "!packages/*/src/server.ts"
+      # packages/contracts/src/assets.ts imports EnvironmentThemeId from server.ts.
+      - packages/contracts/src/server.ts
+      - "!packages/*/src/testing.ts"
+      - "!**/*.test.*"
+      - "!**/*.spec.*"
       - patches/**
       - package.json
       - pnpm-lock.yaml
