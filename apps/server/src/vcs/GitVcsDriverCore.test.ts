@@ -6364,6 +6364,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           sourceFiles(staged, "branch-range")?.map((file) => file.path),
           ["README.md", "later.txt", "new.txt"],
         );
+        // Git accepts a .git file with a CRLF ending, and its index must still be found.
+        yield* git(cwd, ["init", "--separate-git-dir", yield* makeTmpDir()]);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const gitFile = NodePath.join(cwd, ".git");
+        const pointer = yield* fileSystem.readFileString(gitFile);
+        yield* fileSystem.writeFileString(gitFile, pointer.replace(/\n$/, "\r\n"));
+        const linked = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+        assert.deepStrictEqual(
+          sourceFiles(linked, "branch-range"),
+          sourceFiles(staged, "branch-range"),
+        );
         // The same path is now both a staged deletion and an untracked file.
         yield* git(cwd, ["rm", "--cached", "README.md"]);
         const removed = yield* driver.getReviewDiffPreview({ cwd, metadataOnly: true });
@@ -6371,6 +6382,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           sourceFiles(removed, "working-tree")?.find((file) => file.path === "README.md")
             ?.changeType,
           "deleted",
+        );
+        // With no other untracked file, nothing is left to add to the review index.
+        yield* fileSystem.remove(NodePath.join(cwd, "later.txt"));
+        const only = yield* driver.getReviewDiffPreview({ cwd, metadataOnly: true });
+        assert.deepStrictEqual(
+          sourceFiles(only, "working-tree")?.map((file) => [file.path, file.changeType]),
+          [
+            ["README.md", "deleted"],
+            ["new.txt", "new"],
+          ],
         );
       }),
     );

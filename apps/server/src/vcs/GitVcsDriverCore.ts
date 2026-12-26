@@ -3351,12 +3351,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? yield* fileSystem.readFileString(file)
       : null;
   });
+  // Null defers to Git, which also strips carriage returns from the end of a .git file.
   const readCheckoutGitDir = Effect.fnUntraced(function* (worktreeRoot: string) {
     const dotGit = path.join(worktreeRoot, ".git");
     const dotGitType = (yield* fileSystem.lstat(dotGit)).type;
     if (dotGitType === "Directory") return dotGit;
     const gitFile = dotGitType === "File" ? yield* readBoundedMetadataFile(dotGit, 4_096) : null;
-    const linkedGitDir = gitFile === null ? undefined : /^gitdir: ([^\n]+)\n?$/.exec(gitFile)?.[1];
+    const linkedGitDir =
+      gitFile === null ? undefined : /^gitdir: ([^\r\n]+)\n?$/.exec(gitFile)?.[1];
     return linkedGitDir === undefined ? null : path.resolve(worktreeRoot, linkedGitDir);
   });
   // Plain components only: no traversal, no reftable `.invalid` placeholder, no lock names.
@@ -7735,6 +7737,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { env, omitted, refresh };
   });
 
+  // Worktrees whose last read listed a staged deletion as untracked (`git rm --cached`), so the
+  // next read filters first instead of preparing an index it will discard.
+  const worktreesWithListedDeletions = new Set<string>();
+
   const prepareReviewIndexWithoutStagedDeletions = Effect.fn(
     "prepareReviewIndexWithoutStagedDeletions",
   )(function* (
@@ -7763,29 +7769,43 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     // An untracked path is rarely a staged deletion, so prepare the index beside the check. The
     // check must start after the listing, or it could miss a deletion the listing already saw.
-    const prepared = yield* prepare(untrackedPaths).pipe(Effect.forkScoped);
-    const stdout = yield* runGitStdoutWithOptions(
-      "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.stagedDeletions",
-      cwd,
+    // Neither may outlive this step: the scope removes the temporary index the add writes.
+    const [prepared, stdout] = yield* Effect.all(
       [
-        ...gitConfigArgs,
-        "diff",
-        "--cached",
-        "--no-renames",
-        "--name-only",
-        "--diff-filter=D",
-        "-z",
-        "HEAD",
-        "--",
+        worktreesWithListedDeletions.has(cwd)
+          ? Effect.succeed(null)
+          : prepare(untrackedPaths).pipe(Effect.exit),
+        runGitStdoutWithOptions(
+          "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.stagedDeletions",
+          cwd,
+          [
+            ...gitConfigArgs,
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=D",
+            "-z",
+            "HEAD",
+            "--",
+          ],
+          { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+        ),
       ],
-      { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+      { concurrency: 2 },
     );
     const stagedDeletions = new Set(stdout.split("\0").filter(Boolean));
-    if (!untrackedPaths.some((file) => stagedDeletions.has(file))) {
-      return yield* Fiber.join(prepared);
+    worktreesWithListedDeletions.delete(cwd);
+    if (untrackedPaths.some((file) => stagedDeletions.has(file))) {
+      worktreesWithListedDeletions.add(cwd);
+      if (worktreesWithListedDeletions.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+        const oldest = worktreesWithListedDeletions.values().next().value;
+        if (oldest !== undefined) worktreesWithListedDeletions.delete(oldest);
+      }
+    } else if (prepared !== null) {
+      return yield* prepared;
     }
     // Staged deletions never enter the index, so their worktree copies must not spend the budget.
-    // The first index is left to finish: stopping Git on Windows takes longer than the add.
     return yield* prepare(untrackedPaths.filter((file) => !stagedDeletions.has(file)));
   });
 
