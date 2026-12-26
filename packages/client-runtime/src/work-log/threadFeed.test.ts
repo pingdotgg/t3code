@@ -837,6 +837,16 @@ describe("buildThreadFeed", () => {
       projected(userMessage("2026-05-20T00:00:01.000Z"), 0),
       projected({ ...command(), runId: later }, 1),
       projected({ ...assistantMessage(), runId: later }, 2),
+      // Reported by a restart hours after the run ended.
+      projected(
+        {
+          ...base("notice", "2026-06-20T05:00:00.000Z", 3),
+          runId: later,
+          type: "system_notice",
+          message: "Rewind interrupted",
+        },
+        3,
+      ),
     ]);
     const fold = deriveThreadFeedPresentation(feed, null, new Set()).find(
       (entry) => entry.type === "run-fold",

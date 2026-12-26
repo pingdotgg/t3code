@@ -91,7 +91,13 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
+    options?: {
+      readonly willRetry: boolean;
+      readonly launchSlot?: LaunchSlot;
+      readonly setRewindProgress?: (
+        progress: EffectOutbox.RewindProgress,
+      ) => Effect.Effect<void, EffectOutbox.EffectOutboxError>;
+    },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
@@ -610,6 +616,9 @@ export const layerExecutor: Layer.Layer<
                 ...(effect.request.restoreFiles === undefined
                   ? {}
                   : { restoreFiles: effect.request.restoreFiles }),
+                progress: effect.request.progress,
+                interrupted: effect.request.interrupted,
+                ...(options?.setRewindProgress && { setProgress: options.setRewindProgress }),
               })
               .pipe(
                 Effect.tapCause((cause) =>
@@ -1028,6 +1037,8 @@ export const layerWithOptions = (
             .execute(effect, {
               willRetry: effect.attemptCount < maxAttempts,
               ...(slot && { launchSlot: slot }),
+              setRewindProgress: (progress) =>
+                outbox.setRewindProgress({ effectId: effect.id, workerId, progress }),
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(

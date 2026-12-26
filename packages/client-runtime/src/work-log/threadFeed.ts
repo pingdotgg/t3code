@@ -1533,6 +1533,13 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
   if (entry.type === "message") {
     return entry.message.role === "assistant" ? (entry.message.runId ?? runlessKey) : null;
   }
+  // A notice can land long after its run ended, so it must not count as the run's work time.
+  if (
+    entry.type === "activity-group" &&
+    entry.activities[0]?.projectedItem.item.type === "system_notice"
+  ) {
+    return null;
+  }
   return entry.type === "activity-group" ||
     entry.type === "html-render" ||
     entry.type === "home-widget" ||
