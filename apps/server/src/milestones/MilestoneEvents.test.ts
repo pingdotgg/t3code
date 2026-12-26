@@ -197,6 +197,7 @@ const serve = Effect.gen(function* () {
             resolve: (presented) =>
               Effect.succeed(presented === threadToken ? threadScope : undefined),
             touch: () => Effect.void,
+            keepAliveDuring: (_threadId, turn) => turn,
             revokeProviderSession: () => Effect.void,
             revokeThread: () => Effect.void,
             revokeAll: Effect.void,

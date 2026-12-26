@@ -2896,13 +2896,13 @@ export const layer: Layer.Layer<
             ),
           ),
           Effect.tap(() => launches.accepted(input.attempt.id)),
-          // Wait for acceptance so abandoned startup cannot leave a refresher
-          // on the already-detached ingestion fiber.
+          // Wait for acceptance so abandoned startup cannot keep the credential
+          // alive on the already-detached ingestion fiber.
           Effect.tap(() =>
-            Fiber.await(providerEventFiber).pipe(
-              Effect.raceFirst(touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever)),
-              Effect.forkDetach,
-            ),
+            McpSessionRegistry.keepActiveMcpThreadAliveDuring(
+              input.run.threadId,
+              Fiber.await(providerEventFiber),
+            ).pipe(Effect.forkDetach),
           ),
           Effect.catchCause((cause) =>
             Effect.logError("orchestration V2 provider turn start failed", {
