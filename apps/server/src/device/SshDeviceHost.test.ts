@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Net from "@t3tools/shared/Net";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -453,6 +454,121 @@ it.effect("lists Android devices without probing the host again once it reports 
     expect(modes.splice(0)).toEqual(["probe"]);
     expect(yield* androidNames).toEqual(["Pixel_8"]);
     expect(modes.splice(0)).toEqual([""]);
+    yield* host.stop;
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+// regression: #62940 a connected hub kept the filter it started with when Xcode setup changed
+it.effect("follows Xcode setup in both directions on a connected SSH Mac", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const modes: string[] = [];
+    let xcodeSetup = "pending";
+    const slowProbe = {
+      started: yield* Deferred.make<void>(),
+      finish: yield* Deferred.make<void>(),
+    };
+    let slow = false;
+    let hubListsSimulators = false;
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
+        const forwarding = command.args.includes("-L");
+        let output = FORWARDS_HELD;
+        if (!forwarding) {
+          const stdin = command.options.stdin;
+          if (!stdin || typeof stdin !== "object" || !("stream" in stdin))
+            return yield* Effect.die("Missing script");
+          if (!Stream.isStream(stdin.stream)) return yield* Effect.die("Missing script");
+          const script = yield* stdin.stream.pipe(Stream.decodeText(), Stream.mkString);
+          const mode = /const mode = "([^"]+)"/.exec(script)?.[1] ?? "";
+          modes.push(mode);
+          if (mode === "start") hubListsSimulators = xcodeSetup === "ready";
+          if (slow) {
+            yield* Deferred.succeed(slowProbe.started, undefined);
+            yield* Deferred.await(slowProbe.finish);
+          }
+          output = JSON.stringify({
+            nodePath: "/node",
+            platforms: [
+              { platform: "ios", available: xcodeSetup === "ready" },
+              { platform: "android", available: true },
+            ],
+            xcodeSetup,
+            hubPort: 1234,
+            hubToken: "hub-token",
+            helpers: { serveSimAxSettings: null, serveSimCli: null },
+          });
+        }
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(123),
+          stdout: Stream.make(new TextEncoder().encode(output)),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          exitCode: forwarding ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: forwarding
+            ? Effect.never
+            : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          isRunning: Effect.succeed(forwarding),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        });
+      }),
+    );
+    const host = yield* SshDeviceHost.make({
+      kind: "ssh",
+      id: "test",
+      label: "Test",
+      target: "test.example",
+    }).pipe(
+      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("ok"))),
+        ),
+      ),
+    );
+    // What a device listing does before it asks the hub.
+    const listing = Effect.suspend(() => host.recheckPlatforms).pipe(
+      Effect.andThen(host.ensureReady(() => Effect.void)),
+      Effect.andThen(Effect.sync(() => ({ hubListsSimulators, modes: modes.splice(0) }))),
+    );
+    expect(yield* listing).toEqual({ hubListsSimulators: false, modes: ["probe", "start"] });
+    // Device actions reuse the connection without a probe.
+    yield* host.ensureReady(() => Effect.void);
+    expect(modes).toEqual([]);
+    expect(yield* listing).toEqual({ hubListsSimulators: false, modes: ["probe"] });
+
+    xcodeSetup = "ready";
+    expect(yield* listing).toEqual({
+      hubListsSimulators: true,
+      modes: ["probe", "probe", "start"],
+    });
+    expect(yield* listing).toEqual({ hubListsSimulators: true, modes: [] });
+
+    // An Xcode update leaves setup unfinished. A listing starts a probe without waiting for it.
+    slow = true;
+    yield* TestClock.adjust("10 seconds");
+    yield* listing;
+    yield* Deferred.await(slowProbe.started);
+    slow = false;
+    yield* Deferred.succeed(slowProbe.finish, undefined);
+
+    // A check that timed out does not replace the hub.
+    xcodeSetup = "unknown";
+    yield* host.inspect;
+    modes.splice(0);
+    expect(yield* listing).toEqual({ hubListsSimulators: true, modes: [] });
+    xcodeSetup = "pending";
+    yield* host.inspect;
+    modes.splice(0);
+    expect(yield* listing).toEqual({ hubListsSimulators: false, modes: ["probe", "start"] });
     yield* host.stop;
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

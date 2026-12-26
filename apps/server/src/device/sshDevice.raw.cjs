@@ -205,7 +205,32 @@ async function install(name, version, entry) {
   }
 }
 (async () => {
-  const ios = process.platform === "darwin" && run("xcrun", ["simctl", "help"]).status === 0;
+  let ios = false;
+  // Undefined off macOS. "unknown" is a check that timed out.
+  let xcodeSetup;
+  let iosReason = "iOS needs macOS with Xcode and working xcrun simctl.";
+  if (process.platform === "darwin" && mode !== "stop" && mode !== "stop-agent") {
+    // With setup unfinished, Apple's device tools start `xcodebuild -runFirstLaunch` on every call,
+    // and each one leaves an admin prompt behind. This status check never prompts.
+    const setup = xcodeReady
+      ? { status: 0 }
+      : run("xcodebuild", ["-checkFirstLaunchStatus"], { timeout: 10000, killSignal: "SIGKILL" });
+    if (setup.status === 0) {
+      xcodeSetup = "ready";
+      ios = run("xcrun", ["simctl", "help"]).status === 0;
+    } else if (setup.error?.code === "ETIMEDOUT") {
+      xcodeSetup = "unknown";
+      iosReason =
+        "Could not check whether Xcode setup is finished. Open Xcode or run `sudo xcodebuild -runFirstLaunch` on the SSH host, then retry.";
+    } else if (setup.error || setup.stderr.includes("requires Xcode")) {
+      xcodeSetup = "missing";
+    } else {
+      xcodeSetup = "pending";
+      iosReason =
+        "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) on the SSH host to complete it, then retry.";
+    }
+  }
+  const avoidAppleTools = xcodeSetup === "pending" || xcodeSetup === "unknown";
   // The SSH shell setup chose ANDROID_HOME, so later commands use the SDK accepted here.
   const sdk = process.env.ANDROID_HOME;
   const executable = (relative) => {
@@ -237,7 +262,7 @@ async function install(name, version, entry) {
     {
       platform: "ios",
       available: ios,
-      ...(!ios ? { reason: "iOS needs macOS with Xcode and working xcrun simctl." } : {}),
+      ...(!ios ? { reason: iosReason } : {}),
     },
     { platform: "android", available: android, ...(!android ? { reason: androidReason } : {}) },
   ];
@@ -247,7 +272,14 @@ async function install(name, version, entry) {
       throw Error("Node 22.12 or newer is required on the device host.");
     if (run("npm", ["--version"]).status !== 0)
       throw Error("npm is missing from the non-interactive SSH PATH.");
-    console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() }));
+    console.log(
+      JSON.stringify({
+        nodePath: process.execPath,
+        platforms,
+        xcodeSetup,
+        tools: versions(),
+      }),
+    );
     return;
   }
   fs.mkdirSync(state, { recursive: true, mode: 0o700 });
@@ -298,8 +330,9 @@ async function install(name, version, entry) {
     if (!ios && !android) throw Error(platforms.map((p) => p.reason).join(" "));
     fs.mkdirSync(state, { recursive: true, mode: 0o700 });
     const hubEntry = await install("expo-device-hub", hubVersion, "dist/server/cli.mjs");
-    // Only a Mac can list Apple simulators. Recording the filter replaces hubs started without it.
-    const hubPlatform = process.platform === "darwin" ? undefined : "android";
+    // Only a Mac can list Apple simulators, and not before Xcode setup is finished. Recording the
+    // filter replaces hubs started with another one.
+    const hubPlatform = process.platform === "darwin" && !avoidAppleTools ? undefined : "android";
     const cameraArgs = android
       ? ["front", "back"].flatMap((facing) => {
           const emulator = process.env.ANDROID_HOME
@@ -445,7 +478,11 @@ async function install(name, version, entry) {
         delete env.AGENT_DEVICE_DAEMON_BASE_URL;
         delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
         delete env.AGENT_DEVICE_CONFIG;
-        run(process.execPath, [agentEntry, "devices", "--json"], { env });
+        run(
+          process.execPath,
+          [agentEntry, "devices", ...(avoidAppleTools ? ["--platform", "android"] : []), "--json"],
+          { env },
+        );
         daemon = read(daemonFile);
       }
       if (!daemon || !(await healthy(daemon.httpPort, "/health")))
@@ -467,6 +504,7 @@ async function install(name, version, entry) {
       JSON.stringify({
         nodePath: process.execPath,
         platforms,
+        xcodeSetup,
         tools: versions(),
         hubPort: hub.port,
         hubToken: hub.token,
