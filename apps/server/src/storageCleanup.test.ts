@@ -4125,7 +4125,7 @@ describe("worktrees kept for local changes", () => {
         const { service, setupRecords, fs, repo, worktree, command, notices, activate } =
           yield* installedFixture(() => Effect.sync(() => walks++));
         const setup = { projectId: "project-1", worktreePath: worktree, command: "npm ci" };
-        yield* setupRecords.settle({ ...setup, succeeded: true });
+        yield* setupRecords.settle(setup, true);
         const outside = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-outside-" });
         yield* fs.writeFileString(`${outside}/mine.txt`, "mine\n");
         yield* fs.symlink(outside, `${worktree}/node_modules/linked-package`);
@@ -4161,7 +4161,7 @@ describe("worktrees kept for local changes", () => {
         expect(yield* present(fs, worktree, freed)).toEqual([]);
         expect(yield* present(fs, worktree, kept)).toEqual(kept);
         // The install is gone, so the next thread in this worktree runs setup again.
-        expect(yield* setupRecords.has(setup)).toBe(false);
+        expect(yield* setupRecords.reserve({ ...setup, unlessAlreadyRun: true })).not.toBeNull();
         const entry = report.entries.find(({ path }) => path === worktree);
         expect(entry).toMatchObject({
           outcome: "kept",

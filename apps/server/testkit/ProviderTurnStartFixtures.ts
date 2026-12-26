@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../src/config.ts";
 import * as GitManager from "../src/git/GitManager.ts";
+import * as WorktreeSetupRecords from "../src/project/WorktreeSetupRecords.ts";
 import * as GitWorkflow from "../src/git/GitWorkflowService.ts";
 import * as BackgroundCompactionService from "../src/orchestration-v2/BackgroundCompactionService.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
@@ -173,6 +174,7 @@ const makeIsolatedSupport = (prefix: string) => {
             layerTextGeneration,
             ProviderRegistry.layerEmpty,
             layerNoScriptRunner,
+            WorktreeSetupRecords.layer,
             layerProjectionStore,
             layerProjectStore,
             layerPullRequestService,

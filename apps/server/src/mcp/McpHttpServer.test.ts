@@ -45,6 +45,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
+import * as WorktreeSetupRecords from "../project/WorktreeSetupRecords.ts";
 import * as ServerHttp from "../http.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
@@ -137,7 +138,10 @@ const makeLayerPullRequestsSupport = (
       }),
     ),
   ).pipe(Layer.provide(layerPullRequests));
-  const layerGitManager = GitManager.layer.pipe(Layer.provide(layerPullRequestsOverride));
+  const layerGitManager = GitManager.layer.pipe(
+    Layer.provide(layerPullRequestsOverride),
+    Layer.provide(WorktreeSetupRecords.layer),
+  );
   return Layer.mergeAll(
     layerPullRequestsOverride,
     PullRequestReviewGuideService.layer.pipe(

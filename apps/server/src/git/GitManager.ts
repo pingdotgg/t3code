@@ -94,7 +94,7 @@ import {
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
-import { forgetWorktreeSetup } from "../project/WorktreeSetupRecords.ts";
+import * as WorktreeSetupRecords from "../project/WorktreeSetupRecords.ts";
 import type { ProviderChangeRequestActivity } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { createdPullRequestKey } from "./linkCreatedPullRequest.ts";
@@ -923,6 +923,7 @@ export const make = Effect.gen(function* () {
   const textGeneration = yield* TextGeneration.TextGeneration;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const projectSetupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
+  const setupRecords = yield* WorktreeSetupRecords.WorktreeSetupRecords;
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -4643,10 +4644,7 @@ export const make = Effect.gen(function* () {
         // Setup can disrupt other threads using this worktree; rerun only when the checkout moved.
         if (refreshed.moved) {
           // A client that names no thread launches one here next, and that launch runs setup.
-          yield* forgetWorktreeSetup(worktreePath).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-          );
+          yield* setupRecords.forget(worktreePath);
           yield* maybeRunSetupScript(worktreePath);
         }
 

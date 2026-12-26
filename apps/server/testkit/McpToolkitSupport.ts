@@ -147,7 +147,7 @@ const layerWorkspaceServices = Layer.mergeAll(
 
 const layerProjectOrchestration = Layer.mergeAll(
   ProjectCloneTracker.layer,
-  ProjectSetupScriptRunner.layer.pipe(Layer.provide(WorktreeSetupRecords.layer)),
+  ProjectSetupScriptRunner.layer.pipe(Layer.provideMerge(WorktreeSetupRecords.layer)),
   Layer.fresh(RemoteDelegation.layer),
   Layer.fresh(ThreadHandoff.layer),
 ).pipe(
