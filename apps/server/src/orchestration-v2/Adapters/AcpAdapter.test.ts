@@ -4000,6 +4000,48 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #66239 an answered prompt error leaves the agent alive, so its subagent still reports.
+  it.effect("projects a subagent that finishes after its prompt returned an RPC error", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        flavor: {
+          extractSubagentUpdate: (t) =>
+            t.toolCallId === "tool-call-subagent"
+              ? {
+                  nativeTaskId: "task-rpc-error",
+                  prompt: "child work",
+                  title: "child work",
+                  model: null,
+                  status: t.status === "completed" ? "completed" : "running",
+                  childSessionId: null,
+                  result: null,
+                  suppressNormalTool: true,
+                }
+              : undefined,
+        },
+        runtime: {
+          onPrompt: Effect.fn("rpcErrorSubagent.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.tcu("tool-call-subagent", {
+                title: "Subagent",
+                kind: "other",
+                status: "in_progress",
+                rawInput: {},
+              }),
+            );
+            return yield* acpRequestError({ code: -32603, message: "RPC failure" });
+          }),
+        },
+      });
+      const { terminal } = yield* acp.thread.turn("turn 1");
+      if (terminal.status !== "failed") return assert.fail("expected failed terminal");
+      assert.isTrue(terminal.childTurnsContinue);
+
+      yield* acp.controller().emitSessionUpdate(u.done("tool-call-subagent"));
+      yield* acp.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("negotiates and executes optional native session forks through the ACP runtime", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test");
