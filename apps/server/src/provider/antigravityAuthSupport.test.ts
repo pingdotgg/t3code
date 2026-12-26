@@ -785,4 +785,43 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       });
     }),
   );
+
+  it.effect("isolates a profile without user config while copying auth credentials", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const sourceProfile = path.join(temporaryDirectory, "source-profile");
+      const isolatedProfile = path.join(temporaryDirectory, "isolated-profile");
+      yield* fs.makeDirectory(path.join(userHome, ".gemini", "config"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(userHome, ".gemini", "config", "mcp_config.json"),
+        '{"mcpServers":{"figma":{"serverUrl":"https://mcp.figma.com/mcp"}}}',
+      );
+      yield* fs.writeFileString(path.join(userHome, ".gemini", "AGENTS.md"), "global rule");
+      yield* fs.makeDirectory(path.join(sourceProfile, "antigravity-acp"), { recursive: true });
+      const credentials = {
+        "acp_token.json": '{"access_token":"legacy-token"}',
+        "antigravity-oauth-token": "oauth-token",
+        "antigravity-oauth-token-unified": "unified-token",
+        "antigravity-oauth-token-unified-session": "",
+      };
+      for (const [file, contents] of Object.entries(credentials)) {
+        yield* fs.writeFileString(path.join(sourceProfile, "antigravity-acp", file), contents);
+      }
+
+      const profile = yield* prepareAntigravityProfile({
+        profileDirectory: isolatedProfile,
+        userHome,
+        isolatedFrom: sourceProfile,
+      });
+
+      for (const [file, contents] of Object.entries(credentials)) {
+        expect(yield* fs.readFileString(path.join(profile.acpDirectory, file))).toBe(contents);
+      }
+      expect(yield* fs.exists(path.join(isolatedProfile, "config", "mcp_config.json"))).toBe(false);
+      expect(yield* fs.exists(path.join(isolatedProfile, "AGENTS.md"))).toBe(false);
+    }),
+  );
 });
