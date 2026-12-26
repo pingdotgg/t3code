@@ -6488,6 +6488,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 it.layer(layerTest)("usage-limit recovery", (it) => {
   it.effect.each([
     "resume",
+    "failed move",
     "archive",
     "stop",
     "manual-snooze",
@@ -6705,6 +6706,25 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         DateTime.toEpochMillis(yield* DateTime.now),
       );
       assert.isNotNull(resume);
+      if (scenario === "failed move") {
+        const move = { handoffId: "move", environmentId: EnvironmentId.make("box"), label: "Box" };
+        yield* orchestrator.dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make("recovery:departing"),
+          threadId,
+          expected: null,
+          handoff: { ...move, state: "departing", projectId },
+        });
+        const error = yield* orchestrator.dispatch(resume!).pipe(Effect.flip);
+        assert.include(error, { _tag: "OrchestratorThreadMovedError", state: "departing" });
+        yield* orchestrator.dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make("recovery:failed"),
+          threadId,
+          expected: "departing",
+          handoff: { ...move, state: "failed", lastError: "Could not package the checkout." },
+        });
+      }
       if (scenario === "archive") {
         yield* orchestrator.dispatch({
           type: "thread.archive",
@@ -6723,7 +6743,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       yield* orchestrator.dispatch(resume!);
       yield* orchestrator.dispatch(resume!);
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const resumes = scenario === "resume" || scenario === "auto-settle";
+      const resumes =
+        scenario === "resume" || scenario === "failed move" || scenario === "auto-settle";
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");

@@ -20306,6 +20306,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
+          // The recovery worker retries the same command if the move fails and the thread stays here.
+          if (
+            cause._tag === "OrchestratorThreadMovedError" &&
+            cause.state === "departing" &&
+            command.type === "message.dispatch" &&
+            command.usageLimitContinuationOfRunId !== undefined
+          ) {
+            return yield* cause;
+          }
           // Refusals depend on modes or an open question the user can change; a recorded rejection
           // would block the retry.
           if (
