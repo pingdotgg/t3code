@@ -98,7 +98,7 @@ private func socksReply(_ code: UInt8) -> Data { Data([5, code, 0, 1, 0, 0, 0, 0
 private func isLoopbackName(_ name: String) -> Bool {
   let name = name.lowercased()
   if name == "localhost" || name.hasSuffix(".localhost") { return true }
-  if name == T3Loopback.standInHost { return true }
+  if name == T3Loopback.standInHost || name == T3Loopback.numericStandInHost { return true }
   if let address = IPv4Address(name) { return address.rawValue.first == 127 }
   if let address = IPv6Address(name) { return address.isLoopback }
   return false
@@ -144,9 +144,12 @@ private final class T3SocksConnection {
   private var greeted = false
   private var tunnel: URLSessionWebSocketTask?
   private var closed = false
-  // Plain HTTP only: the page names the stand-in host, the environment's servers expect localhost.
+  // Plain HTTP only: the page names a stand-in host, the environment's servers expect the real one.
   private var toServer = T3HostSwap(from: T3Loopback.standInHost, to: "localhost")
   private var toPage = T3HostSwap(from: "localhost", to: T3Loopback.standInHost)
+  private let numericToServer = T3HostSwap(from: T3Loopback.numericStandInHost, to: "127.0.0.1")
+  // On once the page names the numeric stand-in, so a localhost page's 127.0.0.1 stays as written.
+  private var numericToPage = T3HostSwap(from: "127.0.0.1", to: T3Loopback.numericStandInHost)
 
   init(
     connection: NWConnection,
@@ -270,7 +273,15 @@ private final class T3SocksConnection {
       toServer.decide(plain)
       toPage.decide(plain)
     }
-    return toServer.isEnabled ? toServer.apply(data) : data
+    guard toServer.isEnabled else { return data }
+    let swapped = numericToServer.apply(data)
+    if swapped != data { numericToPage.decide(true) }
+    return toServer.apply(swapped)
+  }
+
+  private func swapToPage(_ data: Data) -> Data {
+    let data = numericToPage.isEnabled ? numericToPage.apply(data) : data
+    return toPage.isEnabled ? toPage.apply(data) : data
   }
 
   // Each direction asks for the next chunk only after the previous one is written, so a slow
@@ -313,7 +324,7 @@ private final class T3SocksConnection {
           @unknown default: data = Data()
           }
           self.connection.send(
-            content: self.toPage.isEnabled ? self.toPage.apply(data) : data,
+            content: self.swapToPage(data),
             completion: .contentProcessed { [weak self] error in
               self?.queue.async {
                 guard let self, !self.closed else { return }
