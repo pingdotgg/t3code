@@ -357,10 +357,11 @@ private struct WeakView {
 /// Real iPhones never send loopback addresses to a webview's proxy (the simulator does), so the
 /// view loads them under a stand-in host the proxy does carry, and shows the real one instead.
 /// Each is as long as its host, so the proxy can swap them in plain HTTP. `127.0.0.1` has its own,
-/// as a server can refuse the other name, with the same dots so patterns for it swap too.
+/// as a server can refuse the other name, on the same site so calls between the two send cookies.
 enum T3Loopback {
-  static let standInHost = "t3lo.test"
-  static let hostsByStandIn = [standInHost: "localhost", "t3c.o.d.e": "127.0.0.1"]
+  static let localhostStandIn = "l.t3.test"
+  static let addressStandIn = "n.t3.test"
+  static let hostsByStandIn = [localhostStandIn: "localhost", addressStandIn: "127.0.0.1"]
 
   static func isLoopbackHost(_ host: String) -> Bool {
     let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
@@ -377,13 +378,13 @@ enum T3Loopback {
     else { return url }
     guard isLoopbackHost(host) else { return shown(url) }
     let standIn = hostsByStandIn.first { $0.value == host }?.key
-    return replacingHost(url, with: standIn ?? standInHost)
+    return replacingHost(url, with: standIn ?? localhostStandIn)
   }
 
   static func shown(_ url: URL) -> URL {
     let address = url.absoluteString
     let real = hostsByStandIn.reduce(address) {
-      $0.replacingOccurrences(of: $1.key, with: $1.value)
+      $0.replacingOccurrences(of: $1.key, with: $1.value, options: .caseInsensitive)
     }
     return real == address ? url : URL(string: real) ?? url
   }

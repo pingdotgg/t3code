@@ -146,10 +146,8 @@ private final class T3SocksConnection {
   private var tunnel: URLSessionWebSocketTask?
   private var closed = false
   // Plain HTTP only: the page names the stand-in hosts, the environment's servers the real ones.
-  // Both swap on every connection, since a page under one name can load from the other.
-  private var toServer = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) })
-  private var toPage = T3HostSwap([])
-  private var replyStart: [UInt8] = []
+  private var hosts = T3HostSwap(name: "", port: 0)
+  private var isPlain: Bool?
 
   init(
     connection: NWConnection,
@@ -214,9 +212,7 @@ private final class T3SocksConnection {
         T3TunnelDiagnostics.shared.note { $0.refused = "\(code)" }
         finish(socksReply(code))
       case .connect(let name, let port, let consumed):
-        toPage = T3HostSwap(
-          T3Loopback.hostsByStandIn.map { (from: $0.value, to: $0.key) },
-          fromAddress: T3Loopback.hostsByStandIn[name] == "127.0.0.1")
+        hosts = T3HostSwap(name: name, port: port)
         received.removeFirst(consumed)
         T3TunnelDiagnostics.shared.note { $0.asked += 1 }
         requestAccess { [weak self] url in
@@ -271,24 +267,9 @@ private final class T3SocksConnection {
 
   /// The page's first bytes decide: a TLS handshake is left alone, anything else is plain HTTP.
   private func swapToServer(_ data: Data) -> Data {
-    if !toServer.isDecided {
-      let plain = data.first != 0x16
-      toServer.decide(plain)
-      toPage.decide(plain)
-    }
-    return toServer.isEnabled ? toServer.apply(data) : data
-  }
-
-  /// A WebSocket's messages can carry any data, so an address in them stays as it is. `localhost`
-  /// still swaps there, since a page can open the URLs it is sent.
-  private func swapToPage(_ data: Data) -> Data {
-    guard toPage.isEnabled else { return data }
-    let upgrade = Array("HTTP/1.1 101".utf8)
-    if replyStart.count < upgrade.count {
-      replyStart += data.prefix(upgrade.count - replyStart.count)
-      if replyStart == upgrade { toPage.keepNamesOnly() }
-    }
-    return toPage.apply(data)
+    let isPlain = self.isPlain ?? (data.first != 0x16)
+    self.isPlain = isPlain
+    return isPlain ? hosts.toServer(data) : data
   }
 
   // Each direction asks for the next chunk only after the previous one is written, so a slow
@@ -331,7 +312,7 @@ private final class T3SocksConnection {
           @unknown default: data = Data()
           }
           self.connection.send(
-            content: self.swapToPage(data),
+            content: self.isPlain == true ? self.hosts.toPage(data) : data,
             completion: .contentProcessed { [weak self] error in
               self?.queue.async {
                 guard let self, !self.closed else { return }
@@ -345,51 +326,76 @@ private final class T3SocksConnection {
   }
 }
 
-private func isDigit(_ byte: UInt8?) -> Bool { byte.map { (0x30...0x39).contains($0) } ?? false }
-
-private func isLetterOrDigit(_ byte: UInt8?) -> Bool {
-  isDigit(byte) || byte.map { (0x61...0x7a).contains($0 | 0x20) } ?? false
-}
-
-/// Swaps strings for others of the same length within each chunk. Holding back a partial
-/// match could stall a reply ending in its first letters, so one split across chunks is missed;
-/// the Host header always arrives whole.
+/// Swaps the real hosts and their stand-ins, all of one length, within each chunk. Holding back a
+/// partial match could stall a reply ending in its first letters, so one split across chunks is
+/// missed; the Host header always arrives whole.
+///
+/// A page at 127.0.0.1 sees its own stand-in wherever the server wrote `localhost`, so its checks
+/// for a local host pass. `127.0.0.1` is often data or text, so there only the URLs a page loads
+/// swap, to upper case: WebKit reads it as the same host, and what a page sends back is restored.
 struct T3HostSwap {
-  private var swaps: [(from: [UInt8], to: [UInt8])]
-  private let fromAddress: Bool
-  // The swaps a byte comes first in, and second in, as one bit each. Checking both at once skips
-  // nearly every byte with a single branch that the CPU predicts well.
-  private var firsts = [UInt8](repeating: 0, count: 256)
-  private var seconds = [UInt8](repeating: 0, count: 256)
-  private(set) var isDecided = false
-  private(set) var isEnabled = false
+  private static let localhost = Array("localhost".utf8)
+  private static let address = Array("127.0.0.1".utf8)
+  private static let localhostStandIn = Array(T3Loopback.localhostStandIn.utf8)
+  private static let addressStandIn = Array(T3Loopback.addressStandIn.utf8)
+  private static let addressStandInInURL = Array(T3Loopback.addressStandIn.uppercased().utf8)
 
-  init(_ swaps: [(from: String, to: String)], fromAddress: Bool = false) {
-    self.fromAddress = fromAddress
-    self.swaps = swaps.map { (from: Array($0.from.utf8), to: Array($0.to.utf8)) }
-    precondition(
-      self.swaps.allSatisfy { $0.from.count == $0.to.count }, "a swap must keep message lengths")
-    for (bit, swap) in self.swaps.enumerated() {
-      firsts[Int(swap.from[0])] |= 1 << bit
-      seconds[Int(swap.from[1])] |= 1 << bit
+  private let isAddress: Bool
+  private let port: [UInt8]
+
+  init(name: String, port: UInt16) {
+    isAddress = name == T3Loopback.addressStandIn
+    self.port = Array(String(port).utf8)
+  }
+
+  func toServer(_ data: Data) -> Data {
+    let headers = headers(of: data, isReply: false)
+    return swap(data, starts: ("l.", "n.", "N.")) { bytes, index in
+      let name = bytes[index..<(index + Self.address.count)]
+      if name.elementsEqual(Self.localhostStandIn) { return Self.localhost }
+      if name.elementsEqual(Self.addressStandInInURL) { return Self.address }
+      guard name.elementsEqual(Self.addressStandIn) else { return nil }
+      let before = bytes[..<index]
+      let isHost = headers.contains(index) && (ends(before, "//") || ends(before, "ost: "))
+      return isHost ? Self.address : Self.localhost
     }
   }
 
-  mutating func decide(_ enabled: Bool) {
-    isDecided = true
-    isEnabled = enabled
+  func toPage(_ data: Data) -> Data {
+    let headers = headers(of: data, isReply: true)
+    return swap(data, starts: ("lo", "12", "12")) { bytes, index in
+      let end = index + Self.address.count
+      let name = bytes[index..<end]
+      let after = bytes[end...]
+      if name.elementsEqual(Self.localhost) {
+        return isAddress && !namesOtherPort(after) ? Self.addressStandIn : Self.localhostStandIn
+      }
+      guard isAddress || headers.contains(index), name.elementsEqual(Self.address),
+        !continuesName(after)
+      else { return nil }
+      let before = bytes[..<index]
+      if headers.contains(index) {
+        return ends(before, "//") || ends(before, "omain=") ? Self.addressStandIn : nil
+      }
+      return isLoadedURL(before) ? Self.addressStandInInURL : nil
+    }
   }
 
-  mutating func keepNamesOnly() {
-    swaps.removeAll { isDigit($0.from.last) }
-  }
-
-  func apply(_ data: Data) -> Data {
+  private func swap(
+    _ data: Data, starts: (StaticString, StaticString, StaticString),
+    _ replacement: ([UInt8], Int) -> [UInt8]?
+  ) -> Data {
+    let pair = { (text: StaticString) in UInt16(text.utf8Start[0]) << 8 | UInt16(text.utf8Start[1]) }
+    let (first, second, third) = (pair(starts.0), pair(starts.1), pair(starts.2))
     var bytes = [UInt8](data)
     var index = 0
-    while index + 1 < bytes.count {
-      if firsts[Int(bytes[index])] & seconds[Int(bytes[index + 1])] != 0 {
-        index = swapName(in: &bytes, at: index)
+    while index + Self.address.count <= bytes.count {
+      let start = UInt16(bytes[index]) << 8 | UInt16(bytes[index + 1])
+      if start == first || start == second || start == third,
+        let host = replacement(bytes, index)
+      {
+        for offset in host.indices { bytes[index + offset] = host[offset] }
+        index += host.count
       } else {
         index += 1
       }
@@ -397,102 +403,50 @@ struct T3HostSwap {
     return Data(bytes)
   }
 
-  /// Returns where to look next. Inlined, this would slow the loop above.
-  @inline(never)
-  private func swapName(in bytes: inout [UInt8], at start: Int) -> Int {
-    for (from, to) in swaps where bytes[start] == from[0] {
-      guard let end = matchEnd(of: from, to: to, in: bytes, at: start) else { continue }
-      if isDigit(from.last) {
-        let isPattern = end - start > from.count
-        guard namesHost(before: bytes[..<start], after: bytes[end...], isPattern: isPattern),
-          isWholeAddress(in: bytes, from: start, to: end)
-        else { continue }
-      }
-      var index = start
-      for (old, new) in zip(from, to) {
-        // Only the escapes matched above lie between.
-        while bytes[index] != old { index += 1 }
-        bytes[index] = new
-        index += 1
-      }
-      return end
-    }
-    return start + 1
+  /// The header lines of a request or reply that starts in this chunk, without its first line.
+  /// Its first bytes tell, so the rest of a long body is not searched.
+  private func headers(of data: Data, isReply: Bool) -> Range<Int> {
+    let isStart =
+      isReply
+      ? data.starts(with: "HTTP/1.".utf8)
+      : data.prefix(8).firstIndex(of: UInt8(ascii: " ")).map {
+        data[$0...].starts(with: " /".utf8)
+      } ?? false
+    let lineEnd = Data("\r\n".utf8)
+    guard isStart, let first = data.range(of: lineEnd),
+      isReply || data[..<first.lowerBound].suffix(9).elementsEqual(" HTTP/1.1".utf8)
+    else { return 0..<0 }
+    let end = data.range(of: lineEnd + lineEnd, in: first.lowerBound..<data.endIndex)
+    let start = first.lowerBound - data.startIndex
+    return start..<((end?.lowerBound ?? data.endIndex) - data.startIndex)
   }
 
-  /// 127.0.0.1 is also part of 127.0.0.10, 127.0.0.1.nip.io and ::ffff:127.0.0.1, other addresses.
-  private func isWholeAddress(in bytes: [UInt8], from start: Int, to end: Int) -> Bool {
-    let before = bytes[..<start]
-    let after = bytes[end...]
-    if isDigit(before.last) || isDigit(after.first) { return false }
-    if after.first == UInt8(ascii: "."), isLetterOrDigit(after.dropFirst().first) { return false }
-    // A single colon can also come before the address itself, as in the pattern `(?:127.0.0.1)`.
-    if ends(before, with: "::") || ends(before, with: "ffff:") || ends(before, with: "FFFF:") {
-      return false
-    }
-    return true
+  /// `localhost` with another port is another server, which may accept only that name.
+  private func namesOtherPort(_ after: ArraySlice<UInt8>) -> Bool {
+    guard after.first == UInt8(ascii: ":") else { return false }
+    let digits = after.dropFirst().prefix(6).prefix { (0x30...0x39).contains($0) }
+    return !digits.isEmpty && !digits.elementsEqual(port)
   }
 
-  /// Pages also hold 127.0.0.1 as data, as in `{"clientIp":"127.0.0.1"}`, which must stay as it is.
-  /// A page at 127.0.0.1 needs the stand-in in web URLs, cookie domains and checks of its own host.
-  /// Replies from localhost need it only to let such a page read them.
-  private func namesHost(
-    before: ArraySlice<UInt8>, after: ArraySlice<UInt8>, isPattern: Bool
-  ) -> Bool {
-    guard fromAddress else {
-      return before.last == UInt8(ascii: "/")
-        && lowercased(before.suffix(36)) == "access-control-allow-origin: http://"
-    }
-    if let start = dropSlash(before).flatMap(dropSlash) {
-      guard start.last == UInt8(ascii: ":") else { return true }
-      let scheme = start.dropLast().suffix(6).reversed().prefix { isLetterOrDigit($0) }
-      return ["", "http", "https", "ws", "wss"].contains(lowercased(scheme.reversed()))
-    }
-    if before.last == UInt8(ascii: "=") { return lowercased(before.suffix(7)) == "domain=" }
-    return isHostCheck(before: before, after: after, isPattern: isPattern)
+  /// 127.0.0.10 and 127.0.0.1.nip.io are other hosts.
+  private func continuesName(_ after: ArraySlice<UInt8>) -> Bool {
+    guard let next = after.first else { return false }
+    return next == UInt8(ascii: ".") || next == UInt8(ascii: "-") || (0x30...0x39).contains(next)
+      || (0x61...0x7a).contains(next | 0x20)
   }
 
-  /// Whether code compares a host with the address, as in `hostname === "127.0.0.1"`,
-  /// `["localhost", "127.0.0.1"]` or `/^127\.0\.0\.1$/`. One about another value names no host.
-  private func isHostCheck(
-    before: ArraySlice<UInt8>, after: ArraySlice<UInt8>, isPattern: Bool
-  ) -> Bool {
-    let pipe = UInt8(ascii: "|")
-    let isQuoted = before.last.map { "\"'`".utf8.contains($0) } ?? false
-    guard isPattern || isQuoted || before.last == pipe || after.first == pipe else { return false }
-    var left = before
-    while let byte = left.last, "\"'`\\ ".utf8.contains(byte) { left = left.dropLast() }
-    let right = after.prefix(8).drop { "\"'`\\ ".utf8.contains($0) }.prefix(2)
-    let isCompared =
-      ["==", "!=", "case"].contains { ends(left, with: $0) }
-      || right.elementsEqual("==".utf8) || right.elementsEqual("!=".utf8)
-    let isListed = left.last.map { "[,(|".utf8.contains($0) } ?? false || after.first == pipe
-    guard isPattern || isCompared || isListed else { return false }
-    let isNearby = { (text: String) in
-      mentions(text, in: before.suffix(64)) || mentions(text, in: after.prefix(64))
-    }
-    // An earlier `localhost` was already swapped.
-    if isNearby("localhost") || isNearby(T3Loopback.standInHost) { return true }
-    return (isPattern || isCompared) && isNearby("host")
-  }
-
-  /// In any letter case, and without building a string for each address in a long list of them.
-  private func mentions(_ text: String, in bytes: ArraySlice<UInt8>) -> Bool {
-    let length = text.utf8.count
-    guard let first = text.utf8.first, bytes.count >= length else { return false }
-    return bytes.indices.dropLast(length - 1).contains { start in
-      bytes[start] | 0x20 == first
-        && zip(bytes[start..<(start + length)], text.utf8).allSatisfy { $0 | 0x20 == $1 }
-    }
-  }
-
-  private func lowercased(_ bytes: some Collection<UInt8>) -> String {
-    String(decoding: bytes, as: UTF8.self).lowercased()
+  /// Whether the address follows a quote or `url(` and a web scheme, as in `"src":"http://`. In
+  /// running text, such as `curl http://127.0.0.1`, it is there to read or copy.
+  private func isLoadedURL(_ before: ArraySlice<UInt8>) -> Bool {
+    guard let start = dropSlash(before).flatMap(dropSlash) else { return false }
+    let scheme = ["http:", "https:", "ws:", "wss:"].first { ends(start, $0) } ?? ""
+    let opening = start.dropLast(scheme.utf8.count)
+    return ["\"", "'", "`", "url("].contains { ends(opening, $0) }
   }
 
   /// JSON can write a slash as `\/` or `\u002F`, with more backslashes when it holds other JSON.
   private func dropSlash(_ bytes: ArraySlice<UInt8>) -> ArraySlice<UInt8>? {
-    guard let slash = ["/", "\\u002F", "\\u002f"].first(where: { ends(bytes, with: $0) }) else {
+    guard let slash = ["/", "\\u002F", "\\u002f"].first(where: { ends(bytes, $0) }) else {
       return nil
     }
     var rest = bytes.dropLast(slash.utf8.count)
@@ -501,27 +455,8 @@ struct T3HostSwap {
     return rest
   }
 
-  private func ends(_ bytes: ArraySlice<UInt8>, with text: String) -> Bool {
+  private func ends(_ bytes: ArraySlice<UInt8>, _ text: String) -> Bool {
     bytes.suffix(text.utf8.count).elementsEqual(text.utf8)
-  }
-
-  /// Dots both names share can be escaped, as in the pattern `127\.0\.0\.1`, and again by JSON or
-  /// a form. A page's check of its own host must match, and what it sends back must be unchanged.
-  private func matchEnd(of from: [UInt8], to: [UInt8], in bytes: [UInt8], at start: Int) -> Int? {
-    var place = start
-    for index in from.indices {
-      if from[index] == UInt8(ascii: "."), to[index] == from[index] {
-        while let length = escapeLength(in: bytes, at: place) { place += length }
-      }
-      guard place < bytes.count, bytes[place] == from[index] else { return nil }
-      place += 1
-    }
-    return place
-  }
-
-  private func escapeLength(in bytes: [UInt8], at place: Int) -> Int? {
-    if place < bytes.count, bytes[place] == UInt8(ascii: "\\") { return 1 }
-    return bytes[place...].starts(with: "%5C".utf8) ? 3 : nil
   }
 }
 
