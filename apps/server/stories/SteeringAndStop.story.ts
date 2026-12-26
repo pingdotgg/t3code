@@ -208,6 +208,22 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect("keeps a promoted message ahead of later ones when the provider declines it", () => {
+    const t1 = Thread.ref("promotion-declined");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "one")),
+      Story.when(Thread.queue(t1, "two")),
+      Story.when(Thread.promoteQueued(t1)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "one" }),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "one"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "two"),
+    );
+  });
+
   it.effect(
     "queues a steering message when the provider supports neither native steering nor interrupt-restart",
     () => {
