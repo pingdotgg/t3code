@@ -1909,7 +1909,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
-    const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    const controlsTakeRoom =
+      outline &&
+      "group-any-hover/sidebar-row:static group-has-[:focus-visible]/sidebar-status-slot:static";
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
       variantAction === "unsnooze"
@@ -1982,7 +1984,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && "ps-9",
+                outline ? "@container/thread-row ps-3" : inFolder && "ps-9",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2039,7 +2041,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "relative flex h-6 shrink-0 items-center justify-end",
-                  outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
+                  outline
+                    ? "group/sidebar-status-slot -ml-2.5 *:not-empty:ml-2.5"
+                    : "ml-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2047,6 +2051,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+                    outline && "group-has-[:focus-visible]/sidebar-status-slot:hidden",
                     hoverControlRenders && "group-any-hover/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
@@ -2069,7 +2074,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     </span>
                   ) : (inFolder || isWokeStatus) && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
-                    // Outline rows keep the room for the title and show the icon alone.
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
@@ -2077,7 +2081,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       )}
                     >
                       <TopStatusIcon icon={topStatus.icon} />
-                      {outline ? null : topStatus.label}
+                      {outline ? (
+                        <span className="max-w-[40cqi] truncate @max-[16rem]/thread-row:hidden">
+                          {topStatus.label}
+                        </span>
+                      ) : (
+                        topStatus.label
+                      )}
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">
