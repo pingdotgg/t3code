@@ -7,7 +7,6 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -22,7 +21,7 @@ import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
-import { launchInProbeDirectory } from "./probeDirectory.ts";
+import { type AcpRegistryProbeDirectory, launchInProbeDirectory } from "./probeDirectory.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
@@ -91,9 +90,7 @@ type Runtime = Pick<
 export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
-  readonly cwd: string;
-  /** Where sign-in starts the agent again when it cannot start in `cwd`. */
-  readonly fallbackCwd?: string;
+  readonly directory: Effect.Effect<AcpRegistryProbeDirectory>;
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
   readonly makeRuntime?: (
@@ -102,7 +99,6 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
 }) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const fileSystem = yield* FileSystem.FileSystem;
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
   const coordinator = yield* Effect.serviceOption(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
@@ -123,14 +119,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       try: module,
       catch: (cause) => failure(operation, "Could not load the ACP runtime.", cause),
     });
-  const resolve = catalog
-    .resolve(options.settings, options.cwd, options.environment)
-    .pipe(
-      Effect.mapError((cause) =>
-        failure("start", "Could not prepare the selected ACP agent.", cause),
-      ),
-    );
-  const makeRuntime =
+  const makeRuntime: (
+    spawn: AcpSessionRuntime.AcpSpawnInput & { readonly cwd: string },
+  ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope> =
     options.makeRuntime ??
     ((spawn) =>
       Effect.gen(function* () {
@@ -141,7 +132,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         const context = yield* Layer.build(
           AcpRuntime.layer({
             spawn,
-            cwd: spawn.cwd ?? options.cwd,
+            cwd: spawn.cwd,
             authenticateOnAuthRequired: false,
             clientCapabilities: {
               auth: { terminal: Option.isSome(pty) },
@@ -160,7 +151,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       ));
 
   const launchIn = Effect.fn("AcpRegistryAuth.launchIn")(function* (
-    spawn: AcpSessionRuntime.AcpSpawnInput,
+    spawn: AcpSessionRuntime.AcpSpawnInput & { readonly cwd: string },
     operation: string,
     detail: string,
     prepare: (runtime: Runtime) => Effect.Effect<void>,
@@ -173,22 +164,25 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     return { spawn, runtime, initialized };
   });
   // Waits for the handshake, so an agent that cannot start in the probe folder is started again.
-  const launch = (
+  const launch = Effect.fn("AcpRegistryAuth.launch")(function* (
     operation: string,
     detail: string,
     prepare: (runtime: Runtime) => Effect.Effect<void> = () => Effect.void,
-  ) =>
-    resolve.pipe(
-      Effect.flatMap((resolved) =>
-        launchInProbeDirectory({
-          cwd: options.cwd,
-          fallbackCwd: options.fallbackCwd,
-          launch: (cwd) => launchIn({ ...resolved.spawn, cwd }, operation, detail, prepare),
-          launchError: (error) => error.cause,
-        }),
-      ),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-    );
+  ) {
+    const directory = yield* options.directory;
+    const resolved = yield* catalog
+      .resolve(options.settings, directory.cwd, options.environment)
+      .pipe(
+        Effect.mapError((cause) =>
+          failure("start", "Could not prepare the selected ACP agent.", cause),
+        ),
+      );
+    return yield* launchInProbeDirectory({
+      directory,
+      launch: (cwd) => launchIn({ ...resolved.spawn, cwd }, operation, detail, prepare),
+      launchError: (error) => error.cause,
+    });
+  });
 
   let knownMethods:
     | { readonly version: string | null; readonly methods: ReadonlyArray<ProviderAuthMethod> }
@@ -253,7 +247,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     : discoverMethods;
 
   const runTerminal = Effect.fnUntraced(function* (
-    spawn: AcpSessionRuntime.AcpSpawnInput,
+    spawn: AcpSessionRuntime.AcpSpawnInput & { readonly cwd: string },
     method: Extract<AcpSchema.AuthMethod, { readonly type: "terminal" }>,
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
@@ -268,7 +262,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       .spawn({
         shell: spawn.command,
         args: [...spawn.args, ...(method.args ?? [])],
-        cwd: spawn.cwd ?? options.cwd,
+        cwd: spawn.cwd,
         cols: 80,
         rows: 24,
         env: { ...options.environment, ...spawn.env, ...method.env },

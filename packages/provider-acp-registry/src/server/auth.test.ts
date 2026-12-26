@@ -84,7 +84,7 @@ const makeHarness = (
     const controller = yield* makeAcpRegistryAuth({
       instanceId: providerInstanceId,
       settings,
-      cwd: "/workspace",
+      directory: Effect.succeed({ cwd: "/workspace", fallbackCwd: undefined }),
       environment: { PATH: "/tools", OVERRIDE: "base" },
       onChanged: (value) =>
         Effect.sync(() => {
@@ -340,8 +340,7 @@ it.effect(
       const controller = yield* makeAcpRegistryAuth({
         instanceId,
         settings: decodeSettings({ agentId: "test-agent" }),
-        cwd: "/caches/probe",
-        fallbackCwd: "/home/me",
+        directory: Effect.succeed({ cwd: "/caches/probe", fallbackCwd: "/home/me" }),
         environment: {},
         onChanged: () => Effect.void,
         makeRuntime: (spawn) =>

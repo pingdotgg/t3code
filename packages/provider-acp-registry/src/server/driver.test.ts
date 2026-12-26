@@ -10,6 +10,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -703,27 +704,36 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  // Probes from a home folder and answers the directories the agent was started in.
-  const probeFromHome = Effect.fn("probeFromHome")(function* (
-    args: (files: { readonly agentPath: string }) => ReadonlyArray<string>,
+  // Checks status with the server started in `home` or in a project beside it, and answers the
+  // directories the agent was started in.
+  const probeFrom = Effect.fn("probeFrom")(function* (
+    serverDirectory: "home" | "project",
+    args: (files: {
+      readonly agentPath: string;
+      readonly modelsPath: string;
+    }) => ReadonlyArray<string>,
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const host = yield* ProviderHost.ProviderHost;
-    const home = yield* fileSystem
-      .makeTempDirectoryScoped({ prefix: "acp-driver-home-" })
+    const root = yield* fileSystem
+      .makeTempDirectoryScoped({ prefix: "acp-driver-root-" })
       .pipe(Effect.flatMap(fileSystem.realPath));
-    const cacheDir = path.join(home, "caches");
-    const agentPath = path.join(home, "agent.mjs");
-    const modelsPath = path.join(home, "models.json");
-    const cwdLogPath = path.join(home, "cwd.log");
-    yield* fileSystem.makeDirectory(cacheDir);
+    const home = path.join(root, "home");
+    const cwd = serverDirectory === "home" ? home : path.join(root, "project");
+    const cacheDir = path.join(root, "caches");
+    const agentPath = path.join(cwd, "agent.mjs");
+    const modelsPath = path.join(cwd, "models.json");
+    const cwdLogPath = path.join(root, "cwd.log");
+    yield* Effect.forEach([home, cwd, cacheDir], (directory) =>
+      fileSystem.makeDirectory(directory, { recursive: true }),
+    );
     yield* fileSystem.writeFileString(
       agentPath,
       `import { appendFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(cwdLogPath)}, process.cwd() + "\\n");${fakeAgentSource}`,
     );
-    yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["home-model"]));
+    yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["server-model"]));
     const instance = yield* AcpRegistryDriver.create({
       instanceId: identity.instanceId,
       displayName: identity.displayName,
@@ -741,16 +751,17 @@ appendFileSync(${JSON.stringify(cwdLogPath)}, process.cwd() + "\\n");${fakeAgent
         resolve: () =>
           Effect.succeed({
             distribution: "npx" as const,
-            spawn: { command: process.execPath, args: [...args({ agentPath }), modelsPath] },
+            spawn: { command: process.execPath, args: args({ agentPath, modelsPath }) },
           }),
       }),
       Effect.provideService(ProviderHost.ProviderHost, {
         ...host,
-        paths: { ...host.paths, cwd: home, providerStatusCacheDir: cacheDir },
+        paths: { ...host.paths, cwd, providerStatusCacheDir: cacheDir },
       }),
+      Effect.provideService(HostProcess.HomeDirectory, home),
     );
     const probed = yield* instance.snapshot.streamChanges.pipe(
-      Stream.filter((snapshot) => snapshot.models.some((model) => model.slug === "home-model")),
+      Stream.filter((snapshot) => snapshot.models.some((model) => model.slug === "server-model")),
       Stream.runHead,
       Effect.forkScoped({ startImmediately: true }),
     );
@@ -760,21 +771,43 @@ appendFileSync(${JSON.stringify(cwdLogPath)}, process.cwd() + "\\n");${fakeAgent
     const startedIn = [
       ...new Set((yield* fileSystem.readFileString(cwdLogPath)).trim().split("\n")),
     ];
-    return { home, probeCwd: path.join(cacheDir, "acp-registry-status-probe"), startedIn };
+    return { cwd, probeCwd: path.join(cacheDir, "acp-registry-status-probe"), startedIn };
   });
 
-  it.effect("checks status in a cache folder instead of the server's home directory", () =>
+  it.effect("checks status in a cache folder when the server runs in the home folder", () =>
     Effect.gen(function* () {
-      // A slash in a value is not a path: the directory does not depend on the arguments.
-      const { probeCwd, startedIn } = yield* probeFromHome(({ agentPath }) => [agentPath]);
+      const { probeCwd, startedIn } = yield* probeFrom("home", (files) => [
+        files.agentPath,
+        files.modelsPath,
+      ]);
       expect(startedIn).toEqual([probeCwd]);
     }),
   );
 
-  it.effect("checks status in the server directory when the agent cannot start elsewhere", () =>
+  it.effect("checks status in the project the server runs in", () =>
     Effect.gen(function* () {
-      const { home, startedIn } = yield* probeFromHome(() => ["agent.mjs"]);
-      expect(startedIn).toEqual([home]);
+      const { cwd, startedIn } = yield* probeFrom("project", () => ["agent.mjs", "./models.json"]);
+      expect(startedIn).toEqual([cwd]);
+    }),
+  );
+
+  it.effect("checks status from home when the agent's script is relative to it", () =>
+    Effect.gen(function* () {
+      const { cwd, startedIn } = yield* probeFrom("home", (files) => [
+        "agent.mjs",
+        files.modelsPath,
+      ]);
+      expect(startedIn).toEqual([cwd]);
+    }),
+  );
+
+  it.effect("checks status from home when the agent reads a relative file for its session", () =>
+    Effect.gen(function* () {
+      const { cwd, probeCwd, startedIn } = yield* probeFrom("home", (files) => [
+        files.agentPath,
+        "./models.json",
+      ]);
+      expect(startedIn).toEqual([probeCwd, cwd]);
     }),
   );
 

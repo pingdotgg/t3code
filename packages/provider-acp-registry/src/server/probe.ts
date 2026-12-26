@@ -400,8 +400,8 @@ export interface AcpRegistryConfigurationProbeInput {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
-  /** Where the status check starts the agent again when it cannot start in `cwd`. */
-  readonly fallbackCwd?: string;
+  /** The server's directory, where the status check starts an agent that cannot run in `cwd`. */
+  readonly fallbackCwd?: string | undefined;
   readonly environment: NodeJS.ProcessEnv;
   readonly modelDiscovery?: AcpRegistryModelDiscovery;
 }
@@ -531,31 +531,26 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         ...resolved.spawn,
         cwd,
       }).pipe(
-        Effect.mapError((cause) => ({
-          failure: new AcpRegistryOperationError({
-            reason: "probe_failed",
-            message: "Could not prepare temporary history for the DeepSeek Harness probe.",
-            cause,
-          }),
-          notStarted: undefined,
-        })),
+        Effect.mapError(
+          (cause) =>
+            new AcpRegistryOperationError({
+              reason: "probe_failed",
+              message: "Could not prepare temporary history for the DeepSeek Harness probe.",
+              cause,
+            }),
+        ),
       );
       const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
       const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
       );
-      const initializedRef = yield* Ref.make(false);
       const launchFailure = Effect.fnUntraced(function* (error: EffectAcpErrors.AcpError) {
-        return {
-          failure: acpRegistryProbeFailure(
-            error,
-            yield* Ref.get(authMethodsRef),
-            yield* Ref.get(authActionRef),
-          ),
-          // Set only while the agent has not answered: afterwards the directory did not stop it.
-          notStarted: (yield* Ref.get(initializedRef)) ? undefined : error,
-        };
+        return acpRegistryProbeFailure(
+          error,
+          yield* Ref.get(authMethodsRef),
+          yield* Ref.get(authActionRef),
+        );
       });
       const runtimeContext = yield* Layer.build(
         AcpSessionRuntime.layer({
@@ -577,7 +572,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
                 command: resolved.spawn.command,
                 args: resolved.spawn.args,
               }),
-            ).pipe(Effect.andThen(Ref.set(initializedRef, true))),
+            ),
           ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
         }).pipe(
           Layer.provide(
@@ -667,11 +662,11 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         configOptionsRef,
         modelsAdvertised,
       } = yield* launchInProbeDirectory({
-        cwd: input.cwd,
-        fallbackCwd: input.fallbackCwd,
+        directory: { cwd: input.cwd, fallbackCwd: input.fallbackCwd },
         launch,
-        launchError: (error) => error.notStarted,
-      }).pipe(Effect.mapError((error) => error.failure));
+        // Until the test session opens: an agent may read a relative file only on session/new.
+        launchError: (error) => error.cause,
+      });
       // Agents that persist sessions (OpenCode) would otherwise keep one empty session per probe.
       // The runtime only sends session/delete when the agent advertises it.
       yield* Effect.addFinalizer(() =>

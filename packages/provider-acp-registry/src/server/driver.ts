@@ -58,6 +58,7 @@ import type {
   AcpRegistryModelDiscovery,
 } from "./probe.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
+import { selectAcpRegistryProbeDirectory } from "./probeDirectory.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
@@ -552,7 +553,7 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
     input: SnapshotIdentity & {
       readonly settings: AcpRegistrySettings;
       readonly cwd: string;
-      readonly fallbackCwd: string;
+      readonly fallbackCwd: string | undefined;
       readonly environment: NodeJS.ProcessEnv;
       readonly modelDiscovery?: Omit<AcpRegistryModelDiscovery, "onProbed"> & {
         readonly onProbed: (provider: ServerProvider) => Effect.Effect<ReadonlyArray<string>>;
@@ -695,7 +696,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const path = yield* Path.Path;
     const hostEnvironment = yield* HostProcess.Environment;
     const host = yield* ProviderHost.ProviderHost;
-    const probeCwd = path.join(host.paths.providerStatusCacheDir, "acp-registry-status-probe");
+    // Selected on first use, not on creation: an instance that never checks or signs in pays nothing.
+    const probeDirectory = yield* Effect.cached(
+      selectAcpRegistryProbeDirectory({
+        serverCwd: host.paths.cwd,
+        cacheDir: host.paths.providerStatusCacheDir,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      ),
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -764,7 +774,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     // Retains the last settled catalog so readiness stays populated after a probe clears live state.
     const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
     // The model a live session reported as current, kept after a fresh probe clears that session's
-    // configuration: the probe runs outside the project, which may not choose the same model.
+    // configuration: the probe runs in the server's directory, which may not choose the same model.
     const lastLiveModelId = yield* Ref.make<string | null>(null);
     const forgetAcceptedCatalog = Ref.set(lastAcceptedCatalog, null).pipe(
       Effect.andThen(Ref.set(lastLiveModelId, null)),
@@ -885,8 +895,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
-          cwd: probeCwd,
-          fallbackCwd: host.paths.cwd,
+          ...(yield* probeDirectory),
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
@@ -1294,8 +1303,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const controller = yield* makeAcpRegistryAuth({
       instanceId,
       settings: effectiveConfig,
-      cwd: probeCwd,
-      fallbackCwd: host.paths.cwd,
+      directory: probeDirectory,
       environment: processEnvironment,
       onChanged: (authenticated) =>
         confirmedAuthentication
@@ -1309,7 +1317,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     }).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(SecureRandom.SecureRandom, random),
     );
     const auth = {
