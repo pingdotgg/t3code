@@ -1,6 +1,8 @@
 import { requireNativeModule } from "expo";
 import { Platform } from "react-native";
 
+import { downloadFileName } from "./attachmentDownload";
+
 const LIBRARY_IMAGE_MIME_TYPE = /^image\/(png|jpe?g|gif|webp|heic|heif)$/i;
 // Photos only takes the containers AVFoundation reads; Android's MediaStore takes any of these.
 const LIBRARY_VIDEO_MIME_TYPE =
@@ -27,4 +29,36 @@ export function saveToMediaLibrary(uri: string, mimeType: string, name: string):
   return requireNativeModule<{
     saveToMediaLibrary(uri: string, mimeType: string, name: string): Promise<void>;
   }>("T3NativeControls").saveToMediaLibrary(uri, baseMimeType(mimeType), name);
+}
+
+/**
+ * Android hands a remote video to the system downloader, which keeps saving it to Movies/T3 Code
+ * after the app leaves the screen or its process ends. Android cuts the app's own download a few
+ * seconds after it goes to the background. "unavailable" leaves the save to the caller.
+ */
+export async function saveRemoteVideoToMediaLibrary(
+  url: string,
+  mimeType: string,
+  name: string,
+): Promise<"saved" | "cancelled" | "unavailable"> {
+  if (
+    Platform.OS !== "android" ||
+    !/^https?:/i.test(url) ||
+    mediaLibraryKind(mimeType) !== "video"
+  ) {
+    return "unavailable";
+  }
+  // An app build from before this function existed has no such method and downloads in-process.
+  const outcome = await Promise.resolve()
+    .then(() =>
+      requireNativeModule<{
+        saveRemoteVideo(url: string, mimeType: string, name: string): Promise<string>;
+      }>("T3NativeControls").saveRemoteVideo(
+        url,
+        baseMimeType(mimeType),
+        downloadFileName(name, mimeType),
+      ),
+    )
+    .catch(() => "failed");
+  return outcome === "saved" || outcome === "cancelled" ? outcome : "unavailable";
 }

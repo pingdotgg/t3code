@@ -33,7 +33,11 @@ import {
 } from "../lib/attachmentDownload";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
-import { mediaLibraryKind, saveToMediaLibrary } from "../lib/saveToMediaLibrary";
+import {
+  mediaLibraryKind,
+  saveRemoteVideoToMediaLibrary,
+  saveToMediaLibrary,
+} from "../lib/saveToMediaLibrary";
 
 type MediaMenuActionId = MediaActionId | "add-to-chat";
 
@@ -158,14 +162,12 @@ export function useMediaActions(
       else await downloadAndShareAttachment({ ...input, url: uri });
     });
 
-  const localMediaFile = async (
+  const hostMediaFile = async (
     source: MediaActionsSource,
+    uri: string,
     signal: AbortSignal,
     allowInlineImage = false,
   ) => {
-    if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
-    const uri = await hostUri(source, signal);
-    if (uri === null) return null;
     if (/^(file|content):/i.test(uri)) return { uri, dispose: () => {} };
     return downloadAttachmentForPreview({
       url: uri,
@@ -175,6 +177,16 @@ export function useMediaActions(
     });
   };
 
+  const localMediaFile = async (
+    source: MediaActionsSource,
+    signal: AbortSignal,
+    allowInlineImage = false,
+  ) => {
+    if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
+    const uri = await hostUri(source, signal);
+    return uri === null ? null : hostMediaFile(source, uri, signal, allowInlineImage);
+  };
+
   const saveToLibrary = () =>
     run("save-to-library", async (source, signal, mounted) => {
       if (savedTimer.current !== null) {
@@ -182,14 +194,28 @@ export function useMediaActions(
         savedTimer.current = null;
       }
       setSaved(false);
-      const file = await localMediaFile(source, signal);
-      if (!file) return;
-      const result = signal.aborted
-        ? null
-        : await settlePromise(() => saveToMediaLibrary(file.uri, source.mimeType, source.name));
-      file.dispose();
-      if (result === null) return;
-      if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+      const uri = "attachment" in source ? null : await hostUri(source, signal);
+      if (uri === null && !("attachment" in source)) return;
+      const system =
+        uri === null
+          ? "unavailable"
+          : await saveRemoteVideoToMediaLibrary(uri, source.mimeType, source.name);
+      if (system === "cancelled") return;
+      if (system === "unavailable") {
+        const file =
+          "attachment" in source
+            ? await loadLocalAttachmentPreview(source.attachment, signal)
+            : uri === null
+              ? null
+              : await hostMediaFile(source, uri, signal);
+        if (!file) return;
+        const result = signal.aborted
+          ? null
+          : await settlePromise(() => saveToMediaLibrary(file.uri, source.mimeType, source.name));
+        file.dispose();
+        if (result === null) return;
+        if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+      }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       if (!mounted.aborted) {
         setSaved(true);

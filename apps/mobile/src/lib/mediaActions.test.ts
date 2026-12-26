@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   download: vi.fn(),
   downloadPreview: vi.fn(),
   saveImage: vi.fn(),
+  saveRemoteVideo: vi.fn(),
   shareLocal: vi.fn(),
   shareDraft: vi.fn(),
   navigate: vi.fn(),
@@ -68,6 +69,7 @@ vi.mock("./saveToMediaLibrary", () => ({
   mediaLibraryKind: (mimeType: string) =>
     mimeType === "image/png" ? "image" : mimeType === "video/mp4" ? "video" : null,
   saveToMediaLibrary: state.saveImage,
+  saveRemoteVideoToMediaLibrary: state.saveRemoteVideo,
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
@@ -111,6 +113,8 @@ beforeEach(() => {
   state.download.mockReset().mockResolvedValue(undefined);
   state.downloadPreview.mockReset();
   state.saveImage.mockReset().mockResolvedValue(undefined);
+  state.saveRemoteVideo.mockReset().mockResolvedValue("unavailable");
+  state.toast.mockReset();
   state.shareLocal.mockReset().mockResolvedValue(undefined);
   state.shareDraft.mockReset().mockResolvedValue(undefined);
   state.navigate.mockReset();
@@ -172,4 +176,35 @@ it("saves a host image from its downloaded file, then removes the file", async (
     expect.objectContaining({ url: "https://host.test/image.png" }),
   );
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/image.png", "image/png", "image.png");
+});
+
+it("leaves a host video to the system downloader instead of downloading it in the app", async () => {
+  state.sessions.set(environmentId, granted);
+  state.refresh.mockResolvedValue("https://host.test/clip.mp4");
+  state.saveRemoteVideo.mockResolvedValue("saved");
+
+  await useMediaActions({ ...hostSource(), name: "clip.mp4", mimeType: "video/mp4" })
+    .actions.find(({ id }) => id === "save-to-library")!
+    .run();
+
+  expect(state.saveRemoteVideo).toHaveBeenCalledWith(
+    "https://host.test/clip.mp4",
+    "video/mp4",
+    "clip.mp4",
+  );
+  expect(state.downloadPreview).not.toHaveBeenCalled();
+  expect(state.saveImage).not.toHaveBeenCalled();
+  expect(state.toast).toHaveBeenCalledWith("Saved to Movies/T3 Code", 0);
+});
+
+it("reports nothing when the user cancels the system download", async () => {
+  state.sessions.set(environmentId, granted);
+  state.saveRemoteVideo.mockResolvedValue("cancelled");
+
+  await useMediaActions({ ...hostSource(), name: "clip.mp4", mimeType: "video/mp4" })
+    .actions.find(({ id }) => id === "save-to-library")!
+    .run();
+
+  expect(state.downloadPreview).not.toHaveBeenCalled();
+  expect(state.toast).not.toHaveBeenCalled();
 });

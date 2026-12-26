@@ -677,9 +677,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val video = baseMime.startsWith("video/")
       val kind = if (video) "video" else "image"
       val context = AndroidHost.context
-      withContext(Dispatchers.IO) {
+      val safeName = name.substringAfterLast('/').ifBlank { if (video) "video.mp4" else "image.png" }
+      val saved = withContext(Dispatchers.IO) {
+        val parsed = Uri.parse(url)
+        val remote = parsed.scheme == "http" || parsed.scheme == "https"
+        if (video && remote) {
+          val outcome = downloadVideoToMovies(context.applicationContext, url, baseMime, safeName)
+          // A failed system download falls through to the in-process one below.
+          if (outcome != "failed") return@withContext outcome == "saved"
+        }
         val resolver = context.contentResolver
-        val safeName = name.substringAfterLast('/').ifBlank { if (video) "video.mp4" else "image.png" }
         val values = ContentValues().apply {
           put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
           put(MediaStore.MediaColumns.MIME_TYPE, baseMime)
@@ -698,8 +705,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           resolver.insert(collection, values)
             ?: error("Could not create the $kind in the gallery.")
         runCatching {
-          val parsed = Uri.parse(url)
-          if (parsed.scheme == "http" || parsed.scheme == "https") {
+          if (remote) {
             val connection = (URL(url).openConnection() as HttpURLConnection).apply {
               connectTimeout = 15_000
               readTimeout = 60_000
@@ -734,8 +740,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           resolver.delete(target, null, null)
           throw it
         }
+        true
       }
-      if (toastMessage.isNotBlank()) {
+      if (saved && toastMessage.isNotBlank()) {
         mainHandler.post {
           Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
         }
