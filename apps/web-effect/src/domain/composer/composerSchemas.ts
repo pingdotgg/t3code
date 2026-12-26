@@ -92,6 +92,8 @@ export const ComposerCatalogModel = Schema.Struct({
   badge: Schema.optional(Schema.Literal("new")),
   /** The provider lists the model but cannot run it now. */
   isUnavailable: Schema.optional(Schema.Boolean),
+  /** What the provider wants users to know before they pick this model, in plain text. */
+  notice: Schema.optional(Schema.String),
   /** The backend it runs on, one of its provider's `subProviders`. */
   subProvider: Schema.optional(Schema.String),
   /** It hears audio, so a recording can be attached instead of transcribed. */

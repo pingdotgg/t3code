@@ -297,6 +297,30 @@ it.effect(
     ),
 );
 
+it.effect("a model's notice from its provider shows under its name in the picker (#65481)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+    yield* play
+      .expect(
+        Locator.inside(
+          HtmlLocator.role("option", { name: "GPT-5, Codex" }),
+          Locator.text("Uses premium requests at 1x.", { exact: true }),
+        ),
+      )
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      playComposerWithCodex({
+        models: CODEX_ENCODED.models.map((model) => ({
+          ...model,
+          notice: "Uses premium requests at 1x.",
+        })),
+      }),
+    ),
+  ),
+);
+
 // apps/web's ResetCredits: "Use reset" asks first, then says how the redemption went.
 it.effect("a banked reset credit is spent from the usage limits after confirming", () =>
   Effect.gen(function* () {

@@ -1133,6 +1133,7 @@ export function catalogProviderFromServer(provider: ServerProvider): ComposerCat
       ...(model.shortName ? { shortName: model.shortName } : {}),
       ...(model.subProvider ? { subProvider: model.subProvider } : {}),
       ...(model.badge === undefined ? {} : { badge: model.badge }),
+      ...(model.notice ? { notice: model.notice } : {}),
       ...(model.supportsAudioInput === true ? { supportsAudioInput: true } : {}),
       descriptors: model.capabilities?.optionDescriptors ?? [],
     })),

@@ -25,7 +25,11 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { markdownProseDirection, type TextDirection } from "@t3tools/shared/textDirection";
+import {
+  markdownProseDirection,
+  textDirection,
+  type TextDirection,
+} from "@t3tools/shared/textDirection";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
@@ -1671,9 +1675,8 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                       displayName: row.providerLabel,
                                       size: 16,
                                     }),
-                                    h.div
-                                      .class("flex min-w-0 flex-1 items-center gap-2 text-left")
-                                      .children(
+                                    h.div.class("min-w-0 flex-1 text-left").children(
+                                      h.div.class("flex min-w-0 items-center gap-2").children(
                                         h.div
                                           .class(
                                             "min-w-0 truncate text-sm font-normal leading-snug",
@@ -1707,6 +1710,14 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                             ),
                                           ),
                                       ),
+                                      catalogModel?.notice &&
+                                        h.div
+                                          .attr("dir", textDirection(catalogModel.notice))
+                                          .class(
+                                            "mt-1 text-xs font-normal leading-snug text-muted-foreground wrap-break-word",
+                                          )
+                                          .children(catalogModel.notice),
+                                    ),
                                     h.button
                                       .attr("type", "button")
                                       .attr(
