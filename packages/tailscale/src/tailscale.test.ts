@@ -392,6 +392,9 @@ describe("tailscale", () => {
   const layerEmptyServePort = (input: {
     readonly failServeStatus?: (call: number) => boolean;
     readonly failServeBg?: (call: number) => boolean;
+    /** The publish hangs, as it does while it waits for someone to enable HTTPS. */
+    readonly hangServeBg?: "without-route" | "with-route";
+    readonly otherRoutes?: () => object;
     readonly serveStatusDelay?: Duration.Input;
     readonly stallOnShutdown?: "status" | "off";
   }) => {
@@ -410,7 +413,7 @@ describe("tailscale", () => {
               : mockHandle({
                   stdout:
                     state.currentRoot === null
-                      ? "{}"
+                      ? JSON.stringify(input.otherRoutes?.() ?? {})
                       : JSON.stringify({
                           TCP: { "8443": { HTTPS: true } },
                           Web: {
@@ -428,6 +431,8 @@ describe("tailscale", () => {
           }
           if (args.includes("--bg")) {
             state.serveBgCalls += 1;
+            if (input.hangServeBg === "with-route") state.currentRoot = "http://127.0.0.1:3773";
+            if (input.hangServeBg !== undefined) return Effect.never;
             if (input.failServeBg?.(state.serveBgCalls)) {
               return Effect.succeed(mockHandle({ code: 1, stderr: "connection refused" }));
             }
@@ -512,6 +517,64 @@ describe("tailscale", () => {
 
       yield* TestClock.adjust(Duration.seconds(30));
       assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("manageTailscaleServe reports its port free from a failed publish until a repair", () =>
+    Effect.gen(function* () {
+      const { layer } = layerEmptyServePort({ failServeBg: (call) => call <= 2 });
+      const scope = yield* Scope.make("sequential");
+      const reports: Array<boolean> = [];
+      yield* manageTailscaleServe({
+        localPort: 3773,
+        servePort: 8443,
+        onPortFree: (free) => Effect.sync(() => void reports.push(free)),
+      }).pipe(Scope.provide(scope), Effect.provide(layer));
+      assert.deepEqual(reports, [true]);
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.deepEqual(reports, [true]);
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.deepEqual(reports, [true, false]);
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect.each([
+    { name: "a hung publish that set no route", hangServeBg: "without-route", expected: [true] },
+    { name: "a hung publish that set its route", hangServeBg: "with-route", expected: [] },
+    {
+      name: "another app below the root",
+      otherRoutes: { Web: { "desktop.tail.ts.net:8443": { Handlers: { "/x": { Text: "x" } } } } },
+      expected: [],
+    },
+    {
+      name: "a foreground serve",
+      otherRoutes: { Foreground: { session: { TCP: { "8443": { HTTPS: true } } } } },
+      expected: [],
+    },
+    {
+      name: "a Tailscale Service, which has its own address",
+      otherRoutes: { Services: { "svc:a": { TCP: { "8443": { HTTPS: true } } } } },
+      expected: [true],
+    },
+  ] as const)("manageTailscaleServe tells whether the port is free after $name", (testCase) =>
+    Effect.gen(function* () {
+      const { layer } = layerEmptyServePort({
+        failServeBg: () => true,
+        ...("hangServeBg" in testCase ? { hangServeBg: testCase.hangServeBg } : {}),
+        otherRoutes: () => ("otherRoutes" in testCase ? testCase.otherRoutes : {}),
+      });
+      const scope = yield* Scope.make("sequential");
+      const reports: Array<boolean> = [];
+      const setup = yield* manageTailscaleServe({
+        localPort: 3773,
+        servePort: 8443,
+        onPortFree: (free) => Effect.sync(() => void reports.push(free)),
+      }).pipe(Scope.provide(scope), Effect.provide(layer), Effect.forkChild);
+      yield* TestClock.adjust(Duration.seconds(12));
+      yield* Fiber.join(setup);
+      assert.deepEqual(reports, [...testCase.expected]);
       yield* Scope.close(scope, Exit.void);
     }),
   );

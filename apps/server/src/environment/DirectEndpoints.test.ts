@@ -14,6 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -186,30 +187,27 @@ const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
 });
 
-const layerTailscale = (stdout: () => string) =>
-  Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() =>
-      Effect.sync(() =>
-        ChildProcessSpawner.makeHandle({
-          pid: ChildProcessSpawner.ProcessId(1),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-          isRunning: Effect.succeed(false),
-          kill: () => Effect.void,
-          unref: Effect.succeed(Effect.void),
-          stdin: Sink.drain,
-          stdout: Stream.make(new TextEncoder().encode(stdout())),
-          stderr: Stream.empty,
-          all: Stream.empty,
-          getInputFd: () => Sink.drain,
-          getOutputFd: () => Stream.empty,
-        }),
-      ),
+const layerTailscaleUp = Layer.succeed(
+  ChildProcessSpawner.ChildProcessSpawner,
+  ChildProcessSpawner.make(() =>
+    Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      }),
     ),
-  );
-
-const layerTailscaleUp = layerTailscale(() => TAILSCALE_STATUS_JSON);
+  ),
+);
 
 const T3_DESCRIPTOR_BODY = JSON.stringify({
   environmentId: "serve-test",
@@ -304,14 +302,13 @@ describe("DirectEndpoints Tailscale Serve", () => {
   );
 
   effectIt.effect(
-    "restores the tailnet HTTP address, listener included, once Serve setup failed and left the port free",
+    "follows whether Serve holds the port in the report, never in the T3 Connect listener",
     () =>
       Effect.gen(function* () {
-        const published = yield* Deferred.make<boolean>();
-        const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
-        let serveRoutes = {};
+        const portFree = yield* SubscriptionRef.make(false);
+        const listened = new Set<string>();
         const service = yield* DirectEndpoints.make.pipe(
-          Effect.provideService(DirectEndpoints.TailscaleServePublished, Deferred.await(published)),
+          Effect.provideService(DirectEndpoints.TailscaleServePortFree, portFree),
           Effect.provide(
             Layer.mergeAll(
               Layer.effect(
@@ -322,17 +319,17 @@ describe("DirectEndpoints Tailscale Serve", () => {
                 })),
               ).pipe(Layer.provideMerge(layerServeConfig("127.0.0.1", 3773))),
               layerConnect(Stream.make(true), (addresses) =>
-                Queue.offer(listened, addresses).pipe(Effect.as(new Set(addresses))),
+                Effect.sync(() => {
+                  listened.add(addresses.join());
+                  return new Set(addresses);
+                }),
               ),
               Layer.succeed(HostProcess.Platform, "win32"),
               Layer.succeed(HostProcess.NetworkInterfaces, () => ({
                 tailscale0: virtualInterface("100.101.102.103"),
               })),
               NodeFileSystem.layer,
-              // One document answers both `status` and `serve status`.
-              layerTailscale(() =>
-                JSON.stringify({ ...JSON.parse(TAILSCALE_STATUS_JSON), ...serveRoutes }),
-              ),
+              layerTailscaleUp,
               Layer.succeed(
                 HttpClient.HttpClient,
                 HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 502))),
@@ -340,20 +337,25 @@ describe("DirectEndpoints Tailscale Serve", () => {
             ),
           ),
         );
-        expect(yield* Queue.take(listened)).toEqual([]);
-        expect(yield* service.resolveAvailable()).toEqual([]);
-        expect(yield* Queue.take(listened)).toEqual([]);
+        const tailnetHttp = [{ kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" }];
+        const changes = yield* Queue.unbounded<ReadonlyArray<unknown>>();
+        yield* service.changes.pipe(
+          Stream.runForEach((endpoints) => Queue.offer(changes, endpoints)),
+          Effect.forkScoped,
+        );
 
-        // No client asks: the end of setup alone reopens the listener.
-        yield* Deferred.succeed(published, false);
-        expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
-        expect(yield* service.resolve()).toEqual([
-          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
-        ]);
-
-        // A later repair, or another app, takes the port.
-        serveRoutes = { TCP: { "3773": { HTTPS: true } } };
+        // The tunnel is wanted once the stream above has run, before any report.
+        yield* Effect.yieldNow;
+        listened.clear();
         expect(yield* service.resolve()).toEqual([]);
+
+        yield* SubscriptionRef.set(portFree, true);
+        expect(yield* Queue.take(changes)).toEqual(tailnetHttp);
+        expect(yield* service.resolve()).toEqual(tailnetHttp);
+
+        yield* SubscriptionRef.set(portFree, false);
+        expect(yield* Queue.take(changes)).toEqual([]);
+        expect([...listened]).toEqual(["100.101.102.103"]);
       }),
   );
 

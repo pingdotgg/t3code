@@ -691,27 +691,6 @@ export const readTailscaleServeRoutesTo = (target: {
     }),
   );
 
-/**
- * Whether Serve listens on `servePort` of this machine's own tailnet address, for any app and in
- * any mode. A Tailscale Service has an address of its own, so its ports do not count.
- */
-export const readTailscaleServeHoldsPort = (servePort: number) =>
-  readTailscaleOutput("serve", ["serve", "status", "--json"]).pipe(
-    Effect.flatMap((raw) => {
-      const status = decodeTailscaleServeStatusJson(raw);
-      if (Option.isNone(status)) {
-        return Effect.fail(new TailscaleStatusParseError({ cause: "unreadable serve status" }));
-      }
-      return Effect.succeed(
-        [status.value, ...Object.values(status.value?.Foreground ?? {})].some(
-          (config) =>
-            config?.TCP?.[String(servePort)] !== undefined ||
-            Object.keys(config?.Web ?? {}).some((hostPort) => hostPort.endsWith(`:${servePort}`)),
-        ),
-      );
-    }),
-  );
-
 /** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
 export type TailscaleServeRootHolder =
   | { readonly ours: true }
@@ -753,6 +732,22 @@ export const parseTailscaleServeRootHolders = (
   return [...tcp, ...web];
 };
 
+/**
+ * Whether Serve leaves `servePort` alone on this machine's own tailnet address, for any app and in
+ * any mode. A Tailscale Service has an address of its own, so its ports do not count.
+ */
+const isServePortFree = (rawServeStatusJson: string, servePort: number): boolean => {
+  const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
+  return (
+    Option.isSome(status) &&
+    ![status.value, ...Object.values(status.value?.Foreground ?? {})].some(
+      (config) =>
+        config?.TCP?.[String(servePort)] !== undefined ||
+        Object.keys(config?.Web ?? {}).some((hostPort) => hostPort.endsWith(`:${servePort}`)),
+    )
+  );
+};
+
 const readTailscaleServeRootHolders = (
   servePort: number,
   target: { readonly host: string; readonly port: number },
@@ -762,28 +757,34 @@ const readTailscaleServeRootHolders = (
       const holders = parseTailscaleServeRootHolders(status, servePort, target);
       return holders === undefined
         ? Effect.fail(new TailscaleStatusParseError({ cause: "unreadable serve status" }))
-        : Effect.succeed(holders);
+        : Effect.succeed({ holders, portFree: isServePortFree(status, servePort) });
     }),
   );
+
+const readTailscaleServePort = Effect.fn("tailscale.readTailscaleServePort")(function* (
+  servePort: number,
+  target: { readonly host: string; readonly port: number },
+) {
+  const net = yield* NetService.NetService;
+  const { holders, portFree } = yield* readTailscaleServeRootHolders(servePort, target);
+  if (holders.length === 0) return { holder: "none" as const, portFree };
+  if (holders.some((holder) => holder.ours)) return { holder: "ours" as const, portFree };
+  const live = yield* Effect.forEach(holders, (holder) =>
+    holder.ours || holder.loopback === undefined
+      ? Effect.succeed(true)
+      : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
+  );
+  return { holder: live.includes(true) ? ("other" as const) : ("dead" as const), portFree };
+});
 
 /**
  * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
  * unclean exit leaves one), or another live server or app, whose route must be left alone.
  */
-export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
-  function* (servePort: number, target: { readonly host: string; readonly port: number }) {
-    const net = yield* NetService.NetService;
-    const holders = yield* readTailscaleServeRootHolders(servePort, target);
-    if (holders.length === 0) return "none" as const;
-    if (holders.some((holder) => holder.ours)) return "ours" as const;
-    const live = yield* Effect.forEach(holders, (holder) =>
-      holder.ours || holder.loopback === undefined
-        ? Effect.succeed(true)
-        : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
-    );
-    return live.includes(true) ? ("other" as const) : ("dead" as const);
-  },
-);
+export const readTailscaleServeRootHolder = (
+  servePort: number,
+  target: { readonly host: string; readonly port: number },
+) => readTailscaleServePort(servePort, target).pipe(Effect.map(({ holder }) => holder));
 
 const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
 
@@ -797,6 +798,11 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   readonly localPort: number;
   readonly servePort: number;
   readonly localHost?: string;
+  /**
+   * True once publishing failed and nothing holds the port, so it still answers plain HTTP; false
+   * when Serve takes it after that.
+   */
+  readonly onPortFree?: (free: boolean) => Effect.Effect<void>;
 }): Effect.fn.Return<
   boolean,
   never,
@@ -815,16 +821,36 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const platform = yield* HostProcess.Platform;
   // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
   let mayOwnRoute = false;
-  const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
-    Effect.tap((holder) =>
+  const readPort = readTailscaleServePort(route.servePort, target).pipe(
+    Effect.tap(({ holder }) =>
       Effect.sync(() => {
         if (holder !== "other") mayOwnRoute = true;
       }),
     ),
   );
+  let reportedFree = false;
+  const reportPortFree = (free: boolean) =>
+    Effect.suspend(() => {
+      if (free === reportedFree) return Effect.void;
+      reportedFree = free;
+      return input.onPortFree?.(free) ?? Effect.void;
+    });
+  const reportFailedPublish = (
+    cause: TailscaleCommandError | TailscaleServeHttpsDisabledError,
+    wasFree: boolean,
+  ) =>
+    // A publish that timed out may still have taken effect, so the port is read again.
+    cause._tag === "TailscaleCommandTimeoutError" && wasFree && !reportedFree
+      ? readTailscaleServeRootHolders(route.servePort, target).pipe(
+          Effect.flatMap(({ portFree }) => reportPortFree(portFree)),
+          Effect.ignore,
+        )
+      : reportPortFree(wasFree);
   const configured = yield* Effect.acquireRelease(
     Effect.gen(function* () {
-      const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
+      const { holder, portFree } = yield* readPort.pipe(
+        Effect.orElseSucceed(() => ({ holder: "unreadable" as const, portFree: false })),
+      );
       if (holder === "other" || holder === "unreadable") {
         yield* Effect.logWarning(
           holder === "other"
@@ -846,6 +872,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
             servePort: route.servePort,
           }),
         ),
+        Effect.tapError((cause) => reportFailedPublish(cause, portFree)),
         Effect.catch((cause) => {
           // A route an earlier run left on this port already reaches this server. Setting it
           // again can fail, e.g. without a Tailscale operator, while the route still serves.
@@ -918,14 +945,16 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   // Startup can fail to publish and the route can go stale later, so whoever finds the port
   // empty or held by a dead port takes it.
   yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
-    Effect.andThen(readHolder),
-    Effect.flatMap((holder) =>
+    Effect.andThen(readPort),
+    Effect.flatMap(({ holder, portFree }) =>
       holder === "none" || holder === "dead"
         ? ensureTailscaleServe({
             localPort: configured.route.localPort,
             servePort: configured.route.servePort,
             localHost: configured.route.urlHost,
           }).pipe(
+            Effect.tapError((cause) => reportFailedPublish(cause, portFree)),
+            Effect.andThen(reportPortFree(false)),
             Effect.andThen(
               Effect.logInfo("Tailscale Serve repaired", {
                 localPort: configured.route.localPort,
@@ -933,7 +962,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
               }),
             ),
           )
-        : Effect.void,
+        : reportPortFree(false),
     ),
     Effect.ignore,
     Effect.forever,

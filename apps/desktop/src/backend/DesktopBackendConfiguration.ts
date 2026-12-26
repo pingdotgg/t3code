@@ -594,7 +594,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       bootstrap,
       bootstrapDelivery: "fd3",
       httpBaseUrl: backendExposure.httpBaseUrl,
-      setTailscaleServeFailed: serverExposure.setTailscaleServeFailed,
+      setTailscaleServePortFree: serverExposure.setTailscaleServePortFree,
       captureOutput: true,
       preflightFailure: Option.none(),
     } satisfies DesktopBackendManager.DesktopBackendStartConfig;
@@ -612,7 +612,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     readonly distro: string | null;
     readonly readiness: LaunchReadiness;
     readonly hostTailscaleServe?: DesktopBackendManager.DesktopBackendStartConfig["hostTailscaleServe"];
-    readonly setTailscaleServeFailed?: DesktopBackendManager.DesktopBackendStartConfig["setTailscaleServeFailed"];
+    readonly setTailscaleServePortFree?: DesktopBackendManager.DesktopBackendStartConfig["setTailscaleServePortFree"];
   },
 ): Effect.fn.Return<
   DesktopBackendManager.DesktopBackendStartConfig,
@@ -743,9 +743,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     ...(input.hostTailscaleServe === undefined
       ? {}
       : { hostTailscaleServe: input.hostTailscaleServe }),
-    ...(input.setTailscaleServeFailed === undefined
+    ...(input.setTailscaleServePortFree === undefined
       ? {}
-      : { setTailscaleServeFailed: input.setTailscaleServeFailed }),
+      : { setTailscaleServePortFree: input.setTailscaleServePortFree }),
     captureOutput: true,
     ...(runningDistro !== null ? { runningDistro } : {}),
   };
@@ -891,7 +891,7 @@ export const make = Effect.gen(function* () {
         tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
         tailscaleServePort: backendExposure.tailscaleServePort,
       },
-      setTailscaleServeFailed: serverExposure.setTailscaleServeFailed,
+      setTailscaleServePortFree: serverExposure.setTailscaleServePortFree,
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),

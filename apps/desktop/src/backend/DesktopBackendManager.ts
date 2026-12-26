@@ -110,8 +110,8 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
   };
-  /** False when a run starts, true once that run failed to publish Tailscale Serve. */
-  readonly setTailscaleServeFailed?: (failed: boolean) => Effect.Effect<void>;
+  /** False when a run starts; true once it could not publish Tailscale Serve and the port is free. */
+  readonly setTailscaleServePortFree?: (free: boolean) => Effect.Effect<void>;
   readonly runningDistro?: string;
   readonly wslRuntimeId?: string;
   readonly wslT3Home?: string | null;
@@ -598,8 +598,8 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   const outputFibers: Array<Fiber.Fiber<void, never>> = [];
   const serverReady = yield* Deferred.make<void>();
 
-  const setTailscaleServeFailed = options.setTailscaleServeFailed ?? (() => Effect.void);
-  yield* setTailscaleServeFailed(false);
+  const setTailscaleServePortFree = options.setTailscaleServePortFree ?? (() => Effect.void);
+  yield* setTailscaleServePortFree(false);
   yield* options.onStarted?.(handle.pid) ?? Effect.void;
   if (options.bootstrap.desktopTelemetryControlFd !== undefined) {
     const controlFd = options.bootstrap.desktopTelemetryControlFd;
@@ -613,8 +613,8 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
           Effect.flatMap((message) =>
             message.type === "serverReady"
               ? Deferred.succeed(serverReady, undefined)
-              : message.type === "tailscaleServeFailed"
-                ? setTailscaleServeFailed(true)
+              : message.type === "tailscaleServePort"
+                ? setTailscaleServePortFree(message.free)
                 : handleControl(message),
           ),
           Effect.catchCause((cause) =>
@@ -757,11 +757,11 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
                 ).pipe(Effect.andThen(loopbackReady.pipe(Effect.retry({ while: () => true })))),
             }),
           );
-          const published = yield* manageTailscaleServe({
+          yield* manageTailscaleServe({
             localPort: options.bootstrap.port,
             servePort: hostServe.tailscaleServePort,
+            onPortFree: setTailscaleServePortFree,
           }).pipe(Scope.provide(hostServeScope));
-          if (!published) yield* setTailscaleServeFailed(true);
         });
 
   const readinessFiber = yield* probeReadiness().pipe(

@@ -403,6 +403,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     Layer.succeed(
       DirectEndpoints.DirectEndpoints,
       DirectEndpoints.DirectEndpoints.of({
+        changes: Stream.empty,
         resolveAvailable: Effect.fn("wireBench.DirectEndpoints.resolveAvailable")(() =>
           Effect.succeed([{ kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" }]),
         ),

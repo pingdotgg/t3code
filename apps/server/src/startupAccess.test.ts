@@ -10,6 +10,7 @@ import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as Fiber from "effect/Fiber";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
@@ -260,6 +261,7 @@ describe("headlessServeOutput", () => {
       Layer.succeed(
         DirectEndpoints.DirectEndpoints,
         DirectEndpoints.DirectEndpoints.of({
+          changes: Stream.empty,
           resolve: resolveEndpoints,
           resolveAvailable: resolveEndpoints,
         }),

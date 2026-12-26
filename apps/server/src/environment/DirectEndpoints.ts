@@ -2,7 +2,6 @@ import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
-  readTailscaleServeHoldsPort,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Context from "effect/Context";
@@ -15,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
@@ -50,14 +50,15 @@ export class DirectEndpoints extends Context.Service<
   {
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+    /** The list again whenever Tailscale Serve leaves or takes this server's port. */
+    readonly changes: Stream.Stream<ReadonlyArray<ServerDirectEndpoint>>;
   }
 >()("t3/environment/DirectEndpoints") {}
 
-/** Ends with Serve setup, with whether it published this server. */
-export class TailscaleServePublished extends Context.Reference<Effect.Effect<boolean>>(
-  "t3/environment/TailscaleServePublished",
-  { defaultValue: () => Effect.succeed(true) },
-) {}
+/** Whether Serve failed to publish and left its port free; unset where nothing reports it. */
+export class TailscaleServePortFree extends Context.Reference<
+  SubscriptionRef.SubscriptionRef<boolean> | undefined
+>("t3/environment/TailscaleServePortFree", { defaultValue: () => undefined }) {}
 
 // Credentials travel over HTTP; public IPs leak them and hostnames can resolve differently per client.
 // Wildcard binds stay IPv4: the private-network listener check accepts only IPv4 peers.
@@ -80,8 +81,6 @@ export function resolveBoundEndpoints(input: {
   /** A cloud VM's private network is its provider's, which no client shares. */
   readonly onCloudVm?: boolean;
   readonly isolatedBridges?: ReadonlySet<string>;
-  /** Serve terminates TLS for the whole port on the tailnet address, so plain HTTP fails there. */
-  readonly tailscaleServeHoldsPort?: boolean;
 }): ReadonlyArray<ServerDirectEndpoint> {
   if (isLoopbackHost(input.host)) return [];
   const tailscaleAddresses = new Set(
@@ -111,9 +110,7 @@ export function resolveBoundEndpoints(input: {
           isAdvertisableAddress(address) || (NodeNet.isIPv6(address) && isTailnetHost(address)),
       );
   return [...new Set(addresses)]
-    .filter((address) =>
-      tailscaleAddresses.has(address) ? !input.tailscaleServeHoldsPort : !input.onCloudVm,
-    )
+    .filter((address) => !input.onCloudVm || tailscaleAddresses.has(address))
     .map((address) => ({
       kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
@@ -225,24 +222,6 @@ export const make = Effect.gen(function* () {
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
   const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
-  const servePublished = yield* TailscaleServePublished;
-  const serveSharesPort = config.tailscaleServeEnabled && config.tailscaleServePort === config.port;
-  // Assumed until setup has failed and Serve's own routes show the port free.
-  let serveHoldsPort = serveSharesPort;
-  const refreshServeHoldsPort = servePublished.pipe(
-    Effect.flatMap((published) =>
-      published ? Effect.succeed(true) : readTailscaleServeHoldsPort(config.port),
-    ),
-    Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-    Effect.map(Option.getOrElse(() => true)),
-    Effect.orElseSucceed(() => true),
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.tap((holds) =>
-      Effect.sync(() => {
-        serveHoldsPort = holds;
-      }),
-    ),
-  );
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -267,7 +246,6 @@ export const make = Effect.gen(function* () {
       interfaces,
       onCloudVm: isCloudVm,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
-      tailscaleServeHoldsPort: serveHoldsPort,
     });
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
     return latestBoundCapture !== null && captureSeq < latestBoundCapture.seq
@@ -296,10 +274,21 @@ export const make = Effect.gen(function* () {
     );
   }
 
+  const servePortFree = yield* TailscaleServePortFree;
+  const serveSharesPort = config.tailscaleServeEnabled && config.tailscaleServePort === config.port;
+
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
-    const endpoints = yield* config.loopbackByDefault
+    const listening = yield* config.loopbackByDefault
       ? resolveConnectOnly
       : resolveBound(config.host);
+    // Serve terminates TLS for the whole port on the tailnet address, so plain HTTP fails there.
+    // Only the report leaves it out: closing the listener would drop devices connected to it.
+    const serveHoldsPort =
+      serveSharesPort &&
+      !(servePortFree !== undefined && (yield* SubscriptionRef.get(servePortFree)));
+    const endpoints = serveHoldsPort
+      ? listening.filter((endpoint) => endpoint.kind !== "tailnet")
+      : listening;
     const servedUrl = yield* Ref.get(servedEndpoint);
     return Option.isSome(servedUrl)
       ? [...endpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
@@ -309,7 +298,7 @@ export const make = Effect.gen(function* () {
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
-      const readServedUrl = readTailscaleStatus.pipe(
+      const servedUrl = yield* readTailscaleStatus.pipe(
         Effect.map((status) => status.magicDnsName),
         Effect.flatMap((magicDnsName) => {
           if (magicDnsName === null) return Effect.succeed(null);
@@ -327,37 +316,40 @@ export const make = Effect.gen(function* () {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       );
-      const [servedUrl] = yield* Effect.all(
-        [readServedUrl, serveSharesPort ? refreshServeHoldsPort : Effect.void],
-        { concurrency: 2 },
-      );
       yield* Ref.set(servedEndpoint, servedUrl);
     }
     return yield* resolveAvailable();
   });
-
-  // Setup can outlast a client's discovery, and a T3 Connect listener opens without any client.
-  if (serveSharesPort) {
-    yield* servePublished.pipe(
-      Effect.flatMap((published) => (published ? Effect.void : resolve)),
-      Effect.forkScoped,
-    );
-  }
 
   return DirectEndpoints.of({
     resolveAvailable,
     resolve: Effect.fn("DirectEndpoints.resolve")(function () {
       return resolve;
     }),
+    changes:
+      serveSharesPort && servePortFree !== undefined
+        ? SubscriptionRef.changes(servePortFree).pipe(
+            // The port counts as held until setup says otherwise, so the first false is no news.
+            Stream.dropWhile((free) => !free),
+            Stream.mapEffect(() => resolveAvailable()),
+          )
+        : Stream.empty,
   });
 });
 
 export const layer = Layer.effect(DirectEndpoints, make);
 
+export const layerTest = () =>
+  Layer.succeed(DirectEndpoints, {
+    resolveAvailable: Effect.fn("DirectEndpoints.resolveAvailable")(() => Effect.succeed([])),
+    resolve: Effect.fn("DirectEndpoints.resolve")(() => Effect.succeed([])),
+    changes: Stream.empty,
+  });
+
 /**
  * Starts one full discovery in the caller's scope for a config subscription.
  * `initial` feeds the first snapshot: the settled result, else whichever of it
- * and a fresh bound scan ends first. `settled` delivers the full result later.
+ * and a fresh bound scan ends first. `late` delivers the full result, then changes.
  */
 export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(function* (
   service: DirectEndpoints["Service"],
@@ -372,6 +364,6 @@ export const startDiscovery = Effect.fn("DirectEndpoints.startDiscovery")(functi
       if (settled?._tag === "Success") return Effect.succeed(settled.value);
       return Effect.race(Fiber.join(discovery), service.resolveAvailable());
     }),
-    settled: Fiber.join(discovery),
+    late: Stream.concat(Stream.fromEffect(Fiber.join(discovery)), service.changes),
   };
 });

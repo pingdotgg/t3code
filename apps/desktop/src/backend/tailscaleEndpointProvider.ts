@@ -9,7 +9,6 @@ import {
   isTailscaleIpv4Address,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
-  readTailscaleServeHoldsPort,
   readTailscaleStatus,
   type TailscaleStatus,
 } from "@t3tools/tailscale";
@@ -166,8 +165,8 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     readonly port: number;
     readonly serveEnabled?: boolean;
     readonly servePort?: number;
-    /** Setup has ended without publishing Serve. */
-    readonly serveFailed?: boolean;
+    /** Serve could not be published and nothing else holds its port. */
+    readonly servePortFree?: boolean;
     readonly networkInterfaces: NetworkInterfaces;
     readonly statusJson?: string | null;
     readonly readStatus?: Effect.Effect<
@@ -189,12 +188,8 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
         : input.statusJson
           ? yield* parseTailscaleStatus(input.statusJson).pipe(Effect.orElseSucceed(() => null))
           : null;
-    // Assumed until setup has failed and Serve's own routes show the port free.
     const serveHoldsPort =
-      input.serveEnabled === true &&
-      input.servePort === input.port &&
-      (input.serveFailed !== true ||
-        (yield* readTailscaleServeHoldsPort(input.port).pipe(Effect.orElseSucceed(() => true))));
+      input.serveEnabled === true && input.servePort === input.port && input.servePortFree !== true;
     const ipEndpoints = resolveTailscaleIpAdvertisedEndpoints({ ...input, serveHoldsPort, status });
     const magicDnsEndpoint = yield* resolveTailscaleMagicDnsAdvertisedEndpoint({
       dnsName: status?.magicDnsName ?? null,

@@ -381,13 +381,7 @@ const layerStartupDependencies = (options: {
     Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())).pipe(
       Layer.provide(layerCoreBase),
     ),
-    Layer.succeed(
-      DirectEndpoints.DirectEndpoints,
-      DirectEndpoints.DirectEndpoints.of({
-        resolve: () => Effect.succeed([]),
-        resolveAvailable: () => Effect.succeed([]),
-      }),
-    ),
+    DirectEndpoints.layerTest(),
     AgentAwarenessRelay.layer.pipe(
       Layer.provide(EnvironmentKeys.layer),
       Layer.provide(layerProjectService),

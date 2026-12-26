@@ -466,13 +466,7 @@ const makeLayerConfigSources = () => {
         resolveSettledTargets: () => Effect.succeed([]),
       }),
     ),
-    Layer.succeed(
-      DirectEndpoints.DirectEndpoints,
-      DirectEndpoints.DirectEndpoints.of({
-        resolveAvailable: () => Effect.succeed([]),
-        resolve: () => Effect.succeed([]),
-      }),
-    ),
+    DirectEndpoints.layerTest(),
   ).pipe(Layer.provideMerge(base));
   return Layer.mergeAll(
     SecretResolver.layer,
@@ -1796,6 +1790,7 @@ it.effect.each([
         Layer.succeed(
           DirectEndpoints.DirectEndpoints,
           DirectEndpoints.DirectEndpoints.of({
+            changes: Stream.empty,
             resolveAvailable: () =>
               Effect.suspend(() => {
                 resolveAvailableCalls += 1;
@@ -1998,11 +1993,16 @@ it.effect(
       const finishRemote = yield* Deferred.make<void>();
       const finishDirect = yield* Deferred.make<void>();
       const finishScratch = yield* Deferred.make<void>();
+      const servePortFree = yield* Deferred.make<void>();
       const targets = [{ kind: "mdns" as const, host: "test.local" }];
       const bound = [{ kind: "lan" as const, httpBaseUrl: "http://192.168.1.10:3773/" }];
       const endpoints = [
         ...bound,
         { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
+      ];
+      const restored = [
+        ...bound,
+        { kind: "tailnet" as const, httpBaseUrl: "http://100.64.1.2:3773/" },
       ];
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       const off = { configuredTier: "off", effectiveTier: "off" } as const;
@@ -2029,6 +2029,7 @@ it.effect(
         Layer.succeed(
           DirectEndpoints.DirectEndpoints,
           DirectEndpoints.DirectEndpoints.of({
+            changes: Stream.fromEffect(Deferred.await(servePortFree).pipe(Effect.as(restored))),
             resolveAvailable: () => Effect.succeed(bound),
             resolve: () => Deferred.await(finishDirect).pipe(Effect.as(endpoints)),
           }),
@@ -2094,6 +2095,15 @@ it.effect(
         version: 1,
         type: "discoveryUpdated",
         payload: { directEndpoints: endpoints },
+      });
+      yield* acknowledge;
+
+      yield* Deferred.succeed(servePortFree, undefined);
+      const restoredEvent = yield* Queue.take(responses);
+      assert.deepEqual(restoredEvent, {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { directEndpoints: restored },
       });
       yield* acknowledge;
 

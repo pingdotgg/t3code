@@ -34,6 +34,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
@@ -1170,9 +1171,10 @@ export const layerApplication = Layer.unwrap(
     const runtimeStateParked = yield* Deferred.make<void>();
     const tailscaleParked = yield* Deferred.make<void>();
     const tailscaleServePublished = yield* Deferred.make<boolean>();
-    const layerTailscaleServePublished = Layer.succeed(
-      DirectEndpoints.TailscaleServePublished,
-      Deferred.await(tailscaleServePublished),
+    const tailscaleServePortFree = yield* SubscriptionRef.make(false);
+    const layerTailscaleServePortFree = Layer.succeed(
+      DirectEndpoints.TailscaleServePortFree,
+      tailscaleServePortFree,
     );
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
@@ -1196,14 +1198,14 @@ export const layerApplication = Layer.unwrap(
         );
       }),
     );
-    const layerDesktopServeFailureSignal = Layer.effectDiscard(
+    const layerDesktopServePortSignal = Layer.effectDiscard(
       Effect.gen(function* () {
         const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
-        yield* Deferred.await(tailscaleServePublished).pipe(
-          Effect.flatMap((published) =>
-            published ? Effect.void : receiver.announceTailscaleServeFailed,
+        yield* SubscriptionRef.changes(tailscaleServePortFree).pipe(
+          Stream.dropWhile((free) => !free),
+          Stream.runForEach((free) =>
+            receiver.announceTailscaleServePort(free).pipe(Effect.ignore),
           ),
-          Effect.ignore,
           Effect.forkScoped,
         );
       }),
@@ -1264,6 +1266,7 @@ export const layerApplication = Layer.unwrap(
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),
+                onPortFree: (free) => SubscriptionRef.set(tailscaleServePortFree, free),
               });
             }).pipe(
               Effect.onExit((exit) =>
@@ -1524,7 +1527,7 @@ export const layerApplication = Layer.unwrap(
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,
-      layerDesktopServeFailureSignal,
+      layerDesktopServePortSignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
@@ -1545,7 +1548,7 @@ export const layerApplication = Layer.unwrap(
       Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
-      Layer.provide(Layer.merge(layerActivation, layerTailscaleServePublished)),
+      Layer.provide(Layer.merge(layerActivation, layerTailscaleServePortFree)),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(
           Layer.provide(ManagedPolicy.layer),
