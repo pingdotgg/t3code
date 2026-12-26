@@ -1458,9 +1458,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent._tag === "ReplacementReady") {
           if (!(yield* isUsableRoute(probeEvent.routeId))) {
             // The live socket may still answer, so only a resume dials again beside it.
-            const upgraded = upgradeConnected();
             yield* discardReplacement;
-            if (!upgraded) yield* startReplacement;
+            if (resuming && replacementDue === undefined) yield* startReplacement;
             continue;
           }
           yield* stopSilentSocketCheck;
