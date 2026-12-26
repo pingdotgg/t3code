@@ -1733,6 +1733,96 @@ describe("sidebar thread group rows", () => {
   });
 });
 
+describe("sidebar pinned threads and threads panels", () => {
+  async function renderSidebar(pinned: ReadonlyArray<string>, active: ReadonlyArray<string>) {
+    const proj = project("t3code");
+    const thread = (id: string, isPinned: boolean) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        ...(isPinned ? { pinnedAt: "2026-01-01T00:00:00.000Z" } : {}),
+      });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      ...pinned.map((id) => thread(id, true)),
+      ...active.map((id) => thread(id, false)),
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    return render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+  }
+
+  function clearPanelState(stack: DisposableStack) {
+    for (const key of ["t3code:sidebar:pinned-expanded", "t3code:sidebar:threads-expanded"]) {
+      const previous = window.localStorage.getItem(key);
+      stack.defer(() =>
+        previous === null
+          ? window.localStorage.removeItem(key)
+          : window.localStorage.setItem(key, previous),
+      );
+      window.localStorage.removeItem(key);
+    }
+  }
+
+  it("lists pinned threads and the rest in panels that collapse their rows", async () => {
+    using stack = new DisposableStack();
+    clearPanelState(stack);
+    await using screen = await renderSidebar(["pinned-a", "pinned-b"], ["active-a"]);
+
+    const toggle = (panel: "pinned" | "threads") =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `button[data-sidebar-row="shelf:${panel}"]`,
+      )!;
+    const row = (id: string) => screen.container.querySelector(`[data-thread-item$="${id}"]`);
+
+    await expect.element(toggle("pinned")).toHaveAttribute("aria-expanded", "true");
+    expect(toggle("pinned").textContent).toContain("Pinned threads");
+    expect(toggle("pinned").textContent).toContain("2");
+    expect(toggle("threads").textContent).toContain("Threads");
+    expect(row("pinned-a")).not.toBeNull();
+    expect(row("active-a")).not.toBeNull();
+
+    await userEvent.click(toggle("pinned"));
+    await expect.element(toggle("pinned")).toHaveAttribute("aria-expanded", "false");
+    expect(row("pinned-a")).toBeNull();
+    expect(row("active-a")).not.toBeNull();
+
+    await userEvent.click(toggle("threads"));
+    await expect.element(toggle("threads")).toHaveAttribute("aria-expanded", "false");
+    expect(row("active-a")).toBeNull();
+
+    await userEvent.click(toggle("pinned"));
+    expect(row("pinned-a")).not.toBeNull();
+  });
+
+  it("adds no panels while nothing is pinned", async () => {
+    using stack = new DisposableStack();
+    clearPanelState(stack);
+    await using screen = await renderSidebar([], ["active-a"]);
+
+    expect(screen.container.querySelector('button[data-sidebar-row="shelf:pinned"]')).toBeNull();
+    expect(screen.container.querySelector('button[data-sidebar-row="shelf:threads"]')).toBeNull();
+    expect(screen.container.querySelector('[data-thread-item$="active-a"]')).not.toBeNull();
+  });
+});
+
 describe("sidebar thread hover card", () => {
   it("lays a right-to-left machine name out right to left", async () => {
     using stack = new DisposableStack();
