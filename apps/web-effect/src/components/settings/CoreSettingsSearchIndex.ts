@@ -223,7 +223,11 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "code-font",
     title: msg("Code font"),
     to: "appearance",
-    searchTerms: [msg("typography family size monospace code blocks diffs file previews")],
+    searchTerms: [
+      msg("Typography"),
+      msg("Monospace font"),
+      msg("typography family size monospace code blocks diffs file previews"),
+    ],
   },
   {
     id: "terminal-font",
@@ -562,7 +566,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Auto-settle inactive threads"),
     to: "threads",
     scope: "project-defaults",
-    searchTerms: [msg("sidebar inactivity days no activity automatically")],
+    searchTerms: [msg("Auto-settle"), msg("sidebar inactivity days no activity automatically")],
     requires: ["requiresThreadAutoSettlement"],
   },
   {
@@ -577,7 +581,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Auto-settle merged threads"),
     to: "threads",
     scope: "project-defaults",
-    searchTerms: [msg("pull request merge closed automatically sidebar")],
+    searchTerms: [msg("Auto-settle"), msg("pull request merge closed automatically sidebar")],
     requires: ["requiresThreadAutoSettlement"],
   },
   {
@@ -750,6 +754,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Open subagents and side chats in"),
     to: "chat",
     searchTerms: [
+      msg("Subagents and side chats"),
       msg(
         "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
       ),
@@ -878,7 +883,10 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Text generation model"),
     to: "threads",
     scope: "project-defaults",
-    searchTerms: [msg("generated thread titles source control content default provider")],
+    searchTerms: [
+      msg("Text generation"),
+      msg("generated thread titles source control content default provider"),
+    ],
   },
   {
     id: "prompt-suggestions",
