@@ -38,6 +38,7 @@ import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
 import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "./keybindings.ts";
 import { isElementOfAnyWindow } from "./ownerWindow.ts";
+import { keepFileScroll } from "./fileScroll.ts";
 import { DiffTextSelection } from "@t3tools/client-runtime/diff-text-selection";
 import {
   fileRows,
@@ -1351,6 +1352,8 @@ export const PierreFileArgs = Schema.Struct({
   maxHeight: Schema.optionalKey(Schema.Number),
   /** A 1-based line to scroll to the middle of the view, as a chat file link's. */
   revealLine: Schema.optionalKey(Schema.Number),
+  /** Names the file per environment and thread, so the view goes back to where it was read. */
+  positionKey: Schema.optionalKey(Schema.String),
 });
 type PierreFileArgs = typeof PierreFileArgs.Type;
 
@@ -1432,7 +1435,8 @@ export const drawPierreFile = Effect.fn("drawPierreFile")(function* <A extends P
       view.scrollTo({ type: "line", id: "source", lineNumber: line, align: "center" });
     }
   };
-  reveal(initial.revealLine);
+  const scroll = yield* keepFileScroll(node, initial.positionKey, initial.revealLine ?? 0);
+  if (!scroll.restored) reveal(initial.revealLine);
   const redraw = () => {
     view.setOptions(optionsOf(current));
     view.render(true);
@@ -1455,7 +1459,10 @@ export const drawPierreFile = Effect.fn("drawPierreFile")(function* <A extends P
         version += 1;
         view.updateItem(itemOf(next));
       }
-      if (next.revealLine !== previous.revealLine) reveal(next.revealLine);
+      if (next.revealLine !== previous.revealLine) {
+        scroll.revealed(next.revealLine ?? 0);
+        reveal(next.revealLine);
+      }
       onChange(previous, next);
     }),
   );

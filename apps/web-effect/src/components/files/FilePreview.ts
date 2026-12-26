@@ -660,6 +660,11 @@ const openPreferred = (props: FilePreviewProps, queries: PickerQueries, remember
   return openInEditor(props, editor, true);
 };
 
+/** apps/web's previewPositionKey: the open workspace file per environment and thread. */
+const filePositionKey = (
+  props: Pick<FilePreviewProps, "environmentId" | "threadId" | "cwd" | "relativePath">,
+) => JSON.stringify([props.environmentId, props.threadId ?? "", props.cwd, props.relativePath]);
+
 /**
  * apps/web shows a rendered file's source while a line reveal is pending, until the user picks
  * the rendered view again.
@@ -1880,12 +1885,7 @@ export const FilePreviewNoDeps = Html.component({
             ? {
                 findRequest: model.findRequest,
                 keybindings,
-                positionKey: JSON.stringify([
-                  props.environmentId,
-                  props.threadId ?? "",
-                  props.cwd,
-                  props.relativePath,
-                ]),
+                positionKey: filePositionKey(props),
               }
             : {}),
         },
@@ -2124,6 +2124,7 @@ export const FilePreviewNoDeps = Html.component({
                                           theme: props.theme,
                                           wrap,
                                           revealLine: props.revealLine,
+                                          positionKey: filePositionKey(props),
                                           ...(model.clearTextSelection > 0
                                             ? { clearTextSelection: model.clearTextSelection }
                                             : {}),
@@ -2164,6 +2165,7 @@ export const FilePreviewNoDeps = Html.component({
                                           theme: props.theme,
                                           wrap: wrap,
                                           revealLine: props.revealLine,
+                                          positionKey: filePositionKey(props),
                                           commentable: props.commentable,
                                           slots: commentSlots,
                                           drafting:
