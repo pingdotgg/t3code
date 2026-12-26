@@ -3661,8 +3661,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const detachedUnawaitedTools = yield* Ref.make<ReadonlyMap<string, ActiveAcpTurn>>(
           new Map(),
         );
-        // Commands detached when their post-settle hold expired. Their exit may never be reported,
-        // so they keep agy from being recycled but do not count as pending background work.
+        // Commands detached when their post-settle hold expired, and tools a failed prompt left
+        // running. Their end may never be reported, so they keep agy from being recycled but do not
+        // count as pending background work.
         const holdExpiredCommandIds = new Set<string>();
         // Detached outliving commands that were still awaited when the turn settled post-reply,
         // each with the clock millis of its latest progress.
@@ -3932,7 +3933,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
-        const failedTurnKeepsCommand = (
+        /** Lets tools a failed prompt left running still update their rows when they end. */
+        const releaseRunningTools = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          for (const tool of context.tools.values()) {
+            if (toolStatus(tool.status) !== "running" || extractSubagentUpdate(tool) !== undefined)
+              continue;
+            context.unawaitedToolCallIds.add(tool.toolCallId);
+            holdExpiredCommandIds.add(tool.toolCallId);
+          }
+          yield* detachUnawaitedTools(context);
+        });
+
+        const failedTurnKeepsTool = (
           detached: ReadonlyMap<string, ActiveAcpTurn>,
           nativeThreadId: string | undefined,
         ) =>
@@ -3942,7 +3954,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               owner.finalizedStatus === "failed" &&
               owner.nativeThreadId === nativeThreadId &&
               tool !== undefined &&
-              isDetachableOpenPromptCommand(tool)
+              toolStatus(tool.status) === "running"
             );
           });
         const emitProviderEvent = Effect.fnUntraced(function* (
@@ -3953,10 +3965,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return;
           }
           // The settled run must keep reading until the goal's clear, or the last row of a
-          // command its failed turn left running, arrives.
+          // tool its failed turn left running, arrives.
           const keepsReading =
             event.providerThread.goal != null ||
-            failedTurnKeepsCommand(
+            failedTurnKeepsTool(
               yield* Ref.get(detachedUnawaitedTools),
               event.providerThread.nativeThreadRef?.nativeId ?? undefined,
             );
@@ -8182,13 +8194,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           )
             return;
           if (yield* projectAgentTerminalUpdate(notification, context)) return;
+          // Between turns, bufferPostSettleWake projects these when continuations are enabled.
           if (
-            context !== null &&
+            (context !== null || followsAgentWorkState || !postSettleContinuationEnabled) &&
             (yield* projectDetachedUnawaitedTool(notification, context)).projected
           ) {
             // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
             if (
-              context.finalized &&
+              context?.finalized === true &&
               context.finalizedStatus === "completed" &&
               postSettleContinuationEnabled &&
               acpPostSettleContinuationOfferEvidence(notification, flavor)
@@ -12521,8 +12534,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const agentAnswered =
                     Result.isSuccess(error) && error.success._tag === "AcpRequestError";
                   if (!interrupted) {
+                    const toolsSurvive = agentAnswered && !restartNeeded;
+                    if (toolsSurvive) yield* releaseRunningTools(context);
                     yield* terminalizeOpenForegroundTools(context, "failed", {
-                      unstartedOnly: agentAnswered,
+                      unstartedOnly: toolsSurvive,
                     });
                     if (!agentAnswered) {
                       yield* terminalizeOpenSubagents(context, "failed");
@@ -14037,7 +14052,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         const clearSettledBackgroundWork =
                           context === null &&
                           turnInput.requestRuntimeRestart === true &&
-                          (yield* sessionHasPendingBackgroundWork);
+                          ((yield* sessionHasPendingBackgroundWork) ||
+                            failedTurnKeepsTool(
+                              yield* Ref.get(detachedUnawaitedTools),
+                              (yield* Ref.get(activeSessionId)) ?? undefined,
+                            ));
                         yield* Effect.logWarning(
                           clearSettledBackgroundWork
                             ? "ACP Stop arrived with settled-turn background work; clearing pending work and restarting runtime"

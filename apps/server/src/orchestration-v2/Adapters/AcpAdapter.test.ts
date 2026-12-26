@@ -958,6 +958,64 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([
+    { ending: "completes", follows: false, status: "completed" as const },
+    {
+      ending: "completes on an agent that reports its work state",
+      follows: true,
+      status: "completed" as const,
+    },
+    { ending: "is stopped", follows: false, status: "interrupted" as const },
+  ])(
+    "ends the row of a command that outlives its prompt's RPC error when it $ending",
+    ({ follows, status }) =>
+      Effect.gen(function* () {
+        const acp = yield* openAcpHarness({
+          continuation: follows,
+          flavor: { followAgentWorkState: follows, enablePostSettleContinuation: follows },
+          runtime: {
+            onPrompt: Effect.fn("lateCommand.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(
+                u.tcu("late-command", {
+                  title: "bun run build",
+                  kind: "execute",
+                  status: "in_progress",
+                  rawInput: { command: "bun run build" },
+                }),
+              );
+              return yield* acpRequestError({ code: -32603, message: "RPC failure" });
+            }),
+          },
+        });
+        const { terminal } = yield* acp.thread.turn("turn 1");
+        assert.equal(terminal.status, "failed");
+        const rows = () =>
+          acp.items().filter((item) => item.nativeItemRef?.nativeId === "late-command");
+        assert.equal(rows().at(-1)?.status, "running");
+        // The failed run keeps reading, but a command that never ends must not pin the agent.
+        assert.isTrue(
+          acp.harness.eventsOf("provider_thread.updated").at(-1)?.pendingBackgroundWork,
+        );
+        assert.isFalse(yield* acp.harness.session.hasPendingBackgroundWork!);
+
+        if (status === "interrupted") {
+          yield* acp.harness.session.interruptTurn({
+            providerThread: acp.thread.currentProviderThread(),
+            providerTurnId: terminal.providerTurnId,
+            requestRuntimeRestart: true,
+          });
+        }
+        yield* acp.controller().emitSessionUpdate(u.done("late-command"));
+        // Lets the failed run stop reading; sent after the row's last update.
+        yield* acp.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.status === "idle" && e.pendingBackgroundWork !== true,
+        );
+        assert.equal(rows().at(-1)?.status, status);
+        assert.equal(new Set(rows().map((item) => item.id)).size, 1);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("projects Mistral retry notices and their failed outcome", () =>
     Effect.gen(function* () {
       const acp = yield* openAcpHarness({
