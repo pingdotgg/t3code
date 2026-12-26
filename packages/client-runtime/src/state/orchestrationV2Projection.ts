@@ -633,10 +633,7 @@ function applyTurnItemTextDelta(
   },
   options?: ApplyOrchestrationV2ProjectionEventOptions,
 ): OrchestrationV2ThreadProjection | null {
-  let itemIndex = projection.turnItems.length - 1;
-  while (itemIndex >= 0 && projection.turnItems[itemIndex]!.id !== input.id) {
-    itemIndex -= 1;
-  }
+  const itemIndex = findLastIdIndex(projection.turnItems, input.id);
   if (itemIndex === -1) return null;
   const existing = projection.turnItems[itemIndex]!;
   if (
@@ -732,10 +729,7 @@ export function applyOrchestrationV2ThreadTextDelta(
   if (projection === null) return null;
   switch (delta.target) {
     case "message": {
-      let messageIndex = projection.messages.length - 1;
-      while (messageIndex >= 0 && projection.messages[messageIndex]!.id !== delta.id) {
-        messageIndex -= 1;
-      }
+      const messageIndex = findLastIdIndex(projection.messages, delta.id);
       if (messageIndex === -1) return null;
       const existing = projection.messages[messageIndex]!;
       if (!existing.streaming || existing.text.length !== delta.offset) return null;
@@ -783,10 +777,7 @@ export function applyOrchestrationV2ThreadTextDelta(
         options,
       );
     case "plan": {
-      let planIndex = projection.plans.length - 1;
-      while (planIndex >= 0 && projection.plans[planIndex]!.id !== delta.id) {
-        planIndex -= 1;
-      }
+      const planIndex = findLastIdIndex(projection.plans, delta.id);
       if (planIndex === -1) return null;
       const existing = projection.plans[planIndex]!;
       if (
