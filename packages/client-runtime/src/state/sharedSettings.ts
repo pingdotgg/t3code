@@ -1,8 +1,26 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { CodexMcpToolApproval, ServerSettings } from "@t3tools/contracts/settings";
+import {
+  type CodexMcpToolApproval,
+  type ServerSettings,
+  DEFAULT_SERVER_SETTINGS,
+  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+} from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import type { ProjectGroup } from "./projectGrouping.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+
+export const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+export const AUTO_SETTLE_DAYS_RANGE = `${MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}–${MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}`;
+
+export function parseAutoSettleDays(draft: string): number | null {
+  const days = Number(draft);
+  return Number.isInteger(days) &&
+    days >= MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS &&
+    days <= MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS
+    ? days
+    : null;
+}
 
 interface SettingsEnvironmentState {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };

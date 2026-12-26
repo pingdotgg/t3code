@@ -20,6 +20,7 @@ import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/sess
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -254,7 +255,17 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
+    // A prompt can confirm after the render that opened it, and project overrides are replaced
+    // whole, so plan from the settings as of now.
+    const currentTargets = targets.map((target) => {
+      const serverConfig = appAtomRegistry.get(
+        serverEnvironment.configValueAtom(target.environment.environmentId),
+      );
+      return serverConfig === null
+        ? target
+        : { ...target, environment: { ...target.environment, serverConfig } };
+    });
+    const writes = planServerSettingsWrites(currentTargets, projectSelected, patch);
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);

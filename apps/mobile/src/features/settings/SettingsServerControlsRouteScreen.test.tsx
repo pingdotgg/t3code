@@ -13,6 +13,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     branchNaming: { onChange: (_patch: ServerSettingsPatch) => {} },
     updateSettings: vi.fn(),
     alert: vi.fn(),
+    prompt: vi.fn(),
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
     projectSelected: false,
@@ -46,6 +47,7 @@ vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
   saveMobilePreferences: {},
 }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn(), prompt: mocks.prompt }));
 vi.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));
 vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));
 vi.mock("./components/SourceControlProvidersSection", () => ({
@@ -62,7 +64,18 @@ vi.mock("../../state/session", () => ({
         .filter((environmentId) => !mocks.readOnly.has(environmentId)),
     ),
 }));
-vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: {
+    updateSettings: {},
+    configValueAtom: (environmentId: string) => environmentId,
+  },
+}));
+vi.mock("../../state/atom-registry", () => ({
+  appAtomRegistry: {
+    get: (environmentId: string) =>
+      mocks.targets.find((target) => target.environmentId === environmentId)?.serverConfig ?? null,
+  },
+}));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mocks.updateSettings,
@@ -182,6 +195,7 @@ beforeEach(() => {
   mocks.projectSelected = false;
   mocks.readOnly = new Set();
   mocks.alert.mockReset();
+  mocks.prompt.mockReset();
   mocks.updateSettings.mockReset();
   mocks.updateSettings.mockResolvedValue(AsyncResult.success(undefined));
 });
@@ -223,6 +237,40 @@ describe("SettingsServerControlsRouteScreen", () => {
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
+  });
+
+  it("keeps a project override changed elsewhere while the auto-settle prompt is open", async () => {
+    const withWorkspace = (defaultThreadEnvMode: "local" | "worktree") => {
+      const target = environment("local", "Local");
+      target.serverConfig.settings = {
+        ...target.serverConfig.settings,
+        sidebarAutoSettleAfterDays: null,
+        projectSettingsOverrides: { [ProjectId.make("project")]: { defaultThreadEnvMode } },
+      };
+      return target;
+    };
+    mocks.projectSelected = true;
+    mocks.targets = [withWorkspace("local")];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    const inactive = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Auto-settle inactive threads",
+    )!;
+    act(() => inactive.click());
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+
+    mocks.targets = [withWorkspace("worktree")];
+    await act(async () => mocks.prompt.mock.calls[0]![0].onConfirm("30"));
+
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: {
+        patch: {
+          projectSettingsOverrides: expect.objectContaining({
+            project: { defaultThreadEnvMode: "worktree", sidebarAutoSettleAfterDays: 30 },
+          }),
+        },
+      },
+    });
   });
 
   it("distinguishes approvals for the same tool in two checkouts on one environment", async () => {

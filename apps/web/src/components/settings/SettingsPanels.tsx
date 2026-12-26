@@ -1,3 +1,4 @@
+import { AUTO_SETTLE_DEFAULT_DAYS } from "@t3tools/client-runtime/state/shared-settings";
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -100,6 +101,16 @@ import {
 } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Label } from "../ui/label";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -822,7 +833,67 @@ export function useSettingsRestore(onRestored?: () => void) {
   };
 }
 
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+function AutoSettleSwitch({
+  days,
+  onChange,
+}: {
+  days: number | null;
+  onChange: (days: number | null) => void;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const title = gt`Auto-settle inactive threads`;
+
+  return (
+    <>
+      <ScopedSwitch
+        settingKeys={["sidebarAutoSettleAfterDays"]}
+        checked={days !== null}
+        aria-label={title}
+        onCheckedChange={(checked) => {
+          // The server sweeps existing threads as soon as it receives a non-null interval.
+          if (checked) setOpen(true);
+          else onChange(null);
+        }}
+      />
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogPopup className="max-w-sm" initialFocus={input}>
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <form
+              id="enable-auto-settle"
+              className="grid gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!input.current?.validity.valid) return;
+                onChange(input.current.valueAsNumber);
+                setOpen(false);
+              }}
+            >
+              <Label htmlFor="auto-settle-days">{gt`Days of inactivity before auto-settle`}</Label>
+              <Input
+                ref={input}
+                id="auto-settle-days"
+                type="number"
+                required
+                min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+                max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+                defaultValue={days ?? AUTO_SETTLE_DEFAULT_DAYS}
+              />
+            </form>
+          </DialogPanel>
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" />}>{gt`Cancel`}</DialogClose>
+            <Button type="submit" form="enable-auto-settle">{gt`Save`}</Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+    </>
+  );
+}
 
 function AutoSettleDaysInput({
   value,
@@ -2339,8 +2410,10 @@ export function ThreadsSettingsPanel() {
             {...setting("auto-settle-inactive-threads")}
             description={gt`Sidebar threads with no activity for this long settle automatically.`}
             resetAction={
+              // While off, only the switch may enable it, since that asks for the interval first.
+              settings.sidebarAutoSettleAfterDays !== null &&
               settings.sidebarAutoSettleAfterDays !==
-              DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ? (
+                DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ? (
                 <SettingResetButton
                   ariaLabel={gt`Reset auto-settle to default`}
                   onClick={() =>
@@ -2353,15 +2426,9 @@ export function ThreadsSettingsPanel() {
               ) : null
             }
             control={
-              <ScopedSwitch
-                settingKeys={["sidebarAutoSettleAfterDays"]}
-                checked={settings.sidebarAutoSettleAfterDays !== null}
-                onCheckedChange={(checked) =>
-                  updateSettings({
-                    sidebarAutoSettleAfterDays: checked ? AUTO_SETTLE_DEFAULT_DAYS : null,
-                  })
-                }
-                aria-label={gt`Auto-settle inactive threads`}
+              <AutoSettleSwitch
+                days={settings.sidebarAutoSettleAfterDays}
+                onChange={(days) => updateSettings({ sidebarAutoSettleAfterDays: days })}
               />
             }
           />
