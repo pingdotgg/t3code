@@ -22,14 +22,7 @@ import type {
 } from "@t3tools/contracts/previewAutomation";
 import * as Function from "effect/Function";
 import * as Schema from "effect/Schema";
-import type {
-  CDPSession,
-  ConsoleMessage,
-  ElementHandle,
-  Frame,
-  Locator,
-  Page,
-} from "playwright-core";
+import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
@@ -127,39 +120,22 @@ const withActionabilityReason = (message: string, cause: Error) => {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TARGET_COUNT_MS = 250;
 
-type PageRefState = {
+interface PageRefs {
   generation: string;
-  mainFrameId: string | undefined;
-  refs: Map<string, string>;
-  refOwnerFrame: Map<string, Frame>;
-  frameRefs: Map<Frame, Set<string>>;
-  frameDocHandles: Map<Frame, ElementHandle>;
-  cdpWatched: WeakMap<CDPSession, Promise<void>>;
-  activeCdpWatchers: number;
-};
+  readonly refs: Map<string, string>;
+  /** Frame navigations and detaches so far, same-document ones included. */
+  frameChanges: number;
+  /** `frameChanges` as of each frame's own last change. */
+  readonly changedAt: WeakMap<Frame, number>;
+  /** `frameChanges` when the snapshot that issued `refs` began. */
+  issuedAt: number;
+}
 
-const pageRefs = new WeakMap<Page, PageRefState>();
+const pageRefs = new WeakMap<Page, PageRefs>();
 // A compact runtime namespace prevents old refs from aliasing after a server restart.
 const refNamespace = NodeCrypto.randomUUID().slice(0, 8);
 let snapshotSequence = 0;
 const nextRefGeneration = () => `${refNamespace}-${(++snapshotSequence).toString(36)}`;
-
-const disposeDocHandle = (handle: ElementHandle | undefined) => {
-  if (handle) void handle.dispose().catch(Function.constVoid);
-};
-
-const grabDocHandle = async (frame: Frame, register: (handle: ElementHandle) => void) => {
-  const promise = frame.$(":root");
-  const outcome = await racedWithFrameTimeout(promise, DETACHED_REF_TIMEOUT_MS);
-  if (outcome.status === "ok" && outcome.value) {
-    register(outcome.value);
-    return outcome.value;
-  }
-  if (outcome.status === "timeout") {
-    void promise.then((late) => disposeDocHandle(late ?? undefined), Function.constVoid);
-  }
-  return null;
-};
 
 /** A takeover revokes previously issued refs even when the document stays unchanged. */
 export const invalidateRefs = (page: Page) => {
@@ -167,155 +143,46 @@ export const invalidateRefs = (page: Page) => {
   if (state) {
     state.generation = nextRefGeneration();
     state.refs.clear();
-    state.refOwnerFrame.clear();
-    state.frameRefs.clear();
-    for (const handle of state.frameDocHandles.values()) disposeDocHandle(handle);
-    state.frameDocHandles.clear();
   }
 };
 
-const invalidateFrameRefs = (page: Page, frame: Frame) => {
-  const state = pageRefs.get(page);
-  if (!state || (state.frameRefs.size === 0 && state.frameDocHandles.size === 0)) return;
-  const drop = (target: Frame) => {
-    const keys = state.frameRefs.get(target);
-    if (keys) {
-      for (const ref of keys) {
-        state.refs.delete(ref);
-        state.refOwnerFrame.delete(ref);
-      }
-      state.frameRefs.delete(target);
-    }
-    disposeDocHandle(state.frameDocHandles.get(target));
-    state.frameDocHandles.delete(target);
-    for (const child of target.childFrames()) drop(child);
-  };
-  drop(frame);
-};
-
-const checkDocumentState = async (
-  docHandle: ElementHandle,
-  timeoutMs = DETACHED_REF_TIMEOUT_MS,
-): Promise<"same" | "destroyed" | "timeout"> => {
-  // Runs in Playwright's utility world; rejects with "Execution context was destroyed" on cross-doc nav or process swap.
-  const outcome = await racedWithFrameTimeout(docHandle.getAttribute("id"), timeoutMs);
-  if (outcome.status === "ok") return "same";
-  if (outcome.status === "timeout" || isTimeout(outcome.cause)) return "timeout";
-  return "destroyed";
-};
-
-const isSameDocument = async (docHandle: ElementHandle) =>
-  (await checkDocumentState(docHandle)) === "same";
-
-const oopifPageEnabled = new WeakMap<CDPSession, Promise<"ok" | "timeout" | "error">>();
-
-const ensureOopifPageEnabled = (session: CDPSession) => {
-  let ready = oopifPageEnabled.get(session);
-  if (!ready) {
-    ready = racedWithFrameTimeout(session.send("Page.enable")).then((outcome) => {
-      if (outcome.status !== "ok") {
-        oopifPageEnabled.delete(session);
-        return outcome.status;
-      }
-      return "ok" as const;
-    });
-    oopifPageEnabled.set(session, ready);
-  }
-  return ready;
-};
-
-const refsFor = async (page: Page, cdp: CDPSession) => {
+const refsFor = (page: Page) => {
   let state = pageRefs.get(page);
   if (!state) {
-    state = {
+    const created: PageRefs = {
       generation: nextRefGeneration(),
-      mainFrameId: undefined,
-      refs: new Map<string, string>(),
-      refOwnerFrame: new Map<string, Frame>(),
-      frameRefs: new Map<Frame, Set<string>>(),
-      frameDocHandles: new Map<Frame, ElementHandle>(),
-      cdpWatched: new WeakMap<CDPSession, Promise<void>>(),
-      activeCdpWatchers: 0,
+      refs: new Map(),
+      frameChanges: 0,
+      changedAt: new WeakMap(),
+      issuedAt: 0,
     };
+    state = created;
     pageRefs.set(page, state);
-    page.on("framenavigated", (frame) => {
-      if (frame === page.mainFrame() && state!.activeCdpWatchers === 0) {
-        invalidateRefs(page);
-      }
-    });
-    page.on("framedetached", (frame) => {
-      if (frame === page.mainFrame()) invalidateRefs(page);
-      else invalidateFrameRefs(page, frame);
-    });
-    if (typeof page.once === "function") {
-      page.once("close", () => invalidateRefs(page));
-    }
-  }
-  if (typeof cdp.on === "function") {
-    let ready = state.cdpWatched.get(cdp);
-    if (!ready) {
-      // Page.frameNavigated is cross-document only; pushState/replaceState keep DOM nodes and refs intact.
-      const onFrameNavigated = ({
-        frame,
-      }: {
-        readonly frame: { readonly id: string; readonly parentId?: string };
-      }) => {
-        if (!frame.parentId) invalidateRefs(page);
-      };
-      // Cross-process navigation emits Page.frameDetached(reason="swap") on the old session.
-      const onFrameDetached = ({
-        frameId,
-        reason,
-      }: {
-        readonly frameId: string;
-        readonly reason?: string;
-      }) => {
-        if (reason === "swap" && frameId === state!.mainFrameId) invalidateRefs(page);
-      };
-      cdp.on("Page.frameNavigated", onFrameNavigated);
-      cdp.on("Page.frameDetached", onFrameDetached);
-      let active = false;
-      let detached = false;
-      const detach = () => {
-        if (detached) return;
-        detached = true;
-        if (active) {
-          active = false;
-          state!.activeCdpWatchers = Math.max(0, state!.activeCdpWatchers - 1);
-        }
-        state!.cdpWatched.delete(cdp);
-        if (typeof cdp.off === "function") {
-          cdp.off("Page.frameNavigated", onFrameNavigated);
-          cdp.off("Page.frameDetached", onFrameDetached);
-          cdp.off("close", detach);
-        }
-      };
-      if (typeof cdp.once === "function") cdp.once("close", detach);
-      ready = cdp.send("Page.enable").then(
-        () => {
-          if (detached) return;
-          active = true;
-          state!.activeCdpWatchers += 1;
-        },
-        () => {
-          detach();
-        },
-      );
-      state.cdpWatched.set(cdp, ready);
-    }
-    await ready;
+    const changed = (frame: Frame) => void created.changedAt.set(frame, ++created.frameChanges);
+    page.on("framenavigated", changed);
+    page.on("framedetached", changed);
   }
   return state;
 };
 
+/**
+ * Playwright's events don't tell `history.pushState` from a new document, but its native refs match
+ * nothing once their document is gone, so refs are only checked after some frame has changed.
+ */
+const refIsGone = async (page: Page, state: PageRefs, nativeRef: string) =>
+  state.frameChanges !== state.issuedAt &&
+  // Rejects for a detached frame. An unanswered check leaves the action to time out by itself.
+  (await answered(
+    page
+      .locator(`aria-ref=${nativeRef}`)
+      .count()
+      .catch(() => 0),
+    TARGET_COUNT_MS,
+  )) === 0;
+
 const targetLocator = async (
   page: Page,
-  input: {
-    readonly locator?: string | undefined;
-    readonly selector?: string | undefined;
-    readonly timeoutMs?: number | undefined;
-  },
-  timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
 ): Promise<Locator | null> => {
   const selector = input.locator ?? input.selector;
   if (selector === undefined) return null;
@@ -326,31 +193,15 @@ const targetLocator = async (
   if (/(?:^|>>)\s*\*?aria-ref\s*=/.test(engines)) {
     const ref = /^\s*aria-ref\s*=\s*(\S+)\s*$/.exec(selector)?.[1];
     const state = pageRefs.get(page);
-    if (ref !== undefined && state) {
-      const ownerFrame = state.refOwnerFrame.get(ref);
-      if (ownerFrame !== undefined) {
-        const docHandle = state.frameDocHandles.get(ownerFrame);
-        const docState =
-          ownerFrame.isDetached() || !docHandle
-            ? "destroyed"
-            : await checkDocumentState(docHandle, Math.max(1, timeoutMs));
-        if (docState === "timeout") {
-          throw new ServerBrowserOperationError({
-            tag: "PreviewAutomationTimeoutError",
-            message: `Timed out after ${timeoutMs}ms waiting for the target frame to respond.`,
-            detail: { timeoutMs },
-          });
-        }
-        if (docState === "destroyed") {
-          // Guard against wiping a newer overlapping snapshot's handle/refs.
-          if (state.frameDocHandles.get(ownerFrame) === docHandle && state.refs.has(ref)) {
-            invalidateFrameRefs(page, ownerFrame);
-          }
-        }
-      }
-    }
     const nativeRef = ref === undefined ? undefined : state?.refs.get(ref);
-    if (nativeRef === undefined) {
+    if (
+      !state ||
+      ref === undefined ||
+      nativeRef === undefined ||
+      (await refIsGone(page, state, nativeRef)) ||
+      // A takeover can revoke the ref during that check.
+      !state.refs.has(ref)
+    ) {
       throw new ServerBrowserOperationError({
         tag: "PreviewAutomationInvalidSelectorError",
         message:
@@ -460,10 +311,12 @@ const CATCH_UP_LIMIT_MS = 2_000;
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text.
 const DOTTED_SCRIPT = rawAsset("preview/maskedText.raw.js");
 
+const PAGE_CHANGED = "The page changed while capturing its snapshot. Take another snapshot.";
+
 const pageChanged = () =>
   new ServerBrowserOperationError({
     tag: "PreviewAutomationExecutionError",
-    message: "The page changed while capturing its snapshot. Take another snapshot.",
+    message: PAGE_CHANGED,
   });
 
 type SnapshotStage = typeof PreviewAutomationSnapshotStage.Type;
@@ -510,622 +363,112 @@ const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
   return Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
 };
 
-const DETACHED_REF_TIMEOUT_MS = 250;
-
-// Playwright single-quotes keys containing ': ' and leaves /.../ names unquoted. Recognize only its attributes so name text cannot spoof them.
-const TREE_LINE =
-  /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|aria-hidden|checked(?:=mixed)?|disabled|expanded|invalid(?:=grammar|=spelling)?|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
-const STRUCTURAL_REF = /\[ref=((?:f\d+)?e\d+)\]/;
-
-const readIsolatedDotted = async (
-  session: CDPSession,
-  contextId: number,
-): Promise<ReadonlyArray<string>> => {
-  const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
-    contextId,
-    expression: DOTTED_SCRIPT,
-    returnByValue: true,
-  });
-  if (exceptionDetails) throw pageChanged();
-  return result.value as Array<string>;
-};
-
-type SameProcessReader = {
-  readonly before: ReadonlyArray<string> | undefined;
-  readonly failedReason?: "timeout" | "changed" | undefined;
-  readonly read: () => Promise<ReadonlyArray<string> | undefined>;
-};
-
-type OopifReader = {
-  readonly before: ReadonlyArray<string> | undefined;
-  readonly failedReason?: "timeout" | "changed" | undefined;
-  readonly read: () => Promise<ReadonlyArray<string> | undefined>;
-  readonly evict: () => void;
-};
-
-type DesktopOopifReader = {
-  readonly before: ReadonlyArray<string> | undefined;
-  readonly failedReason?: "timeout" | "changed" | undefined;
-  readonly beforeDocHandle: ElementHandle | null;
-  readonly read: () => Promise<ReadonlyArray<string> | undefined>;
-};
-
-const parseFilledIframes = (tree: string) => {
-  const filledRefs: Array<string> = [];
-  const refOwnerIframe = new Map<string, string>();
-  const stack: Array<{ readonly indent: number; readonly iframeRef: string }> = [];
-  for (const line of tree.split("\n")) {
-    const indent = line.length - line.trimStart().length;
-    while (stack.length > 0 && indent <= stack.at(-1)!.indent) {
-      stack.pop();
-    }
-    const node = TREE_LINE.exec(line);
-    const attrs = node?.[3];
-    const nativeRef = attrs ? STRUCTURAL_REF.exec(attrs)?.[1] : undefined;
-    const owner = stack.at(-1)?.iframeRef;
-    if (owner !== undefined && nativeRef !== undefined) {
-      refOwnerIframe.set(nativeRef, owner);
-    }
-    const role = node?.[1]?.trimStart();
-    if (
-      nativeRef !== undefined &&
-      (role === "- iframe" || role === "- 'iframe") &&
-      node?.[4] === ":"
-    ) {
-      filledRefs.push(nativeRef);
-      stack.push({ indent, iframeRef: nativeRef });
-    }
-  }
-  return { filledRefs, refOwnerIframe };
-};
-
-const racedWithFrameTimeout = <A>(
-  promise: Promise<A>,
-  limitMs = FRAME_ANSWER_MS,
-): Promise<
-  | { readonly status: "ok"; readonly value: A }
-  | { readonly status: "timeout" }
-  | { readonly status: "error"; readonly cause: unknown }
-> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<{ readonly status: "timeout" }>((resolve) => {
-    timer = setTimeout(() => resolve({ status: "timeout" }), limitMs);
-  });
-  return Promise.race([
-    promise.then(
-      (value) => ({ status: "ok" as const, value }),
-      (cause: unknown) => ({ status: "error" as const, cause }),
+/** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
+const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observed: Set<string>) => {
+  const openedAt = state.frameChanges;
+  const frames = page.frames();
+  const owners = new Map<Frame, CDPSession | null | undefined>(
+    await Promise.all(
+      frames.map(async (frame) => {
+        if (frame === page.mainFrame()) return [frame, cdp] as const;
+        const session = frameSessions.get(frame) ?? page.context().newCDPSession(frame);
+        frameSessions.set(frame, session);
+        try {
+          return [frame, await session] as const;
+        } catch (cause) {
+          frameSessions.delete(frame);
+          // CdpRelay supports only the page; other refusals fall back to the parent session, failing if the frame is absent.
+          const desktop = String(cause).includes("Only this preview tab's page can be attached");
+          return [frame, desktop ? null : undefined] as const;
+        }
+      }),
     ),
-    late,
-  ]).finally(() => clearTimeout(timer));
-};
-
-type FrameTreeNode = {
-  readonly frame: { readonly id: string };
-  readonly childFrames?: ReadonlyArray<FrameTreeNode>;
-};
-
-const collectDescendantFrameIds = (root: FrameTreeNode): Array<string> => {
-  const ids: Array<string> = [];
-  const visit = (node: FrameTreeNode) => {
-    for (const child of node.childFrames ?? []) {
-      ids.push(child.frame.id);
-      visit(child);
-    }
-  };
-  visit(root);
-  return ids;
-};
-
-/**
- * Isolated worlds prevent spoofing; desktop out-of-process frames fall back to page worlds.
- * Same-document history updates succeed, while any cross-document navigation, process swap,
- * frame attachment, detachment, or value change fails closed.
- */
-const openReaders = async (
-  page: Page,
-  cdp: CDPSession,
-  state: PageRefState,
-  onOopifSession: (session: CDPSession) => void,
-  hasChildChange: () => boolean,
-  registerDocCleanup: (handle: ElementHandle) => void,
-  observedValues: Set<string>,
-) => {
-  const recordObserved = (list: ReadonlyArray<string>) => {
-    for (const value of list) observedValues.add(value);
-    return list;
-  };
-  const beforeFrames = page.frames();
-  const beforeFramesSet = new Set(beforeFrames);
-
-  type OwnerEntry = CDPSession | null | undefined | "timeout" | "error";
-  const owners = new Map<Frame, OwnerEntry>();
-  const oopifSessionPromises = new Map<Frame, Promise<CDPSession>>();
-  const sameProcessBySession = new Map<CDPSession, Map<string, SameProcessReader>>();
-  const sameProcessDocHandles = new Map<Frame, ElementHandle>();
-  const oopifReadersByFrame = new Map<Frame, OopifReader>();
-  const desktopReadersByFrame = new Map<Frame, DesktopOopifReader>();
-
-  // Attach child CDP sessions before reading frame trees so process swaps cannot leave a frame unread.
-  await Promise.all(
-    beforeFrames.map(async (frame) => {
-      if (frame === page.mainFrame()) {
-        owners.set(frame, cdp);
-        return;
-      }
-      if (typeof page.context !== "function") {
-        owners.set(frame, undefined);
-        return;
-      }
-      const cached = frameSessions.get(frame);
-      const sessionPromise = cached ?? page.context().newCDPSession(frame);
-      if (!cached) frameSessions.set(frame, sessionPromise);
-      const outcome = await racedWithFrameTimeout(sessionPromise);
-      if (outcome.status === "ok") {
-        const session = outcome.value;
-        if (!cached && typeof session.once === "function") {
-          session.once("close", () => {
-            if (frameSessions.get(frame) === sessionPromise) frameSessions.delete(frame);
-          });
-        }
-        owners.set(frame, session);
-        oopifSessionPromises.set(frame, sessionPromise);
-        return;
-      }
-      if (frameSessions.get(frame) === sessionPromise) frameSessions.delete(frame);
-      if (outcome.status === "timeout") {
-        if (!cached) {
-          void sessionPromise.then(
-            (late) => late.detach().catch(Function.constVoid),
-            Function.constVoid,
-          );
-        }
-        owners.set(frame, "timeout");
-        return;
-      }
-      const message = String(outcome.cause);
-      if (message.includes("Only this preview tab's page can be attached")) {
-        owners.set(frame, null);
-        return;
-      }
-      if (message.includes("does not have a separate CDP session")) {
-        owners.set(frame, undefined);
-        return;
-      }
-      owners.set(frame, "error");
-    }),
   );
-
-  const ownerOf = (frame: Frame): CDPSession | null | "timeout" | "error" => {
+  const ownerOf = (frame: Frame): CDPSession | null => {
     const owner = owners.get(frame);
     if (owner !== undefined) return owner;
     const parent = frame.parentFrame();
     return parent ? ownerOf(parent) : null;
   };
-
-  const assertStillSameProcess = async (frame: Frame) => {
-    if (frame.isDetached()) throw pageChanged();
-    if (typeof page.context !== "function") throw pageChanged();
-    const probePromise = page.context().newCDPSession(frame);
-    const outcome = await racedWithFrameTimeout(probePromise, 500);
-    if (outcome.status === "ok") {
-      void outcome.value.detach().catch(Function.constVoid);
-      throw pageChanged();
-    }
-    if (outcome.status === "timeout") {
-      void probePromise.then((late) => late.detach().catch(Function.constVoid), Function.constVoid);
-      throw pageChanged();
-    }
-    if (!String(outcome.cause).includes("does not have a separate CDP session")) {
-      throw pageChanged();
-    }
-  };
-
-  const main = await (async () => {
-    const { frameTree } = await cdp.send("Page.getFrameTree");
-    const world = await cdp.send("Page.createIsolatedWorld", {
-      frameId: frameTree.frame.id,
-      worldName: "t3-preview",
-    });
-    return {
-      frameId: frameTree.frame.id,
-      contextId: world.executionContextId,
-      frameTree,
-    };
-  })().catch(() => Promise.reject(pageChanged()));
-  state.mainFrameId = main.frameId;
-
-  const readMain = () =>
-    readIsolatedDotted(cdp, main.contextId).then(recordObserved, () =>
-      Promise.reject(pageChanged()),
-    );
-
-  const initDesktopReader = async (frame: Frame) => {
-    const read = () =>
-      answered((frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>).then(recordObserved));
-    const beforeDocHandle = await grabDocHandle(frame, registerDocCleanup);
-    const beforeOutcome = await racedWithFrameTimeout(
-      (frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>).then(recordObserved),
-    );
-    desktopReadersByFrame.set(frame, {
-      before: beforeOutcome.status === "ok" ? beforeOutcome.value : undefined,
-      failedReason:
-        beforeOutcome.status === "ok"
-          ? undefined
-          : beforeOutcome.status === "timeout"
-            ? "timeout"
-            : "changed",
-      beforeDocHandle,
-      read,
-    });
-  };
-
-  const initOopifReader = async (
-    frame: Frame,
-    session: CDPSession,
-    sessionPromise: Promise<CDPSession>,
-  ) => {
-    const evict = () => {
-      if (frameSessions.get(frame) === sessionPromise) {
-        frameSessions.delete(frame);
-        void session.detach().catch(Function.constVoid);
-      }
-    };
-    onOopifSession(session);
-    const pageEnabled = await ensureOopifPageEnabled(session);
-    if (pageEnabled !== "ok") {
-      evict();
-      oopifReadersByFrame.set(frame, {
-        before: undefined,
-        failedReason: pageEnabled === "timeout" ? "timeout" : "changed",
-        read: async () => undefined,
-        evict,
-      });
-      return;
-    }
-    const treeOutcome = await racedWithFrameTimeout(session.send("Page.getFrameTree"));
-    if (treeOutcome.status !== "ok") {
-      evict();
-      oopifReadersByFrame.set(frame, {
-        before: undefined,
-        failedReason: treeOutcome.status === "timeout" ? "timeout" : "changed",
-        read: async () => undefined,
-        evict,
-      });
-      return;
-    }
-    const frameTree = treeOutcome.value.frameTree;
-    const frameId = frameTree.frame.id;
-    const worldOutcome = await racedWithFrameTimeout(
-      session.send("Page.createIsolatedWorld", { frameId, worldName: "t3-preview" }),
-    );
-    if (worldOutcome.status !== "ok") {
-      evict();
-      oopifReadersByFrame.set(frame, {
-        before: undefined,
-        failedReason: worldOutcome.status === "timeout" ? "timeout" : "changed",
-        read: async () => undefined,
-        evict,
-      });
-      return;
-    }
-    const contextId = worldOutcome.value.executionContextId;
-    const read = () => answered(readIsolatedDotted(session, contextId).then(recordObserved));
-    const [beforeOutcome] = await Promise.all([
-      racedWithFrameTimeout(readIsolatedDotted(session, contextId).then(recordObserved)),
-      openSameProcessChildren(frame, session, frameTree),
-    ]);
-    const before = beforeOutcome.status === "ok" ? beforeOutcome.value : undefined;
-    if (before === undefined) evict();
-    oopifReadersByFrame.set(frame, {
-      before,
-      failedReason:
-        beforeOutcome.status === "ok"
-          ? undefined
-          : beforeOutcome.status === "timeout"
-            ? "timeout"
-            : "changed",
-      read,
-      evict,
-    });
-  };
-
-  const openSameProcessChildren = async (
-    rootFrame: Frame,
-    session: CDPSession,
-    frameTree: FrameTreeNode,
-  ) => {
-    const descendantIds = collectDescendantFrameIds(frameTree);
-    // Reconcile against attached beforeFrames owned by this session so swapped frames cannot go unread.
-    const liveOwned = beforeFrames.filter(
-      (frame) =>
-        frame !== rootFrame && owners.get(frame) === undefined && ownerOf(frame) === session,
-    );
-    if (liveOwned.some((frame) => frame.isDetached())) throw pageChanged();
-    if (descendantIds.length < liveOwned.length) throw pageChanged();
-    if (
-      liveOwned.length > 0 &&
-      (session !== cdp ||
-        hasChildChange() ||
-        page.frames().some((frame) => !beforeFramesSet.has(frame)))
-    ) {
-      await Promise.all(liveOwned.map((frame) => assertStillSameProcess(frame)));
-    }
-    // Capture document identity before reading values so a filled same-process frame navigating before ariaSnapshot is caught.
-    if (liveOwned.length > 0) {
-      await Promise.all(
-        liveOwned.map(async (frame) => {
-          if (frame.isDetached()) throw pageChanged();
-          const handle = await grabDocHandle(frame, registerDocCleanup);
-          if (handle) sameProcessDocHandles.set(frame, handle);
+  const sessionReader = (frame: Frame, session: CDPSession) => {
+    const owned = frames.filter((each) => ownerOf(each) === session);
+    const open = async () => {
+      const { frameTree } = await session.send("Page.getFrameTree");
+      const ids = (node: typeof frameTree): Array<string> => [
+        node.frame.id,
+        ...(node.childFrames ?? []).flatMap(ids),
+      ];
+      // A frame Playwright knows but this session doesn't would go unread.
+      if (ids(frameTree).length !== owned.length) throw pageChanged();
+      return Promise.all(
+        ids(frameTree).map(async (frameId) => {
+          const world = await session.send("Page.createIsolatedWorld", {
+            frameId,
+            worldName: "t3-preview",
+          });
+          return world.executionContextId;
         }),
       );
-    }
-    const readers = new Map<string, SameProcessReader>();
-    sameProcessBySession.set(session, readers);
-    if (descendantIds.length === 0) return;
-    await Promise.all(
-      descendantIds.map(async (frameId) => {
-        const worldOutcome = await racedWithFrameTimeout(
-          session.send("Page.createIsolatedWorld", { frameId, worldName: "t3-preview" }),
-        );
-        if (worldOutcome.status !== "ok") {
-          readers.set(frameId, {
-            before: undefined,
-            failedReason: worldOutcome.status === "timeout" ? "timeout" : "changed",
-            read: async () => undefined,
-          });
-          return;
-        }
-        const contextId = worldOutcome.value.executionContextId;
-        const read = () => answered(readIsolatedDotted(session, contextId).then(recordObserved));
-        const beforeOutcome = await racedWithFrameTimeout(
-          readIsolatedDotted(session, contextId).then(recordObserved),
-        );
-        readers.set(frameId, {
-          before: beforeOutcome.status === "ok" ? beforeOutcome.value : undefined,
-          failedReason:
-            beforeOutcome.status === "ok"
-              ? undefined
-              : beforeOutcome.status === "timeout"
-                ? "timeout"
-                : "changed",
-          read,
-        });
-      }),
-    );
-  };
-
-  const beforeMainPromise = readMain();
-  const childInitPromises: Array<Promise<void>> = [
-    openSameProcessChildren(page.mainFrame(), cdp, main.frameTree),
-  ];
-
-  for (const frame of beforeFrames) {
-    if (frame === page.mainFrame()) continue;
-    const own = owners.get(frame);
-    if (own && typeof own === "object") {
-      childInitPromises.push(initOopifReader(frame, own, oopifSessionPromises.get(frame)!));
-      continue;
-    }
-    if (own === "timeout" || own === "error") {
-      oopifReadersByFrame.set(frame, {
-        before: undefined,
-        failedReason: own === "timeout" ? "timeout" : "changed",
-        read: async () => undefined,
-        evict: Function.constVoid,
-      });
-      continue;
-    }
-    if (ownerOf(frame) === null) {
-      childInitPromises.push(initDesktopReader(frame));
-    }
-  }
-
-  const [beforeMain] = await Promise.all([beforeMainPromise, ...childInitPromises]);
-
-  return {
-    hasCrossDocChildNavigation: async (
-      frames: Iterable<Frame>,
-      frameDocHandles: ReadonlyMap<Frame, ElementHandle>,
-    ) => {
-      const changed = () =>
-        hasChildChange() || page.frames().some((frame) => !beforeFramesSet.has(frame));
-      if (changed()) return true;
-      for (const [frame, desktop] of desktopReadersByFrame) {
-        if (
-          frame.isDetached() ||
-          !desktop.beforeDocHandle ||
-          !(await isSameDocument(desktop.beforeDocHandle))
-        ) {
-          return true;
-        }
-      }
-      for (const frame of frames) {
-        if (frame.isDetached()) return true;
-        const docHandle = frameDocHandles.get(frame);
-        if (!docHandle || !(await isSameDocument(docHandle))) return true;
-        if (!desktopReadersByFrame.has(frame) && !oopifReadersByFrame.has(frame)) {
-          const sameProcessBeforeDoc = sameProcessDocHandles.get(frame);
-          if (!sameProcessBeforeDoc || !(await isSameDocument(sameProcessBeforeDoc))) return true;
-        }
-      }
-      return changed();
-    },
-    verifyAfter: async (
-      tree: string,
-      track: <A>(stage: SnapshotStage, operation: () => Promise<A>) => Promise<A>,
-      registerCleanup: (stop: () => void) => void,
-      isPublished: () => boolean,
-    ) => {
-      if (hasChildChange() || page.frames().some((frame) => !beforeFramesSet.has(frame))) {
-        throw pageChanged();
-      }
-      const afterMain = await track("frames", () => readMain());
-      if (JSON.stringify(afterMain) !== JSON.stringify(beforeMain)) {
-        throw pageChanged();
-      }
-
-      const { filledRefs, refOwnerIframe } = parseFilledIframes(tree);
-      const values: Array<string> = [...afterMain];
-      const iframeRefToFrame = new Map<string, Frame>();
-      const frameDocHandles = new Map<Frame, ElementHandle>();
-      const createdHandles: Array<ElementHandle> = [];
-      let handlesDisposed = false;
-      const disposeCollectedHandles = () => {
-        handlesDisposed = true;
-        for (const handle of createdHandles) disposeDocHandle(handle);
-        createdHandles.length = 0;
-        frameDocHandles.clear();
-      };
-      registerCleanup(() => {
-        if (!isPublished()) disposeCollectedHandles();
-      });
-
-      try {
-        if (filledRefs.length > 0) {
-          const resolved = await track("frames", () =>
-            Promise.all(
-              filledRefs.map(async (ref) => {
-                const iframe = await page
-                  .locator(`aria-ref=${ref}`)
-                  .elementHandle({ timeout: DETACHED_REF_TIMEOUT_MS })
-                  .catch(() => null);
-                if (!iframe) throw pageChanged();
-                try {
-                  const frameOutcome = await racedWithFrameTimeout(
-                    iframe.contentFrame(),
-                    DETACHED_REF_TIMEOUT_MS,
-                  );
-                  const frame = frameOutcome.status === "ok" ? frameOutcome.value : null;
-                  if (!frame || frame.isDetached() || !beforeFramesSet.has(frame)) {
-                    throw pageChanged();
-                  }
-                  const docHandle = await frame
-                    .locator(":root")
-                    .elementHandle({ timeout: DETACHED_REF_TIMEOUT_MS })
-                    .catch(() => null);
-                  if (!docHandle) throw pageChanged();
-                  if (handlesDisposed) {
-                    disposeDocHandle(docHandle);
-                    throw pageChanged();
-                  }
-                  createdHandles.push(docHandle);
-                  return { ref, frame, docHandle };
-                } finally {
-                  void iframe.dispose().catch(Function.constVoid);
-                }
-              }),
-            ),
-          );
-          const filledSameProcess: Array<Frame> = [];
-          for (const { ref, frame, docHandle } of resolved) {
-            iframeRefToFrame.set(ref, frame);
-            const existing = frameDocHandles.get(frame);
-            if (existing) disposeDocHandle(docHandle);
-            else frameDocHandles.set(frame, docHandle);
-            if (!oopifReadersByFrame.has(frame) && !desktopReadersByFrame.has(frame)) {
-              const owner = ownerOf(frame);
-              if (owner === "timeout") throw frameUnanswered();
-              if (!owner || typeof owner !== "object" || !sameProcessBySession.has(owner)) {
-                throw pageChanged();
-              }
-              if (!sameProcessDocHandles.has(frame)) throw pageChanged();
-              filledSameProcess.push(frame);
-            }
-          }
-          if (filledSameProcess.length > 0) {
-            await track("frames", () =>
-              Promise.all(
-                filledSameProcess.map(async (frame) => {
-                  const beforeDoc = sameProcessDocHandles.get(frame);
-                  if (!beforeDoc || !(await isSameDocument(beforeDoc))) throw pageChanged();
-                }),
-              ),
-            );
-          }
-        }
-
-        // Validate synchronous preconditions before launching any async reads to avoid unhandled rejections.
-        const frameChecks: Array<() => Promise<ReadonlyArray<string>>> = [];
-
-        for (const [frame, oopif] of oopifReadersByFrame) {
-          if (frame.isDetached() || hasChildChange()) throw pageChanged();
-          if (oopif.before === undefined) {
-            throw oopif.failedReason === "changed" ? pageChanged() : frameUnanswered();
-          }
-          const beforeRead = oopif.before;
-          frameChecks.push(async () => {
-            const after = await track("frames", () => oopif.read());
-            if (after === undefined) {
-              oopif.evict();
-              throw hasChildChange() || frame.isDetached() ? pageChanged() : frameUnanswered();
-            }
-            if (JSON.stringify(after) !== JSON.stringify(beforeRead)) {
-              throw pageChanged();
-            }
-            return after;
-          });
-        }
-
-        for (const [frame, desktop] of desktopReadersByFrame) {
-          if (frame.isDetached() || hasChildChange()) throw pageChanged();
-          if (desktop.before === undefined) {
-            throw desktop.failedReason === "changed" ? pageChanged() : frameUnanswered();
-          }
-          if (!desktop.beforeDocHandle) throw pageChanged();
-          const beforeRead = desktop.before;
-          const beforeDocHandle = desktop.beforeDocHandle;
-          frameChecks.push(async () => {
-            if (!(await track("frames", () => isSameDocument(beforeDocHandle)))) {
-              throw pageChanged();
-            }
-            const after = await track("frames", () => desktop.read());
-            if (after === undefined) {
-              throw hasChildChange() || frame.isDetached() ? pageChanged() : frameUnanswered();
-            }
-            if (!(await track("frames", () => isSameDocument(beforeDocHandle)))) {
-              throw pageChanged();
-            }
-            if (JSON.stringify(after) !== JSON.stringify(beforeRead)) {
-              throw pageChanged();
-            }
-            return after;
-          });
-        }
-
-        for (const readers of sameProcessBySession.values()) {
-          for (const reader of readers.values()) {
-            if (reader.before === undefined) {
-              throw reader.failedReason === "changed" ? pageChanged() : frameUnanswered();
-            }
-            const beforeRead = reader.before;
-            frameChecks.push(async () => {
-              const after = await track("frames", () => reader.read());
-              if (after === undefined) {
-                throw hasChildChange() ? pageChanged() : frameUnanswered();
-              }
-              if (JSON.stringify(after) !== JSON.stringify(beforeRead)) {
-                throw pageChanged();
-              }
-              return after;
+    };
+    let contexts: ReturnType<typeof open> | undefined;
+    const read = async () => {
+      const values = (contexts ??= open()).then((ids) =>
+        Promise.all(
+          ids.map(async (contextId) => {
+            const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
+              contextId,
+              expression: DOTTED_SCRIPT,
+              returnByValue: true,
             });
-          }
-        }
-
-        if (frameChecks.length > 0) {
-          const childValues = await Promise.all(frameChecks.map((run) => run()));
-          for (const list of childValues) values.push(...list);
-        }
-        if (hasChildChange() || page.frames().some((frame) => !beforeFramesSet.has(frame))) {
-          throw pageChanged();
-        }
-
-        return { values, refOwnerIframe, iframeRefToFrame, frameDocHandles };
+            if (exceptionDetails) throw pageChanged();
+            return result.value as Array<string>;
+          }),
+        ),
+      );
+      try {
+        return (await values).flat();
       } catch (cause) {
-        disposeCollectedHandles();
+        // The frame may have moved to another process; the next snapshot opens a new session.
+        if (session !== cdp) {
+          frameSessions.delete(frame);
+          void session.detach().catch(Function.constVoid);
+        }
         throw cause;
       }
+    };
+    return { frames: owned, read };
+  };
+  const readers = [
+    sessionReader(page.mainFrame(), cdp),
+    ...frames.flatMap((frame) => {
+      const owner = owners.get(frame);
+      if (owner) return owner === cdp ? [] : [sessionReader(frame, owner)];
+      // Page worlds, unlike isolated contexts, outlive their document, so check for a new one.
+      const own = async () => {
+        const values = (await frame.evaluate(DOTTED_SCRIPT)) as Array<string>;
+        if ((state.changedAt.get(frame) ?? 0) > openedAt) throw pageChanged();
+        return values;
+      };
+      return ownerOf(frame) === null ? [{ frames: [frame], read: own }] : [];
+    }),
+  ];
+  return {
+    readers,
+    read: async (before?: ReadonlyArray<unknown>) => {
+      const now = page.frames();
+      if (now.length !== frames.length || now.some((frame, i) => frame !== frames[i])) {
+        throw pageChanged();
+      }
+      return Promise.all(
+        readers.map((reader, i) => {
+          if (before && !before[i]) return undefined;
+          const values = reader.read().then((found) => {
+            for (const value of found) observed.add(value);
+            return found;
+          });
+          return i === 0 ? values.catch(() => Promise.reject(pageChanged())) : answered(values);
+        }),
+      );
     },
   };
 };
@@ -1165,49 +508,25 @@ const dottedPattern = (values: ReadonlyArray<string>) => {
   return pattern;
 };
 
+// Playwright single-quotes keys containing ': ' and leaves /.../ names unquoted. Recognize only its attributes so name text cannot spoof them.
+const TREE_LINE =
+  /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|aria-hidden|checked(?:=mixed)?|disabled|expanded|invalid(?:=grammar|=spelling)?|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
+
 /** Preserve roles and attributes so refs work; unquoted /.../ names can make matches cross boundaries. */
-const maskTreeLine = (
-  line: string,
-  dotted: RegExp | undefined,
-  rewriteAttrs: (attrs: string) => string,
-) => {
-  const node = TREE_LINE.exec(line);
-  if (!node) return dotted ? line.replace(dotted, MASKED_VALUE) : line;
-  const name = node[1]!.length;
-  const attributes = name + (node[2]?.length ?? 0);
-  const end = attributes + (node[3]?.length ?? 0);
-  if (!dotted) {
-    const attrs = node[3] ? rewriteAttrs(node[3]) : "";
-    return `${node[1]}${node[2] ?? ""}${attrs}${node[4] ?? ""}`;
-  }
-  const kept = (from: number, to: number) => to <= name || (from >= attributes && to <= end);
-  let out = "";
-  let cursor = 0;
-  const appendSegment = (from: number, to: number) => {
-    if (from >= to) return;
-    const attrFrom = Math.max(from, attributes);
-    const attrTo = Math.min(to, end);
-    if (attrFrom < attrTo) {
-      out +=
-        line.slice(from, attrFrom) +
-        rewriteAttrs(line.slice(attrFrom, attrTo)) +
-        line.slice(attrTo, to);
-      return;
-    }
-    out += line.slice(from, to);
-  };
-  dotted.lastIndex = 0;
-  for (const match of line.matchAll(dotted)) {
-    const from = match.index;
-    const to = from + match[0].length;
-    if (kept(from, to)) continue;
-    appendSegment(cursor, from);
-    out += MASKED_VALUE;
-    cursor = to;
-  }
-  appendSegment(cursor, line.length);
-  return out;
-};
+const maskTree = (tree: string, dotted: RegExp) =>
+  tree
+    .split("\n")
+    .map((line) => {
+      const node = TREE_LINE.exec(line);
+      const name = node?.[1]?.length ?? 0;
+      const attributes = name + (node?.[2]?.length ?? 0);
+      const end = attributes + (node?.[3]?.length ?? 0);
+      const kept = (from: number, to: number) => to <= name || (from >= attributes && to <= end);
+      return line.replace(dotted, (match: string, offset: number) =>
+        kept(offset, offset + match.length) ? match : MASKED_VALUE,
+      );
+    })
+    .join("\n");
 
 type FrameElement = {
   readonly offsetWidth: number;
@@ -1564,8 +883,7 @@ const capture = async (
   deadline: number,
   stages: SnapshotStages,
   metadataOnly: boolean,
-  signal: AbortSignal,
-  observedValues: Set<string>,
+  observed: Set<string>,
 ) => {
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
@@ -1587,318 +905,150 @@ const capture = async (
   // A late metrics reply must not begin a capture after viewers have resumed.
   if (Date.now() >= deadline) throw snapshotTimedOut();
   const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / (viewport.width * renderScale));
-  const state = await track("frames", () => refsFor(input.page, input.cdp));
+  const state = refsFor(input.page);
   invalidateRefs(input.page);
   const generation = state.generation;
-  let childChanged = false;
-  const hasChildChange = () => childChanged;
-  const cleanups: Array<() => void> = [];
-  let cleaned = false;
-  const cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    for (const stop of cleanups) stop();
-    cleanups.length = 0;
-  };
-  const registerCleanup = (stop: () => void) => {
-    if (cleaned) {
-      stop();
-      return;
-    }
-    cleanups.push(stop);
-  };
-  if (signal.aborted) throw snapshotTimedOut(stages);
-  signal.addEventListener("abort", cleanup, { once: true });
-  cleanups.push(() => signal.removeEventListener("abort", cleanup));
-
-  const onChildDetach = (frame: Frame) => {
-    if (frame !== input.page.mainFrame()) childChanged = true;
-  };
-  input.page.on("framedetached", onChildDetach);
-  if (typeof input.page.off === "function") {
-    cleanups.push(() => {
-      input.page.off("framedetached", onChildDetach);
+  const issuedAt = state.frameChanges;
+  const { readers, read } = await track("frames", () =>
+    openReaders(input.page, input.cdp, state, observed),
+  );
+  const before = await track("frames", () => read());
+  // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
+  const pageAndScreenshot = Promise.all([
+    track(
+      "page state",
+      () =>
+        input.page.evaluate(SNAPSHOT_SCRIPT) as Promise<
+          Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
+        >,
+    ),
+    // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
+    track("screenshot", () =>
+      metadataOnly
+        ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
+            data,
+            full: undefined,
+          }))
+        : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
+            scale < 1
+              ? {
+                  data: await shrinkPng(input.cdp, full, scale),
+                  full: input.fullScreenshot ? full : undefined,
+                }
+              : { data: full, full: undefined },
+          ),
+    ),
+  ]);
+  void pageAndScreenshot.catch(Function.constVoid);
+  // Leaves time for the second read; a frame that never loads holds the tree until then.
+  const tree = await track("accessibility tree", () =>
+    input.page.ariaSnapshot({
+      mode: "ai",
+      boxes: true,
+      timeout: Math.max(1, deadline - Date.now() - 2_000),
+    }),
+  );
+  const checkedAt = state.frameChanges;
+  const [after, viewportTree] = await Promise.all([
+    track("frames", () => read(before)),
+    track("frames", () => withViewportBoxes(input.page, tree)),
+  ]);
+  // A value that changed meanwhile, or left with its document, may be in the tree under neither reading.
+  const changed = after.some((values, i) =>
+    values
+      ? JSON.stringify(values) !== JSON.stringify(before[i])
+      : readers[i]!.frames.some((frame) => (state.changedAt.get(frame) ?? 0) > issuedAt),
+  );
+  if (changed) throw pageChanged();
+  // Unread frames can expose values only if their content appears in the tree.
+  const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
+  const filled = /^\s*- iframe (?:\[active\] )?\[ref=(\S+?)\].*:$/gm;
+  for (const [, ref] of unread.length ? tree.matchAll(filled) : []) {
+    const iframe = await track("frames", () =>
+      input.page.locator(`aria-ref=${ref}`).elementHandle({ timeout: 2_000 }),
+    );
+    if (!iframe) throw pageChanged();
+    const frame = await track("frames", () => iframe.contentFrame());
+    void iframe.dispose().catch(Function.constVoid);
+    if (frame && unread.includes(frame)) throw frameUnanswered();
+  }
+  const [page, { full, data }] = await pageAndScreenshot;
+  // The page state and screenshot can finish after the second read, on a document it didn't see.
+  if ((state.changedAt.get(input.page.mainFrame()) ?? 0) > checkedAt)
+    await track("frames", () => readers[0]!.read()).catch(() => Promise.reject(pageChanged()));
+  if (state.generation !== generation) throw pageChanged();
+  state.issuedAt = issuedAt;
+  const dotted = dottedPattern([...observed]);
+  const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
+  // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
+  // masking, which could hide the `data:` scheme behind a password value's dots.
+  const redacted = withoutTreeDataPayloads(viewportTree);
+  const accessibilityTree = (dotted ? maskTree(redacted, dotted) : redacted)
+    .slice(0, MAX_VISIBLE_TEXT_LENGTH)
+    .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
+      const ref = `t3-${generation}-${nativeRef}`;
+      state.refs.set(ref, nativeRef);
+      return `[ref=${ref}]`;
     });
-  }
-  if (typeof input.cdp.on === "function" && state.cdpWatched.has(input.cdp)) {
-    const onCdpFrameNav = ({
-      frame,
-    }: {
-      readonly frame: { readonly id: string; readonly parentId?: string };
-    }) => {
-      if (frame.parentId) childChanged = true;
-    };
-    const onCdpFrameDetached = ({
-      reason,
-    }: {
-      readonly frameId: string;
-      readonly reason?: string;
-    }) => {
-      if (reason === "swap") childChanged = true;
-    };
-    input.cdp.on("Page.frameNavigated", onCdpFrameNav);
-    input.cdp.on("Page.frameDetached", onCdpFrameDetached);
-    if (typeof input.cdp.off === "function") {
-      cleanups.push(() => {
-        input.cdp.off("Page.frameNavigated", onCdpFrameNav);
-        input.cdp.off("Page.frameDetached", onCdpFrameDetached);
-      });
-    }
-  } else {
-    const onChildNav = (frame: Frame) => {
-      if (frame !== input.page.mainFrame()) childChanged = true;
-    };
-    input.page.on("framenavigated", onChildNav);
-    if (typeof input.page.off === "function") {
-      cleanups.push(() => {
-        input.page.off("framenavigated", onChildNav);
-      });
-    }
-  }
-  const onOopifSession = (session: CDPSession) => {
-    if (cleaned || typeof session.on !== "function") return;
-    const onNav = () => {
-      childChanged = true;
-    };
-    const onDetach = ({ reason }: { readonly frameId: string; readonly reason?: string }) => {
-      if (reason === "swap") childChanged = true;
-    };
-    const onClose = () => {
-      childChanged = true;
-    };
-    session.on("Page.frameNavigated", onNav);
-    session.on("Page.frameDetached", onDetach);
-    if (typeof session.once === "function") session.once("close", onClose);
-    if (typeof session.off === "function") {
-      cleanups.push(() => {
-        session.off("Page.frameNavigated", onNav);
-        session.off("Page.frameDetached", onDetach);
-        session.off("close", onClose);
-      });
-    }
+  return {
+    ...page,
+    url: withoutDataPayload(page.url),
+    // Mask text before truncating so a value crossing the cut cannot leak its prefix.
+    visibleText: mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
+    accessibilityTree,
+    consoleEntries: [...input.consoleEntries],
+    networkEntries: [...input.networkEntries],
+    actionTimeline: [...input.actionTimeline],
+    // Reports the size the PNG path would have shrunk to.
+    screenshot: metadataOnly
+      ? scaledSize(jpegSize(data), scale)
+      : { mimeType: "image/png" as const, data, ...pngSize(data) },
+    ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
   };
-
-  try {
-    const registerDocCleanup = (handle: ElementHandle) => {
-      registerCleanup(() => disposeDocHandle(handle));
-    };
-    const readers = await track("frames", () =>
-      openReaders(
-        input.page,
-        input.cdp,
-        state,
-        onOopifSession,
-        hasChildChange,
-        registerDocCleanup,
-        observedValues,
-      ),
-    );
-    // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
-    const pageAndScreenshot = Promise.all([
-      track(
-        "page state",
-        () =>
-          input.page.evaluate(SNAPSHOT_SCRIPT) as Promise<
-            Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
-          >,
-      ),
-      // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
-      track("screenshot", () =>
-        metadataOnly
-          ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
-              data,
-              full: undefined,
-            }))
-          : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
-              scale < 1
-                ? {
-                    data: await shrinkPng(input.cdp, full, scale),
-                    full: input.fullScreenshot ? full : undefined,
-                  }
-                : { data: full, full: undefined },
-            ),
-      ),
-    ]);
-    void pageAndScreenshot.catch(Function.constVoid);
-    // Leaves time for the second read; a frame that never loads holds the tree until then.
-    const tree = await track("accessibility tree", () =>
-      input.page.ariaSnapshot({
-        mode: "ai",
-        boxes: true,
-        timeout: Math.max(1, deadline - Date.now() - 2_000),
-      }),
-    );
-    let publishedDocHandles = false;
-    const [{ values, refOwnerIframe, iframeRefToFrame, frameDocHandles }, viewportTree] =
-      await Promise.all([
-        readers.verifyAfter(tree, track, registerCleanup, () => publishedDocHandles),
-        track("frames", () => withViewportBoxes(input.page, tree)),
-      ]);
-    const disposeUnpublishedDocHandles = () => {
-      if (publishedDocHandles) return;
-      for (const handle of frameDocHandles.values()) disposeDocHandle(handle);
-      frameDocHandles.clear();
-    };
-    if (cleaned) {
-      disposeUnpublishedDocHandles();
-      throw snapshotTimedOut(stages);
-    }
-    try {
-      const [page, { full, data }] = await pageAndScreenshot;
-      if (
-        await track("frames", () =>
-          readers.hasCrossDocChildNavigation(iframeRefToFrame.values(), frameDocHandles),
-        )
-      ) {
-        throw pageChanged();
-      }
-      if (hasChildChange()) throw pageChanged();
-      if (signal.aborted) throw snapshotTimedOut(stages);
-      if (state.generation !== generation) throw pageChanged();
-      // Build the masking pattern after all awaits so any late-settling frame read from an earlier attempt is included.
-      const dotted = dottedPattern([...new Set([...values, ...observedValues])]);
-      const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
-      // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
-      // masking, which could hide the `data:` scheme behind a password value's dots.
-      const redacted = withoutTreeDataPayloads(viewportTree);
-      // Parse and rewrite structural refs on unmasked complete lines before slicing so punctuation masking or a truncated [box=...] never leaves a raw native ref.
-      const rewriteAttrs = (rawAttrs: string) =>
-        rawAttrs.replace(STRUCTURAL_REF, (_match, nativeRef: string) => {
-          const ref = `t3-${generation}-${nativeRef}`;
-          state.refs.set(ref, nativeRef);
-          const ownerIframeRef = refOwnerIframe.get(nativeRef);
-          const ownerFrame =
-            ownerIframeRef === undefined ? undefined : iframeRefToFrame.get(ownerIframeRef);
-          if (ownerFrame !== undefined) {
-            state.refOwnerFrame.set(ref, ownerFrame);
-            let keys = state.frameRefs.get(ownerFrame);
-            if (!keys) {
-              keys = new Set<string>();
-              state.frameRefs.set(ownerFrame, keys);
-            }
-            keys.add(ref);
-          }
-          return `[ref=${ref}]`;
-        });
-      const lines: Array<string> = [];
-      let outLength = 0;
-      for (const line of redacted.split("\n")) {
-        if (outLength >= MAX_VISIBLE_TEXT_LENGTH) break;
-        const rewritten = maskTreeLine(line, dotted, rewriteAttrs);
-        lines.push(rewritten);
-        outLength += rewritten.length + 1;
-      }
-      const accessibilityTree = lines.join("\n").slice(0, MAX_VISIBLE_TEXT_LENGTH);
-      for (const [frame, handle] of frameDocHandles) {
-        if (state.frameRefs.has(frame)) {
-          disposeDocHandle(state.frameDocHandles.get(frame));
-          state.frameDocHandles.set(frame, handle);
-        } else {
-          disposeDocHandle(handle);
-        }
-      }
-      publishedDocHandles = true;
-      return {
-        ...page,
-        url: withoutDataPayload(page.url),
-        // Mask text before truncating so a value crossing the cut cannot leak its prefix.
-        visibleText: mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
-        accessibilityTree,
-        consoleEntries: [...input.consoleEntries],
-        networkEntries: [...input.networkEntries],
-        actionTimeline: [...input.actionTimeline],
-        // Reports the size the PNG path would have shrunk to.
-        screenshot: metadataOnly
-          ? scaledSize(jpegSize(data), scale)
-          : { mimeType: "image/png" as const, data, ...pngSize(data) },
-        ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
-      };
-    } finally {
-      disposeUnpublishedDocHandles();
-    }
-  } finally {
-    cleanup();
-  }
 };
 
 /** Snapshots begun per page; observers' snapshots aren't queued, so two can overlap. */
 const snapshotTurns = new WeakMap<Page, number>();
 
-const PAGE_CHANGED_RETRY_DELAYS_MS = [0, 50, 100, 150, 200] as const;
-
-const isPageChangedError = (cause: unknown) =>
-  isServerBrowserOperationError(cause) &&
-  cause.tag === "PreviewAutomationExecutionError" &&
-  cause.message.includes("The page changed while capturing its snapshot");
-
-const waitRetryDelay = (ms: number, signal: AbortSignal) =>
-  ms <= 0
-    ? Promise.resolve()
-    : new Promise<void>((resolve) => {
-        if (signal.aborted) {
-          resolve();
-          return;
-        }
-        const onAbort = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          signal.removeEventListener("abort", onAbort);
-          resolve();
-        }, ms);
-        signal.addEventListener("abort", onAbort, { once: true });
-      });
+// Embedded ads and widgets load in bursts, so later retries wait for one to pass.
+const RETRY_DELAYS_MS = [0, 50, 100, 150, 200];
 
 const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
   const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
-  const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      abort.abort();
-      reject(snapshotTimedOut(stages));
-    }, SNAPSHOT_TIMEOUT_MS);
+    timer = setTimeout(() => reject(snapshotTimedOut(stages)), SNAPSHOT_TIMEOUT_MS);
   });
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
-  const canRetry = (cause: unknown) =>
-    Date.now() < deadline &&
-    !abort.signal.aborted &&
-    snapshotTurns.get(input.page) === turn &&
-    !(cause instanceof Error && cause.message === VALUE_TOO_LONG);
-  // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = (async () => {
-    // Preserve values observed in earlier attempts of this snapshot so a password iframe detaching across retries cannot leave an echo unmasked.
-    const observedValues = new Set<string>();
-    let pageChangedRetries = 0;
-    let genericRetried = false;
-    for (;;) {
-      try {
-        return await capture(input, deadline, stages, metadataOnly, abort.signal, observedValues);
-      } catch (cause) {
-        if (!canRetry(cause)) throw cause;
-        if (isPageChangedError(cause)) {
-          const delayMs = PAGE_CHANGED_RETRY_DELAYS_MS[pageChangedRetries];
-          if (delayMs === undefined) throw cause;
-          pageChangedRetries += 1;
-          await waitRetryDelay(delayMs, abort.signal);
-          if (!canRetry(cause)) throw cause;
-          continue;
-        }
-        if (genericRetried) throw cause;
-        genericRetried = true;
-      }
+  // A password seen by a failed attempt stays masked after its frame is gone.
+  const observed = new Set<string>();
+  const attempt = async (retries: number): Promise<Awaited<ReturnType<typeof capture>>> => {
+    try {
+      return await capture(input, deadline, stages, metadataOnly, observed);
+    } catch (cause) {
+      const delay = RETRY_DELAYS_MS[retries];
+      const message = cause instanceof Error ? cause.message : undefined;
+      if (
+        delay === undefined ||
+        message === VALUE_TOO_LONG ||
+        (retries > 0 && message !== PAGE_CHANGED)
+      )
+        throw cause;
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
+      if (Date.now() >= deadline || snapshotTurns.get(input.page) !== turn) throw cause;
+      return attempt(retries + 1);
     }
-  })();
+  };
+  const captured = attempt(0);
   try {
     return await Promise.race([captured, expired]);
   } catch (cause) {
     throw isTimeout(cause) ? snapshotTimedOut(stages) : cause;
   } finally {
     clearTimeout(timer);
-    abort.abort();
   }
 };
 
@@ -1932,7 +1082,7 @@ export const click = async (
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = await targetLocator(page, input, remaining());
+  const locator = await targetLocator(page, input);
   try {
     return await clickTarget(page, locator, input, remaining, pointer);
   } catch (cause) {
@@ -2203,7 +1353,6 @@ const pageAnswer = async <A>(answer: Promise<A>, timeout: number) => {
       timeout,
     );
   });
-  void answer.catch(Function.constVoid);
   return await Promise.race([answer, expired]).finally(() => clearTimeout(timer));
 };
 
@@ -2265,7 +1414,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = await targetLocator(page, input, remaining());
+  const locator = await targetLocator(page, input);
   const timeout = remaining();
   await using field =
     locator === null
@@ -2379,7 +1528,7 @@ export const hover = async (
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = await targetLocator(page, input, remaining());
+  const locator = await targetLocator(page, input);
   try {
     await pointer(await targetPoint(page, locator, input, remaining), "move");
     if (locator === null) {
@@ -2396,25 +1545,20 @@ export const select = async (
   page: Page,
   input: PreviewAutomationSelectInput,
 ): Promise<PreviewAutomationSelectResult> => {
-  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = (await targetLocator(page, input, remaining()))!;
-  const evalTimeout = remaining();
-  const options = await pageAnswer(
-    locator.evaluate(
-      (element) =>
-        element.tagName === "SELECT"
-          ? Array.from(
-              (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
-                .options,
-              ({ value, label }) => ({ value, label }),
-            )
-          : null,
-      undefined,
-      { timeout: evalTimeout },
-    ),
-    evalTimeout,
+  const locator = (await targetLocator(page, input))!;
+  const options = await locator.evaluate(
+    (element) =>
+      element.tagName === "SELECT"
+        ? Array.from(
+            (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
+              .options,
+            ({ value, label }) => ({ value, label }),
+          )
+        : null,
+    undefined,
+    { timeout: remaining() },
   );
   if (options === null)
     throw new ServerBrowserOperationError({
@@ -2431,13 +1575,6 @@ export const select = async (
     return option && { value: option.value, label: option.label };
   });
   const resolved = choices.filter((choice) => choice !== undefined);
-  if (Date.now() >= deadline) {
-    throw new ServerBrowserOperationError({
-      tag: "PreviewAutomationTimeoutError",
-      message: `Timed out after ${timeoutMs}ms waiting to select options.`,
-      detail: { timeoutMs },
-    });
-  }
   // Playwright takes all strings or all objects, so an option not loaded yet sends resolved ones as values.
   return {
     selected: await locator.selectOption(
@@ -2456,8 +1593,8 @@ export const drag = async (
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
-  const source = (await targetLocator(page, { locator: input.source }, remaining()))!;
-  const target = (await targetLocator(page, { locator: input.target }, remaining()))!;
+  const source = (await targetLocator(page, { locator: input.source }))!;
+  const target = (await targetLocator(page, { locator: input.target }))!;
   await pointer(await targetPoint(page, source, {}, remaining), "move");
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
   // Chromium delivers a single move before dragstart; steps give the page mousemoves during the drag.
@@ -2472,19 +1609,9 @@ export const drag = async (
 };
 
 export const setInputFiles = async (page: Page, input: PreviewAutomationUploadInput) => {
-  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
-  const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = await targetLocator(page, input, remaining());
+  const locator = await targetLocator(page, input);
   if (locator === null) return false;
-  if (Date.now() >= deadline) {
-    throw new ServerBrowserOperationError({
-      tag: "PreviewAutomationTimeoutError",
-      message: `Timed out after ${timeoutMs}ms waiting for the file input.`,
-      detail: { timeoutMs },
-    });
-  }
-  await locator.setInputFiles([...input.paths], { timeout: remaining() });
+  await locator.setInputFiles([...input.paths], { timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS });
   return true;
 };
 
@@ -2512,28 +1639,13 @@ export const press = async (
 
 export const scroll = async (page: Page, input: PreviewAutomationScrollInput, timeout: number) => {
   const delta = [input.deltaX ?? 0, input.deltaY ?? 0] as const;
-  const deadline = Date.now() + timeout;
-  const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = await targetLocator(page, input, remaining());
-  if (Date.now() >= deadline) {
-    throw new ServerBrowserOperationError({
-      tag: "PreviewAutomationTimeoutError",
-      message: `Timed out after ${timeout}ms waiting to scroll the target.`,
-      detail: { timeoutMs: timeout },
-    });
-  }
+  const locator = await targetLocator(page, input);
   if (locator === null) {
     // Page-side code is passed as source: the server compiles without DOM types.
-    await pageAnswer(page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`), remaining());
+    await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
     return;
   }
-  const scrollTimeout = remaining();
-  await pageAnswer(
-    locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta, {
-      timeout: scrollTimeout,
-    }),
-    scrollTimeout,
-  );
+  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta, { timeout });
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
@@ -2676,9 +1788,7 @@ const showsText = async (page: Page, text: string) => {
 
 export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
-  const remaining = () => Math.max(1, deadline - Date.now());
-  const locator = await targetLocator(page, input, remaining());
+  const locator = await targetLocator(page, input);
   const { text, urlIncludes } = input;
   const checks: Array<() => Promise<boolean>> = [];
   if (locator !== null) checks.push(async () => (await locator.count()) > 0);
@@ -2697,7 +1807,7 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
             message: `Waited ${timeoutMs}ms without every condition holding.`,
           }),
         ),
-      Math.max(0, deadline - Date.now()),
+      timeoutMs,
     );
   });
   try {
