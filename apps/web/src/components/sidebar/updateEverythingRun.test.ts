@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig, ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { mSource } from "gt-react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
@@ -11,6 +12,7 @@ import type { UpdateEverythingRun } from "./updateEverything.logic";
 import {
   retryFailedUpdateRunServers,
   setUpdateEverythingRun,
+  showUpdateEverythingResult,
   startDesktopUpdateLaunchNotice,
 } from "./updateEverythingRun";
 
@@ -187,5 +189,24 @@ describe("retryFailedUpdateRunServers", () => {
       { environmentId: "already-updated", result: "done", retryable: false },
       { environmentId: "behind", result: null, retryable: true },
     ]);
+  });
+});
+
+describe("showUpdateEverythingResult", () => {
+  it("lets every failure be copied from the error toast", () => {
+    using addToast = vi.spyOn(toastManager, "add");
+    const failures = ["Machine A: npm install failed.", "Machine B: npm install failed."];
+
+    showUpdateEverythingResult(
+      { localVersion: null, updatedServers: 0, updatedProviders: 0, failures, restarting: [] },
+      mSource,
+    );
+
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        data: expect.objectContaining({ copyText: failures.join("\n") }),
+      }),
+    );
   });
 });
