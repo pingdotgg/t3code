@@ -1400,7 +1400,6 @@ const storyView = (
       case "workday":
         return workdaySlide(h, {
           ...options,
-          title: slideHeadline(m, id, report, locale),
           point: model.lapPoint,
           threadTitle,
           onPoint: (point) => WrappedMessage.PointedLap({ point }),

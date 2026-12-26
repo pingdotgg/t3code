@@ -33,6 +33,7 @@ import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import { msg, plural, part } from "gt-i18n";
 
 import type { messagesFor } from "../../i18n/messages.ts";
+import { slideHeadline } from "./wrappedCopy.ts";
 
 // Port of apps/web's slides.tsx art, slide by slide.
 
@@ -911,6 +912,34 @@ export const PaintWrappedLaps = Mount.makeStream(
     ),
 );
 
+/**
+ * apps/web's workday sentence: as large as it fits beside the clock, up to half again its usual
+ * size, in no more lines than it has at that size. Only the browser knows how a language wraps.
+ */
+const FitWrappedHeadline = Mount.make(
+  "FitWrappedHeadline",
+  { args: { least: Schema.Number, most: Schema.Number, room: Schema.Number } },
+  (text: HTMLElement, { least, most, room }) =>
+    Effect.sync(() => {
+      const title = text.querySelector("h2");
+      const words = title?.firstElementChild;
+      if (!title || !words) return Component.noop;
+      const linesAt = (size: number) => {
+        title.style.fontSize = `${size}px`;
+        return Math.round(title.offsetHeight / size);
+      };
+      const lines = linesAt(least);
+      let next = most;
+      const fits = () =>
+        linesAt(next) <= lines &&
+        words.scrollWidth <= words.clientWidth &&
+        text.offsetHeight <= room;
+      while (next > least && !fits()) next = Math.max(least, next - 2);
+      title.style.fontSize = `${next}px`;
+      return Component.noop;
+    }),
+);
+
 /** A clock that keeps going round: one lap is all the hours a day has. */
 export const workdaySlide = <Msg>(
   h: Html.H<Msg>,
@@ -919,7 +948,6 @@ export const workdaySlide = <Msg>(
     readonly vp: Vp;
     readonly m: M;
     readonly locale: string;
-    readonly title: string;
     readonly point: LapPoint;
     readonly threadTitle: (threadId: string) => string | undefined;
     readonly onPoint: (point: LapPoint) => Msg;
@@ -946,9 +974,19 @@ export const workdaySlide = <Msg>(
   const title =
     pointedThread === undefined ? undefined : options.threadTitle(pointedThread.threadId);
   const hours = pointedThread?.hours ?? 0;
+  const counted = format.count(Math.max(1, Math.round(agentHours)), locale);
+  const hoursKey = t(msg`${{ hours: counted }} hours`);
   return h.div.class("contents").children(
     h.div
+      .key(`${w}x${height}`)
       .class("hz-abs")
+      .onMount(
+        FitWrappedHeadline({
+          least: headlineSize(vp),
+          most: portrait ? headlineSize(vp) : Math.floor(headlineSize(vp) * 1.5),
+          room: height - top - bottom - 48,
+        }),
+      )
       .style({
         left: `${m}px`,
         top: `${vp.top}px`,
@@ -966,9 +1004,33 @@ export const workdaySlide = <Msg>(
             textWrap: "balance",
           })
           .children(
-            h.span
-              .class("hz-mask")
-              .children(h.span.class("hz-up").style({ "--d": "60ms" }).children(options.title)),
+            h.span.class("hz-mask").children(
+              h.span
+                .class("hz-up")
+                .style(d(60))
+                .children(
+                  ...marked(slideHeadline(t, "workday", report, locale), [
+                    {
+                      text: hoursKey,
+                      view: h.span.style({ display: "block", color: "var(--hg-accent)" }).children(
+                        ...marked(hoursKey, [
+                          {
+                            text: counted,
+                            view: counter(h, {
+                              to: agentHours,
+                              kind: "atLeastOne",
+                              locale,
+                              ms: LAPS_START,
+                              dur: LAPS_TIME,
+                              ease: "inOut",
+                            }),
+                          },
+                        ]),
+                      ),
+                    },
+                  ]),
+                ),
+            ),
           ),
       ),
     h.div
@@ -1007,7 +1069,14 @@ export const workdaySlide = <Msg>(
                 fontVariantNumeric: "tabular-nums",
               })
               .children(
-                laps.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+                counter(h, {
+                  to: laps,
+                  kind: "days",
+                  locale,
+                  ms: LAPS_START,
+                  dur: LAPS_TIME,
+                  ease: "inOut",
+                }),
               ),
             label(h, vp, true, { fontSize: `${Math.max(12, radius * 0.07)}px` }, t(msg("days"))),
           ),
