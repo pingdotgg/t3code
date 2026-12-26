@@ -2214,4 +2214,89 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
         }).pipe(Effect.provide(Layer.mergeAll(layerEventSink, layerStores, layerEffectOutbox)));
       }).pipe(Effect.provide(layerDatabase)),
   );
+
+  it.effect("keeps on-disk WAL frame writes within budget for a multi-tool turn", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "wal-frame-budget-" });
+      const dbPath = path.join(dir, "statev2.sqlite");
+      const walPath = `${dbPath}-wal`;
+      const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provideMerge(SqlitePersistence.layerFromPath(dbPath)),
+      );
+
+      const countWalFrames = (bytes: Uint8Array) => {
+        if (bytes.byteLength < 32) return { frames: 0, commits: 0 };
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const pageSize = view.getUint32(8, false);
+        const salt1 = view.getUint32(16, false);
+        const salt2 = view.getUint32(20, false);
+        const frameSize = 24 + pageSize;
+        let frames = 0;
+        let commits = 0;
+        for (let offset = 32; offset + frameSize <= bytes.byteLength; offset += frameSize) {
+          if (
+            view.getUint32(offset + 8, false) !== salt1 ||
+            view.getUint32(offset + 12, false) !== salt2
+          ) {
+            break;
+          }
+          frames += 1;
+          if (view.getUint32(offset + 4, false) > 0) commits += 1;
+        }
+        return { frames, commits };
+      };
+
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        const baseTime = DateTime.makeUnsafe("2026-09-03T00:00:00.000Z");
+        const threadId = ThreadId.make("thread:wal-budget");
+
+        // Seed a thread and a small backlog of prior events so B-trees have non-trivial depth.
+        yield* sink.write({
+          events: [threadCreatedEvent("event:wal-budget:thread", makeThread(threadId, baseTime))],
+        });
+        for (let i = 0; i < 40; i++) {
+          const at = DateTime.add(baseTime, { seconds: i + 1 });
+          const nodeId = NodeId.make(`node:wal-budget:seed:${i}`);
+          yield* sink.write({
+            events: [
+              nodeUpdatedEvent(`event:wal-budget:seed:${i}`, makeNode(threadId, nodeId, at), at),
+            ],
+          });
+        }
+
+        // Isolate WAL measurement: truncate existing frames and turn off auto-checkpointing.
+        yield* sql`PRAGMA wal_autocheckpoint = 0`;
+        yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+
+        const eventsWritten = 20;
+        for (let i = 0; i < eventsWritten; i++) {
+          const at = DateTime.add(baseTime, { seconds: 100 + i });
+          const nodeId = NodeId.make(`node:wal-budget:turn:${i}`);
+          yield* sink.write({
+            events: [
+              nodeUpdatedEvent(`event:wal-budget:turn:${i}`, makeNode(threadId, nodeId, at), at),
+            ],
+          });
+        }
+
+        const walBytes = yield* fs.readFile(walPath);
+        const { frames, commits } = countWalFrames(walBytes);
+        assert.equal(commits, eventsWritten);
+        // Regression guard for SQLite WAL write amplification (356 frames before dropping
+        // idx_orchestration_events_application_sequence; 336 after). Adding an unpriced index
+        // on orchestration_events or projection_nodes pushes this above 344.
+        const MAX_WAL_FRAMES = 344;
+        assert.isAtMost(
+          frames,
+          MAX_WAL_FRAMES,
+          `WAL write amplification exceeded budget: ${frames} frames (${(frames / eventsWritten).toFixed(2)}/event) across ${commits} commits (budget: ${MAX_WAL_FRAMES})`,
+        );
+      }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

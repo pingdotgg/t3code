@@ -14453,8 +14453,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const rows = yield* readShellRows(targetThreadRows);
       const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
         SELECT MAX(sequence) AS snapshot_sequence
-        FROM orchestration_events
-        WHERE application_event_version = 2
+        FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
+        WHERE (
+            aggregate_kind = 'project'
+            OR (application_event_version = 2 AND aggregate_kind = 'thread')
+          )
+          AND application_event_version = 2
           AND aggregate_kind = 'thread'
       `;
       return { rows, snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0 };
@@ -14512,8 +14516,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ORDER BY t.updated_at ASC, t.thread_id ASC
         `;
           const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
-          SELECT MAX(sequence) AS snapshot_sequence FROM orchestration_events
-          WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+          SELECT MAX(sequence) AS snapshot_sequence
+          FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
+          WHERE (
+              aggregate_kind = 'project'
+              OR (application_event_version = 2 AND aggregate_kind = 'thread')
+            )
+            AND application_event_version = 2 AND aggregate_kind = 'thread'
         `;
           return { rows, sequenceRows };
         }),
@@ -14763,8 +14772,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         // Replay from the same snapshot, including turns that end while recovery is running.
         const [latest] = yield* sql<{ readonly sequence: number | null }>`
           SELECT MAX(sequence) AS sequence FROM orchestration_events
-            INDEXED BY idx_orchestration_events_application_sequence
-          WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+            INDEXED BY idx_orchestration_events_application_high_water
+          WHERE (
+              aggregate_kind = 'project'
+              OR (application_event_version = 2 AND aggregate_kind = 'thread')
+            )
+            AND application_event_version = 2 AND aggregate_kind = 'thread'
         `;
         return {
           threadIds: rows.map((row) => ThreadId.make(row.thread_id)),
