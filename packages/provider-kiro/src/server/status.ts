@@ -52,7 +52,7 @@ const VERSION_PROBE_TIMEOUT_MS = 10_000;
 
 /**
  * The agent picker is not a model trait, but the composer reads options per
- * model, so every model, custom ones included, carries it.
+ * model, so every model, custom ones included, carries it, scoped to the thread.
  */
 const kiroModels = (
   settings: KiroSettings,
@@ -60,13 +60,21 @@ const kiroModels = (
   agents?: ProviderOptionDescriptor,
 ) =>
   providerModelsFromSettings(listed, settings.customModels, EMPTY_CAPABILITIES).map((model) => {
-    const descriptors = model.capabilities?.optionDescriptors ?? [];
-    return agents === undefined || descriptors.some((descriptor) => descriptor.id === agents.id)
-      ? model
-      : {
-          ...model,
-          capabilities: createModelCapabilities({ optionDescriptors: [...descriptors, agents] }),
-        };
+    // A custom model can hold a saved copy of the picker without its scope.
+    const descriptors = (model.capabilities?.optionDescriptors ?? []).map((descriptor) =>
+      descriptor.id === KIRO_AGENT_CONFIG_ID
+        ? { ...descriptor, scope: "thread" as const }
+        : descriptor,
+    );
+    const listsAgents = descriptors.some((descriptor) => descriptor.id === KIRO_AGENT_CONFIG_ID);
+    if (!listsAgents && agents === undefined) return model;
+    return {
+      ...model,
+      capabilities: createModelCapabilities({
+        optionDescriptors:
+          listsAgents || agents === undefined ? descriptors : [...descriptors, agents],
+      }),
+    };
   });
 
 const snapshot = (
@@ -325,6 +333,7 @@ function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor | unde
     id: KIRO_AGENT_CONFIG_ID,
     label: "Agent",
     type: "select",
+    scope: "thread",
     options: choices,
     ...(defaultAgent !== undefined && choices.some((choice) => choice.isDefault)
       ? { currentValue: defaultAgent }

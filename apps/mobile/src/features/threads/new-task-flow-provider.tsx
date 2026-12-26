@@ -3,7 +3,11 @@ import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/pres
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
+import {
+  normalizeSelectionOptions,
+  trimMessageText,
+  withThreadScopedOptions,
+} from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { MessageResolver } from "../../i18n/messages";
@@ -533,7 +537,11 @@ export function NewTaskFlowProvider(
       return;
     }
     const selection = normalizeSelectionOptions(
-      options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
+      withThreadScopedOptions(
+        options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
+        selectedModel,
+        option.capabilities,
+      ),
       option.providerDriver,
       option.capabilities,
     );

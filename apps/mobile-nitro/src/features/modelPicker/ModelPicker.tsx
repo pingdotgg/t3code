@@ -20,6 +20,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   normalizeSelectionOptions,
+  withThreadScopedOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
@@ -778,7 +779,11 @@ function ModelPickerContent() {
       const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
       const { stored } = threadPicks;
       return normalizeSelectionOptions(
-        stored ? withStoredModelOptions(remembered, stored) : remembered,
+        withThreadScopedOptions(
+          stored ? withStoredModelOptions(remembered, stored) : remembered,
+          selection,
+          capabilities,
+        ),
         driver,
         capabilities,
       );
