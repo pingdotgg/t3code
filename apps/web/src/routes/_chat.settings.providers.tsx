@@ -20,7 +20,7 @@ const decodeProviderInstanceId = Schema.decodeUnknownOption(ProviderInstanceId);
 
 function SettingsProvidersRoute() {
   const target = Route.useSearch();
-  const { environment, scope } = useSettingsScope();
+  const { environment } = useSettingsScope();
   const gt = useGT();
   const openOn = target.environmentId ?? environment?.environmentId;
   if (target.instanceId !== undefined && openOn !== undefined) {
@@ -36,11 +36,7 @@ function SettingsProvidersRoute() {
         <SettingsListIntro
           icon={<BotIcon />}
           title={gt`Choose a provider`}
-          description={
-            scope.kind === "project" || scope.kind === "checkout"
-              ? gt`Switches apply to this project. Account and model settings apply to every project.`
-              : gt`Manage accounts, colors and models. Turn a provider off to hide it from the model picker.`
-          }
+          description={gt`Manage accounts, colors and models. Turn a provider off to hide it from the model picker.`}
         />
       }
     >

@@ -15,6 +15,7 @@ import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -137,7 +138,7 @@ import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { StorageCleanupSections } from "./StorageSettings";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { environmentSessionStatesAtom } from "~/state/session";
+import { environmentSessionStatesAtom, useEnvironmentsWithScope } from "~/state/session";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer } from "../ServerUpdateAction";
 import { confirmAndInstallLocalUpdate, downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
@@ -640,14 +641,22 @@ export function useSettingsRestore(onRestored?: () => void) {
   ];
   const deviceLabels = labelsOf(mergeEnvironmentSettings(DEFAULT_SERVER_SETTINGS, clientSettings));
   // The reset reaches every connected environment, so each one's own changes are listed.
-  const environmentChanges = connectedEnvironments.flatMap((environment) => {
+  const writableIds = useEnvironmentsWithScope(connectedEnvironments, AuthSettingsWriteScope);
+  const environmentDifferences = connectedEnvironments.flatMap((environment) => {
     const settings = environment.serverConfig?.settings;
     if (!settings) return [];
     const labels = labelsOf(mergeEnvironmentSettings(settings, clientSettings)).filter(
       (label) => !deviceLabels.includes(label),
     );
-    return labels.length > 0 ? [{ name: environment.label, labels }] : [];
+    return labels.length > 0
+      ? [{ name: environment.label, labels, writable: writableIds.has(environment.environmentId) }]
+      : [];
   });
+  const environmentChanges = environmentDifferences.filter(({ writable }) => writable);
+  const keptOn = environmentDifferences
+    .filter(({ writable }) => !writable)
+    .map(({ name }) => name)
+    .join(", ");
   const changedSettingLabels = [
     ...new Set([...deviceLabels, ...environmentChanges.flatMap(({ labels }) => labels)]),
   ];
@@ -669,6 +678,11 @@ export function useSettingsRestore(onRestored?: () => void) {
               ),
             ]
           : [gt`This will reset: ${{ settings: changedSettingLabels.join(", ") }}.`]),
+        ...(keptOn
+          ? [
+              gt`Not reset on ${{ environments: keptOn }}: this connection can only view settings there.`,
+            ]
+          : []),
       ].join("\n"),
       { variant: "destructive" },
     );
@@ -714,92 +728,96 @@ export function useSettingsRestore(onRestored?: () => void) {
       notifyThemeRestoreFailure();
       return;
     }
-    updateSettings({
-      appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
-      diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
-      chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
-      htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
-      effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
-      mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
-      language: DEFAULT_UNIFIED_SETTINGS.language,
-      usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
-      timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
-      notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
-      hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
-      inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
-      notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
-      wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
-      sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
-      diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
-      diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
-      diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
-      proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
-      showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
-      composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
-      sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
-      followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
-      sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
-      fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
-      toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
-      openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
-      screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
-      screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
-      environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
-      glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
-      panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
-      sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
-      sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
-      sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
-      sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
-      sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
-      sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
-      autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
-      snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
-      snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
-      responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
-      enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
-      continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
-      backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
-      keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
-      backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
-      automaticGitFetchInterval: DEFAULT_UNIFIED_SETTINGS.automaticGitFetchInterval,
-      providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
-      defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
-      newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
-      addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
-      ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
-      confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
-      confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
-      confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
-      confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
-      confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
-      textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
-      threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
-      sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
-      sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
-      ...RESET_THREAD_DETAILS_ITEMS,
-      fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
-      fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
-      fontFamilyCode: DEFAULT_UNIFIED_SETTINGS.fontFamilyCode,
-      fontFamilyTerminal: DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal,
-      fontSizeInterface: DEFAULT_UNIFIED_SETTINGS.fontSizeInterface,
-      fontSizePrompt: DEFAULT_UNIFIED_SETTINGS.fontSizePrompt,
-      fontSizeCode: DEFAULT_UNIFIED_SETTINGS.fontSizeCode,
-      fontSizeTerminal: DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal,
-      fontSmoothing: DEFAULT_UNIFIED_SETTINGS.fontSmoothing,
-      browserDefaultViewport: DEFAULT_UNIFIED_SETTINGS.browserDefaultViewport,
-      browserDefaultZoomFactor: DEFAULT_UNIFIED_SETTINGS.browserDefaultZoomFactor,
-      browserDefaultAppearance: DEFAULT_UNIFIED_SETTINGS.browserDefaultAppearance,
-      browserRecordingFrameRate: DEFAULT_UNIFIED_SETTINGS.browserRecordingFrameRate,
-      browserRecordingShowKeyPresses: DEFAULT_UNIFIED_SETTINGS.browserRecordingShowKeyPresses,
-      browserRecordingShowMousePresses: DEFAULT_UNIFIED_SETTINGS.browserRecordingShowMousePresses,
-      browserLinkTarget: DEFAULT_UNIFIED_SETTINGS.browserLinkTarget,
-      browserSearchEngine: DEFAULT_UNIFIED_SETTINGS.browserSearchEngine,
-      browserCustomSearchUrl: DEFAULT_UNIFIED_SETTINGS.browserCustomSearchUrl,
-      browserAutoShowFloatingPreview: DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview,
-      pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
-      enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
-    });
+    updateSettings(
+      {
+        appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
+        diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
+        chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
+        htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
+        effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
+        mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
+        language: DEFAULT_UNIFIED_SETTINGS.language,
+        usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
+        timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
+        notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
+        hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
+        inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
+        notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
+        wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
+        sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
+        diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
+        diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
+        diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
+        proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
+        showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
+        composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
+        sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
+        followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
+        sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+        fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
+        toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+        openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
+        screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
+        screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
+        environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
+        glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
+        panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
+        sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
+        sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
+        sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+        sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
+        sidebarAutoSettleKeepPullRequests:
+          DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
+        sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
+        autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
+        snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
+        snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
+        responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
+        enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
+        continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
+        backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
+        keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
+        backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
+        automaticGitFetchInterval: DEFAULT_UNIFIED_SETTINGS.automaticGitFetchInterval,
+        providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
+        defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
+        newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
+        addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
+        ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
+        confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
+        confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
+        confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
+        confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
+        confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
+        textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
+        threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
+        sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
+        sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
+        ...RESET_THREAD_DETAILS_ITEMS,
+        fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
+        fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
+        fontFamilyCode: DEFAULT_UNIFIED_SETTINGS.fontFamilyCode,
+        fontFamilyTerminal: DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal,
+        fontSizeInterface: DEFAULT_UNIFIED_SETTINGS.fontSizeInterface,
+        fontSizePrompt: DEFAULT_UNIFIED_SETTINGS.fontSizePrompt,
+        fontSizeCode: DEFAULT_UNIFIED_SETTINGS.fontSizeCode,
+        fontSizeTerminal: DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal,
+        fontSmoothing: DEFAULT_UNIFIED_SETTINGS.fontSmoothing,
+        browserDefaultViewport: DEFAULT_UNIFIED_SETTINGS.browserDefaultViewport,
+        browserDefaultZoomFactor: DEFAULT_UNIFIED_SETTINGS.browserDefaultZoomFactor,
+        browserDefaultAppearance: DEFAULT_UNIFIED_SETTINGS.browserDefaultAppearance,
+        browserRecordingFrameRate: DEFAULT_UNIFIED_SETTINGS.browserRecordingFrameRate,
+        browserRecordingShowKeyPresses: DEFAULT_UNIFIED_SETTINGS.browserRecordingShowKeyPresses,
+        browserRecordingShowMousePresses: DEFAULT_UNIFIED_SETTINGS.browserRecordingShowMousePresses,
+        browserLinkTarget: DEFAULT_UNIFIED_SETTINGS.browserLinkTarget,
+        browserSearchEngine: DEFAULT_UNIFIED_SETTINGS.browserSearchEngine,
+        browserCustomSearchUrl: DEFAULT_UNIFIED_SETTINGS.browserCustomSearchUrl,
+        browserAutoShowFloatingPreview: DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview,
+        pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
+        enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
+      },
+      { differingOn: writableIds },
+    );
     setHiddenNavigationEntries([]);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
     onRestored?.();
@@ -807,6 +825,7 @@ export function useSettingsRestore(onRestored?: () => void) {
 
   return {
     changedSettingLabels,
+    keptOn,
     restoreDefaults,
   };
 }
@@ -961,14 +980,16 @@ export function GeneralSettingsPanel() {
 
 function RestoreDefaultsRow() {
   const gt = useGT();
-  const { changedSettingLabels, restoreDefaults } = useSettingsRestore();
+  const { changedSettingLabels, keptOn, restoreDefaults } = useSettingsRestore();
   const count = changedSettingLabels.length;
   return (
     <SettingsRow
       title={gt`Restore default settings`}
       description={
         count === 0
-          ? gt`Everything is at its default.`
+          ? keptOn
+            ? gt`This connection can only view settings on ${{ environments: keptOn }}.`
+            : gt`Everything is at its default.`
           : gt`${plural(
               { count },
               {

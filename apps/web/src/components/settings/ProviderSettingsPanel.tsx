@@ -818,7 +818,14 @@ export function EnvironmentProviderSettings({
         {listed}
       </SettingsSection>
 
-      <SettingsSection title={gt`Status and updates`}>
+      <SettingsSection
+        title={gt`Status and updates`}
+        description={
+          projectIds.length > 0
+            ? gt`This and everything below applies to every project.`
+            : undefined
+        }
+      >
         <SettingsRow
           title={gt`Provider status`}
           description={

@@ -31,6 +31,7 @@ import {
   scopedSettingsAreMixed,
   scopedSettingsSource,
   settlePendingScopedWrites,
+  withDifferingWrites,
   type ProjectOverrideEntry,
   type ScopedSettingsPatch,
   type ScopedSettingsTarget,
@@ -134,7 +135,9 @@ function useRunScopedPlan() {
         title:
           savedEnvironmentCount > 0
             ? m(msg("Setting saved on some environments"))
-            : m(msg("Setting not saved")),
+            : plan.hasClientWrite
+              ? m(msg("Saved on this device only"))
+              : m(msg("Setting not saved")),
         description: [
           ...failedEnvironments.map(({ label, message }) =>
             m(msg`Could not save on ${{ label }}: ${{ message }}`),
@@ -166,6 +169,8 @@ export function useUpdateScopedSettings() {
       readonly onFailed?: () => void;
       readonly onSaved?: () => void;
       readonly source?: ScopedSettingsTarget;
+      /** Writes only to these environments, and only the values that differ there. */
+      readonly differingOn?: ReadonlySet<EnvironmentId>;
     },
   ) => {
     const source = options?.source ?? target;
@@ -191,7 +196,10 @@ export function useUpdateScopedSettings() {
           );
     run(
       environments,
-      (current) => planScopedSettingsPatch(receivingScope, current, patch, { deviceOnly }, m),
+      (current) => {
+        const plan = planScopedSettingsPatch(receivingScope, current, patch, { deviceOnly }, m);
+        return options?.differingOn ? withDifferingWrites(plan, options.differingOn) : plan;
+      },
       options?.onFailed,
       options?.onSaved,
     );

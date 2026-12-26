@@ -1,28 +1,29 @@
 const SCROLLER = "[data-settings-page-scroll]";
 
-let left: {
-  readonly key: string;
-  readonly scrollTop: number;
-  readonly query: string;
-} | null = null;
+/** One entry per list, since a list row can open a page with a list of its own. */
+const left = new Map<
+  string,
+  { readonly key: string; readonly scrollTop: number; readonly query: string }
+>();
 
 /** Call as a list row opens its own page, so going back lands on that row. */
-export function rememberSettingsListRow(key: string, query = "") {
-  left = { key, scrollTop: document.querySelector(SCROLLER)?.scrollTop ?? 0, query };
+export function rememberSettingsListRow(list: string, key: string, query = "") {
+  left.set(list, { key, scrollTop: document.querySelector(SCROLLER)?.scrollTop ?? 0, query });
 }
 
 /** What the list was filtered by when one of its rows was opened. */
-export function rememberedSettingsListQuery() {
-  return left?.query ?? "";
+export function rememberedSettingsListQuery(list: string) {
+  return left.get(list)?.query ?? "";
 }
 
 /** The `ref` of a list row: the one that was open takes back the scroll position and focus. */
-export function settingsListRowRef(key: string) {
+export function settingsListRowRef(list: string, key: string) {
   return (row: HTMLElement | null) => {
-    if (row === null || left?.key !== key) return;
+    const from = left.get(list);
+    if (row === null || from?.key !== key) return;
     const scroller = row.closest(SCROLLER);
-    if (scroller) scroller.scrollTop = left.scrollTop;
-    left = null;
+    if (scroller) scroller.scrollTop = from.scrollTop;
+    left.delete(list);
     row.querySelector("button")?.focus({ preventScroll: true });
   };
 }

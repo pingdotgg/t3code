@@ -522,10 +522,10 @@ function ProjectDetail({
               return (
                 <SettingsItem
                   key={member.physicalProjectKey}
-                  ref={settingsListRowRef(member.physicalProjectKey)}
+                  ref={settingsListRowRef("checkouts", member.physicalProjectKey)}
                   openLabel={gt`Open checkout ${{ path: member.workspaceRoot }}`}
                   onOpen={() => {
-                    rememberSettingsListRow(member.physicalProjectKey);
+                    rememberSettingsListRow("checkouts", member.physicalProjectKey);
                     void navigate({
                       to: "/settings/projects",
                       search: {

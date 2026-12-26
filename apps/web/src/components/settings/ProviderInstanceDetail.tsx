@@ -380,12 +380,6 @@ export function ProviderInstanceDetail({
         />
       ) : undefined,
   });
-  const inertWhenReadOnly = {
-    inert: readOnly,
-    "aria-disabled": readOnly || undefined,
-    className: readOnly ? "opacity-50 select-none" : undefined,
-  };
-
   const driverLabel = driverOption?.label;
   const headBadges = [
     ...(driverLabel && !name.includes(driverLabel) ? [driverLabel] : []),
@@ -535,7 +529,7 @@ export function ProviderInstanceDetail({
               </>
             }
             control={
-              <div {...inertWhenReadOnly} className={cn("w-full", inertWhenReadOnly.className)}>
+              <fieldset disabled={readOnly} className="w-full min-w-0">
                 <DraftInput
                   id={`provider-instance-${instanceId}-display-name`}
                   aria-label={gt({ context: "noun, display name" })`Name`}
@@ -548,7 +542,7 @@ export function ProviderInstanceDetail({
                   placeholder={driverOption?.label ?? gt`Provider name`}
                   spellCheck={false}
                 />
-              </div>
+              </fieldset>
             }
           />
           <SettingsRow
@@ -560,7 +554,7 @@ export function ProviderInstanceDetail({
             }
             description={gt`Colors the initials on the logo, to tell accounts apart.`}
             control={
-              <div {...inertWhenReadOnly}>
+              <fieldset disabled={readOnly} className={readOnly ? "min-w-0 opacity-50" : "min-w-0"}>
                 <ProviderAccentColorPicker
                   layout="swatches"
                   displayName={name}
@@ -569,7 +563,7 @@ export function ProviderInstanceDetail({
                     colorSave.track(onUpdate(withProviderAccentColor(instance, value)))
                   }
                 />
-              </div>
+              </fieldset>
             }
           />
           {readsUsage ? (
@@ -744,7 +738,7 @@ export function ProviderInstanceDetail({
         >
           {accountRows}
           {signInFieldCount > 0 && driverOption ? (
-            <div {...inertWhenReadOnly} className={cn(FORM_ROWS, inertWhenReadOnly.className)}>
+            <fieldset disabled={readOnly} className={cn("min-w-0", FORM_ROWS)}>
               <ProviderSettingsForm
                 definition={driverOption}
                 part="signIn"
@@ -755,8 +749,9 @@ export function ProviderInstanceDetail({
                   instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }
                 }
                 environmentId={environmentId}
+                readOnly={readOnly}
               />
-            </div>
+            </fieldset>
           ) : null}
         </SettingsSection>
       </div>
@@ -793,7 +788,7 @@ export function ProviderInstanceDetail({
         }
       >
         {managedRuntime || hasLaunchFields ? (
-          <div {...inertWhenReadOnly} className={cn(FORM_ROWS, inertWhenReadOnly.className)}>
+          <fieldset disabled={readOnly} className={cn("min-w-0", FORM_ROWS)}>
             {managedRuntime ??
               (driverOption ? (
                 <ProviderSettingsForm
@@ -809,17 +804,22 @@ export function ProviderInstanceDetail({
                     }
                   }
                   environmentId={environmentId}
+                  readOnly={readOnly}
                 />
               ) : null)}
-          </div>
+          </fieldset>
         ) : null}
-        <div inert={readOnly || instanceLocks?.wholeEnvironment}>
+        <div>
           {instanceLocks?.wholeEnvironment ? (
             <div className="pt-3">
               <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
             </div>
           ) : null}
-          <div className={readOnly || instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
+          {/* Disabled rather than inert, so a screen reader still reads the names and values. */}
+          <fieldset
+            disabled={readOnly || instanceLocks?.wholeEnvironment === true}
+            className="min-w-0"
+          >
             <ProviderEnvironmentSection
               environment={providerEnvironmentWithoutNames(
                 instance.environment,
@@ -839,7 +839,7 @@ export function ProviderInstanceDetail({
                 }
               }
             />
-          </div>
+          </fieldset>
         </div>
         {provider?.driver === "acpRegistry" ? (
           <AcpSessionManagementSection

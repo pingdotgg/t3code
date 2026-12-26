@@ -976,9 +976,16 @@ function ScheduledTaskTemplates({
           key={template.id}
           icon={TASK_TEMPLATE_ICONS[template.id]}
           name={messages(template.title)}
-          detail={messages(template.description)}
+          detail={
+            <span className="block truncate @max-lg/settings-page:whitespace-normal">
+              {messages(template.description)}
+              <span className="block tabular-nums @lg/settings-page:hidden">
+                {messages(template.badge)}
+              </span>
+            </span>
+          }
           actions={
-            <span className="text-xs tabular-nums text-muted-foreground">
+            <span className="hidden text-xs tabular-nums text-muted-foreground @lg/settings-page:block">
               {messages(template.badge)}
             </span>
           }

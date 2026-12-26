@@ -132,7 +132,9 @@ function ScopeEffect({ kind }: { readonly kind: ResolvedSettingsScope["kind"] })
   if (!projectScoped && kind !== "environment") return null;
   return (
     <span className="min-w-0 text-xs text-muted-foreground @lg/settings-page:ps-1">
-      {projectScoped ? (
+      {projectScoped && pathname === "/settings/providers" ? (
+        <T>Only turning a provider on or off is kept for this project.</T>
+      ) : projectScoped ? (
         <T>Changes here apply only to this project.</T>
       ) : (
         <T>Changes here apply only to this machine.</T>

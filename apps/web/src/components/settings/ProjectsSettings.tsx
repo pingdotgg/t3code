@@ -40,7 +40,7 @@ import {
 
 export function ProjectsSettings() {
   const gt = useGT();
-  const [query, setQuery] = useState(rememberedSettingsListQuery);
+  const [query, setQuery] = useState(() => rememberedSettingsListQuery("projects"));
   const { search: value, scope, selectScope } = useSettingsScope();
   const projectMissing =
     scope.kind === "unavailable" &&
@@ -256,7 +256,7 @@ function ProjectListItem({
     <div>
       {/* The bleed keeps the row's hover fill inside what content-visibility paints. */}
       <SettingsItem
-        ref={settingsListRowRef(group.projectKey)}
+        ref={settingsListRowRef("projects", group.projectKey)}
         className="-mx-3 px-3 [contain-intrinsic-block-size:auto_56px] [content-visibility:auto]"
         icon={<ProjectFavicon project={group} className="size-5" defer={defer} />}
         name={group.displayName}
@@ -282,7 +282,7 @@ function ProjectListItem({
           )
         }
         onOpen={() => {
-          rememberSettingsListRow(group.projectKey, query);
+          rememberSettingsListRow("projects", group.projectKey, query);
           selectScope({ project: group.projectKey });
         }}
         menu={

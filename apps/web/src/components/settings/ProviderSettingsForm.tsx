@@ -131,6 +131,8 @@ interface ProviderSettingsFormProps {
   readonly environmentId?: EnvironmentId | undefined;
   /** Only the fields that decide how it signs in, or only the others. All without it. */
   readonly part?: "signIn" | "launch" | undefined;
+  /** For switches. A `fieldset` around the form disables its native controls. */
+  readonly readOnly?: boolean;
 }
 
 function SecretSettingsControl({
@@ -276,6 +278,7 @@ interface ProviderSettingsFieldRowProps {
   readonly onChange: ProviderSettingsFormProps["onChange"];
   readonly managedReason?: string | undefined;
   readonly environmentId: EnvironmentId | undefined;
+  readonly readOnly: boolean;
 }
 
 function ProviderSettingsFieldRow({
@@ -285,6 +288,7 @@ function ProviderSettingsFieldRow({
   onChange,
   managedReason,
   environmentId,
+  readOnly,
 }: ProviderSettingsFieldRowProps) {
   const inputId = `${idPrefix}-${field.key}`;
   const save = useSaveFeedback();
@@ -334,6 +338,7 @@ function ProviderSettingsFieldRow({
   const control =
     field.control === "switch" ? (
       <Switch
+        disabled={readOnly}
         checked={readProviderConfigBoolean(value, field.key, field.defaultBooleanValue)}
         onCheckedChange={(checked) =>
           change(nextProviderConfigWithFieldValue(value, field, Boolean(checked)))
@@ -434,6 +439,7 @@ export function ProviderSettingsForm({
   managed,
   environmentId,
   part,
+  readOnly = false,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
   const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve).filter(
@@ -459,6 +465,7 @@ export function ProviderSettingsForm({
           onChange={onChange}
           managedReason={managed?.keys.has(field.key) ? managed.reason : undefined}
           environmentId={environmentId}
+          readOnly={readOnly}
         />
       ))}
       {isLocalAcp ? (
