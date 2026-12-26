@@ -22,7 +22,7 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { createProjectEnvironmentAtoms } from "./projectCommands.ts";
+import { createProjectEnvironmentAtoms, projectFileReplaceWarning } from "./projectCommands.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -32,21 +32,9 @@ const TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://project-commands.example.test",
 });
 
-it.effect("saving a file refreshes uncommitted diffs of the repositories that contain it", () =>
+const makeRuntime = (session: unknown) =>
   Effect.gen(function* () {
-    const reads = new Map<string, number>();
-    const rpcSession = {
-      client: {
-        [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
-          Effect.sync(() => {
-            const key = `${input.cwd}@${input.commitSha ?? "working-tree"}`;
-            reads.set(key, (reads.get(key) ?? 0) + 1);
-            return { cwd: input.cwd, generatedAt: DateTime.makeUnsafe(0), sources: [] };
-          }),
-        [WS_METHODS.projectsWriteFile]: (input: ProjectWriteFileInput) =>
-          Effect.succeed({ relativePath: input.relativePath }),
-      },
-    } as unknown as RpcSession.RpcSession;
+    const rpcSession = session as RpcSession.RpcSession;
     const state: SupervisorConnectionState = {
       ...AVAILABLE_CONNECTION_STATE,
       desired: true,
@@ -72,7 +60,7 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
       _environmentId,
       stream,
     ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-    const runtime = Atom.runtime(
+    return Atom.runtime(
       Layer.mergeAll(
         Layer.succeed(
           EnvironmentRegistry.EnvironmentRegistry,
@@ -88,6 +76,23 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
         ),
       ),
     );
+  });
+
+it.effect("saving a file refreshes uncommitted diffs of the repositories that contain it", () =>
+  Effect.gen(function* () {
+    const reads = new Map<string, number>();
+    const runtime = yield* makeRuntime({
+      client: {
+        [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+          Effect.sync(() => {
+            const key = `${input.cwd}@${input.commitSha ?? "working-tree"}`;
+            reads.set(key, (reads.get(key) ?? 0) + 1);
+            return { cwd: input.cwd, generatedAt: DateTime.makeUnsafe(0), sources: [] };
+          }),
+        [WS_METHODS.projectsWriteFile]: (input: ProjectWriteFileInput) =>
+          Effect.succeed({ relativePath: input.relativePath }),
+      },
+    });
     const projects = createProjectEnvironmentAtoms(runtime, { projectAtom: () => Atom.make(null) });
     const review = createReviewEnvironmentAtoms(runtime);
     const registry = AtomRegistry.make();
@@ -117,5 +122,36 @@ it.effect("saving a file refreshes uncommitted diffs of the repositories that co
       "/workspace/nested@abc123": 1,
       "/elsewhere@working-tree": 1,
     });
+  }),
+);
+
+it.effect("a server that would ignore createOnly gets the write only without it", () =>
+  Effect.gen(function* () {
+    let disk = "my notes";
+    const runtime = yield* makeRuntime({
+      initialConfig: Effect.succeed({ environment: { capabilities: {} } }),
+      client: {
+        [WS_METHODS.projectsWriteFile]: (input: ProjectWriteFileInput) =>
+          Effect.sync(() => {
+            disk = input.contents;
+            return { relativePath: input.relativePath };
+          }),
+      },
+    });
+    const projects = createProjectEnvironmentAtoms(runtime, { projectAtom: () => Atom.make(null) });
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const save = (createOnly: boolean) =>
+      projects.writeFile.run(registry, {
+        environmentId: TARGET.environmentId,
+        input: { cwd: "/workspace", relativePath: "plan.md", contents: "plan", createOnly },
+      });
+
+    const refused = yield* Effect.flip(save(true));
+    expect(disk).toBe("my notes");
+    expect(projectFileReplaceWarning(refused)).not.toBeNull();
+
+    yield* save(false);
+    expect(disk).toBe("plan");
   }),
 );

@@ -611,6 +611,40 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("creates a file without replacing another one at its path", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = path.join(cwd, "plan.md");
+        const create = (contents: string) =>
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath: "plan.md",
+            contents,
+            createOnly: true,
+          });
+
+        yield* create("first plan\n");
+        // A retry whose first answer got lost finds its own text there.
+        yield* create("first plan\n");
+        expect((yield* Effect.flip(create("second plan\n")))._tag).toBe("WorkspaceFileExistsError");
+        expect(yield* fileSystem.readFileString(file)).toBe("first plan\n");
+
+        yield* fileSystem.writeFile(file, new Uint8Array([0, 1, 2]));
+        expect((yield* Effect.flip(create("second plan\n")))._tag).toBe("WorkspaceFileExistsError");
+        expect([...(yield* fileSystem.readFile(file))]).toEqual([0, 1, 2]);
+
+        // Writable but not readable: the text cannot be compared, so the person decides.
+        yield* fileSystem.writeFileString(file, "private notes\n");
+        yield* fileSystem.chmod(file, 0o200);
+        expect((yield* Effect.flip(create("second plan\n")))._tag).toBe("WorkspaceFileExistsError");
+        yield* fileSystem.chmod(file, 0o600);
+        expect(yield* fileSystem.readFileString(file)).toBe("private notes\n");
+      }),
+    );
+
     // A file size limit makes the kernel stop a write partway, as a full disk does.
     it.effect.runIf(HostProcess.Platform.defaultValue() === "linux")(
       "keeps the old text when a save fails partway, and lets the next save through",

@@ -147,6 +147,19 @@ export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileC
   }
 }
 
+export class WorkspaceFileExistsError extends Schema.TaggedError<WorkspaceFileExistsError>()(
+  "WorkspaceFileExistsError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    resolvedPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Workspace file '${this.relativePath}' in '${this.workspaceRoot}' already exists and was not written: ${this.resolvedPath}`;
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
@@ -175,6 +188,7 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
       | WorkspaceFileChangedError
+      | WorkspaceFileExistsError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
@@ -235,12 +249,17 @@ async function replaceContents(
   filePath: string,
   contents: string | Uint8Array,
   compared: ProjectReadFileResult | null,
+  createOnly: boolean,
 ): Promise<void> {
   const handle = await NodeFSP.open(
     filePath,
     // No O_TRUNC: a write that fails partway has to leave the old text.
     // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-    NodeFS.constants.O_RDWR | NodeFS.constants.O_CREAT | (NodeFS.constants.O_NOFOLLOW ?? 0),
+    NodeFS.constants.O_RDWR |
+      NodeFS.constants.O_CREAT |
+      // Creating exclusively leaves no gap for another process between a check and the write.
+      (createOnly ? NodeFS.constants.O_EXCL : 0) |
+      (NodeFS.constants.O_NOFOLLOW ?? 0),
   );
   try {
     const { size } = await handle.stat();
@@ -762,21 +781,24 @@ export const make = Effect.gen(function* () {
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
+    const createOnly = input.createOnly === true;
+    const readDisk = readTarget(
+      { ...input, allowMissing: true },
+      { ...target, outsideRoot: false },
+      SAVE_COMPARE_MAX_BYTES,
+    ).pipe(Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }));
+    // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
+    const diskHolds = (disk: ProjectReadFileResult | null, revisions: ReadonlyArray<string>) =>
+      disk !== null &&
+      disk.exists !== false &&
+      !disk.truncated &&
+      [...revisions, fileContentRevision(input.contents)].includes(
+        fileContentRevision(disk.contents),
+      );
     let compared: ProjectReadFileResult | null = null;
-    if (input.ifRevisions !== undefined) {
-      // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
-      const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
-      compared = yield* readTarget(
-        { ...input, allowMissing: true },
-        { ...target, outsideRoot: false },
-        SAVE_COMPARE_MAX_BYTES,
-      ).pipe(Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }));
-      if (
-        compared === null ||
-        compared.exists === false ||
-        compared.truncated ||
-        !accepted.includes(fileContentRevision(compared.contents))
-      ) {
+    if (!createOnly && input.ifRevisions !== undefined) {
+      compared = yield* readDisk;
+      if (!diskHolds(compared, input.ifRevisions)) {
         return yield* new WorkspaceFileChangedError({
           workspaceRoot: input.cwd,
           relativePath: input.relativePath,
@@ -802,19 +824,36 @@ export const make = Effect.gen(function* () {
       try: () =>
         base64
           ? // `compared` holds base64 text here, not what is in the file.
-            replaceContents(realTargetPath, decodeBase64(input.contents), null)
-          : replaceContents(realTargetPath, contents, compared),
+            replaceContents(realTargetPath, decodeBase64(input.contents), null, createOnly)
+          : replaceContents(realTargetPath, contents, compared, createOnly),
       catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
+        createOnly && (cause as NodeJS.ErrnoException).code === "EEXIST"
+          ? new WorkspaceFileExistsError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+            })
+          : new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+              operationPath: realTargetPath,
+              operation: "write-file",
+              cause,
+            }),
       // An interrupted write goes on in the OS, so the lock is kept until it is done.
-    }).pipe(Effect.uninterruptible);
+    }).pipe(
+      Effect.uninterruptible,
+      Effect.catchTags({
+        WorkspaceFileExistsError: (error) =>
+          readDisk.pipe(
+            Effect.map((disk) => diskHolds(disk, [])),
+            // A file that cannot be read may still be writable, so the person decides.
+            Effect.catchTags({ WorkspaceFileSystemOperationError: () => Effect.succeed(false) }),
+            Effect.flatMap((same) => (same ? Effect.void : Effect.fail(error))),
+          ),
+      }),
+    );
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.

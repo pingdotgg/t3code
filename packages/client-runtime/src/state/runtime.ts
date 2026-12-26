@@ -17,6 +17,7 @@ import {
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
 } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type { ClientGuardedRpcTag } from "@t3tools/contracts/clientRpcPermissions";
 import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
@@ -1188,6 +1189,7 @@ export function createEnvironmentRpcCommand<
   TTag extends EnvironmentUnaryRpcTag,
   Input extends EnvironmentRpcInput<TTag> = EnvironmentRpcInput<TTag>,
   Started = undefined,
+  ExecuteError = never,
 >(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   options: {
@@ -1207,7 +1209,10 @@ export function createEnvironmentRpcCommand<
       environmentId: EnvironmentIdType,
     ) => Effect.Effect<
       EnvironmentRpcSuccess<TTag>,
-      EnvironmentRpcFailure<TTag> | EnvironmentRpcUnavailableError,
+      | EnvironmentRpcFailure<TTag>
+      | EnvironmentRpcUnavailableError
+      | EnvironmentAuthorizationError
+      | ExecuteError,
       EnvironmentSupervisor.EnvironmentSupervisor | EnvironmentRegistry.EnvironmentRegistry
     >;
     readonly scheduler?: AtomCommandScheduler;

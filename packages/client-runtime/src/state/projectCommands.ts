@@ -2,7 +2,7 @@ import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { ProjectReadFileResult } from "@t3tools/contracts/project";
+import { type ProjectReadFileResult, ProjectWriteFileError } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -16,8 +16,9 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
   type EnvironmentRpcInput,
   type EnvironmentRpcSuccess,
+  currentSession,
   request,
-  requestGuarded,
+  requestInSession,
 } from "../rpc/client.ts";
 import type { EnvironmentProject } from "./models.ts";
 import {
@@ -91,6 +92,29 @@ export class ScratchProjectNotLoadedError extends Schema.TaggedError<ScratchProj
       msg("The folder for threads without a project has not reached this device yet. Try again."),
     ];
   }
+}
+
+const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
+
+class ProjectFileCreateUnsupportedError extends Schema.TaggedError<ProjectFileCreateUnsupportedError>()(
+  "ProjectFileCreateUnsupportedError",
+  { relativePath: Schema.String },
+) {
+  override get message(): string {
+    return `The server cannot create '${this.relativePath}' without replacing a file already there.`;
+  }
+}
+const isProjectFileCreateUnsupportedError = Schema.is(ProjectFileCreateUnsupportedError);
+
+/** What a person confirms before a refused `createOnly` write is sent again without it, as `msg()` text. */
+export function projectFileReplaceWarning(error: unknown): string | null {
+  if (isProjectWriteFileError(error) && error.failure === "already_exists")
+    return msg("The workspace already has a file at this path. Its contents will be lost.");
+  if (isProjectFileCreateUnsupportedError(error))
+    return msg(
+      "This server is too old to check for a file at this path. If there is one, its contents will be lost.",
+    );
+  return null;
 }
 
 const FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
@@ -266,12 +290,21 @@ export function createProjectEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.cwd, input.relativePath]),
       },
-      execute: (input) =>
-        requestGuarded(WS_METHODS.projectsWriteFile, input).pipe(
-          Effect.tap((result) =>
-            Effect.forEach(writtenFilePaths(input, result), fileMetadata.invalidate),
-          ),
-        ),
+      execute: Effect.fn("ProjectCommands.writeFile")(function* (
+        input: EnvironmentRpcInput<typeof WS_METHODS.projectsWriteFile>,
+      ) {
+        const session = yield* currentSession();
+        if (input.createOnly === true) {
+          const { environment } = yield* session.initialConfig;
+          if (environment.capabilities.projectFileCreateOnly !== true)
+            return yield* new ProjectFileCreateUnsupportedError({
+              relativePath: input.relativePath,
+            });
+        }
+        const result = yield* requestInSession(session, WS_METHODS.projectsWriteFile, input);
+        yield* Effect.forEach(writtenFilePaths(input, result), fileMetadata.invalidate);
+        return result;
+      }),
       onSuccess: ({ environmentId, input }, registry, result) =>
         Effect.sync(() => {
           // A diff can be rooted at a nested repository inside the editor's workspace.

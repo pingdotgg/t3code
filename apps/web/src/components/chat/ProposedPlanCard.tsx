@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { projectFileReplaceWarning } from "@t3tools/client-runtime/state/projects";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
@@ -23,6 +24,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import {
@@ -59,6 +62,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const ownerWindow = useOwnerWindow();
   const [expanded, setExpanded] = useState(false);
   const expandKey =
     citationSource?.request?.citation.messageId === citationSource?.messageId
@@ -134,7 +138,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
     setIsSaveDialogOpen(true);
   };
 
-  const handleSaveToWorkspace = (savePath: string) => {
+  const handleSaveToWorkspace = (savePath: string, replaceExisting = false) => {
     const relativePath = savePath.trim();
     if (!workspaceRoot || !readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) {
       return;
@@ -156,6 +160,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           cwd: workspaceRoot,
           relativePath,
           contents: saveContents,
+          createOnly: !replaceExisting,
         },
       });
       setIsSavingToWorkspace(false);
@@ -170,6 +175,17 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       }
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
+        const replaceWarning = projectFileReplaceWarning(error);
+        if (replaceWarning !== null) {
+          const confirmed = await requestConfirmDialog(
+            [gt`Replace ${{ path: relativePath }}?`, messages(replaceWarning)].join("\n"),
+            { variant: "destructive" },
+            // Focus can move to another window while the save runs.
+            ownerWindow,
+          );
+          if (confirmed) handleSaveToWorkspace(savePath, true);
+          return;
+        }
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -289,7 +305,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
             canWriteFiles={canWriteFiles}
             saving={isSavingToWorkspace}
             onCancel={() => setIsSaveDialogOpen(false)}
-            onSave={handleSaveToWorkspace}
+            onSave={(path) => handleSaveToWorkspace(path)}
           />
         </DialogPopup>
       </Dialog>

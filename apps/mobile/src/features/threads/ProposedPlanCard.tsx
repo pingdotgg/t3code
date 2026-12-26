@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { projectFileReplaceWarning } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -33,7 +34,7 @@ export function ProposedPlanCard(props: {
   const [lastPath, setLastPath] = useState("plan.md");
   const contents = `${props.markdown.trimEnd()}\n`;
 
-  const save = async (path: string) => {
+  const save = async (path: string, replaceExisting = false) => {
     const relativePath = path.trim();
     if (!canWrite || !props.workspaceRoot || inFlight.current) return;
     if (!relativePath) {
@@ -45,7 +46,12 @@ export function ProposedPlanCard(props: {
     setLastPath(relativePath);
     const result = await writeFile({
       environmentId: props.environmentId,
-      input: { cwd: props.workspaceRoot, relativePath, contents },
+      input: {
+        cwd: props.workspaceRoot,
+        relativePath,
+        contents,
+        createOnly: !replaceExisting,
+      },
     }).finally(() => {
       inFlight.current = false;
       setSaving(false);
@@ -54,6 +60,17 @@ export function ProposedPlanCard(props: {
       Dialog.alert(gt`Plan saved to workspace`, result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+      const replaceWarning = projectFileReplaceWarning(error);
+      if (replaceWarning !== null) {
+        void Dialog.confirm({
+          title: gt`Replace ${{ path: relativePath }}?`,
+          message: m(replaceWarning),
+          confirmText: gt({ context: "verb, replaces a file" })`Replace`,
+          destructive: true,
+          onConfirm: () => void save(relativePath, true),
+        });
+        return;
+      }
       Dialog.alert(gt`Could not save plan`, errorDisplayMessage(error, m) ?? String(error));
     }
   };
@@ -75,8 +92,7 @@ export function ProposedPlanCard(props: {
           onPress={() =>
             Dialog.prompt({
               title: gt`Save plan to workspace`,
-              // The write replaces an existing file, and the RPC has no create-only mode.
-              message: gt`Enter a path relative to the thread's workspace. A file already at that path is replaced.`,
+              message: gt`Enter a path relative to the thread's workspace.`,
               initialValue: lastPath,
               confirmText: gt({ context: "verb, confirm button" })`Save`,
               onConfirm: (path) => void save(path),
