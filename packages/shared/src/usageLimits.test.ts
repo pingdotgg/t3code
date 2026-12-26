@@ -373,6 +373,22 @@ describe("pools", () => {
       serverConfig: { providers: [differentKey] },
     });
     expect(collectLimitAccounts(input)).toHaveLength(2);
+    const accountsFor = (...fingerprints: string[]) =>
+      collectLimitAccounts(
+        new Map(
+          fingerprints.map((credentialFingerprint, index) => [
+            EnvironmentId.make(`env-${index}`),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [{ ...go, usageLimits: { ...go.usageLimits!, credentialFingerprint } }],
+              },
+            },
+          ]),
+        ),
+      );
+    expect(accountsFor("go:one:alice", "go:one", "go:one")[0]?.environments).toHaveLength(3);
+    expect(accountsFor("go:one:alice", "go:one:bob", "go:two:alice")).toHaveLength(3);
 
     input.set(EnvironmentId.make("env-a"), {
       ...laptop,

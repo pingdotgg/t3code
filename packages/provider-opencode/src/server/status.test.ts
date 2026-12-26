@@ -62,8 +62,19 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
       Effect.provideService(
         HttpClient.HttpClient,
         HttpClient.make((request) => {
-          NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
           NodeAssert.equal(request.headers.authorization, "Bearer instance-key");
+          if (request.url === "https://opencode.ai/console/api/v2/me") {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  workspace: { id: "wrk_one" },
+                  credential: { kind: "personal_key", user: { id: "user_one" } },
+                }),
+              ),
+            );
+          }
+          NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -81,10 +92,7 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
     NodeAssert.equal(limits.unavailable, undefined);
-    NodeAssert.equal(
-      limits.credentialFingerprint,
-      "aba48e85c981a8edc1c9fb4575121accc7235fa55d0f8689f66f153de5566a37",
-    );
+    NodeAssert.match(limits.credentialFingerprint ?? "", /^go:[a-f0-9]{64}:[a-f0-9]{64}$/);
     NodeAssert.deepEqual(
       limits.windows.map(({ kind, usedPercent, resetsAt: reset }) => ({
         kind,
@@ -209,6 +217,12 @@ it.effect(
           Effect.provideService(
             HttpClient.HttpClient,
             HttpClient.make((request) => {
+              if (request.url === "https://opencode.ai/console/api/v2/me") {
+                NodeAssert.equal(request.headers.authorization, `Bearer ${requested.at(-1)}`);
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response(null, { status: 403 })),
+                );
+              }
               NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
               const key = (request.headers.authorization ?? "").replace("Bearer ", "");
               authorizations.push(key);

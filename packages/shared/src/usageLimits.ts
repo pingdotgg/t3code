@@ -293,18 +293,6 @@ export function collectExternalUsageLinks(
   return [...links.values()];
 }
 
-function accountKey(
-  driver: ServerProvider["driver"],
-  email: string | undefined,
-  limits?: ServerProviderUsageLimits,
-): string | null {
-  const normalizedEmail = email?.trim().toLowerCase();
-  if (normalizedEmail) return `${driver}:${normalizedEmail}`;
-  return limits?.credentialFingerprint
-    ? `${driver}:credential:${limits.credentialFingerprint}`
-    : null;
-}
-
 interface AccountReport {
   readonly driver: ServerProvider["driver"];
   readonly email?: string | undefined;
@@ -319,20 +307,35 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
   usageLimits: provider.usageLimits,
 });
 
+function accountIdentity({ driver, email, workspaceId, usageLimits }: AccountReport) {
+  const fingerprint = usageLimits?.credentialFingerprint;
+  // Go Teams limits are per member. Service keys only work on individual plans,
+  // so they can share the sole known member's allowance in the same workspace.
+  if (driver === "opencode" && fingerprint?.startsWith("go:")) {
+    const [, workspace, member] = fingerprint.split(":");
+    return { key: `opencode:credential:go:${workspace}`, scope: member };
+  }
+  const normalizedEmail = email?.trim().toLowerCase();
+  const key = normalizedEmail
+    ? `${driver}:${normalizedEmail}`
+    : fingerprint
+      ? `${driver}:credential:${fingerprint}`
+      : null;
+  return { key, scope: workspaceId };
+}
+
 // Include every enabled login, even unreadable workspaces.
 function accountKeyResolver(reports: Iterable<AccountReport>) {
-  const workspaces = new Map<string, Set<string>>();
+  const scopes = new Map<string, Set<string>>();
   for (const report of reports) {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
-    if (key && report.workspaceId) {
-      workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
-    }
+    const { key, scope } = accountIdentity(report);
+    if (key && scope) scopes.set(key, (scopes.get(key) ?? new Set()).add(scope));
   }
   return (report: AccountReport): string | null => {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+    const { key, scope } = accountIdentity(report);
     if (!key) return null;
-    if (report.workspaceId) return `${key}:${report.workspaceId}`;
-    const known = workspaces.get(key);
+    if (scope) return `${key}:${scope}`;
+    const known = scopes.get(key);
     if (!known) return key;
     return known.size === 1 ? `${key}:${[...known][0]}` : null;
   };
