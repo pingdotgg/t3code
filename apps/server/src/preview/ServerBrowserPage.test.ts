@@ -464,6 +464,110 @@ describe("server browser element refs", () => {
     await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
   });
 
+  const serveFrames = () =>
+    page.route("http://app.test/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const body =
+        path === "/"
+          ? `<button onclick="this.textContent = 'done'">go</button><iframe src="/shown"></iframe><iframe src="/shown"></iframe><iframe id="ad" hidden src="/ad"></iframe><iframe srcdoc="<button>twin</button>"></iframe><iframe id="twin" hidden srcdoc="<p>hidden</p>"></iframe><iframe id="written"></iframe><script>written.contentDocument.write("<button>written</button>"); written.contentDocument.close();</script>`
+          : path === "/login"
+            ? `<input type="password" value="hunter2-in-a-frame"><button>inner</button>`
+            : `<button onclick="this.textContent = 'done'">inner</button>`;
+      return route.fulfill({ contentType: "text/html", body });
+    });
+  /** Runs `change` in the page after the first value read and before each tree read. */
+  const duringCapture = (change: (step: number) => string) => {
+    const readTree = page.ariaSnapshot.bind(page);
+    let trees = 0;
+    page.ariaSnapshot = async (options) => {
+      await page.evaluate(change(++trees));
+      return readTree(options);
+    };
+    return () => trees;
+  };
+  const loadFrame = (source: string) =>
+    page.evaluate(`new Promise((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.hidden = ${source.startsWith("/ad")};
+      frame.src = ${JSON.stringify(source)};
+      frame.addEventListener("load", () => resolve());
+      document.body.append(frame);
+    })`);
+
+  it("snapshots through history updates and hidden iframes that come and go, keeping refs", async () => {
+    await serveFrames();
+    // Playwright prefixes the main document's refs too from its second document on.
+    await page.goto("http://app.test/?first");
+    await page.goto("http://app.test/");
+    const trees = duringCapture(
+      (step) => `new Promise((resolve) => {
+        history.replaceState({}, "", "/?step=${step}");
+        frames[0].history.pushState({}, "", "/shown?step=${step}");
+        const ad = document.querySelector("#ad");
+        const twin = document.querySelector("#twin");
+        ad.addEventListener("load", () => (twin.srcdoc = "<p>${step}</p>"), { once: true });
+        twin.addEventListener("load", () => resolve(), { once: true });
+        ad.src = "/ad?${step}";
+        const short = document.createElement("iframe");
+        short.hidden = true;
+        document.body.append(short);
+        short.remove();
+      })`,
+    );
+    const { accessibilityTree } = await takeSnapshot();
+    expect(trees()).toBe(1);
+    expect(accessibilityTree).toMatch(/button "twin"[^]*button "written"/);
+    await page.evaluate(
+      `history.pushState({}, "", "/?later"), frames[0].history.pushState({}, "", "/shown?later")`,
+    );
+    await loadFrame("/ad?later");
+    await ServerBrowserPage.click(page, { locator: buttonLocator(accessibilityTree, "go") });
+    const inner = buttonLocator(accessibilityTree, "inner");
+    await ServerBrowserPage.click(page, { locator: inner });
+    expect(await page.getByRole("button", { name: "done" }).count()).toBe(1);
+    expect(await page.frames()[1]!.getByRole("button", { name: "done" }).count()).toBe(1);
+    await page.frames()[1]!.goto("http://app.test/shown?next");
+    await expect(ServerBrowserPage.click(page, { locator: inner })).rejects.toThrow(/stale/);
+  });
+
+  it.each([
+    ["navigates", () => page.frames()[1]!.goto("http://app.test/login")],
+    ["appears", () => loadFrame("/login")],
+  ])(
+    "retakes the tree when a shown iframe %s mid-capture, hiding its values",
+    async (_, change) => {
+      await serveFrames();
+      await page.goto("http://app.test/");
+      const readTree = page.ariaSnapshot.bind(page);
+      let trees = 0;
+      page.ariaSnapshot = async (options) => {
+        if (++trees === 1) await change();
+        return readTree(options);
+      };
+      const { accessibilityTree } = await takeSnapshot();
+      expect(trees).toBe(2);
+      expect(accessibilityTree).toContain("••••••••");
+      expect(accessibilityTree).not.toContain("hunter2");
+    },
+  );
+
+  it("retakes the tree when a shown iframe is gone by the time its tree is read", async () => {
+    await page.setContent("<button>go</button>");
+    const readTree = page.ariaSnapshot.bind(page);
+    let trees = 0;
+    page.ariaSnapshot = async (options) => {
+      if (++trees > 1) return readTree(options);
+      await page.setContent(`<iframe srcdoc="<button>gone</button>"></iframe><button>go</button>`);
+      await page.frameLocator("iframe").getByRole("button").waitFor();
+      const tree = await readTree(options);
+      await page.setContent("<button>go</button>");
+      return tree;
+    };
+    const { accessibilityTree } = await takeSnapshot();
+    expect(trees).toBe(2);
+    expect(accessibilityTree).not.toContain("gone");
+  });
+
   it("does not allow native refs to bypass generation validation", async () => {
     await page.setContent("<button>continue</button>");
     await takeSnapshot();
