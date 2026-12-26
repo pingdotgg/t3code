@@ -826,10 +826,10 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef45d025af 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8239f8abe1d76de6ee34e7d107a2d59f1638e534 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-@@ -1,9 +1,22 @@
+@@ -1,9 +1,24 @@
  internal import Dispatch
  internal import NitroModules
 +internal import QuartzCore
@@ -843,6 +843,8 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +  /// Resting at the end: the list keeps it there itself as content and insets change.
 +  var isPinnedToEnd: Bool { get }
 +  func scrollToEnd(animated: Bool)
++  /// Call before `view` grows from a touch: its row then stays put instead of the end.
++  func holdTouchedRow(containing view: AnyObject)
 +}
 +
 +final class NativeListCollectionView: UICollectionView, UICollectionViewDelegateFlowLayout, EndAnchoredList {
@@ -854,7 +856,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    private var diffableDataSource: UICollectionViewDiffableDataSource<Int, String>!
    private var anchorId: String?
    private var anchorAlignment: CGFloat = 0
-@@ -11,6 +24,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -11,6 +26,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // UIKit can request outgoing identifiers until an animated snapshot finishes.
    private var itemsById: [String: ListItemDescriptor] = [:]
    private var indices: [String: Int] = [:]
@@ -862,7 +864,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -18,34 +32,54 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -18,34 +34,54 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    private var onApplied: (any Callback<(), Void>)?
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
@@ -927,7 +929,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func setAnchorItemId(_ id: String?, alignment: CGFloat) {
-@@ -61,6 +95,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -61,6 +97,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
  
    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
      anchorId = nil
@@ -935,7 +937,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-@@ -71,14 +106,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -71,14 +108,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
@@ -954,7 +956,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      if isHorizontal {
        extent = contentSize.width - bounds.width
        let viewport = bounds.width - insets.left - insets.right
-@@ -89,31 +124,29 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -89,31 +126,29 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          desired = attributes.frame.minX - insets.left - shift
        }
      } else {
@@ -998,7 +1000,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
-@@ -123,23 +156,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -123,23 +158,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      let nextCrossAxisSize = max(0, availableSize)
      let crossAxisChanged = crossAxisSize != nextCrossAxisSize
      crossAxisSize = nextCrossAxisSize
@@ -1038,7 +1040,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +212,430 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +214,463 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1078,7 +1080,36 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +  /// finger that rests without dragging: a reply streaming in under it grows the content, not the scroll.
 +  private func updatePinnedFromScroll() {
 +    guard anchorsToEnd, isDragging || isDecelerating else { return }
++    growingRow = nil
++    leftEndForRow = false
 +    pinnedToEnd = contentOffset.y >= endOffset - 4
++  }
++
++  /// The touched row that is about to grow, with its height before.
++  private var growingRow: (itemId: String, height: CGFloat)?
++  /// Unpinned for a growing row rather than by a scroll, so shrinking back to the end pins it again.
++  private var leftEndForRow = false
++
++  public func holdTouchedRow(containing view: AnyObject) {
++    guard isPinnedToEnd, let view = view as? UIView, let touchedRowId,
++      CACurrentMediaTime() - touchedAt < 1, heldRow?.itemId == touchedRowId,
++      let indexPath = diffableDataSource.indexPath(for: touchedRowId),
++      let cell = cellForItem(at: indexPath), view.isDescendant(of: cell) else { return }
++    growingRow = (touchedRowId, cell.frame.height)
++  }
++
++  private func updatePinnedFromGrowingRow() {
++    if let growingRow, isPinnedToEnd, let indexPath = diffableDataSource.indexPath(for: growingRow.itemId),
++      let frame = collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame,
++      frame.height > growingRow.height + 1
++    {
++      self.growingRow = nil
++      leftEndForRow = true
++      pinnedToEnd = false
++    } else if leftEndForRow, contentOffset.y >= endOffset - 4 {
++      leftEndForRow = false
++      pinnedToEnd = true
++    }
 +  }
 +
 +  // The header, composer and keyboard all arrive as insets; a pinned list keeps its end in view.
@@ -1121,6 +1152,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +    let start = isUpdating ? positionBeforeUpdate : heldPosition()
 +    super.layoutSubviews()
 +    updatePinnedFromScroll()
++    updatePinnedFromGrowingRow()
 +    // Moving can bring in rows that measure themselves, which moves the held row again.
 +    var passes = 0
 +    while passes < 3, settle(from: start) {
@@ -1143,10 +1175,13 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +  /// The chat row last touched, held in place of the middle one until the user drags: a row that expands
 +  /// must not move away from the finger. Never the first row, which can be the "load earlier" control.
 +  private var touchedRowId: String?
++  private var touchedAt: CFTimeInterval = 0
 +
 +  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
 +    let view = super.hitTest(point, with: event)
 +    if view != nil, event?.type == .touches, anchorsToEnd, !isUpdating {
++      touchedAt = CACurrentMediaTime()
++      growingRow = nil
 +      let row = indexPathForItem(at: point).flatMap { $0.item > 0 ? $0 : nil }
 +      touchedRowId = row.flatMap { diffableDataSource.itemIdentifier(for: $0) }
 +      heldRow = row.flatMap { collectionViewLayout.layoutAttributesForItem(at: $0) }.flatMap { attributes in
@@ -1479,7 +1514,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      layoutIfNeeded()
    }
  
-@@ -205,19 +643,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +678,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1506,7 +1541,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
    }
  
-@@ -227,9 +660,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +695,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1520,7 +1555,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +704,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +739,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }

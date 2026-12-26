@@ -14,6 +14,7 @@ import {
   readHtmlRenderSelection,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderHeightFollower,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   type HtmlRenderReference,
@@ -34,7 +35,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
-import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { type HoldTouchedRow, type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 
@@ -91,6 +92,9 @@ function HtmlRenderFrame(props: {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
+  // A frame's new size can change the page's layout back; the follower stops such a loop.
+  const [followHeight] = useState(htmlRenderHeightFollower);
+  const holdTouchedRow = useRef<HoldTouchedRow | null>(null);
   const crashes = useRef(0);
   const post = useRef<PostToPage | null>(null);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
@@ -133,10 +137,12 @@ function HtmlRenderFrame(props: {
           (props.nested ? HTML_RENDER_NATIVE_FRAME_SCRIPT : "") +
           HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }
-        onAttach={(send) => {
+        onAttach={(send, _run, hold) => {
           post.current = send;
+          holdTouchedRow.current = hold;
           return () => {
             if (post.current === send) post.current = null;
+            if (holdTouchedRow.current === hold) holdTouchedRow.current = null;
           };
         }}
         onLoadEnd={() => {
@@ -165,7 +171,12 @@ function HtmlRenderFrame(props: {
           const next = props.nested ? readHtmlRenderNativeFrame(message) : undefined;
           if (next === undefined) return;
           if (next.x !== overflow.x || next.y !== overflow.y) setOverflow({ x: next.x, y: next.y });
-          if (next.height !== undefined) props.onContentHeight?.(next.height);
+          if (next.height !== undefined) {
+            followHeight(next.height, 0, (height) => {
+              holdTouchedRow.current?.();
+              props.onContentHeight?.(height);
+            });
+          }
         }}
       />
       {props.onCite && selected ? (
@@ -365,7 +376,13 @@ export function TimelineHtmlRender(props: {
             }
             nested
             onContentHeight={(next) =>
-              setLive(next === undefined ? undefined : { key: liveKey, height: next })
+              setLive((current) =>
+                next === undefined
+                  ? undefined
+                  : current?.key === liveKey && current.height === next
+                    ? current
+                    : { key: liveKey, height: next },
+              )
             }
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}

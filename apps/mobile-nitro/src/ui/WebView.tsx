@@ -57,6 +57,9 @@ export type PostToPage = (message: unknown) => void;
 /** Runs app-written script in the top frame within the call, keeping a tap's activation. */
 export type RunScript = (source: string) => void;
 
+/** Keeps the touched row in place as this view grows, in a chat resting at its end. */
+export type HoldTouchedRow = () => void;
+
 export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> {
   readonly source: WebViewSource;
   /** Top-frame documents the view may show; `source.url` is always allowed. */
@@ -77,7 +80,11 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   readonly onLoadError?: (status: number, description: string) => void;
   readonly onTerminate?: () => void;
   /** Called once the native view exists; the returned cleanup runs when it goes away. */
-  readonly onAttach?: (post: PostToPage, run: RunScript) => (() => void) | void;
+  readonly onAttach?: (
+    post: PostToPage,
+    run: RunScript,
+    holdTouchedRow: HoldTouchedRow,
+  ) => (() => void) | void;
 }
 
 /**
@@ -101,6 +108,7 @@ export function WebView(props: WebViewProps) {
     const detach = handlers.current.onAttach?.(
       (message) => view.postToPage(JSON.stringify(message)),
       (source) => view.runScript(source),
+      () => view.holdTouchedRow(),
     );
     return () => {
       detach?.();

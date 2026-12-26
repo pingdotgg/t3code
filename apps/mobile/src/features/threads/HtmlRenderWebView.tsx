@@ -14,6 +14,7 @@ import {
   readHtmlRenderSelection,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderHeightFollower,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
@@ -119,6 +120,8 @@ export function HtmlRenderWebView(props: {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
+  // A frame's new size can change the page's layout back; the follower stops such a loop.
+  const [followHeight] = useState(htmlRenderHeightFollower);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
@@ -227,7 +230,9 @@ export function HtmlRenderWebView(props: {
           const next = props.nested ? readHtmlRenderNativeFrame(message) : undefined;
           if (next === undefined) return;
           if (next.x !== overflow.x || next.y !== overflow.y) setOverflow({ x: next.x, y: next.y });
-          if (next.height !== undefined) props.onContentHeight?.(next.height);
+          if (next.height !== undefined) {
+            followHeight(next.height, 0, (height) => props.onContentHeight?.(height));
+          }
         }}
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
@@ -295,6 +300,7 @@ export function ThreadHtmlRender(props: {
   const height =
     live?.width === frameWidth ? live.height : htmlRenderFrameHeight(render, frameWidth);
   const handleContentHeight = (next: number | undefined) => {
+    if (next === (live?.width === frameWidth ? live.height : undefined)) return;
     setLive(next === undefined ? undefined : { width: frameWidth, height: next });
     onLiveHeight(rowId, next);
   };
