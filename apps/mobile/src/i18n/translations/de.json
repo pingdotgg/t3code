@@ -1836,6 +1836,8 @@
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
   "f969738f6417c716": "Bis zum Zurücksetzen der Limits zurückstellen",
   "a2311e0445c5d648": "Threads zurückstellen, bis ihre Nutzungslimits zurückgesetzt werden. Aktiviere automatisches Fortsetzen, damit der Agent nach dem Zurücksetzen weiterarbeitet.",
+  "4b7633215fa5791a": "Agenten sehen Nutzungslimits",
+  "73f91917d5888813": "Agenten können prüfen, wie viel Nutzung bei jedem Anbieter noch übrig ist. Außerdem erhalten sie eine Warnung, wenn sie an ein aufgebrauchtes Konto delegieren.",
   "c3f360650bc87130": "Automatisch erledigen",
   "b30df6c651944a20": "Gemergte Threads automatisch erledigen",
   "2cbe9321e5d8acd4": "Inaktive Threads automatisch erledigen",

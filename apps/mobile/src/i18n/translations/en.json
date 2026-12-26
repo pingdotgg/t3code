@@ -1808,6 +1808,8 @@
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
   "f969738f6417c716": "Snooze until limits reset",
   "a2311e0445c5d648": "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
+  "4b7633215fa5791a": "Agents see usage limits",
+  "73f91917d5888813": "Let agents check how much usage each provider has left. They also get a warning when they delegate to a used-up account.",
   "c3f360650bc87130": "Auto-settle",
   "b30df6c651944a20": "Auto-settle merged threads",
   "2cbe9321e5d8acd4": "Auto-settle inactive threads",
