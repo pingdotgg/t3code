@@ -458,11 +458,19 @@ function codeBlockSource(
   const language = typeof attrs.language === "string" ? attrs.language : "";
   let close = typeof attrs.close === "string" ? attrs.close : "";
   const content = node.textContent;
+  const lines = content.split("\n");
+  // A closing fence typed or pasted as the last line closes the block, though Enter has not left it
+  // yet. Below another fence line it may belong to a nested sample, so that stays code.
+  if (
+    isClosingFence(lines.at(-1)!, fence) &&
+    lines.findIndex((line) => /^\s*(?:`{3}|~{3})/.test(line)) === lines.length - 1
+  ) {
+    return { open: `${fence}${language}\n`, content, close: "" };
+  }
   // Use a longer fence when code contains a closing fence.
   const longest = Math.max(
     0,
-    ...content
-      .split("\n")
+    ...lines
       .filter((line) => isClosingFence(line.replace(/^ {1,3}/, ""), fence))
       .map((line) => /^ {0,3}([`~]+)/.exec(line)![1]!.length),
   );
@@ -470,6 +478,8 @@ function codeBlockSource(
     fence = fence[0]!.repeat(longest + 1);
     if (close) close = `\n${fence}`;
   }
+  // A closer with two line breaks holds a lone empty line, which code added since replaces.
+  if (content && close.startsWith("\n\n")) close = close.slice(1);
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
   return { open: `${fence}${language}${content ? "\n" : ""}`, content, close };
@@ -575,7 +585,7 @@ const ComposerHorizontalRuleExtension = HorizontalRule.extend({
   },
 });
 
-function isTrailingLineAfterRule(doc: ProseMirrorNode, index: number): boolean {
+export function isTrailingLineAfterRule(doc: ProseMirrorNode, index: number): boolean {
   const block = doc.child(index);
   return (
     index === doc.childCount - 1 &&
@@ -1065,7 +1075,7 @@ export function buildTiptapContent(
     while (cursor < sourceLines.length) {
       const candidate = sourceLines[cursor]!;
       if (isClosingFence(candidate, opening.fence)) {
-        close = `\n${candidate}`;
+        close = body.length === 1 && body[0] === "" ? `\n\n${candidate}` : `\n${candidate}`;
         break;
       }
       body.push(restoreSources(candidate));

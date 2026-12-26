@@ -463,6 +463,7 @@ describe("composer rich text document model", () => {
     "```ts\n  indented\n    deeper\n```",
     "~~~py\ncode\n~~~",
     "````\n```\n````",
+    "```\n\n```",
     "```ts\ncode without a closing fence",
     "```ts\n**not bold** and @README.md stay literal\n```",
   ])("round-trips the fenced block %s", (value) => {
@@ -494,6 +495,27 @@ describe("composer rich text document model", () => {
     expect(buildDocJson(stored, () => ({ label: "", description: null })).content).toHaveLength(1);
     expect(roundTrip(stored).value).toBe(stored);
   });
+
+  it.each([
+    ["one\n```", "```md\none\n```"],
+    ["one\n````", "```md\none\n````"],
+    ["```js\none\n```", "````md\n```js\none\n```\n````"],
+  ])(
+    "sends the code %j, whose last line closes the block, without a second closer",
+    (code, sent) => {
+      const doc = ProseMirrorNode.fromJSON(schema, {
+        type: "doc",
+        content: [
+          {
+            type: "codeBlock",
+            attrs: { language: "md" },
+            content: [{ type: "text", text: code }],
+          },
+        ],
+      });
+      expect(serializeEditorDoc(doc).value).toBe(sent);
+    },
+  );
 
   it("keeps a chip's source in a fence as literal text", () => {
     const value = "```\nsee @b.md and $babysit now model:codex/gpt-6.1 ok\n```\nafter";

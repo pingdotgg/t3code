@@ -131,6 +131,7 @@ import {
   exitCodeBlockOnTrailingBlankLines,
   indentCodeBlock,
   indentedNewlineInCodeBlock,
+  pairPastedCodeFence,
   selectionInOneCodeBlock,
 } from "@t3tools/client-runtime/composer-editor/code-block";
 import {
@@ -1613,6 +1614,8 @@ function ComposerPromptEditorTiptapInner(
   };
 
   const capturedPastes = useRef(new WeakMap<ClipboardEvent, PastedComposerClipboard>());
+  /** The editor as a pasted closing fence left it, so the Enter that habitually follows is not a send. */
+  const pastedFence = useRef<EditorState | null>(null);
 
   /** `newLineAt` inserts on a fresh line created at that block boundary, in the same undo step. */
   const insertClipboardText = (
@@ -1761,6 +1764,12 @@ function ComposerPromptEditorTiptapInner(
             .run();
         },
       );
+      const paired = pairPastedCodeFence(view.state);
+      if (paired) {
+        view.dispatch(paired);
+        // Prose pasted below the closer puts the caret at its end, where Enter sends as usual.
+        if (view.state.selection.$from.parentOffset === 0) pastedFence.current = view.state;
+      }
       scrollTiptapCaretIntoView(editorInstance);
     }
     return true;
@@ -1787,9 +1796,21 @@ function ComposerPromptEditorTiptapInner(
             }
             return false;
           },
+          // Leaving, clicking or pressing another key ends the pause on the Enter after a fence.
+          blur: () => {
+            pastedFence.current = null;
+            return false;
+          },
+          pointerdown: () => {
+            pastedFence.current = null;
+            return false;
+          },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
           keydown: (view, event) => {
+            if (!["Enter", "Shift", "Control", "Alt", "AltGraph", "Meta"].includes(event.key)) {
+              pastedFence.current = null;
+            }
             lastKeydownRef.current = {
               code: event.code,
               shiftKey: event.key === "Enter" && event.shiftKey,
@@ -2003,6 +2024,23 @@ function ComposerPromptEditorTiptapInner(
             return indentCodeBlock(view.state, event.shiftKey ? "out" : "in", (tr) =>
               view.dispatch(tr),
             );
+          }
+          const fenced = pastedFence.current;
+          if (
+            event.key === "Enter" &&
+            !event.shiftKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            fenced &&
+            fenced.doc === view.state.doc &&
+            // The same object, not an equal one: a caret moved away and back has a new one.
+            fenced.selection === view.state.selection
+          ) {
+            pastedFence.current = null;
+            event.preventDefault();
+            event.stopPropagation();
+            return true;
           }
           if (
             event.key === "Enter" &&

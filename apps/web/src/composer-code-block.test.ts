@@ -9,6 +9,7 @@ import {
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
   indentedNewlineInCodeBlock,
+  pairPastedCodeFence,
 } from "@t3tools/client-runtime/composer-editor/code-block";
 import StarterKit from "@tiptap/starter-kit";
 
@@ -169,5 +170,72 @@ describe("convertCodeFenceOnEnter", () => {
     expect(block.attrs).toMatchObject({ fence, language, close: `\n${fence}` });
     expect(block.textContent).toBe("");
     expect(editor.state.selection.from).toBe(1);
+  });
+
+  function literalEditor(lines: ReadonlyArray<string>, caretLine: number) {
+    const editor = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: lines.map((text) => ({
+          type: "paragraph",
+          content: text ? [{ type: "text", text }] : [],
+        })),
+      },
+    });
+    const caret = lines.slice(0, caretLine + 1).reduce((at, line) => at + line.length + 2, -1);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, caret)),
+    );
+    return editor;
+  }
+
+  it.each([
+    ["the opening fence", 1],
+    ["the closing fence", 4],
+  ])("joins the text between two fences when Enter completes %s", (_, caretLine) => {
+    const editor = literalEditor(["before", "```ts", "one", "", "```", "after"], caretLine);
+    expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(true);
+    const block = editor.state.doc.child(1);
+    expect(block.type.name).toBe("codeBlock");
+    expect(block.textContent).toBe("one\n");
+    expect(serializeEditorDoc(editor.state.doc).value).toContain("before\n```ts\none\n\n```\n");
+    expect(editor.state.doc.lastChild!.textContent).toBe("after");
+  });
+
+  it.each(["# install", "---\ntitle: x", "- a\n- b", "> quoted", "---\n"])(
+    "keeps the Markdown markers of %j between two fences",
+    (body) => {
+      const editor = literalEditor(["```", "", "```"], 0);
+      const blocks = buildTiptapContent(body, () => null, { blocks: true });
+      editor.commands.insertContentAt({ from: 5, to: 7 }, blocks);
+      editor.commands.setTextSelection(4);
+      convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr));
+      expect(editor.state.doc.childCount).toBe(1);
+      expect(editor.state.doc.textContent).toBe(body);
+    },
+  );
+
+  it("starts a new block below an earlier one that was pasted without its closing fence", () => {
+    const editor = literalEditor(["now the log:", "```"], 1);
+    const pasted = buildTiptapContent("```ts\nconst a = 1;", () => null, { blocks: true });
+    editor.commands.insertContentAt(0, pasted);
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr));
+    editor.view.dispatch(editor.state.tr.insertText("log"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "```ts\nconst a = 1;\n```\nnow the log:\n```\nlog\n```",
+    );
+  });
+
+  it("keeps the prose pasted below a closing fence", () => {
+    // The paste parser reads the pasted closer as an opening fence that holds the prose.
+    const editor = literalEditor(["```", "code"], 1);
+    const pasted = buildTiptapContent("```\nprose\nmore", () => null, { blocks: true });
+    editor.commands.insertContentAt(editor.state.doc.content.size, pasted);
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.view.dispatch(pairPastedCodeFence(editor.state)!);
+    expect(editor.state.doc.childCount).toBe(3);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("```\ncode\n```\nprose\nmore");
   });
 });
