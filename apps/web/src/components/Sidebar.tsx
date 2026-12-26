@@ -1930,39 +1930,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const settledKeys = settledThreadKeysRef.current;
     const snoozedKeys = snoozedThreadKeysRef.current;
     const anchorKey = routeThreadKey === threadKey ? routeRowThreadKey : null;
-    const currentKey = anchorKey ?? threadKey;
-    const currentIndex = orderedKeys.indexOf(currentKey);
-    // Leaving a snoozed row opens its nearest neighbor. Wrapping to the first row would scroll the list to the top.
-    const fromSnoozed = wrap && snoozedKeys.has(currentKey);
-    const rowsAbove = wrap ? orderedKeys.slice(0, currentIndex) : [];
-    const nextCandidates =
+    const currentIndex = orderedKeys.indexOf(anchorKey ?? threadKey);
+    const nextCardRefs =
       currentIndex === -1
         ? []
         : [
             ...orderedKeys.slice(currentIndex + 1),
-            ...(fromSnoozed ? rowsAbove.toReversed() : rowsAbove),
+            ...(wrap ? orderedKeys.slice(0, currentIndex).toReversed() : []),
           ].flatMap((key) => {
             const thread = threadByKeyRef.current.get(key);
-            const snoozed = snoozedKeys.has(key);
             return thread &&
               !settledKeys.has(key) &&
-              (fromSnoozed || !snoozed) &&
+              !snoozedKeys.has(key) &&
               !coParkingKeys?.has(key)
-              ? [{ ref: scopeThreadRef(thread.environmentId, thread.id), snoozed }]
+              ? [scopeThreadRef(thread.environmentId, thread.id)]
               : [];
           });
     return () => {
-      // Another client can delete, settle, wake or snooze a candidate while the park is pending.
+      // Another client can delete, settle or snooze a candidate while the park is pending.
       const now = new Date().toISOString();
-      const next = nextCandidates.find(({ ref, snoozed }) => {
+      const nextRef = nextCardRefs.find((ref) => {
         const thread = readThreadShell(ref);
         return (
           thread !== null &&
           thread.settledOverride !== "settled" &&
-          effectiveSnoozed(thread, { now }) === snoozed
+          !effectiveSnoozed(thread, { now })
         );
       });
-      if (next) navigateToThread(next.ref);
+      if (nextRef) navigateToThread(nextRef);
       else if (shell) {
         void handleNewThread(
           readNewThreadProjectRef(scopeProjectRef(shell.environmentId, shell.projectId)),
@@ -2015,7 +2010,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const attemptSettleStable = useStableCallback(attemptSettle);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
   useEffect(() => registerSettleAndAdvance(attemptSettleStable), [attemptSettleStable]);
-  // Send-and-next stops at the end of the list (new thread) instead of wrapping to the top.
+  // Send-and-next stops at the end of the list (new thread) instead of going back up.
   const planNextThreadStable = useStableCallback(
     (threadRef: ScopedThreadRef) =>
       planForwardNavigation(scopedThreadKey(threadRef), undefined, false) ?? (() => {}),
