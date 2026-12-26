@@ -36,10 +36,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type {
-  ThreadPullRequestKey,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts/threadPullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -73,7 +70,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
-import { threadPullRequestKeysEqual } from "../threadPullRequests.ts";
+import { threadPullRequestKeyOf, visibleThreadPullRequests } from "../threadPullRequests.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
@@ -535,27 +532,39 @@ function savedPullRequestStatus(
   };
 }
 
-/** The newest of `observed` and the status any of these threads saved for the pull request. */
-export function newestThreadPullRequestStatus(
-  pullRequest: ThreadPullRequestKey,
-  threads: Iterable<{ readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined }>,
-  observed: ObservedPullRequestStatus | undefined,
-): ObservedPullRequestStatus | undefined {
-  let newest = observed;
-  for (const thread of threads) {
-    for (const link of thread.pullRequests ?? []) {
-      if (
-        link.number !== pullRequest.number ||
-        link.snapshot === null ||
-        link.source === "stack-dismissed" ||
-        !threadPullRequestKeysEqual(link, pullRequest)
-      )
-        continue;
+export interface ThreadPullRequestStatuses {
+  readonly sources: ReadonlyArray<ReadonlyArray<ThreadPullRequestLink>>;
+  /** By `threadPullRequestKeyOf`. */
+  readonly statuses: ReadonlyMap<string, ObservedPullRequestStatus>;
+}
+
+/** The newest status any thread saved per pull request; `previous` itself while no link changed. */
+export function indexThreadPullRequestStatuses(
+  threads: ReadonlyArray<{
+    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  }>,
+  previous: ThreadPullRequestStatuses | null,
+): ThreadPullRequestStatuses {
+  const sources = threads.flatMap(({ pullRequests }) =>
+    pullRequests?.length ? [pullRequests] : [],
+  );
+  if (
+    previous?.sources.length === sources.length &&
+    sources.every((links, index) => links === previous.sources[index])
+  )
+    return previous;
+  const statuses = new Map<string, ObservedPullRequestStatus>();
+  for (const links of sources) {
+    for (const link of visibleThreadPullRequests(links)) {
+      if (link.snapshot === null) continue;
+      const key = threadPullRequestKeyOf(link);
       const saved = savedPullRequestStatus(link.snapshot);
-      if (newest === undefined || comparePullRequestSummaries(newest, saved) > 0) newest = saved;
+      const newest = statuses.get(key);
+      if (newest === undefined || comparePullRequestSummaries(newest, saved) > 0)
+        statuses.set(key, saved);
     }
   }
-  return newest;
+  return { sources, statuses };
 }
 
 type PullRequestDraftStatus = Pick<
@@ -563,7 +572,12 @@ type PullRequestDraftStatus = Pick<
   "state" | "isDraft" | "updatedAt" | "observedAt"
 >;
 
-/** A reading held by a list, a hover card or storage can predate what is known by now. */
+const redraftedReadings = new WeakMap<object, { readonly isDraft?: boolean | undefined }>();
+
+/**
+ * A reading held by a list, a hover card or storage can predate what is known by now. The same
+ * reading gives the same object, so list rows can be compared by identity.
+ */
 export function withNewerPullRequestDraft<
   T extends Omit<PullRequestDraftStatus, "updatedAt"> & { readonly updatedAt?: string | undefined },
 >(shown: T, newest: PullRequestDraftStatus | null | undefined): T {
@@ -574,12 +588,17 @@ export function withNewerPullRequestDraft<
     newest.state !== "open"
   )
     return shown;
-  // A preview without a host date is ordered by read time, and one without either by nothing.
-  if (shown.updatedAt === undefined && shown.observedAt === undefined) return shown;
+  // GitHub previews carry no host date, so read time orders them.
   const { state, updatedAt = newest.updatedAt, observedAt } = shown;
-  return comparePullRequestSummaries({ state, updatedAt, observedAt }, newest) > 0
-    ? { ...shown, isDraft: newest.isDraft }
-    : shown;
+  // Older servers send no read time, which leaves a same-dated reading unordered.
+  if (observedAt === undefined && Date.parse(updatedAt) === Date.parse(newest.updatedAt))
+    return shown;
+  if (!(comparePullRequestSummaries({ state, updatedAt, observedAt }, newest) > 0)) return shown;
+  const held = redraftedReadings.get(shown);
+  if (held?.isDraft === newest.isDraft) return held as T;
+  const redrafted = { ...shown, isDraft: newest.isDraft };
+  redraftedReadings.set(shown, redrafted);
+  return redrafted;
 }
 
 /**

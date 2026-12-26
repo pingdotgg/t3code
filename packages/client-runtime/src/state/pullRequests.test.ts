@@ -6,7 +6,7 @@ import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
-  newestThreadPullRequestStatus,
+  indexThreadPullRequestStatuses,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
@@ -638,7 +638,10 @@ it("orders same-dated Azure DevOps draft readings by when the host was read", ()
   expect(acted?.snapshot?.isDraft).toBe(false);
 
   const threads = [{ pullRequests: [saved(true, 5)] }, { pullRequests: [published] }];
-  const newest = newestThreadPullRequestStatus(published, threads, reading(true, 10));
+  const index = indexThreadPullRequestStatuses(threads, null);
+  const [newest] = index.statuses.values();
+  expect(index.statuses.size).toBe(1);
+  expect(indexThreadPullRequestStatuses([{}, ...threads], index)).toBe(index);
   expect(withNewerPullRequestDraft(reading(true, 10), newest).isDraft).toBe(false);
   expect(withNewerPullRequestDraft(reading(true, 30), newest).isDraft).toBe(true);
   // Hover card previews: GitHub's carry no host date, and older servers stamp nothing.

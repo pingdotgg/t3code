@@ -2,10 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   comparePullRequestSummaries,
-  newestThreadPullRequestStatus,
+  indexThreadPullRequestStatuses,
   type ObservedPullRequestStatus,
   pullRequestPendingEditsFor,
   reconcileThreadPullRequestSnapshots,
+  type ThreadPullRequestStatuses,
   withNewerPullRequestDraft,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
@@ -108,20 +109,53 @@ export function useReconciledThreadPullRequests(
   return useAtomValue(pullRequestObservationsAtom, select);
 }
 
+type Read = <A>(atom: Atom.Atom<A>) => A;
+
+const NO_THREADS: ReadonlyArray<never> = [];
+const shellThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const { snapshot } = get(environmentShell.stateValueAtom(environmentId));
+    return Option.isSome(snapshot) ? snapshot.value.threads : NO_THREADS;
+  }),
+);
+const savedPullRequestStatusesAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    indexThreadPullRequestStatuses(
+      get(shellThreadsAtom(environmentId)),
+      Option.getOrNull(get.self<ThreadPullRequestStatuses>()),
+    ),
+  ).pipe(Atom.setIdleTTL(5 * 60_000)),
+);
+
 /** The newest status held for the pull request at `url`: a thread's saved link or a host answer. */
 function newestKnownPullRequestStatus(
+  read: Read,
   environmentId: EnvironmentId,
   url: string,
 ): ObservedPullRequestStatus | undefined {
   const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
   if (link === undefined) return undefined;
-  const shell = Option.getOrUndefined(
-    appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot,
+  const saved = read(savedPullRequestStatusesAtom(environmentId)).statuses.get(
+    threadPullRequestKeyOf(link),
   );
-  return newestThreadPullRequestStatus(
-    link,
-    shell?.threads ?? [],
-    appAtomRegistry.get(pullRequestObservationsAtom).get(observationKey(environmentId, link)),
+  const observed = read(pullRequestObservationsAtom).get(observationKey(environmentId, link));
+  if (saved === undefined || observed === undefined) return saved ?? observed;
+  return comparePullRequestSummaries(saved, observed) >= 0 ? observed : saved;
+}
+
+/** Held list rows with the draft flag of a newer saved link or host answer. */
+export function withKnownPullRequestDrafts<Entry extends PullRequestListEntry>(
+  read: Read,
+  environmentId: EnvironmentId,
+  entries: ReadonlyArray<Entry>,
+): ReadonlyArray<Entry> {
+  return entries.map((entry) =>
+    entry.state === "open"
+      ? withNewerPullRequestDraft(
+          entry,
+          newestKnownPullRequestStatus(read, environmentId, entry.url),
+        )
+      : entry,
   );
 }
 
@@ -138,9 +172,12 @@ export function useNewerPullRequestDraft<
   detail: PullRequestDetail | null,
 ) {
   const url = (detail ?? seed)?.url;
-  // Looked up once per pull request, as this walks every thread. A later detail is newer anyway.
+  // Read once per pull request: a subscription would follow every thread while the screen is open.
   const known = useMemo(
-    () => (url === undefined ? undefined : newestKnownPullRequestStatus(environmentId, url)),
+    () =>
+      url === undefined
+        ? undefined
+        : newestKnownPullRequestStatus((atom) => appAtomRegistry.get(atom), environmentId, url),
     [environmentId, url],
   );
   const edits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));

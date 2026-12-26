@@ -9,7 +9,23 @@ import { expect, it, vi } from "vite-plus/test";
 type ListOverride = (
   input: PullRequestListInput,
 ) => Partial<PullRequestListResult> | Promise<Partial<PullRequestListResult>>;
-const mocks = vi.hoisted(() => ({ failPage: false, onList: null as ListOverride | null }));
+const mocks = vi.hoisted(() => ({
+  failPage: false,
+  onList: null as ListOverride | null,
+  threads: [] as ReadonlyArray<unknown>,
+}));
+
+vi.mock("../../state/shell", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const Option = await import("effect/Option");
+  return {
+    environmentShell: {
+      stateValueAtom: Atom.family((_environmentId: string) =>
+        Atom.make(() => ({ snapshot: Option.some({ threads: mocks.threads }) })),
+      ),
+    },
+  };
+});
 
 vi.mock("../../connection/catalog", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -76,14 +92,18 @@ vi.mock("../../state/pull-requests", async () => {
 import { composerPullRequests } from "../../state/pull-requests";
 import { usePullRequestList } from "./usePullRequestList";
 
-function setup(ids: readonly string[], onList: ListOverride | null = null) {
+function setup(
+  ids: readonly string[],
+  onList: ListOverride | null = null,
+  filters?: PullRequestListInput["filters"],
+) {
   mocks.failPage = false;
   mocks.onList = onList;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
   const targets = ids.map((id) => ({
     environmentId: EnvironmentId.make(id),
-    input: { state: "open" as const },
+    input: { state: "open" as const, ...(filters && { filters }) },
   }));
   let latest: ReturnType<typeof usePullRequestList>;
   function Probe() {
@@ -142,4 +162,54 @@ it("keeps load-more failures retryable", async () => {
   expect(probe.latest.loadMoreError).toBeNull();
   expect(probe.latest.hasMore).toBe(false);
   expect(probe.latest.continued).toBe(true);
+});
+
+it("shows a held draft as published, and drops it from drafts only, once a thread saved that", async () => {
+  const updatedAt = "2026-09-10T00:00:00.000Z";
+  const url = "https://dev.azure.com/acme/tools/_git/widget/pullrequest/42";
+  const row = {
+    projectId: "project",
+    host: "dev.azure.com",
+    repository: "widget",
+    number: 42,
+    title: "Improve widget",
+    url,
+    state: "open",
+    isDraft: true,
+    updatedAt,
+    observedAt: Date.parse(updatedAt) + 10_000,
+    additions: 1,
+    deletions: 1,
+    labels: [],
+  } as unknown as PullRequestListResult["entries"][number];
+  mocks.threads = [
+    {
+      pullRequests: [
+        {
+          host: "dev.azure.com",
+          repository: "acme/tools/_git/widget",
+          number: 42,
+          url,
+          source: "manual",
+          snapshot: {
+            state: "open",
+            isDraft: false,
+            title: row.title,
+            updatedAt,
+            syncedAt: "2026-09-10T00:00:20.000Z",
+          },
+        },
+      ],
+    },
+  ];
+  try {
+    using all = setup(["saved"], () => ({ entries: [row] }));
+    await act(async () => {});
+    expect(all.latest.data.entries.map((entry) => entry.isDraft)).toEqual([false]);
+    using drafts = setup(["saved"], () => ({ entries: [row] }), { draft: "only" });
+    await act(async () => {});
+    expect(drafts.latest.data.entries).toEqual([]);
+  } finally {
+    mocks.threads = [];
+  }
 });

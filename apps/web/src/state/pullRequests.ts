@@ -13,6 +13,7 @@ import {
   comparePullRequestSummaries,
   createLinkedPullRequestSummaryAtomFamily,
   newestPullRequestSummary,
+  withNewerPullRequestDraft,
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
   pullRequestPendingEditsFor,
@@ -267,6 +268,31 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
     bySummary.set(summary, row);
   }
   return row;
+}
+
+/** A held row with the draft flag of a newer saved link or host answer, unless an edit sets it. */
+export function withKnownDraft<Entry extends PullRequestListEntry>(
+  get: <A>(atom: Atom.Atom<A>) => A,
+  environmentId: EnvironmentId,
+  entry: Entry,
+): Entry {
+  if (entry.state !== "open") return entry;
+  const reference = entry.repository.includes("/")
+    ? entry
+    : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
+  const known = withNewerPullRequestDraft(
+    entry,
+    newestPullRequestSummary(
+      get(savedPullRequestSummariesAtom).summaries.get(
+        savedPullRequestKey(environmentId, reference),
+      ) ?? null,
+      get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference))) ?? null,
+    ),
+  );
+  return known !== entry &&
+    get(pullRequestPendingEditsFor(environmentId, entry)).some((edit) => edit.isDraft !== undefined)
+    ? entry
+    : known;
 }
 
 export function observePullRequestChecks(
