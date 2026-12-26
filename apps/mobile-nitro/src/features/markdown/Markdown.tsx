@@ -93,7 +93,9 @@ function preparedForRenderer(
     preparedText,
     fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
     mathJson:
-      Platform.OS === "android" && variant !== "userBubble" ? androidMathJson(preparedText) : "",
+      Platform.OS === "android" && variant !== "userBubble"
+        ? androidMathJson(nativeMarkdown(preparedText))
+        : "",
   };
 }
 
