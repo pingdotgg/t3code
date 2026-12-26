@@ -2,7 +2,6 @@ import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import { mixedSwitchNote } from "@t3tools/client-runtime/scoped-switch";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
@@ -349,23 +348,13 @@ function WorkflowsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { targets } = useSettingsScope();
   const gt = useGT();
-  const m = useMessages();
-  // A project's checkouts on one environment share its value and count once.
-  const environments = new Map(
-    targets.map(({ environmentId, label, settings }) => [
-      environmentId,
-      { label, on: settings.workflowsEnabled },
-    ]),
-  );
   return (
     <SettingsRow
       serverScoped
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
       description={gt`Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
-      status={mixedSwitchNote([...environments.values()], m)}
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}

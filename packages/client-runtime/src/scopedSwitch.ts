@@ -1,3 +1,4 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import type { MatrixEnvironment } from "./environmentMatrix.ts";
@@ -78,7 +79,7 @@ export function scopedSwitch<Environment extends MatrixEnvironment>(
 }
 
 /** What a mixed switch says: the one that differs, or how many have it on. Null when all agree. */
-export function mixedSwitchNote(
+function mixedSwitchNote(
   targets: ReadonlyArray<{ readonly label: string; readonly on: boolean }>,
   resolve: M,
 ): string | null {
@@ -88,4 +89,39 @@ export function mixedSwitchNote(
   if (off.length === 1) return resolve(msg`Mixed · off on ${{ environment: off[0]!.label }}`);
   if (on.length === 1) return resolve(msg`Mixed · on for ${{ environment: on[0]!.label }}`);
   return resolve(msg`Mixed · on for ${{ count: on.length }} of ${{ total: targets.length }}`);
+}
+
+/**
+ * What a settings row's mixed switch says. An environment counts once while its checkouts agree;
+ * where they differ, each is named by its folder.
+ */
+export function mixedSettingNote(
+  targets: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId | null;
+    readonly label: string;
+    readonly on: boolean;
+  }>,
+  checkouts: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly id: ProjectId;
+    readonly workspaceRoot: string;
+  }>,
+  resolve: M,
+): string | null {
+  return mixedSwitchNote(
+    targets.flatMap((target) => {
+      const { environmentId, projectId, label, on } = target;
+      const siblings = targets.filter((entry) => entry.environmentId === environmentId);
+      if (siblings.every((entry) => entry.on === on)) return siblings[0] === target ? [target] : [];
+      const folder = checkouts
+        .find((entry) => entry.environmentId === environmentId && entry.id === projectId)
+        ?.workspaceRoot.split(/[\\/]/)
+        .filter(Boolean)
+        .slice(-2)
+        .join("/");
+      return [{ label: folder ? `${label} · ${folder}` : label, on }];
+    }),
+    resolve,
+  );
 }

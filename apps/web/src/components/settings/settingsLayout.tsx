@@ -1,5 +1,6 @@
 import { SETTINGS_ROW_DIVIDERS, SettingsGroup } from "./SettingsGroup";
 import { textDirection } from "../../textDirection";
+import { mixedSettingNote } from "@t3tools/client-runtime/scoped-switch";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettings } from "@t3tools/contracts/settings";
@@ -7,7 +8,7 @@ import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/envi
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   createContext,
@@ -33,6 +34,7 @@ import {
   isProjectScopedSettingKey,
   listProjectOverrides,
   overrideChangesField,
+  pickSettingField,
   type ProjectOverrideEntry,
   type ScopedSettingsTarget,
   scopedSettingsAreMixed,
@@ -504,7 +506,19 @@ export function SettingsRow({
           : {})}
       />
     ) : null;
-  const renderedStatus = status;
+  const switchKey = settingKeys.length === 1 ? settingKeys[0] : undefined;
+  const switchValue = (settings: ServerSettings) =>
+    switchKey === undefined ? undefined : pickSettingField(settings[switchKey], settingField);
+  const isMixedSwitch =
+    mixed &&
+    serverScoped &&
+    context !== null &&
+    context.targets.every((target) => typeof switchValue(target.settings) === "boolean");
+  const renderedStatus =
+    status ??
+    (isMixedSwitch ? (
+      <MixedSwitchNote isOn={(settings) => switchValue(settings) === true} />
+    ) : null);
 
   return (
     <div
@@ -566,6 +580,21 @@ export function SettingsRow({
         children
       )}
     </div>
+  );
+}
+
+/** Says where a mixed switch differs. `SettingsRow` shows it for a setting that is a boolean. */
+export function MixedSwitchNote({ isOn }: { isOn: (settings: ServerSettings) => boolean }) {
+  const gt = useGT();
+  const m = useMessages();
+  const context = useOptionalSettingsScope();
+  if (context === null) return null;
+  return (
+    mixedSettingNote(
+      context.targets.map((target) => ({ ...target, on: isOn(target.settings) })),
+      context.scope.members,
+      m,
+    ) ?? gt`Mixed across selected environments`
   );
 }
 

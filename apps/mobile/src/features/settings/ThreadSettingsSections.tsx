@@ -29,6 +29,7 @@ import {
   managedSettingReason,
   resolveMobileSettingsTargets,
   uniformMobileSetting,
+  withMixedNote,
 } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
@@ -190,7 +191,13 @@ export function AutoSettleSettingsRows(props: {
           <SettingsSwitchRow
             icon="clock"
             label={gt`Resume after usage limits`}
-            subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
+            subtitle={withMixedNote(
+              gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`,
+              "autoResumeLimitedThreads",
+              displayTargets,
+              projectMembers ?? [],
+              m,
+            )}
             value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
             disabled={disabledFor("autoResumeLimitedThreads")}
             onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
@@ -198,7 +205,13 @@ export function AutoSettleSettingsRows(props: {
           <SettingsSwitchRow
             icon="clock"
             label={gt`Snooze until limits reset`}
-            subtitle={gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
+            subtitle={withMixedNote(
+              gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`,
+              "snoozeLimitedThreads",
+              displayTargets,
+              projectMembers ?? [],
+              m,
+            )}
             value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
