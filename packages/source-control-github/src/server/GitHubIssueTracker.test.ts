@@ -49,6 +49,7 @@ const DETAIL_RESPONSE = JSON.stringify({
               body: "Repro attached.",
               createdAt: "2026-07-02T00:00:00Z",
               url: "https://github.com/acme/web/issues/42#issuecomment-1",
+              isMinimized: false,
               reactionGroups: [
                 {
                   content: "THUMBS_UP",
@@ -68,6 +69,20 @@ const DETAIL_RESPONSE = JSON.stringify({
                   named: { nodes: [] },
                 },
               ],
+            },
+            {
+              __typename: "IssueComment",
+              id: "IC_2",
+              author: {
+                __typename: "User",
+                login: "spammer",
+                avatarUrl: "https://avatars/spammer",
+              },
+              body: "Buy followers.",
+              createdAt: "2026-07-02T01:00:00Z",
+              url: "https://github.com/acme/web/issues/42#issuecomment-2",
+              isMinimized: true,
+              reactionGroups: [],
             },
           ],
         },
@@ -857,6 +872,8 @@ body:
         },
         commentsCursor: "Y3Vyc29y",
       });
+      // A comment a maintainer hid on GitHub does not reach readers or agents.
+      expect(issue.comments.map((comment) => comment.id)).toEqual(["IC_1"]);
       // The viewer is left out of `actors` and shown as "You"; an empty group is dropped.
       expect(issue.comments[0]?.reactions).toEqual([
         { content: "thumbs-up", count: 2, actors: ["theo"], viewerHasReacted: true },

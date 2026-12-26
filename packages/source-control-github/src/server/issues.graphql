@@ -146,6 +146,7 @@ fragment IssueDetailFields on Issue {
       body
       createdAt
       url
+      isMinimized
       reactionGroups @include(if: $page) {
         ...PageReactionGroup
       }
@@ -314,6 +315,7 @@ query IssueComments($owner: String!, $name: String!, $number: Int!, $cursor: Str
           body
           createdAt
           url
+          isMinimized
           ...Reactions
           ...Reactors
         }
