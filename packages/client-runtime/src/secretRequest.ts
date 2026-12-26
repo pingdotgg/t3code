@@ -699,3 +699,47 @@ export function pastedSecretsInEdit(previous: string, next: string) {
   const paste = detectPastedSecrets(next.slice(start, end));
   return paste === null ? null : { start, end, ...paste };
 }
+
+/** What a pending card holds before Save, so it survives the card leaving the screen. */
+export interface SecretRequestDraft {
+  readonly values: Readonly<Record<string, string>>;
+  readonly reference: string;
+  readonly sourceId: SecretProviderId | null;
+}
+
+const EMPTY_SECRET_REQUEST_DRAFT: SecretRequestDraft = {
+  values: {},
+  reference: "",
+  sourceId: null,
+};
+
+// Memory only: typed secrets must never reach storage, logs or the wire before Save.
+const secretRequestDrafts = new Map<string, SecretRequestDraft>();
+
+export const secretRequestDraftKey = (
+  environmentId: string,
+  item: Pick<SecretRequestItem, "threadId" | "id">,
+) => `${environmentId}\u0000${item.threadId}\u0000${item.id}`;
+
+export const readSecretRequestDraft = (key: string): SecretRequestDraft =>
+  secretRequestDrafts.get(key) ?? EMPTY_SECRET_REQUEST_DRAFT;
+
+export function writeSecretRequestDraft(key: string, draft: SecretRequestDraft): void {
+  const empty =
+    draft.reference === "" &&
+    draft.sourceId === null &&
+    Object.values(draft.values).every((value) => value === "");
+  if (empty) secretRequestDrafts.delete(key);
+  else secretRequestDrafts.set(key, draft);
+}
+
+export function clearSecretRequestDraft(key: string): void {
+  secretRequestDrafts.delete(key);
+}
+
+export function clearSecretRequestDraftsEnvironment(environmentId: string): void {
+  const prefix = `${environmentId}\u0000`;
+  for (const key of secretRequestDrafts.keys()) {
+    if (key.startsWith(prefix)) secretRequestDrafts.delete(key);
+  }
+}

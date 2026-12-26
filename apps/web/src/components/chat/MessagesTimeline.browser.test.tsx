@@ -3280,3 +3280,64 @@ it("fills a secret request field that holds only whitespace from a composer past
   expect(filled).toBe(true);
   expect(input.value).toBe("sk-test-dummy-value");
 });
+
+it("keeps what was typed in a secret request card after another thread is opened", async () => {
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const item = {
+    id: TurnItemId.make("secret-draft-1"),
+    threadId: ThreadId.make("thread-secret-draft"),
+    runId: RunId.make("run-1"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "running" as const,
+    title: null,
+    startedAt: at,
+    completedAt: null,
+    updatedAt: at,
+    type: "secret_request" as const,
+    label: "DEPLOY_TOKEN",
+    reason: "Needed to deploy.",
+    secretStatus: "pending" as const,
+  };
+  const secretInput = () => {
+    const input = document.querySelector<HTMLInputElement>('input[type="password"]');
+    if (!input) throw new Error("expected secret input");
+    return input;
+  };
+
+  {
+    await using _screen = await render(
+      <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,
+      { router: false },
+    );
+    await userEvent.type(secretInput(), "half-typed");
+  }
+  {
+    // The thread's timeline unmounted and mounted again, as switching threads does.
+    await using _screen = await render(
+      <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,
+      { router: false },
+    );
+    expect(secretInput().value).toBe("half-typed");
+  }
+  {
+    await using _screen = await render(
+      <SecretRequestCard
+        environmentId={ENVIRONMENT_ID}
+        item={{ ...item, secretStatus: "declined" as const }}
+        visibility="local"
+      />,
+      { router: false },
+    );
+  }
+  // Once the request is answered anywhere, nothing typed for it is kept.
+  await using _screen = await render(
+    <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,
+    { router: false },
+  );
+  expect(secretInput().value).toBe("");
+});

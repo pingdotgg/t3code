@@ -17,6 +17,10 @@ import {
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   configuredSecretSources,
+  clearSecretRequestDraftsEnvironment,
+  readSecretRequestDraft,
+  secretRequestDraftKey,
+  writeSecretRequestDraft,
 } from "./secretRequest.ts";
 
 describe("secretRequestDisplay", () => {
@@ -403,5 +407,21 @@ describe("saving an entry with a secret", () => {
     const saved = { url, secret: reference };
     expect(secretForUrlOrSaved(saved, url, "").value).toEqual(reference);
     expect(secretForUrlOrSaved(saved, moved, "")).toMatchObject({ value: "", leftBehind: true });
+  });
+});
+
+describe("secret request drafts", () => {
+  it("drops an environment's typed values when that environment is removed", () => {
+    const item = { threadId: ThreadId.make("thread"), id: TurnItemId.make("request") };
+    const removed = secretRequestDraftKey("env-a", item);
+    const kept = secretRequestDraftKey("env-b", item);
+    const draft = { values: { token: "typed" }, reference: "", sourceId: null };
+    writeSecretRequestDraft(removed, draft);
+    writeSecretRequestDraft(kept, draft);
+
+    clearSecretRequestDraftsEnvironment("env-a");
+
+    expect(readSecretRequestDraft(removed).values).toEqual({});
+    expect(readSecretRequestDraft(kept).values).toEqual({ token: "typed" });
   });
 });
