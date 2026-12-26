@@ -55,6 +55,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { savePatch } from "../../mcp/toolkits/pullRequests/patchFile.ts";
 import { openCode2ReplayAdapter } from "./OpenCode2Adapter.testkit.ts";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
@@ -2205,6 +2206,40 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       // Were the shared folder saved for the session, the next expected frame would not match.
       yield* turn.respond({ requestId: request.id, decision: "acceptForSession" });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  it.effect("reads the diff pull_request_read saved without asking", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-diff-" });
+      const path = yield* savePatch(attachmentsDir, "acme-app-1-abc.patch", "diff --git a/a b/a\n");
+      const folder = `${attachmentsDir}/pull-request-diffs/*`;
+      const t = toolOf(SESSION, "call_diff");
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          ev("session.tool.input.started", { ...t, name: "read" }),
+          ev("session.tool.called", { ...t, name: "read", input: { path }, executed: false }),
+          ev("permission.asked", {
+            id: "per_diff",
+            sessionID: SESSION,
+            action: "external_directory",
+            resources: [folder],
+            save: [folder],
+            source: { type: "tool", messageID: "msg_assistant", id: t.id },
+          }),
+          ...permReply("per_diff"),
+          execOk(),
+        ],
+        { supervised: true, attachmentsDir },
+      );
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      const outcome = yield* Effect.raceFirst(
+        turn.awaitRequest().pipe(Effect.map((r) => `asked ${r.nativeRequestRef?.nativeId}`)),
+        turn.awaitTerminal().pipe(Effect.map((r) => r.status)),
+      );
+      assert.equal(outcome, "completed");
     }),
   );
 
