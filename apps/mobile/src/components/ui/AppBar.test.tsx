@@ -25,12 +25,16 @@ vi.mock("../../native/StackHeader", () => ({
   useScreenOptionsWriter: () => null,
 }));
 vi.mock("./Toolbar", () => {
-  const Toolbar = () => null;
+  const Toolbar = (props: { readonly children?: ReactNode }) => props.children;
   return { Toolbar: Object.assign(Toolbar, { Button: () => null, Custom: () => null }) };
 });
 vi.mock("./AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("./nativeHeaderMenu.ios", () => ({ createNativeHeaderMenu: () => null }));
-vi.mock("./ScreenHeaderButton", () => ({ ScreenHeaderButton: () => null }));
+vi.mock("./ScreenHeaderButton", () => ({
+  ScreenHeaderButton: (props: { readonly accessibilityLabel: string }) => (
+    <button type="button" aria-label={props.accessibilityLabel} />
+  ),
+}));
 vi.mock("./useControlTheme", () => ({ useControlTheme: () => ({ colors: {} }) }));
 vi.mock("../../native/NativeWorkspaceColumns", () => ({
   useNativeWorkspaceColumnsSupported: () => false,
@@ -78,4 +82,30 @@ it("turns swipe-back on again when a guarded form has nothing left to lose", () 
 
   render(false);
   expect(header.options).toMatchObject({ gestureEnabled: true, headerBackVisible: true });
+});
+
+it("keeps an overflow-only action out of the toolbar buttons", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const appBarRoot = createRoot(container);
+  root = appBarRoot;
+  act(() =>
+    appBarRoot.render(
+      <AppBar
+        title="Thread"
+        actions={[
+          { accessibilityLabel: "Open files", icon: "folder", onPress: () => {} },
+          {
+            accessibilityLabel: "Open in Devin",
+            icon: "desktopcomputer",
+            overflowOnly: true,
+            onPress: () => {},
+          },
+        ]}
+      />,
+    ),
+  );
+
+  const buttons = [...container.querySelectorAll("button")];
+  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(["Open files"]);
 });
