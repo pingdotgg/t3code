@@ -2,6 +2,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
@@ -40,6 +41,18 @@ vi.mock(import("../state/shell"), async (original) => {
     environmentShell: {
       ...actual.environmentShell,
       stateValueAtom: ((id: string) => shellAtom(id)) as never,
+    },
+  };
+});
+vi.mock(import("../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      agentAlerts: ((target: { environmentId: string }) =>
+        alertAtom(target.environmentId)) as never,
+      configValueAtom: ((id: string) => configAtom(id)) as never,
     },
   };
 });
@@ -108,6 +121,11 @@ import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
+const alertAtom = Atom.family((_id: string) => Atom.make<unknown>(AsyncResult.initial()));
+// Only "one" runs a server that serves agent alerts.
+const configAtom = Atom.family((id: string) =>
+  Atom.make<unknown>({ environment: { capabilities: id === "one" ? { agentAlerts: true } : {} } }),
+);
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
@@ -151,6 +169,8 @@ const thread = {
   pendingRequestId: "request-1",
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
+  quiet: false,
+  lastVisitedAt: null as DateTime.Utc | null,
 };
 let focused = false;
 let visibility = "visible";
@@ -200,13 +220,14 @@ function toV2ThreadShell(input: typeof thread) {
     updatedAt: SHELL_NOW,
     latestRunRequestedAt: SHELL_NOW,
     latestRunStartedAt: SHELL_NOW,
+    latestRunQuiet: input.quiet,
     latestRunCompletedAt: latestTurn.completedAt
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
     archivedAt: input.archivedAt ? DateTime.makeUnsafe(input.archivedAt) : null,
     settledOverride: null,
     settledAt: null,
-    lastVisitedAt: null,
+    lastVisitedAt: input.lastVisitedAt,
     deletedAt: null,
   };
 }
@@ -266,6 +287,9 @@ function setup() {
       stack.defer(startThreadNotifications(testRegistry, router));
     },
     setEnvironmentIds: (ids: ReadonlyArray<string>) => testRegistry.set(environmentIdsAtom, ids),
+    // The stream never ends, so its atom marks every alert as waiting for more.
+    alert: (environmentId: string, alert: { id: string; threadId: string; body: string }) =>
+      testRegistry.set(alertAtom(environmentId), AsyncResult.success(alert, { waiting: true })),
     openThread: (environmentId: string, threadId: string) => {
       route.params = { environmentId, threadId };
       for (const listener of routeListeners) listener();
@@ -627,10 +651,12 @@ it("notifies when a side chat finishes", async () => {
   app.start();
   // Its requests notify through the parent, so only the result is its own.
   state.shells.set("one", sideChat(thread.latestTurn, true));
-  state.shells.set(
-    "one",
-    sideChat({ turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" }),
-  );
+  const completed = sideChat({
+    turnId: "turn",
+    state: "completed",
+    completedAt: "2026-09-13T07:00:01.000Z",
+  });
+  state.shells.set("one", completed);
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent[0]?.title).toBe("Thread completed");
   expect(TestNotification.sent[0]?.options.body).toBe("Side question");
@@ -639,6 +665,93 @@ it("notifies when a side chat finishes", async () => {
     to: "/$environmentId/$threadId",
     params: { environmentId: EnvironmentId.make("one"), threadId: "parent" },
   });
+
+  // A side chat can also arrive already at rest, after the alert for its last turn.
+  state.shells.set("one", shell({ id: "parent" }));
+  app.alert("one", { id: "late", threadId: "side-chat", body: "Job finished" });
+  state.shells.set("one", completed);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(TestNotification.sent[1]?.options.body).toBe("Job finished");
+});
+
+it("shows an agent's alert once as a desktop notification that opens its thread", async () => {
+  await using app = setup();
+  // Left in the atom by an earlier subscription.
+  app.alert("one", { id: "tool-0", threadId: "thread", body: "already shown" });
+  state.shells.set("one", { ...shell(), status: "synchronizing" });
+  app.start();
+  const alert = { id: "tool-1", threadId: "thread", body: "fleet.lock stuck" };
+  app.alert("one", alert);
+  expect(TestNotification.sent).toEqual([]);
+  // A scheduled run whose only reply was the alert completes quietly while the shell syncs.
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+      quiet: true,
+    }),
+  );
+  // A reconnect replays the last alert the stream held.
+  app.alert("one", { ...alert });
+  app.alert("one", { ...alert, id: "tool-1b", body: "another alert" });
+  app.alert("one", { ...alert });
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  app.alert("one", { ...alert, id: "tool-2", threadId: "gone" });
+  // An older server must never receive an alert subscription.
+  expect(registry.getNodes().has(alertAtom("two"))).toBe(false);
+  state.shells.set("one", shell({ archivedAt: "2026-09-13T07:00:00.000Z" }));
+  app.alert("one", { ...alert, id: "tool-4" });
+
+  expect(TestNotification.sent.map(({ title, options }) => [title, options.body])).toEqual([
+    ["Test thread", "fleet.lock stuck"],
+    ["Test thread", "another alert"],
+  ]);
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+  expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "thread" },
+  });
+});
+
+it("skips a buffered alert read on another client during shell sync", async () => {
+  await using app = setup();
+  app.start();
+  state.shells.set("one", { ...shell(), status: "synchronizing" });
+  app.alert("one", { id: "before", threadId: "thread", body: "already read" });
+  state.shells.set("one", shell({ lastVisitedAt: SHELL_NOW }));
+  app.alert("one", { id: "after", threadId: "thread", body: "unread" });
+
+  await vi.waitFor(() =>
+    expect(TestNotification.sent.map((n) => n.options.body)).toContain("unread"),
+  );
+  expect(TestNotification.sent.map((n) => n.options.body)).toEqual(["unread"]);
+});
+
+it("keeps an agent's alert on screen when its thread then completes", async () => {
+  await using app = setup();
+  state.shells.set("one", shell({ id: "other" }));
+  app.start();
+  // The alert stream can beat the batched shell update that adds its thread.
+  const alert = { id: "tool-1", threadId: "thread", body: "fleet.lock stuck" };
+  app.alert("one", alert);
+  state.shells.set("one", shell({ id: "other" }));
+  app.alert("one", { ...alert });
+  state.shells.set("one", shell());
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+    }),
+  );
+
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual([
+    "Test thread",
+    "Thread completed",
+  ]);
+  expect(TestNotification.sent[0]!.close).not.toHaveBeenCalled();
 });
 
 it.each(["macOS notification", "toast"])(
