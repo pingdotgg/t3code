@@ -6,6 +6,9 @@ name: Agent Context Budget
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - apps/server/src/provider/agentContextBudget.json
+      - .github/workflows/agent-context-budget.yml
 
 permissions:
   contents: read
