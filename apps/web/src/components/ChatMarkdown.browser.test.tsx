@@ -805,6 +805,80 @@ describe("ChatMarkdown details", () => {
     await expect.element(screen.getByText("Hidden two")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Second" })).toHaveFocus();
   });
+
+  it("rotates only the disclosure chevron and not inline SVGs inside summary", async () => {
+    setup();
+    settingsOverrides.mathRenderingEnabled = true;
+
+    const summaryContent =
+      "Formula $E = mc^2$, file `src/index.ts`, and [GitHub](https://github.com/pingdotgg/t3code)";
+    const markdown = [
+      `<details open>\n<summary>\n\nLTR open: ${summaryContent}\n\n</summary>\n\nLTR open body\n\n</details>`,
+      `<details open dir="rtl">\n<summary>\n\nRTL open: ${summaryContent}\n\n</summary>\n\nRTL open body\n\n</details>`,
+      `<details dir="rtl">\n<summary>\n\nRTL closed: ${summaryContent}\n\n</summary>\n\nRTL body\n\n</details>`,
+      `<details>\n<summary>\n\nLTR closed: ${summaryContent}\n\n</summary>\n\nLTR closed body\n\n</details>`,
+    ].join("\n\n");
+
+    await using screen = await render(<ChatMarkdown cwd="/tmp/project" text={markdown} />);
+
+    const triggers = [
+      ...screen.container.querySelectorAll<HTMLButtonElement>("[data-markdown-details-summary]"),
+    ];
+    expect(triggers).toHaveLength(4);
+
+    const expectRotation = (trigger: HTMLButtonElement, expectedChevronRotate: string) => {
+      const chevron = trigger.querySelector<SVGSVGElement>(":scope > svg");
+      expect(chevron).not.toBeNull();
+      const summaryContainer = trigger.querySelector(":scope > span");
+      expect(summaryContainer).not.toBeNull();
+      const summarySvgs = [...summaryContainer!.querySelectorAll<SVGSVGElement>("svg")];
+      // Inline math SVG + file chip icon SVG + GitHub brand icon SVG.
+      expect(summarySvgs.length).toBeGreaterThanOrEqual(3);
+
+      expect(getComputedStyle(chevron!).rotate).toBe(expectedChevronRotate);
+      for (const svg of summarySvgs) {
+        const style = getComputedStyle(svg);
+        expect(style.rotate).toBe("none");
+        expect(style.transform).toBe("none");
+      }
+    };
+
+    const [ltrOpen, rtlOpen, rtlToggle, ltrClosed] = triggers as [
+      HTMLButtonElement,
+      HTMLButtonElement,
+      HTMLButtonElement,
+      HTMLButtonElement,
+    ];
+
+    // 1. LTR expanded: chevron 90deg, summary SVGs upright.
+    expectRotation(ltrOpen, "90deg");
+
+    // 2. RTL expanded: chevron 90deg, summary SVGs upright.
+    expectRotation(rtlOpen, "90deg");
+
+    // 3. RTL collapsed (placeholder button): chevron 180deg, summary SVGs upright.
+    expectRotation(rtlToggle, "180deg");
+
+    // 4. LTR collapsed control: chevron and summary SVGs upright.
+    expectRotation(ltrClosed, "none");
+
+    // Hover to arm Base UI CollapsibleTrigger on RTL while still collapsed: no rotation jump.
+    await userEvent.hover(rtlToggle);
+    const rtlArmed = screen.container.querySelectorAll<HTMLButtonElement>(
+      "[data-markdown-details-summary]",
+    )[2]!;
+    expectRotation(rtlArmed, "180deg");
+
+    // Click to expand RTL details: chevron transitions to 90deg while summary SVGs stay upright.
+    await userEvent.click(rtlArmed);
+    await expect.element(screen.getByText("RTL body")).toBeVisible();
+    await vi.waitFor(() => {
+      const rtlExpanded = screen.container.querySelectorAll<HTMLButtonElement>(
+        "[data-markdown-details-summary]",
+      )[2]!;
+      expectRotation(rtlExpanded, "90deg");
+    });
+  });
 });
 
 describe("ChatMarkdown streaming", () => {
