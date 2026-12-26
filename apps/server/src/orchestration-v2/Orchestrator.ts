@@ -18715,6 +18715,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const parentTurnItem = parentTask.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
       );
+      // Recovery reissues an unsent usage-limit resume. Retire the old attempt silently
+      // without recording a parent cancellation against the retry.
+      const recovery = childControls.thread.limitRecovery;
+      const retryingResume =
+        cancelledBeforeStart(childRun) &&
+        recovery?.autoResume === true &&
+        childRun.usageLimitContinuationOfRunId === recovery.runId;
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
         providerThreadId: childRun.providerThreadId,
@@ -18722,10 +18729,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         result: result.text,
         completedAt: now,
         updatedAt: now,
-        // The cancelling parent gets no wake, and the task records the run it settled from.
-        ...(cancelled
+        ...(cancelled ? { cancelledRunId: childRun.id } : {}),
+        ...(cancelled || retryingResume
           ? {
-              cancelledRunId: childRun.id,
               completionDelivery: { state: "disposed" as const, observedByRunId: null },
             }
           : {}),
