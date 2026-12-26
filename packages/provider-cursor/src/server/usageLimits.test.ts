@@ -74,6 +74,39 @@ describe("Cursor usage limits", () => {
         ],
       ]);
       expect(limits.windows[0]?.usedPercent).toBe(37);
+      expect(limits.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    }),
+  );
+
+  it.effect("produces the same credentialFingerprint for the same API key across exchanges", () =>
+    Effect.gen(function* () {
+      let exchangeCount = 0;
+      const run = (apiKey: string) =>
+        readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_API_KEY: apiKey }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(
+                    request.url.endsWith("/auth/exchange_user_api_key")
+                      ? { accessToken: `ephemeral-token-${++exchangeCount}` }
+                      : { planUsage: { totalPercentUsed: 19 } },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+      const first = yield* run("same-api-key");
+      const second = yield* run("same-api-key");
+      const other = yield* run("different-api-key");
+
+      expect(first.credentialFingerprint).toBeDefined();
+      expect(second.credentialFingerprint).toBe(first.credentialFingerprint);
+      expect(other.credentialFingerprint).not.toBe(first.credentialFingerprint);
     }),
   );
 

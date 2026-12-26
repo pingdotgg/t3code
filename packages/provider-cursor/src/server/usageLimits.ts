@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { CursorSettings } from "../settings.ts";
 import { CURSOR_USAGE_WINDOWS } from "@t3tools/shared/usageLimits";
@@ -75,6 +76,11 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
     ).replace(/\/$/, "");
     let token = environment.CURSOR_AUTH_TOKEN?.trim();
     const apiKey = environment.CURSOR_API_KEY?.trim();
+    const credentialSeed = token
+      ? `cursor-auth-token\0${endpoint}\0${token}`
+      : apiKey
+        ? `cursor-api-key\0${endpoint}\0${apiKey}`
+        : undefined;
     if (!token && apiKey) {
       if (endpoint !== DEFAULT_CURSOR_API_ENDPOINT) {
         return makeUnavailableUsageLimits({
@@ -100,7 +106,16 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
     const body = yield* HttpClientResponse.schemaBodyJson(CursorUsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
-    return cursorUsageResponseToLimits(body, checkedAt);
+    const limits = cursorUsageResponseToLimits(body, checkedAt);
+    if (!credentialSeed || limits.unavailable) {
+      return limits;
+    }
+    // Unkeyed hashes match across environments; random API keys/tokens resist offline guessing.
+    const credentialFingerprint = createHash("sha256").update(credentialSeed).digest("hex");
+    return {
+      ...limits,
+      credentialFingerprint,
+    };
   }).pipe(
     Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() =>
