@@ -107,6 +107,8 @@ function boundaryOverlap(previous: readonly string[], current: readonly string[]
   return lengths.at(-1) ?? 0;
 }
 
+const TEAM_MEMBERSHIP_DENIAL = "User is not a member of this team";
+
 /** Never forward the access token through a redirect. */
 const NO_REDIRECT: RequestInit = { redirect: "error" };
 
@@ -235,6 +237,21 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
                 ),
               );
             if (response.status === 401 || response.status === 403) {
+              // Cursor denies own-user team history to owners who are not members of that team,
+              // so the team has none to read. Every other rejection is a rejected sign-in.
+              if (
+                teamId !== undefined &&
+                (yield* response.text.pipe(Effect.orElseSucceed(() => ""))).includes(
+                  TEAM_MEMBERSHIP_DENIAL,
+                )
+              ) {
+                return {
+                  accountKey,
+                  records: [],
+                  missing: false,
+                  error: null,
+                } satisfies CursorAccountUsageReadResult;
+              }
               yield* Cache.invalidate(sessions, credentialSource.apiKey);
               return {
                 accountKey,

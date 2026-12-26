@@ -182,6 +182,43 @@ describe("Cursor account history", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("keeps personal and team history when one team denies its history", () =>
+    Effect.gen(function* () {
+      const accessToken = `header.${Buffer.from(JSON.stringify({ sub: "auth|demo" })).toString("base64url")}.signature`;
+      const result = yield* readAccountUsage(
+        { kind: "apiKey", apiKey: accessToken },
+        0,
+        1781000000000,
+        async ({ init }) => {
+          const body = JSON.parse(String(init.body));
+          if (body.teamId === 8) {
+            return Response.json(
+              { code: "unauthenticated", message: "User is not a member of this team" },
+              { status: 401 },
+            );
+          }
+          return Response.json({
+            totalUsageEventsCount: 1,
+            usageEventsDisplay: [
+              {
+                timestamp: "1780000000000",
+                model: "grok-4.7-high",
+                conversationId: `conversation-${body.teamId ?? "personal"}`,
+                tokenUsage: { inputTokens: 10 },
+              },
+            ],
+          });
+        },
+        { userId: 42, teamIds: [7, 8] },
+      );
+      assert.isNull(result.error);
+      assert.deepStrictEqual(result.records.map((row) => row.sessionId).sort(), [
+        "conversation-7",
+        "conversation-personal",
+      ]);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect.each([{ exp: undefined, lifetime: "5 minutes" }] as const)(
     "reuses discovery for $lifetime, invalidates rejected auth, and isolates API keys",
     ({ exp, lifetime }) =>
@@ -298,6 +335,17 @@ describe("Cursor account history", () => {
         assert.isNotNull(denied.error);
         assert.isFalse(denied.error?.includes(accessToken) ?? true);
         assert.deepStrictEqual(denied.records, []);
+        const teamDenied = yield* readAccountUsage(
+          credential,
+          0,
+          1781000000000,
+          async ({ init }) =>
+            JSON.parse(String(init.body)).teamId === undefined
+              ? Response.json({})
+              : new Response(null, { status: 401 }),
+          { userId: 42, teamIds: [7] },
+        );
+        assert.isNotNull(teamDenied.error);
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
