@@ -11721,6 +11721,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ),
                     mcpServerNames,
                   }),
+                  ...codexFullAccessLoad(threadInput.runtimePolicy),
                 });
               }
               const response = yield* ensureInitialized.pipe(
