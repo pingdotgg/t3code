@@ -443,6 +443,7 @@ export const PullRequestDetailPanel = Html.component({
         openTimelineGroups: savedTimelineGroups($.props.reference),
         codeCommit: null,
         revealLink: null,
+        codeFileReveal: null,
         picker: null,
         pickerQuery: "",
         pickerError: null,
@@ -843,6 +844,21 @@ export const PullRequestDetailPanel = Html.component({
         return step
           .evolve({ openTimelineGroups: open })
           .run(RememberTimelineGroups.make({ key: timelineKey($.props.reference), open }));
+      },
+      RevealedCodeFile: ($, { seq }) =>
+        $.model.codeFileReveal?.seq === seq
+          ? $.evolve({ codeFileReveal: { ...$.model.codeFileReveal, shown: true } })
+          : $,
+      // apps/web's openFileInCode: all commits, with the file shown once its page loads.
+      PressedOpenFileInCode: ($, { path }) => {
+        const step = $.evolve({
+          tab: "code",
+          codeCommit: null,
+          activityWanted: true,
+          revealLink: (link) => (link === null ? null : { ...link, shown: true }),
+          codeFileReveal: (reveal) => ({ seq: (reveal?.seq ?? 0) + 1, path, shown: false }),
+        });
+        return $.model.tab === "code" ? step : step.emit(Events.ChangedTab({ tab: "code" }));
       },
       // apps/web's handleTabIntent: a tab that shows the activity reads it ahead of the press.
       PointedAtTab: ($, { tab }) =>
@@ -1677,10 +1693,11 @@ export const PullRequestDetailPanel = Html.component({
         pendingReveal !== null && parsePullRequestAnchor(pendingReveal.url)?.kind === "diff"
           ? pendingReveal
           : null;
+      const fileReveal = model.codeFileReveal;
       const body =
         tab === "code"
           ? PullRequestCodeTab(h, {
-              key: `code:${detail.repository}#${detail.number}:${codeReveal?.seq ?? ""}`,
+              key: `code:${detail.repository}#${detail.number}:${codeReveal?.seq ?? ""}:${fileReveal?.seq ?? ""}`,
               props: {
                 reference: h.props.reference,
                 theme: h.props.theme,
@@ -1690,6 +1707,7 @@ export const PullRequestDetailPanel = Html.component({
                 commits: activity?.commits ?? [],
                 initialCommit: model.codeCommit,
                 ...(codeReveal === null ? {} : { revealUrl: codeReveal.url }),
+                ...(fileReveal === null || fileReveal.shown ? {} : { revealPath: fileReveal.path }),
                 changedFiles: detail.changedFiles,
                 reviewThreads: activity?.reviewThreads ?? [],
                 pendingComments: model.pendingComments,
@@ -1739,9 +1757,11 @@ export const PullRequestDetailPanel = Html.component({
                       request: event.request,
                     });
                   case "SettledReveal":
-                    return codeReveal === null
-                      ? undefined
-                      : Msg.RevealedLink({ seq: codeReveal.seq, group: null });
+                    return codeReveal !== null
+                      ? Msg.RevealedLink({ seq: codeReveal.seq, group: null })
+                      : fileReveal !== null && !fileReveal.shown
+                        ? Msg.RevealedCodeFile({ seq: fileReveal.seq })
+                        : undefined;
                 }
               },
             })

@@ -786,3 +786,21 @@ it.effect(
       ),
     ),
 );
+
+it.effect("a conversation's file location opens that file in the Code tab, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const path = "apps/web-effect/src/main.ts";
+    yield* play.click(row(142));
+    yield* play.click(HtmlLocator.role("button", { name: "Code" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Show file tree" }));
+    const treeRow = Locator.and(Locator.attr("role", "treeitem"), Locator.attr("title", path));
+    yield* play.expect(treeRow).toExist();
+    const current = Locator.and(treeRow, Locator.attr("aria-current", "true"));
+    yield* play.expect(current).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Summary" }));
+    yield* play.click(HtmlLocator.role("button", { name: `Open ${path}:2 in Code` }));
+    yield* play.expect(current).toExist();
+  }).pipe(Effect.provide(pullRequestsApp())),
+);

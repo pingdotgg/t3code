@@ -135,6 +135,8 @@ export const PullRequestCodeTabProps = Schema.Struct({
   initialCommit: Schema.optional(Schema.NullOr(Schema.String)),
   /** apps/web's revealUrl: a link to a changed file, shown once its diff page loads. */
   revealUrl: Schema.optional(Schema.String),
+  /** A changed file asked for by its path, as a remark's location opens it. */
+  revealPath: Schema.optional(Schema.String),
   /** The host's file count for the whole pull request, when it reports one. */
   changedFiles: Schema.optional(Schema.Number),
   reviewThreads: Schema.Array(PullRequestReviewThread),
@@ -751,7 +753,7 @@ export const PullRequestCodeTab = Html.component({
         posting: false,
         commentError: null,
         appliedRefresh: $.props.refreshToken ?? 0,
-        revealPending: $.props.revealUrl !== undefined,
+        revealPending: $.props.revealUrl !== undefined || $.props.revealPath !== undefined,
       }).run(loadDiff($.props, commit));
       return $.props.canMarkViewed
         ? step.run(LoadFilesViewed.make({ reference: $.props.reference }))
@@ -810,10 +812,16 @@ export const PullRequestCodeTab = Html.component({
           LoadWithheldFile.make({ reference: $.props.reference, commit, path }),
         );
         if ($.model.revealPending === true && !seeking) {
-          const path = revealedDiffPath(
-            $.props.revealUrl,
-            files.map((file) => file.path),
-          );
+          const { revealPath } = $.props;
+          const path =
+            revealPath === undefined
+              ? revealedDiffPath(
+                  $.props.revealUrl,
+                  files.map((file) => file.path),
+                )
+              : files.some((file) => file.path === revealPath)
+                ? revealPath
+                : null;
           if (path === null && nextCursor !== null) {
             return step
               .evolve({ loadingMore: true })
