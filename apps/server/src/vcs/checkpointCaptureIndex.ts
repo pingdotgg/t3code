@@ -761,7 +761,7 @@ export const make = (
       ],
       maxOutputBytes: 1,
       outputMode: "truncate",
-    }).pipe(Effect.map((result) => result.stdout.length > 0));
+    }).pipe(Effect.map((result) => result.stdoutTruncated));
 
   /** Keeps a published capture's index, hard-linked before anything else rewrote it, for the next. */
   const save = Effect.fn("GitVcsDriver.checkpoints.saveCaptureIndex")(
