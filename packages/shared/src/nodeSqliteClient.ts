@@ -784,7 +784,10 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
               waitForReply(replied, seen)
             ) {
               seen = Atomics.load(replied, 0);
-              takeReplies().forEach(onReply);
+              const taken = takeReplies();
+              taken.forEach(onReply);
+              // The rest of a large result arrives as events, so other tasks run between its batches.
+              if (taken.some((reply) => "rows" in reply && reply.more)) break;
             }
             return;
           }

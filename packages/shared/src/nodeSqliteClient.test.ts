@@ -85,6 +85,12 @@ vi.mock("node:worker_threads", async (importOriginal) => {
   return {
     ...actual,
     Worker: RecordedWorker,
+    // Replies come as events or are taken from the port; record both.
+    MessageChannel: function () {
+      const channel = new actual.MessageChannel();
+      channel.port1.on("message", (reply) => takenReplies.onReply(reply));
+      return channel;
+    },
     receiveMessageOnPort: (port: NodeWorkerThreads.MessagePort) => {
       const received = actual.receiveMessageOnPort(port);
       if (received !== undefined) takenReplies.onReply(received.message);
@@ -643,6 +649,26 @@ it.effect("finishes a write transaction within one event loop turn", () =>
         }),
       );
       assert.equal(turns, 0);
+      clearImmediate(nextTurn);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("lets the event loop run between the batches of a large result", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* mockWaits();
+      let turns = 0;
+      const nextTurn = setImmediate(() => turns++);
+      const rows = yield* sql`
+        WITH RECURSIVE sequence(n) AS (
+          SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < 40000
+        ) SELECT n FROM sequence
+      `;
+      assert.equal(rows.length, 40_000);
+      assert.equal(turns, 1);
       clearImmediate(nextTurn);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
