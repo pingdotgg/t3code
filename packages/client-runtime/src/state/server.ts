@@ -669,6 +669,15 @@ export function splitMoreInfoLink(message: string): MoreInfoLinkParts {
   }
 }
 
+/** Why the server already refused to install `targetVersion`; null when it has not. */
+export function refusedUpdateReason(
+  config: Pick<ServerConfig, "refusedUpdate"> | null | undefined,
+  targetVersion: string,
+): string | null {
+  const refusal = config?.refusedUpdate;
+  return refusal?.targetVersion === targetVersion ? refusal.reason : null;
+}
+
 function isRpcSocketError(error: unknown): boolean {
   if (!isRpcClientError(error)) {
     return false;

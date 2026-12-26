@@ -130,6 +130,7 @@ export function useUpdateEverything(
 
   return {
     hasUpdates: servers.length > 0 || providers.machines.length > 0,
+    hasRefusedServer: skipped.some((machine) => machine.refused === true),
     machines,
     ...view,
     restarts,

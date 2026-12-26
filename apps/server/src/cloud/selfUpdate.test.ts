@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { ServerUpdateRefusal } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -10,9 +11,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -170,7 +173,9 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     Effect.provide(NodeCrypto.layer),
   );
   yield* secrets.set("environment-uptime", alwaysOnHistory);
+  const refusedUpdate = yield* SubscriptionRef.make<ServerUpdateRefusal | null>(null);
   const selfUpdate = yield* ServerSelfUpdate.make().pipe(
+    Effect.provideService(ServerSelfUpdate.RefusedUpdate, refusedUpdate),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),
@@ -194,7 +199,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
       ),
     ),
   );
-  return { selfUpdate, order, urls, baseDir, preflightProtocols };
+  return { selfUpdate, refusedUpdate, order, urls, baseDir, preflightProtocols };
 });
 
 it.layer(NodeServices.layer)("server self update", (it) => {
@@ -416,6 +421,38 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         expect(transfers).toEqual(["download"]);
         expect(order).toEqual(["extract", "preflight", "preflight", "accept"]);
       }),
+  );
+
+  it.effect("reports a background refusal and does not download that release again", () =>
+    Effect.gen(function* () {
+      const { refusedUpdate, order } = yield* makeHarness({
+        preflight: "blocked",
+        policy: {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { updates: { mode: "auto", feedUrl: "https://updates.example.com/" } },
+        },
+        httpClient: releaseHttpClient([], []).pipe(
+          HttpClient.transform((response, request) =>
+            request.url.startsWith("https://updates.example.com/latest")
+              ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response("version: 1.1.0")))
+              : response,
+          ),
+        ),
+      });
+      const refused = yield* SubscriptionRef.changes(refusedUpdate).pipe(
+        Stream.filter((refusal) => refusal !== null),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("1 minute");
+      expect(Option.getOrThrow(yield* Fiber.join(refused))).toEqual({
+        targetVersion: "1.1.0",
+        reason: "local update required",
+      });
+      yield* TestClock.adjust("1 hour");
+      expect(order).toEqual(["extract", "preflight"]);
+    }),
   );
 
   it.effect("keeps preparing after the progress stream closes", () =>

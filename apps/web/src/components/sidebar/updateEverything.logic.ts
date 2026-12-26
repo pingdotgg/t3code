@@ -2,7 +2,7 @@ import {
   managedNightlyDeniedMessage,
   managedUpdatesDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { refusedUpdateReason, type ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
@@ -33,6 +33,7 @@ export interface UpdateEverythingMachine {
     readonly environment: ServerConfig["environment"];
     readonly settings: Pick<ServerConfig["settings"], "continueThreadsAfterServerUpdate">;
     readonly managedPolicy?: ServerConfig["managedPolicy"];
+    readonly refusedUpdate?: NonNullable<ServerConfig["refusedUpdate"]>;
   } | null;
   readonly connected: boolean;
   /** Why the connection is down, when it says, in the active language. */
@@ -77,6 +78,8 @@ export interface SkippedMachine {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly reason: string;
+  /** The server itself refused this release, so nothing else tells the user it is behind. */
+  readonly refused?: true;
 }
 
 // Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
@@ -152,6 +155,16 @@ export function collectServerUpdateTargets(
       (selfUpdate !== "desktop-managed" || serverChannel === "stable")
     ) {
       skip(resolve(msg`on the ${{ channel: serverChannel }} channel`));
+      continue;
+    }
+    const refusal = refusedUpdateReason(config, targetVersion);
+    if (refusal !== null) {
+      skipped.push({
+        environmentId: machine.environmentId,
+        label: machine.label,
+        reason: refusal,
+        refused: true,
+      });
       continue;
     }
     const target: ServerUpdateTarget = {
@@ -411,6 +424,11 @@ export function collectChannelSwitchTargets(
           msg`run \`${{ command: `t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade` }}\` there`,
         ),
       );
+      continue;
+    }
+    const refusal = refusedUpdateReason(config, release.version);
+    if (refusal !== null) {
+      skip(refusal);
       continue;
     }
     targets.push(target(move.selfUpdate, release.version));
