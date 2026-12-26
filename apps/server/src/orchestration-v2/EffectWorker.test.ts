@@ -12,7 +12,8 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -30,6 +31,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -580,4 +582,94 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       assert.include(stored.value.lastError ?? "", "simulated success settlement failure");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect("an endpoint without usage windows holds delegates for a cooldown, not for days", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const checkedAt = DateTime.formatIso(now);
+    const provider = (id: string, auth: ServerProvider["auth"]): ServerProvider => ({
+      instanceId: ProviderInstanceId.make(id),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth,
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
+    });
+    const origin = "http://127.0.0.1:8317";
+    const endpoint = provider("endpoint", { status: "unknown", endpoint: origin });
+    const cooling = provider("cooling", { status: "unknown", endpoint: origin });
+    const direct = provider("direct", { status: "authenticated", email: "user@example.test" });
+    const layerReports = Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+        ProviderRegistry.ProviderRegistry.of({
+          ...empty,
+          getProviders: Effect.succeed([endpoint, cooling, direct]),
+        }),
+      ),
+    ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const started: string[] = [];
+      for (const [{ instanceId }, reset] of [
+        [endpoint, { days: 3 }],
+        [cooling, { minutes: 1 }],
+        [direct, { days: 3 }],
+      ] as const) {
+        yield* launches.observe(instanceId, {
+          id: TurnItemId.make(instanceId),
+          providerThreadId,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: "usageLimitExceeded",
+            message: "You've hit your usage limit.",
+            retryable: false,
+            resetAt: DateTime.formatIso(DateTime.add(now, reset)),
+          },
+        });
+        yield* launches
+          .acquire(
+            instanceId,
+            threadId,
+            RunAttemptId.make(instanceId),
+            { capacity: 1, release: Effect.void },
+            "other",
+          )
+          .pipe(
+            Effect.flatMap((admission) => admission.valid),
+            Effect.scoped,
+            Effect.flatMap((valid) => Effect.sync(() => valid && started.push(instanceId))),
+            Effect.forkScoped,
+          );
+      }
+      yield* TestClock.adjust(1_999);
+      assert.deepEqual(started, []);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(started, ["endpoint"]);
+      yield* TestClock.adjust(60_000 - 2_000 - 1);
+      assert.deepEqual(started, ["endpoint"]);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(started, ["endpoint", "cooling"]);
+      yield* TestClock.adjust(3 * 86_400_000 - 60_000 - 1);
+      assert.deepEqual(started, ["endpoint", "cooling"]);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(started, ["endpoint", "cooling", "direct"]);
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, layerReports)),
+        ),
+      ),
+    );
+  }),
 );
