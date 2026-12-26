@@ -26,6 +26,9 @@ export function resolvePullRequestDetailChecks(
     ...detail,
     state: detail.state === "merged" ? "merged" : checks.state,
     checks: checks.checks,
+    ...(checks.viewerPermissions === undefined
+      ? {}
+      : { viewerPermissions: checks.viewerPermissions }),
     ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
   };
 }

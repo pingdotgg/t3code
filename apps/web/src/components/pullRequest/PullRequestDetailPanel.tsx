@@ -1682,7 +1682,8 @@ export function PullRequestDetailPanel({
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
     !detail?.unresolvedThreadsBlockMerge &&
     can("merge");
-  const showsMergeMethods = !queue && can("merge") && allowedMergeMethods.length > 1;
+  const showsMergeMethods =
+    !queue && (can("merge") || can("enable-auto-merge")) && allowedMergeMethods.length > 1;
   const statePresentation = detail
     ? resolvePullRequestState({ state: detail.state, isDraft: detail.isDraft }, resolve)
     : null;

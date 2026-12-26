@@ -98,12 +98,14 @@ const UNAVAILABLE_REQUIREMENT = {
 export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequestViewerPermissions {
   return {
     ...(access.canWrite ? { stackRebase: true } : {}),
+    // Editing falls back to the merge action as the sign of write access, so keep it when merge is withheld.
+    ...(access.canWrite && access.mergeBlocked === true ? { editChangeRequest: true } : {}),
     actions: [
       ...(access.canDeleteBranch === true ? (["delete-branch"] as const) : []),
       // Keep disabling available if the repository has since turned auto-merge off.
       ...(access.canWrite
         ? ([
-            "merge",
+            ...(access.mergeBlocked === true ? [] : (["merge"] as const)),
             ...(access.autoMergeAllowed && access.canMergeNow !== true
               ? (["enable-auto-merge"] as const)
               : []),
@@ -125,6 +127,18 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
       ? { updateMethods: access.mergeOnlyUpdate ? ["merge"] : CAPABILITIES.updateMethods }
       : {}),
     labels: access.canTriage,
+  };
+}
+
+function gitHubDetailViewerPermissions(
+  pullRequest: GitHubPullRequestCore,
+): PullRequestViewerPermissions {
+  return {
+    ...gitHubViewerPermissions({
+      ...pullRequest.viewerAccess,
+      canUpdateBranch: pullRequest.comparison?.viewerCanUpdate === true,
+    }),
+    maintainerEdits: pullRequest.canEditMaintainerEdits,
   };
 }
 
@@ -610,14 +624,37 @@ export const make = Effect.gen(function* () {
       cli.getPullRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
     getChangeRequestChecks: (input) =>
-      cli.revalidateChecks(input, readChecks(input)).pipe(
-        Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
-          state,
-          checks,
-          ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
-        })),
-        Effect.mapError(fail("getChangeRequestChecks")),
-      ),
+      cli
+        .revalidateChecks(
+          input,
+          readChecks(input).pipe(
+            Effect.map((pullRequest) => ({
+              state: pullRequest.state,
+              checks: pullRequest.checks,
+              headSha: pullRequest.headSha ?? null,
+              ...(pullRequest.workflowApprovalsRequired === undefined
+                ? {}
+                : { workflowApprovalsRequired: pullRequest.workflowApprovalsRequired }),
+              // The light checks read carries no permissions; the client keeps the ones it has.
+              ...(!("viewerAccess" in pullRequest) ||
+              pullRequest.viewerAccess.canMergeNow === undefined
+                ? {}
+                : { viewerPermissions: gitHubDetailViewerPermissions(pullRequest) }),
+            })),
+          ),
+        )
+        .pipe(
+          Effect.map(
+            ({ state, checks, observedAt, workflowApprovalsRequired, viewerPermissions }) => ({
+              state,
+              checks,
+              ...(observedAt === undefined ? {} : { observedAt }),
+              ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+              ...(viewerPermissions === undefined ? {} : { viewerPermissions }),
+            }),
+          ),
+          Effect.mapError(fail("getChangeRequestChecks")),
+        ),
 
     getChangeRequest: (input) =>
       readDetail(input).pipe(
@@ -633,13 +670,7 @@ export const make = Effect.gen(function* () {
             ...pullRequest.reviewRequestTeams,
           ],
           mergeCapabilities: pullRequest.viewerAccess.mergeCapabilities,
-          viewerPermissions: {
-            ...gitHubViewerPermissions({
-              ...pullRequest.viewerAccess,
-              canUpdateBranch: pullRequest.comparison?.viewerCanUpdate === true,
-            }),
-            maintainerEdits: pullRequest.canEditMaintainerEdits,
-          },
+          viewerPermissions: gitHubDetailViewerPermissions(pullRequest),
           baseComparison:
             pullRequest.comparison === null || pullRequest.comparison.behindBy === null
               ? "unknown"

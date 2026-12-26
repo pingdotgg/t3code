@@ -431,6 +431,16 @@ describe("pull request detail decoding", () => {
     },
   );
 
+  // regression: #25583 a BLOCKED pull request offered an immediate merge GitHub refuses or bypasses
+  it.each([
+    [{ isMergeQueueEnabled: false }, true],
+    [{ isMergeQueueEnabled: true }, undefined],
+    [{}, undefined],
+    [{ isMergeQueueEnabled: false, mergeStateStatus: "CLEAN" }, undefined],
+  ])("marks merge blocked only when GitHub confirms there is no merge queue: %j", (pr, blocked) => {
+    expect(detailOf([], pr).viewerAccess.mergeBlocked).toBe(blocked);
+  });
+
   const detailJson = JSON.stringify({
     comments: [{ id: "c1", body: "second", createdAt: "2026-07-04T00:00:00Z" }],
     reviews: [
