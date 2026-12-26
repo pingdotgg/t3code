@@ -172,7 +172,6 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
@@ -473,20 +472,6 @@ function runtimePolicyCeilingCause(error: unknown) {
   let current = error;
   while (isOrchestratorDispatchError(current)) current = current.cause;
   return isRuntimePolicyAboveCeilingError(current) ? current : undefined;
-}
-
-/** The adapter cannot tell yet whether a queued message can steer. Never leaves the orchestrator. */
-class SteerCheckPending {
-  readonly knownAfter: Effect.Effect<void>;
-  constructor(knownAfter: Effect.Effect<void>) {
-    this.knownAfter = knownAfter;
-  }
-}
-
-function steerCheckPendingCause(error: unknown) {
-  return isOrchestratorDispatchError(error) && error.cause instanceof SteerCheckPending
-    ? error.cause
-    : undefined;
 }
 
 export class OrchestratorRuntimeModeAboveCeilingError extends Schema.TaggedError<OrchestratorRuntimeModeAboveCeilingError>()(
@@ -2160,6 +2145,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ThreadId,
     NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
   >();
+  // Parked steers of a running attempt whose adapter could not tell at first whether they can steer.
+  const steerChecks = new Map<
+    ThreadId,
+    { readonly attemptId: OrchestrationV2ProviderTurn["runAttemptId"]; decided: boolean }
+  >();
+  const steerCheckWaits = yield* FiberSet.make<void>();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
@@ -14851,13 +14842,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.orElseSucceed(() => false),
           )
         : false;
-    if (typeof ownTurnCheck !== "boolean" && !targetNotRunningYet) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: new SteerCheckPending(ownTurnCheck.knownAfter),
-      });
-    }
+    const undecided =
+      typeof ownTurnCheck === "boolean" || targetNotRunningYet ? undefined : ownTurnCheck;
     const needsOwnTurn = ownTurnCheck === true;
     if (isCommand || needsOwnTurn || answerForAnotherSession) {
       if (command.unattended === true) return yield* unattendedRefusal;
@@ -14911,7 +14897,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       target !== undefined &&
-      targetNotRunningYet &&
+      (targetNotRunningYet || undecided !== undefined) &&
       !(yield* stopReachedRun(command, command.threadId, target.id))
     ) {
       if (yield* limitForbidsParkedSteer) {
@@ -14943,6 +14929,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { ...queuedRun, steerWhenReadyRunId: target.id },
       });
+      if (undecided === undefined) return;
+      const attemptId = target.activeAttemptId;
+      const check = steerChecks.get(command.threadId);
+      if (check?.attemptId !== attemptId || check.decided) {
+        steerChecks.set(command.threadId, { attemptId, decided: false });
+        yield* undecided.knownAfter.pipe(
+          Effect.flatMap((known) => deliverDeferredSteers(command.threadId, attemptId, known)),
+          FiberSet.run(steerCheckWaits),
+        );
+      }
+      if (command.unattended === true) return;
+      // The turn can end before the adapter can tell, so the parked steers go first already now.
+      const queue = queuedRunsInDeliveryOrder(projection).filter(
+        (run) => !isAutomaticCompletionRun(projection, run),
+      );
+      const isParked = (run: OrchestrationV2Run) =>
+        run.id === queuedRun.id || run.steerWhenReadyRunId === target.id;
+      const reordered = [...queue.filter(isParked), ...queue.filter((run) => !isParked(run))];
+      for (const [index, run] of reordered.entries()) {
+        const queuePosition = index + 1;
+        if (run.queuePosition === queuePosition) continue;
+        yield* emitEvent({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...run,
+            ...(run.id === queuedRun.id ? { steerWhenReadyRunId: target.id } : {}),
+            queuePosition,
+          },
+        });
+      }
       return;
     }
     yield* emitEvent({
@@ -20252,6 +20273,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.delete"
     ) {
       checkedSteers.delete(command.threadId);
+      if (command.type === "thread.delete") steerChecks.delete(command.threadId);
     }
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -20347,8 +20369,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ) {
             return yield* cause;
           }
-          // The same command is dispatched again once the adapter can tell.
-          if (steerCheckPendingCause(cause) !== undefined) return yield* cause;
           // Resolving a turn's policy refuses the same way, from inside the decision.
           const ceiling = runtimePolicyCeilingCause(cause);
           if (ceiling !== undefined) {
@@ -20724,13 +20744,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* ensureLaunchWorktree(command);
     }
-    const dispatch = threadDispatch
-      .withLock(commandThreadId(command), dispatchWithReceiptEffect(command))
-      .pipe(
-        // Waited for outside the lock, so Stop and other commands go through meanwhile.
-        Effect.tapError((error) => steerCheckPendingCause(error)?.knownAfter ?? Effect.void),
-        Effect.retry({ while: (error) => steerCheckPendingCause(error) !== undefined }),
-      );
+    const dispatch = threadDispatch.withLock(
+      commandThreadId(command),
+      dispatchWithReceiptEffect(command),
+    );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
@@ -21179,10 +21196,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     });
 
+  type SteerAttemptId = OrchestrationV2ProviderTurn["runAttemptId"];
   const deliverPendingSteers = Effect.fn("Orchestrator.deliverDeferredSteers")(
-    function* (threadId: ThreadId, turn: OrchestrationV2ProviderTurn) {
+    function* (threadId: ThreadId, attemptId: SteerAttemptId, known?: boolean) {
+      const check = steerChecks.get(threadId);
+      const attemptCheck = check?.attemptId === attemptId ? check : undefined;
+      if (known === undefined) {
+        if (attemptCheck?.decided === false) return;
+      } else {
+        if (attemptCheck === undefined) return;
+        if (!known) {
+          steerChecks.delete(threadId);
+          return;
+        }
+        attemptCheck.decided = true;
+      }
       // An earlier check may have finished while this update waited for the lock.
-      if (checkedSteers.get(threadId) === turn.runAttemptId) return;
+      if (checkedSteers.get(threadId) === attemptId) return;
       // A thread with no projection, like a nested subagent's, has no queued messages.
       const projection = yield* projectionStore
         .getThreadRecords(threadId, ["runs"], { runStatuses: ["queued", "running"] })
@@ -21192,8 +21222,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         );
       const run = projection.runs.find(
-        (candidate) =>
-          candidate.activeAttemptId === turn.runAttemptId && candidate.status === "running",
+        (candidate) => candidate.activeAttemptId === attemptId && candidate.status === "running",
       );
       if (run === undefined) return;
       const pending = projection.runs
@@ -21202,52 +21231,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (left, right) =>
             (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
         );
-      if (pending.length === 0 && turn.runAttemptId !== null)
-        checkedSteers.set(threadId, turn.runAttemptId);
+      if (pending.length === 0 && attemptId !== null) checkedSteers.set(threadId, attemptId);
+      // Parking an undecided one used up the first command ID.
+      const idSuffix = attemptCheck === undefined ? "" : ":decided";
       for (const queued of pending) {
-        const undecided = yield* dispatchWithReceiptEffect({
+        yield* dispatchWithReceiptEffect({
           type: "queued-message.promote-to-steer",
           commandId: CommandId.make(
-            `command:deferred-steer:${queued.id}:${run.id}:${turn.runAttemptId}`,
+            `command:deferred-steer:${queued.id}:${run.id}:${attemptId}${idSuffix}`,
           ),
           threadId,
           queuedRunId: queued.id,
           targetRunId: run.id,
         }).pipe(
-          Effect.as(undefined),
-          Effect.catchCause((cause) => {
-            const undecided = steerCheckPendingCause(Cause.squash(cause));
-            if (undecided !== undefined) return Effect.succeed(undecided);
-            return Effect.logWarning("Failed to deliver a deferred steer", {
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to deliver a deferred steer", {
               threadId,
               runId: queued.id,
               cause,
-            }).pipe(Effect.as(undefined));
-          }),
+            }),
+          ),
         );
         // The ones behind it wait too, so they are delivered in order.
-        if (undecided !== undefined) return undecided;
+        const parked = steerChecks.get(threadId);
+        if (parked?.attemptId === attemptId && !parked.decided) return;
       }
     },
     (effect, threadId) => threadDispatch.withLock(threadId, effect),
   );
   const deliverDeferredSteers = (
     threadId: ThreadId,
-    turn: OrchestrationV2ProviderTurn,
-  ): Effect.Effect<void, never, Scope.Scope> =>
+    attemptId: SteerAttemptId,
+    known?: boolean,
+  ): Effect.Effect<void> =>
     threadReactions.run(
       threadId,
-      deliverPendingSteers(threadId, turn).pipe(
-        Effect.flatMap((undecided) =>
-          undecided === undefined
-            ? Effect.void
-            : // Forked, so the thread's other reactions do not wait.
-              undecided.knownAfter.pipe(
-                Effect.andThen(Effect.suspend(() => deliverDeferredSteers(threadId, turn))),
-                Effect.forkScoped,
-                Effect.asVoid,
-              ),
-        ),
+      deliverPendingSteers(threadId, attemptId, known).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Failed to deliver deferred steering", { cause }),
         ),
@@ -21265,7 +21284,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Stream.runForEach(({ event }) =>
         event.type === "provider-turn.updated"
-          ? deliverDeferredSteers(event.threadId, event.payload)
+          ? deliverDeferredSteers(event.threadId, event.payload.runAttemptId)
           : Effect.void,
       ),
       withoutParentSpan,

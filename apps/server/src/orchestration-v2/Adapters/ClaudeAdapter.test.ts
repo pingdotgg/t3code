@@ -4531,7 +4531,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const undecided = yield* h.needsOwnTurn("also print $HOME");
       assert(typeof undecided === "object");
       yield* Deferred.succeed(h.release, undefined);
-      yield* undecided.knownAfter;
+      assert.isTrue(yield* undecided.knownAfter);
       assert.isFalse(yield* h.needsOwnTurn("also print $HOME"));
       assert.isTrue(yield* h.needsOwnTurn("then $review it"));
     }).pipe(Effect.provide(layerAdapterTest)),
@@ -4553,7 +4553,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert(typeof undecided === "object");
         yield* h.finishTurn();
         // The turn's end answers too, so nothing waits for a turn that is over.
-        yield* undecided.knownAfter;
+        assert.isFalse(yield* undecided.knownAfter);
         assert.isTrue(yield* h.runtime.holdsSkillHooks!);
 
         // The next turn's load starts to read once this one is done.

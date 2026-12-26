@@ -7435,10 +7435,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       Effect.tap((skills) =>
         Effect.sync(() => {
           if (load === undefined) return;
-          settleClaudeSkillLoad(
-            load,
-            new Set(skills.flatMap((skill) => (skill.addsSessionHooks ? [skill.name] : []))),
-          );
+          const hookSkills = new Set<string>();
+          for (const skill of skills) if (skill.addsSessionHooks) hookSkills.add(skill.name);
+          settleClaudeSkillLoad(load, hookSkills);
         }),
       ),
       Effect.map(
@@ -7456,8 +7455,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     readonly providerTurnId: string;
     /** Undefined while a plain prompt's turn still loads them. */
     skills: ReadonlyMap<string, ClaudeSkillTarget> | undefined;
-    /** Done once the skills are known or the turn is over. */
-    readonly settled: Deferred.Deferred<void>;
+    /** True once the skills are known, false when the turn ended first. */
+    readonly settled: Deferred.Deferred<boolean>;
   }
   // The skills each running turn loaded, so promotion can check a message without disk I/O.
   const runningTurnSkills = new Map<string, RunningTurnSkills>();
@@ -7465,7 +7464,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     const turn = runningTurnSkills.get(providerThreadId);
     if (turn?.providerTurnId !== providerTurnId) return;
     runningTurnSkills.delete(providerThreadId);
-    Deferred.doneUnsafe(turn.settled, Effect.void);
+    Deferred.doneUnsafe(turn.settled, Effect.succeed(false));
   };
 
   return ProviderAdapter.ProviderAdapter.of({
@@ -17668,7 +17667,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const turnSkills: RunningTurnSkills = {
                 providerTurnId,
                 skills: loadedSkills,
-                settled: yield* Deferred.make<void>(),
+                settled: yield* Deferred.make<boolean>(),
               };
               // Discovery reads every installed plugin. A plain prompt cannot name a skill, so only
               // promotion and skill hooks need it and the message does not wait.
@@ -17694,12 +17693,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         if (turnSkillLoad.hookSkills === undefined) {
                           settleClaudeSkillLoad(turnSkillLoad, new Set());
                         }
-                        turnSkills.skills ??= new Map();
-                        Deferred.doneUnsafe(turnSkills.settled, Effect.void);
                         // The session closed, perhaps before the turn is active.
                         if (Exit.hasInterrupts(exit)) {
                           forgetTurnSkills(turnInput.providerThread.id, providerTurnId);
                         }
+                        turnSkills.skills ??= new Map();
+                        Deferred.doneUnsafe(turnSkills.settled, Effect.succeed(true));
                       }),
                     ),
                     Effect.forkIn(sessionScope),
