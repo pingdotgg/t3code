@@ -235,27 +235,6 @@ export const hasActiveWork = Effect.gen(function* () {
 });
 
 /**
- * Whether a provider CLI may be in use: a run, including one waiting on a person, or background
- * work. Unlike keep-awake, a pull request watch does not count.
- */
-export const hasProviderWork = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly active: number }>`
-    SELECT (
-      EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs
-        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-          -- A held message waits until the queue resumes.
-          AND NOT (status = 'queued' AND json_valid(payload_json)
-            AND json_extract(payload_json, '$.queueHeld') IS 1)
-      )
-      OR ${backgroundWork(sql)}
-    ) AS active
-  `.pipe(NodeSqliteClient.readOnly);
-  return rows[0]?.active === 1;
-});
-
-/**
  * How many agents work without a person, and how many wait on one. Providers do not record which
  * part of an agent a request holds up, so one with an open request works until all of it is quiet.
  */
@@ -349,6 +328,27 @@ export const agentWork = Effect.gen(function* () {
     )
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0] ?? { working: 0, needsInput: 0 };
+});
+
+/**
+ * Whether a provider CLI may be in use: a run, including one waiting on a person, or background
+ * work. Unlike keep-awake, a pull request watch does not count.
+ */
+export const hasProviderWork = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly active: number }>`
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          -- A held message waits until the queue resumes.
+          AND NOT (status = 'queued' AND json_valid(payload_json)
+            AND json_extract(payload_json, '$.queueHeld') IS 1)
+      )
+      OR ${backgroundWork(sql)}
+    ) AS active
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows[0]?.active === 1;
 });
 
 /** Whether this server has active work, read again on every event that can change it. */

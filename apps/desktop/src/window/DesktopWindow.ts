@@ -1177,16 +1177,11 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    let sessionEnding = false;
-    // A session-end query can be canceled; bypass the checks only once logoff is final.
-    window.on("session-end", () => {
-      sessionEnding = true;
-    });
     let closeCheck: "none" | "pending" | "passed" = "none";
     window.on("close", (event) => {
       runFork(flushBoundsPersist);
       const quitting = () => Ref.getUnsafe(desktopState.quitting);
-      if (sessionEnding || environment.platform === "darwin" || quitting()) return;
+      if (environment.platform === "darwin" || quitting()) return;
       if (closeCheck === "passed") {
         // The page can still keep the window open over unsaved changes, so the next close asks again.
         closeCheck = "none";
@@ -1603,6 +1598,7 @@ export const make = Effect.gen(function* () {
     }),
     activate: Effect.gen(function* () {
       if (yield* Ref.get(desktopState.quitting)) return;
+      yield* Effect.flatten(Ref.get(desktopState.leaveBackground));
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow)) {
         yield* revealMain(existingWindow.value);

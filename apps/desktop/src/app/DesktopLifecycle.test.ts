@@ -368,6 +368,7 @@ describe("DesktopLifecycle", () => {
         ...DesktopState.NO_AGENT_WORK,
         working: 2,
       });
+      let leaveBackground: Effect.Effect<void> = Effect.void;
       const requestQuit = () =>
         appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
       const layer = DesktopLifecycle.layer.pipe(
@@ -400,7 +401,13 @@ describe("DesktopLifecycle", () => {
           ),
         ),
         Layer.provideMerge(layerElectronWindow(record("destroy"))),
-        Layer.provideMerge(layerDesktopWindow({ activate: record("activate") })),
+        Layer.provideMerge(
+          layerDesktopWindow({
+            activate: Effect.suspend(() => leaveBackground).pipe(
+              Effect.andThen(record("activate")),
+            ),
+          }),
+        ),
         Layer.provideMerge(
           Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
             platform: "linux",
@@ -416,6 +423,7 @@ describe("DesktopLifecycle", () => {
       yield* Ref.set(state.agentWork, Ref.get(agentWork));
       const lifecycle = yield* Effect.provide(DesktopLifecycle.DesktopLifecycle, services);
       yield* lifecycle.register(Effect.succeed(false)).pipe(Effect.provide(services));
+      leaveBackground = yield* Ref.get(state.leaveBackground);
       return { appListeners, events, agentWork, requestQuit };
     });
 
@@ -430,14 +438,17 @@ describe("DesktopLifecycle", () => {
         // One idle answer can be the gap before a parent agent reads its delegate's result.
         yield* Ref.set(agentWork, DesktopState.NO_AGENT_WORK);
         yield* TestClock.adjust("5 seconds");
-        // A backend that restarts resumes its threads.
+        // A backend that is silent, or restarts and resumes its threads, is never done.
+        yield* Ref.set(agentWork, { ...DesktopState.NO_AGENT_WORK, unknown: true });
+        yield* TestClock.adjust("10 minutes");
         yield* Ref.set(agentWork, { ...DesktopState.NO_AGENT_WORK, starting: true });
-        yield* TestClock.adjust("1 minute");
-        assert.deepEqual(events, ["ask 2", "hide", "tray 2", "tray 1"]);
+        yield* TestClock.adjust("10 minutes");
+        assert.deepEqual([...new Set(events)], ["ask 2", "hide", "tray 2", "tray 1", "tray 0"]);
+        events.length = 0;
 
         yield* Ref.set(agentWork, { ...DesktopState.NO_AGENT_WORK, needsInput: 1 });
         yield* TestClock.adjust("10 seconds");
-        assert.deepEqual(events.slice(4), ["notify 1", "tray null", "destroy"]);
+        assert.deepEqual(events, ["tray 0", "notify 1", "tray null", "destroy"]);
       }).pipe(Effect.scoped),
     );
 
@@ -473,22 +484,20 @@ describe("DesktopLifecycle", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect.each(["activate", "second-instance"])(
-      "opens a window when %s arrives while the windows are still being hidden",
-      (event) =>
-        Effect.gen(function* () {
-          const leftFullScreen = yield* Deferred.make<void>();
-          const { appListeners, events, agentWork, requestQuit } = yield* setup(
-            Effect.succeed("background"),
-            Deferred.await(leftFullScreen),
-          );
-          requestQuit();
-          appListeners.get(event)?.();
-          yield* Deferred.succeed(leftFullScreen, undefined);
-          yield* Ref.set(agentWork, DesktopState.NO_AGENT_WORK);
-          yield* TestClock.adjust("1 minute");
-          assert.deepEqual(events, ["ask 2", "show", "tray null", "activate"]);
-        }).pipe(Effect.scoped),
+    it.effect("stays open when the app is opened while its windows are still being hidden", () =>
+      Effect.gen(function* () {
+        const leftFullScreen = yield* Deferred.make<void>();
+        const { appListeners, events, agentWork, requestQuit } = yield* setup(
+          Effect.succeed("background"),
+          Deferred.await(leftFullScreen),
+        );
+        requestQuit();
+        appListeners.get("activate")?.();
+        yield* Deferred.succeed(leftFullScreen, undefined);
+        yield* Ref.set(agentWork, DesktopState.NO_AGENT_WORK);
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual(events, ["ask 2", "show", "tray null", "activate"]);
+      }).pipe(Effect.scoped),
     );
 
     it.effect("stops the agents when quit is requested again during the dialog", () =>

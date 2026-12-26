@@ -427,8 +427,10 @@ export const layer = Layer.effect(
     );
     yield* Ref.set(
       agentWork,
-      readAgentWork(list, configuration.currentBootstrapToken.pipe(Effect.orDie)).pipe(
+      // Closing the window and the quit it leads to both ask, and a hung backend must hold up only one.
+      yield* readAgentWork(list, configuration.currentBootstrapToken.pipe(Effect.orDie)).pipe(
         Effect.provideService(HttpClient.HttpClient, yield* HttpClient.HttpClient),
+        Effect.cachedWithTTL("1 second"),
       ),
     );
 

@@ -41,6 +41,8 @@ export class DesktopState extends Context.Service<
     // From the lookup before the quit dialog until the app is back to normal, so also while agents
     // finish in the background. Another quit request in that time stops them.
     readonly quitPending: Ref.Ref<boolean>;
+    // Set by DesktopLifecycle, so that every way to open the app also ends finishing in the background.
+    readonly leaveBackground: Ref.Ref<Effect.Effect<void>>;
     // Set by DesktopBackendPool, which is built after the window that also reads it.
     readonly agentWork: Ref.Ref<Effect.Effect<AgentWork>>;
     // Set by DesktopUpdates.configure, which runs before the first backend start.
@@ -57,6 +59,7 @@ const make = Effect.all({
   quitting: Ref.make(false),
   quitClosedWindows: Ref.make(false),
   quitPending: Ref.make(false),
+  leaveBackground: Ref.make<Effect.Effect<void>>(Effect.void),
   agentWork: Ref.make(Effect.succeed(NO_AGENT_WORK)),
   canInstallUpdates: Ref.make(false),
   closeToTray: Ref.make(false),

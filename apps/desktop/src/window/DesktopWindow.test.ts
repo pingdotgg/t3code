@@ -881,13 +881,12 @@ describe("DesktopWindow", () => {
   );
 
   it.effect.each([
-    { closeToTray: true, quitting: false, sessionEnding: false, expectHidden: true },
-    { closeToTray: false, quitting: false, sessionEnding: false, expectHidden: false },
-    { closeToTray: true, quitting: true, sessionEnding: false, expectHidden: false },
-    { closeToTray: true, quitting: false, sessionEnding: true, expectHidden: false },
+    { closeToTray: true, quitting: false, expectHidden: true },
+    { closeToTray: false, quitting: false, expectHidden: false },
+    { closeToTray: true, quitting: true, expectHidden: false },
   ] as const)(
-    "hides instead of closing only while the tray owns the app (closeToTray=$closeToTray quitting=$quitting sessionEnding=$sessionEnding)",
-    ({ closeToTray, quitting, sessionEnding, expectHidden }) =>
+    "hides instead of closing only while the tray owns the app (closeToTray=$closeToTray quitting=$quitting)",
+    ({ closeToTray, quitting, expectHidden }) =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
         const createCount = yield* Ref.make(0);
@@ -908,12 +907,9 @@ describe("DesktopWindow", () => {
           yield* Ref.set(state.quitting, quitting);
 
           const close = fakeWindow.windowListeners.get("close");
-          const sessionEnd = fakeWindow.windowListeners.get("session-end");
           if (!close) {
             return yield* Effect.die("window lifecycle listeners were not registered");
           }
-          fakeWindow.windowListeners.get("query-session-end")?.();
-          if (sessionEnding) sessionEnd?.();
           const preventDefault = vi.fn();
           close({ preventDefault });
           yield* Effect.promise(() => Promise.resolve());

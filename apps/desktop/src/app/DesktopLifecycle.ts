@@ -128,8 +128,6 @@ interface QuitState {
 const AGENT_WORK_INTERVAL = Duration.seconds(5);
 // A delegated agent's result starts its parent again a moment later, so one idle answer is not the end.
 const IDLE_ANSWERS_BEFORE_QUIT = 2;
-// A backend that restarts resumes its threads. One silent for five minutes is not coming back.
-const MISSED_ANSWERS_BEFORE_IDLE = 60;
 
 // Longer than a backend's stop budget (SIGTERM, 5s grace, SIGKILL, 1s wait),
 // so a double Cmd-Q at the start of a normal quit cannot cut the backend stop
@@ -169,33 +167,6 @@ type RunEffect = <A, E>(
 const readAgentWork = Effect.gen(function* () {
   const state = yield* DesktopState.DesktopState;
   return yield* Effect.flatten(Ref.get(state.agentWork));
-});
-
-/**
- * Waits until no agent works and returns how many wait on a person instead. Returns none once the
- * app opened again or is exiting.
- */
-const waitForAgents = Effect.fn("desktop.lifecycle.waitForAgents")(function* (
-  isWanted: () => boolean,
-) {
-  const state = yield* DesktopState.DesktopState;
-  const tray = yield* DesktopTray.DesktopTray;
-  let idleAnswers = 0;
-  let missedAnswers = 0;
-  while (true) {
-    yield* Effect.sleep(AGENT_WORK_INTERVAL);
-    const { working, needsInput, starting, unknown } = yield* readAgentWork;
-    if (!isWanted()) return Option.none<number>();
-    if (working > 0) yield* tray.setWorkingAgents(working);
-    missedAnswers = starting || unknown ? missedAnswers + 1 : 0;
-    const idle =
-      working === 0 &&
-      (missedAnswers === 0 || missedAnswers >= MISSED_ANSWERS_BEFORE_IDLE) &&
-      // An update stops the backends and owns the exit.
-      !(yield* Ref.get(state.quitting));
-    idleAnswers = idle ? idleAnswers + 1 : 0;
-    if (idleAnswers === IDLE_ANSWERS_BEFORE_QUIT) return Option.some(needsInput);
-  }
 });
 
 function handleBeforeQuit(
@@ -335,10 +306,10 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         Effect.asVoid,
       );
     });
-    const open = leaveBackground.pipe(Effect.andThen(desktopWindow.activate));
+    yield* Ref.set(state.leaveBackground, leaveBackground);
 
     const finishInBackground = Effect.fn("desktop.lifecycle.finishInBackground")(function* (
-      agents: number,
+      first: DesktopState.AgentWork,
     ) {
       const background: NonNullable<QuitState["background"]> = { hiddenWindows: [] };
       quit.background = background;
@@ -346,25 +317,42 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       background.hiddenWindows = yield* quitUi.hideWindows(isWanted);
       if (!isWanted()) return;
       quit.phase = "background";
-      // Without an icon nobody could see or stop the app. It stays open, so the agents still finish.
-      if (!(yield* tray.setWorkingAgents(agents))) return yield* open;
-      yield* logLifecycleInfo("finishing in the background", { agents });
-      const needsInput = yield* waitForAgents(isWanted);
-      if (Option.isNone(needsInput)) return;
-      yield* quitUi.notifyFinished(needsInput.value);
-      if (isWanted()) yield* electronApp.quit;
+      yield* logLifecycleInfo("finishing in the background", { ...first });
+      let work = first;
+      let idleAnswers = 0;
+      while (isWanted()) {
+        // A backend that is silent or restarts is not idle: it may still work, or resume its threads.
+        const known = !work.starting && !work.unknown;
+        // An update stops the backends and owns the exit.
+        const idle = known && work.working === 0 && !(yield* Ref.get(state.quitting));
+        idleAnswers = idle ? idleAnswers + 1 : 0;
+        if (idleAnswers === IDLE_ANSWERS_BEFORE_QUIT) {
+          yield* quitUi.notifyFinished(work.needsInput);
+          if (isWanted()) yield* electronApp.quit;
+          return;
+        }
+        // Without an icon nobody could see or stop the app. It stays open, so the agents still finish.
+        if (!(yield* tray.setWorkingAgents(known ? work.working : 0))) {
+          return yield* desktopWindow.activate;
+        }
+        yield* Effect.sleep(AGENT_WORK_INTERVAL);
+        work = yield* readAgentWork;
+      }
     });
 
     const askAboutAgents = Effect.gen(function* () {
       // A failed start or an update already decided to exit.
       const exiting = yield* Ref.get(state.quitting);
-      const { working, unknown } = exiting ? DesktopState.NO_AGENT_WORK : yield* readAgentWork;
+      const work = exiting ? DesktopState.NO_AGENT_WORK : yield* readAgentWork;
       const onOpen = () => {
         if (quit.phase !== "counting" || Ref.getUnsafe(state.quitting)) return false;
         quit.phase = "asking";
         return true;
       };
-      const answer = working > 0 || unknown ? yield* quitUi.ask(working, onOpen) : "stop";
+      const answer =
+        work.working > 0 || work.unknown
+          ? yield* quitUi.ask(work.unknown ? 0 : work.working, onOpen)
+          : "stop";
       // Another quit request, a signal or an update took over meanwhile.
       if (quit.phase !== "counting" && quit.phase !== "asking") return;
       if (answer === "stop") {
@@ -373,7 +361,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         yield* returnToRunning;
         return yield* electronApp.quit;
       }
-      if (answer === "background") return yield* finishInBackground(working);
+      if (answer === "background") return yield* finishInBackground(work);
       yield* returnToRunning;
       // Without a tray icon or a Dock, an app with no window has no way back.
       if (environment.platform !== "darwin" && !(yield* Ref.get(state.closeToTray))) {
@@ -428,31 +416,31 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         },
       );
     });
-    // However a window comes back (a link, a notification, a second launch), the app must not quit under it.
+    // The system closes the app, and an app that holds it up can cancel a logout or shutdown. Linux
+    // sends SIGTERM instead.
+    const endSession = () => {
+      if (quit.phase !== "waiting" && quit.phase !== "allowed") stopAndQuit(runEffect, quit);
+    };
+    if (environment.platform === "darwin") {
+      yield* powerMonitor.onSimpleEvent("shutdown", endSession);
+    }
     yield* electronApp.on(
       "browser-window-created",
       (_event: Electron.Event, window: Electron.BrowserWindow) => {
+        // Windows only. Its query can be canceled, but this event is final.
+        window.on("session-end", endSession);
+        // However a window comes back (a link, a notification), the app must not quit under it.
         window.on("show", () => {
           // A window that leaves full screen to be hidden reports being shown, too.
           if (quit.phase === "background" && window.isVisible()) void runEffect(leaveBackground);
         });
       },
     );
-    if (environment.platform === "darwin") {
-      // macOS cancels a logout or shutdown that an app holds up. Linux sends SIGTERM and Windows
-      // sends no quit request, so neither one asks.
-      yield* powerMonitor.onSimpleEvent("shutdown", () => {
-        if (quit.phase !== "waiting" && quit.phase !== "allowed") stopAndQuit(runEffect, quit);
-      });
-    }
-    yield* electronApp.on("second-instance", () => {
-      if (quit.background !== undefined) void runEffect(open);
-    });
     yield* electronApp.on("activate", () => {
       void runEffect(
         Effect.gen(function* () {
           if (yield* Ref.get(state.quitting)) return;
-          yield* open;
+          yield* desktopWindow.activate;
         }).pipe(Effect.withSpan("desktop.lifecycle.activate")),
       );
     });
