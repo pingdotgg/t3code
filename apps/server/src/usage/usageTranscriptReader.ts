@@ -307,10 +307,15 @@ interface ZstdFrame {
  * clean end and stop after the first frame, so the decoder alone cannot tell a partial archive
  * from a complete one.
  */
-async function readZstdFrames(handle: NodeFSP.FileHandle, size: number): Promise<ZstdFrame[]> {
+async function readZstdFrames(
+  handle: NodeFSP.FileHandle,
+  size: number,
+  signal?: AbortSignal,
+): Promise<ZstdFrame[]> {
   if (size === 0) throw new Error("Empty Zstandard archive.");
   const header = Buffer.alloc(4);
   const read = async (position: number, length: number): Promise<Buffer> => {
+    signal?.throwIfAborted();
     const { bytesRead } = await handle.read(header, 0, length, position);
     if (bytesRead !== length) throw new Error("Truncated Zstandard archive.");
     return header;
@@ -375,8 +380,9 @@ async function decodeZstdChunks(
   handle: NodeFSP.FileHandle,
   size: number,
   onChunk: (chunk: Buffer) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
-  for (const frame of await readZstdFrames(handle, size)) {
+  for (const frame of await readZstdFrames(handle, size, signal)) {
     await NodeStreamPromises.pipeline(
       readZstdFrame(handle, frame),
       NodeZlib.createZstdDecompress(),
@@ -487,13 +493,15 @@ function formatHelpersFor<State>(
   return created;
 }
 
-/** Returns null on read failure; caching it as empty would hide usage until size/mtime changes. */
+/** Returns null on read failure or abort; caching it as empty would hide usage until size/mtime changes. */
 export async function readTranscriptRecords<State>(
   filePath: string,
   format: TranscriptUsageFormat<State>,
   resumeFrom?: TranscriptParsePosition,
-  options?: { readonly streamingThresholdBytes?: number },
+  options?: { readonly streamingThresholdBytes?: number; readonly signal?: AbortSignal },
 ): Promise<TranscriptParseResult | null> {
+  const signal = options?.signal;
+  if (signal?.aborted) return null;
   const streamingThresholdBytes = options?.streamingThresholdBytes ?? STREAMING_THRESHOLD_BYTES;
   const compressed = filePath.endsWith(".jsonl.zst");
   let handle: NodeFSP.FileHandle;
@@ -584,6 +592,7 @@ export async function readTranscriptRecords<State>(
       decoder = undefined;
     };
     const consume = (chunk: Buffer) => {
+      signal?.throwIfAborted();
       let lineStart = 0;
       while (lineStart < chunk.length) {
         const newlineIndex = chunk.indexOf(NEWLINE, lineStart);
@@ -603,7 +612,7 @@ export async function readTranscriptRecords<State>(
       scanOffset += chunk.length;
     };
     if (compressed) {
-      await decodeZstdChunks(handle, Number(stats.size), consume);
+      await decodeZstdChunks(handle, Number(stats.size), consume, signal);
     } else {
       for await (const chunk of readChunks(handle, start)) consume(chunk);
     }
