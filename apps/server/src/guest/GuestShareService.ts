@@ -250,6 +250,11 @@ const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem =
   if (item.type === "command_execution" && item.savedOutputPath) {
     return { ...item, savedOutputPath: null };
   }
+  // A file-change approval's prompt can hold the proposed diff or the new file body.
+  if (item.type === "approval_request" && item.requestKind === "file-change") {
+    const { prompt: _prompt, ...shown } = item;
+    return shown;
+  }
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;

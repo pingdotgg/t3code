@@ -7,6 +7,7 @@ import {
   MessageId,
   ProjectId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -534,6 +535,10 @@ const writeItem = (
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
         "type" | "status" | "toolName" | "input" | "output"
+      >
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
+        "type" | "status" | "requestId" | "requestKind" | "prompt"
       >,
 ) =>
   Effect.gen(function* () {
@@ -610,6 +615,16 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
       assert.deepInclude(change, { type: "file_change", fileName });
       assert.doesNotHaveAnyKeys(change, ["diffStr", "oldStr", "newStr"]);
     }
+    const approval = yield* writeItem("item:edit-approval", {
+      type: "approval_request",
+      status: "waiting",
+      requestId: RuntimeRequestId.make("request:edit"),
+      requestKind: "file-change",
+      prompt: "-const token = 1;\n+const token = 2;\n",
+    });
+    const card = (yield* guestShares.item(session, approval)).item;
+    assert.deepInclude(card, { type: "approval_request", requestKind: "file-change" });
+    assert.notProperty(card, "prompt");
     const frames = Array.from(
       yield* Stream.runCollect(yield* guestShares.commandOutput(session, command)),
     );

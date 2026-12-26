@@ -5187,6 +5187,119 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
         );
 }
 
+// The prompt is persisted and sent on every snapshot while the card waits.
+const MAX_PROPOSED_FILE_CHANGE_LENGTH = 32_768;
+// The diff runs synchronously, so bound it instead of blocking the server.
+const MAX_PROPOSED_DIFF_EDIT_LENGTH = 2_000;
+const MAX_PROPOSED_DIFF_TIME_MS = 100;
+
+const decodeClaudeEditInput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    file_path: Schema.String,
+    old_string: Schema.String,
+    new_string: Schema.String,
+    replace_all: Schema.optional(Schema.Boolean),
+  }),
+);
+const decodeClaudeWriteInput = Schema.decodeUnknownOption(
+  Schema.Struct({ file_path: Schema.String, content: Schema.String }),
+);
+
+const countOf = (count: number, unit: string) =>
+  `${count.toLocaleString("en-US")} ${unit}${count === 1 ? "" : "s"}`;
+
+// A shortened preview says so on its first line and keeps both ends, so a long deletion can't
+// hide the lines added after it. The cut falls on line breaks when there are any near it.
+function boundProposedFileChange(text: string, summary = ""): string {
+  if (text.length <= MAX_PROPOSED_FILE_CHANGE_LENGTH) return text;
+  const notice = `Preview shortened.${summary}\n`;
+  const frame = (hidden: string) => `####\n${hidden} not shown\n####\n`;
+  // Room for the frame at the largest count it can show.
+  const half = Math.floor(
+    (MAX_PROPOSED_FILE_CHANGE_LENGTH -
+      notice.length -
+      frame(`${countOf(text.length, "character")} are`).length -
+      1) /
+      2,
+  );
+  const headBreak = text.lastIndexOf("\n", half - 1);
+  const tailBreak = text.indexOf("\n", text.length - half);
+  const onLines = headBreak > half / 2 && tailBreak >= 0 && tailBreak < text.length - half / 2;
+  const head = withoutTrailingHighSurrogate(text.slice(0, onLines ? headBreak + 1 : half));
+  let tail = text.slice(onLines ? tailBreak + 1 : text.length - half);
+  // A code-unit slice can split a surrogate pair; drop the lone low half it leaves.
+  if (/^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1);
+  const hidden = text.slice(head.length, text.length - tail.length);
+  const n = onLines ? hidden.split("\n").length - 1 : hidden.length;
+  const count = `${countOf(n, onLines ? "line" : "character")} ${n === 1 ? "is" : "are"}`;
+  return `${notice}${head}${onLines ? "" : "\n"}${frame(count)}${tail}`;
+}
+
+// Every line of a Write's body is added, so the patch needs no diff. Storage cuts an oversized
+// patch with a marker, for which the Diff panel shows its size-limit banner.
+function claudeWritePatch(filePath: string, content: string): string | undefined {
+  if (content.length === 0) return undefined;
+  const lines = content.split("\n");
+  const endsWithNewline = lines.at(-1) === "";
+  if (endsWithNewline) lines.pop();
+  const body = lines.map((line) => `+${line}\n`).join("");
+  return `--- ${filePath}\n+++ ${filePath}\n@@ -0,0 +1,${lines.length} @@\n${body}${
+    endsWithNewline ? "" : "\\ No newline at end of file\n"
+  }`;
+}
+
+/** The change an Edit or Write asks to make, for the approval card (`prompt`) and the Diff panel. */
+function claudeProposedFileChange(
+  toolName: string,
+  input: ClaudeNativeToolInput,
+): { readonly prompt: string; readonly diffStr: string | undefined } | undefined {
+  if (input.type !== "record") return undefined;
+  const { normalizedName } = classifyClaudeNativeTool(toolName);
+  if (normalizedName === "write") {
+    const write = Option.getOrUndefined(decodeClaudeWriteInput(input.value));
+    if (write === undefined) return undefined;
+    // Write can replace an existing file, which is not read here, so the card shows the new body.
+    return {
+      prompt: boundProposedFileChange(
+        `Write replaces ${write.file_path} with:\n${write.content || "(empty file)"}`,
+      ),
+      diffStr: claudeWritePatch(write.file_path, write.content),
+    };
+  }
+  if (normalizedName !== "edit") return undefined;
+  const edit = Option.getOrUndefined(decodeClaudeEditInput(input.value));
+  if (edit === undefined) return undefined;
+  // old_string and new_string are fragments, not whole files. Diff them as if a line break
+  // followed each, as it usually does in the file: an unchanged last line stays context, and a
+  // line break the edit adds or removes still shows.
+  const eol = `${edit.old_string}${edit.new_string}`.includes("\r\n") ? "\r\n" : "\n";
+  const lines = (text: string) => (text.length === 0 ? text : `${text}${eol}`);
+  const patch = structuredPatch(
+    edit.file_path,
+    edit.file_path,
+    lines(edit.old_string),
+    lines(edit.new_string),
+    undefined,
+    undefined,
+    { maxEditLength: MAX_PROPOSED_DIFF_EDIT_LENGTH, timeout: MAX_PROPOSED_DIFF_TIME_MS },
+  );
+  const scope =
+    edit.replace_all === true ? "Every occurrence of the removed text is replaced.\n" : "";
+  if (patch === undefined) {
+    return {
+      prompt: `${scope}Edit changes ${edit.file_path}:\n… preview unavailable because the change is too large to show`,
+      diffStr: undefined,
+    };
+  }
+  if (patch.hunks.length === 0) return undefined;
+  const diffStr = formatPatch(patch, FILE_HEADERS_ONLY);
+  const changed = (sign: string) =>
+    patch.hunks.reduce((sum, hunk) => sum + hunk.lines.filter((l) => l.startsWith(sign)).length, 0);
+  const summary = ` Whole change: ${countOf(changed("-"), "line")} removed, ${changed("+").toLocaleString("en-US")} added.`;
+  // Storage cuts an oversized diff for the Diff panel, with its size-limit banner.
+  return { prompt: boundProposedFileChange(`${scope}${diffStr}`, summary), diffStr };
+}
+
 const isClaudeCommandResult = Schema.is(
   Schema.Struct({
     stdout: Schema.String,
@@ -9279,6 +9392,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             : { model: input.context.executedModel }),
         });
 
+        // Set only while an approval card waits, so an edit that never asks costs no diff.
+        const proposedDiffsByToolUseId = new Map<string, string>();
+
         const buildToolCallArtifacts = (input: {
           readonly context: ActiveClaudeTurnContext | null;
           readonly nativeItemId: string;
@@ -9413,6 +9529,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             itemType === "command_execution" && input.status === "failed"
               ? claudeCommandExitCode(outputText)
               : undefined;
+          const fileChangeDiff =
+            outputText.length > 0
+              ? outputText
+              : input.status === "running"
+                ? proposedDiffsByToolUseId.get(input.nativeItemId)
+                : undefined;
           const turnItem: OrchestrationV2TurnItem =
             itemType === "command_execution"
               ? {
@@ -9433,7 +9555,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       input.classification.normalizedName,
                       input.output,
                     ),
-                    ...(outputText.length === 0 ? {} : { diffStr: outputText }),
+                    ...(fileChangeDiff === undefined ? {} : { diffStr: fileChangeDiff }),
                   }
                 : itemType === "web_search"
                   ? {
@@ -11004,6 +11126,36 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           childRootNodeId: subagent.childRootNodeId,
           nextOrdinal: () => ++subagent.nextChildItemOrdinal,
           toolCalls: subagentToolCalls,
+        });
+
+        /** Gives a running file change row the proposed patch; a row not there yet starts with it. */
+        const showProposedDiff = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          nativeItemId: string,
+          diffStr: string,
+        ) {
+          proposedDiffsByToolUseId.set(nativeItemId, diffStr);
+          const toolCall = findToolCall(context, nativeItemId);
+          if (toolCall === undefined) return;
+          yield* emitToolCallArtifacts(
+            buildToolCallArtifacts({
+              context,
+              nativeItemId,
+              toolName: toolCall.toolName,
+              classification: toolCall.classification,
+              toolInput: toolCall.input,
+              threadId: toolCall.threadId,
+              runId: toolCall.runId,
+              rootNodeId: toolCall.rootNodeId,
+              parentNodeId: toolCall.parentNodeId,
+              ordinal: toolCall.ordinal,
+              output: NO_CLAUDE_NATIVE_TOOL_OUTPUT,
+              status: "running",
+              startedAt: toolCall.startedAt,
+              updatedAt: yield* DateTime.now,
+              presentation: toolCall.presentation,
+            }),
+          );
         });
 
         const startSubagentToolCall = (
@@ -16151,14 +16303,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           const requestKind = providerRequestKindFromClaudeTool(toolName);
-          // The user approves the command itself; Claude's title and description only summarize it.
+          const proposedChange = claudeProposedFileChange(toolName, nativeToolInput);
+          // The user approves the change itself; Claude's title and description only summarize it.
           const command = inputRecordValue(nativeToolInput, "command");
-          const prompt =
-            (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
+          const summaryPrompt =
             callbackOptions.title ??
             callbackOptions.description ??
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
+          const prompt =
+            (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
+            proposedChange?.prompt ??
+            summaryPrompt;
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             subagent: background,
@@ -16183,6 +16339,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
             return updated;
           });
+          if (proposedChange?.diffStr !== undefined) {
+            yield* showProposedDiff(context, nativeRequestId, proposedChange.diffStr);
+          }
           yield* Effect.all(
             [
               emitProviderEvent({
@@ -16211,8 +16370,34 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return updated;
               }),
             ),
+            Effect.ensuring(Effect.sync(() => proposedDiffsByToolUseId.delete(nativeRequestId))),
           );
-          if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
+          // An answered card keeps only the summary: the change itself stays on the file change row.
+          // Cards the server closes without the adapter (restart recovery, session release, turn
+          // end, archive) keep the full preview until it moves out of `prompt` into its own field.
+          const answered =
+            proposedChange !== undefined && artifacts.turnItem.type === "approval_request"
+              ? { ...artifacts, turnItem: { ...artifacts.turnItem, prompt: summaryPrompt } }
+              : undefined;
+          if (!(yield* Deferred.isDone(decision))) {
+            yield* cancelWithdrawnRequest(answered ?? artifacts);
+          } else if (answered !== undefined) {
+            const now = yield* DateTime.now;
+            // Arrives after the orchestrator stored the answered card, so this version is kept.
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CLAUDE_PROVIDER,
+              turnItem: {
+                ...answered.turnItem,
+                status:
+                  resolvedDecision.decision === "decline" || resolvedDecision.decision === "cancel"
+                    ? "cancelled"
+                    : "completed",
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+          }
 
           return permissionResultFromDecision({
             toolName,
