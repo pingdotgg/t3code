@@ -2339,6 +2339,39 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps waiting on a command that a steer moved to the background", () =>
+    Effect.gen(function* () {
+      const shell = toolOk(
+        "call-shell",
+        "shell",
+        { command: "sleep 90" },
+        [{ type: "text", text: "Moved to the background" }],
+        { shellID: "sh_1", status: "running" },
+      );
+      const { thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...steerSeq(STEER_ID, "follow up"),
+        ...shell.slice(0, 2),
+        ev("session.tool.progress", {
+          ...toolOf(SESSION, "call-shell"),
+          metadata: { shellID: "sh_1" },
+        }),
+        ...req("session.background", { sessionID: SESSION }),
+        ...shell.slice(2),
+        ...shellOut("", 0),
+        delivered(STEER_ID),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, [
+        { taskId: "sh_1", kind: "command", description: "sleep 90", awaited: true },
+      ]);
+    }),
+  );
+
   it.effect.each(["report", "stop"] as const)(
     "keeps a background script without a shell alive after its turn until %s",
     (end) =>
