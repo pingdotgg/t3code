@@ -9332,9 +9332,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.each([["recursive", true]] as const)(
-      "finishes a slow submodule checkout (%s, progress: %s)",
-      ([submodules, progress]) =>
+    it.effect.each([
+      { submodules: "recursive", newerRemote: true },
+      { submodules: "top-level", newerRemote: false },
+    ] as const)(
+      "finishes a slow $submodules submodule checkout with an independent object store",
+      ({ submodules, newerRemote }) =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const pathService = yield* Path.Path;
@@ -9357,8 +9360,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ]);
           yield* git(cwd, ["commit", "-m", "add submodule"]);
           const recordedHead = yield* git(submoduleRepo, ["rev-parse", "HEAD"]);
-          yield* writeTextFile(submoduleRepo, "SHARED.md", "# newer remote default\n");
-          yield* git(submoduleRepo, ["commit", "-am", "advance remote default"]);
+          if (newerRemote) {
+            yield* writeTextFile(submoduleRepo, "SHARED.md", "# newer remote default\n");
+            yield* git(submoduleRepo, ["commit", "-am", "advance remote default"]);
+          }
 
           const updateStarted = yield* Deferred.make<void>();
           const releaseUpdate = yield* Deferred.make<void>();
@@ -9402,12 +9407,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 progress: {
                   onSubmodulesFinished: (result) =>
                     Ref.update(finished, (items) => [...items, result]),
-                  ...(progress
-                    ? {
-                        onSubmoduleLine: (line: string) =>
-                          Ref.update(lines, (items) => [...items, line]),
-                      }
-                    : {}),
+                  onSubmoduleLine: (line: string) => Ref.update(lines, (items) => [...items, line]),
                 },
               },
             )
@@ -9431,11 +9431,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* git(pathService.join(worktreePath, "shared"), ["status", "--porcelain"]),
             "",
           );
-          if (progress) {
-            assert.isTrue(
-              (yield* Ref.get(lines)).some((line) => line.startsWith("Receiving objects")),
-            );
-          }
+          assert.equal(
+            (yield* Ref.get(lines)).some((line) => line.startsWith("Receiving objects")),
+            newerRemote || !gitAtLeast(18),
+          );
+          // No dependency on the source's object store may outlive creation.
+          yield* fileSystem.rename(
+            pathService.join(cwd, ".git", "modules", "shared"),
+            pathService.join(cwd, ".git", "removed-shared"),
+          );
+          yield* git(pathService.join(worktreePath, "shared"), ["fsck", "--full"]);
         }).pipe(withGitFileProtocol),
     );
 
@@ -9534,13 +9539,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const nested = pathService.join(worktreePath, "lib1", "inner");
         yield* stopBeforeCheckout(stopped);
         yield* stopBeforeCheckout(nested);
+        // A killed --dissociate leaves every object borrowed until the next update.
+        const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+        const objects = pathService.join(admin, "modules", "lib[1]", "objects");
+        const borrowed = pathService.join(yield* makeTmpDir("git-submodule-"), "objects");
+        yield* fileSystem.rename(objects, borrowed);
+        yield* fileSystem.makeDirectory(pathService.join(objects, "info"), { recursive: true });
+        const alternates = pathService.join(objects, "info", "alternates");
+        const contents = borrowed.split(pathService.sep).join("/") + "\n";
+        yield* fileSystem.writeFileString(alternates, contents);
+        yield* fileSystem.writeFileString(
+          pathService.join(admin, "t3-submodule-reference"),
+          "lib[1]\0" + contents,
+        );
+
         // A configured merge would leave the existing clone as it is.
         yield* git(worktreePath, ["config", "submodule.lib[1].update", "merge"]);
         const edit = pathService.join(worktreePath, "lib1", "README.md");
         yield* fileSystem.writeFileString(edit, "local edit\n");
 
+        // A lock can block checkout without preventing the clone from copying its objects.
+        const lock = pathService.join(admin, "modules", "lib[1]", "index.lock");
+        yield* fileSystem.writeFileString(lock, "busy");
         yield* driver.updateWorktreeSubmodules(worktreePath);
+        assert.equal(yield* fileSystem.readFileString(lock), "busy");
+        assert.isFalse(yield* fileSystem.exists(alternates));
+        yield* git(stopped, ["fsck", "--full"]);
 
+        yield* fileSystem.remove(lock);
+        yield* driver.updateWorktreeSubmodules(worktreePath);
         assert.equal(yield* fileSystem.exists(pathService.join(stopped, "README.md")), true);
         assert.equal(yield* fileSystem.exists(pathService.join(nested, "README.md")), true);
         assert.equal(yield* fileSystem.readFileString(edit), "local edit\n");
