@@ -317,7 +317,7 @@ describe("CLIProxyAPI built-in management API", () => {
       ).toEqual([
         ["five_hour", 10],
         ["seven_day", 50],
-        ["seven_day_fable", 80],
+        ["seven_day_overage_included", 80],
       ]);
     }),
   );

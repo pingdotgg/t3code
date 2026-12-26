@@ -181,7 +181,19 @@ export function resolveUsageLimitsAfterProbe(input: {
     (published.unavailable.reason !== "probeFailed" || previous === undefined)
   )
     return probed;
-  if (probed?.unavailable?.reason === "probeFailed") return published;
+  // Probes can fail permanently (org-disabled nonessential traffic); keep streamed windows.
+  if (probed?.unavailable?.reason === "probeFailed") {
+    if (!published.unavailable && published.windows.length === 0) return published;
+    // A kept window that has reset is no current reading, so it no longer hides the failure.
+    const probedAt = Date.parse(probed.checkedAt);
+    const windows = published.windows.filter(
+      (window) => !(Date.parse(window.resetsAt ?? "") <= probedAt),
+    );
+    if (windows.length === published.windows.length && windows.length > 0) return published;
+    if (windows.length === 0) return probed;
+    if (previous !== undefined) probes.set(windows, previous);
+    return { ...published, windows };
+  }
   if (
     probed &&
     !probed.unavailable &&
@@ -203,7 +215,18 @@ export function resolveUsageLimitsAfterProbe(input: {
     }
     return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
   }
-  return probed;
+  if (!probed || probed.unavailable) return probed;
+  // A probe can still report a window that already reset; a later streamed reading of it wins.
+  const probedAt = Date.parse(probed.checkedAt);
+  let replaced = false;
+  const windows = probed.windows.map((window) => {
+    const reset = Date.parse(window.resetsAt ?? "");
+    const live = published.windows.find((candidate) => candidate.id === window.id);
+    if (!live || !(reset <= probedAt) || !(Date.parse(live.resetsAt ?? "") > reset)) return window;
+    replaced = true;
+    return live;
+  });
+  return replaced ? { ...probed, windows } : probed;
 }
 
 /** What a provider reports when its limits need the user's usage access first. */
