@@ -1742,28 +1742,13 @@ it.effect("wakes the parent once per delegated question or live approval", () =>
         },
       ],
     });
-    yield* orchestrator.dispatch({
-      type: "delegated_task.wake-policy",
-      commandId: CommandId.make("terminal-question-wait-ended"),
-      parentThreadId,
-      taskId: task.id,
-      completionWake: "always",
-    });
-    const upgradedQuestion = requestEvent(
-      "event:upgraded-question",
-      "request:upgraded-question",
-      "live",
-    );
-    yield* eventSink.write({ events: [upgradedQuestion] });
-    yield* reactor.handle(upgradedQuestion);
-    assert.equal(
-      (yield* projections.getThreadProjection(parentThreadId)).messages.filter(
-        (message) => message.notification !== undefined,
-      ).length,
-      4,
-    );
-    // A live approval blocks the child, but only the user can answer it.
-    const liveApproval = requestEvent("event:ask", "request:ask", "live", "command");
+    // A workflow approval can arrive ahead of its node without belonging to a run.
+    // The blocking wait cannot report it, so the parent still needs a notification.
+    const ask = requestEvent("event:ask", "request:ask", "live", "command");
+    const liveApproval = {
+      ...ask,
+      payload: { ...ask.payload, nodeId: NodeId.make("approval:background") },
+    };
     yield* eventSink.write({ events: [liveApproval] });
     yield* reactor.handle(liveApproval);
     yield* reactor.handle(liveApproval);
@@ -1785,6 +1770,26 @@ it.effect("wakes the parent once per delegated question or live approval", () =>
     yield* eventSink.write({ events: [approved] });
     yield* reactor.handle(approved);
     assert.equal((yield* approvalRun())?.status, "cancelled");
+
+    yield* orchestrator.dispatch({
+      type: "delegated_task.wake-policy",
+      commandId: CommandId.make("terminal-question-wait-ended"),
+      parentThreadId,
+      taskId: task.id,
+      completionWake: "always",
+    });
+    const upgradedQuestion = requestEvent(
+      "event:upgraded-question",
+      "request:upgraded-question",
+      "live",
+    );
+    yield* eventSink.write({ events: [upgradedQuestion] });
+    yield* reactor.handle(upgradedQuestion);
+    assert.isTrue(
+      (yield* projections.getThreadProjection(parentThreadId)).messages.some((message) =>
+        message.text.includes(`requestId ${upgradedQuestion.payload.id}.`),
+      ),
+    );
 
     const waitDelivered = requestEvent("event:wait-delivered", "request:wait-delivered", "live");
     const waitDeliveredParentCompleted = {
