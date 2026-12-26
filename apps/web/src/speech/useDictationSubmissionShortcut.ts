@@ -19,7 +19,7 @@ export function useDictationSubmissionShortcut(input: {
   useEffect(() => {
     if (!input.enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isCommandPaletteOpen()) return;
+      if (event.defaultPrevented || isCommandPaletteOpen(view)) return;
       const target = event.target;
       if (!isElementOfAnyWindow(target)) return;
       if (

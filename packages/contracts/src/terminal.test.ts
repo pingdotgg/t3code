@@ -18,6 +18,7 @@ const decodeTerminalAttachInput = Schema.decodeSync(TerminalAttachInput);
 describe("terminal snapshot replay after a clipped CSI", () => {
   it("keeps line breaks the terminal executed inside the CSI", () => {
     const state = terminalSequenceStateAfter(0, "\u001b[3");
+    expect(retainTerminalSnapshotHistory("mREADY", 6, state)).toEqual({ history: "READY" });
     expect(skipTerminalSnapshotContinuation(state, "\r\n1mREADY")).toEqual({
       state: 0,
       data: "\r\nREADY",
