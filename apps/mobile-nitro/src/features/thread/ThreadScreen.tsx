@@ -855,7 +855,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             id: "thread-move-workspace",
             title: m(msg("Move to project…")),
             icon: "folder",
-            disabled: !threadRuntimeCanArchive(shell.runtime),
             onPress: () => navigation.push("ThreadWorkspace", { ...threadRef, mode: "project" }),
           },
         ]

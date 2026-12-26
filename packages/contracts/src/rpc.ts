@@ -1901,6 +1901,7 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
 });
 
 export const ThreadWorkspaceDestination = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("cancel"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
   Schema.Struct({ type: Schema.Literal("directory"), path: TrimmedNonEmptyString }),
@@ -1913,7 +1914,11 @@ const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
     threadId: ThreadId,
     target: ThreadWorkspaceDestination,
   }),
-  success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
+  success: Schema.Struct({
+    projectId: ProjectId,
+    cwd: TrimmedNonEmptyString,
+    deferred: Schema.optional(Schema.Literal(true)),
+  }),
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 

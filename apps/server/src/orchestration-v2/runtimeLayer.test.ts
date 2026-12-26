@@ -3958,12 +3958,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           threadId,
           runId: (yield* thread.runFor("dropped")).id,
         });
-        const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
         // closeThread runs this in the background; joining it here ends the test on a dropped request.
         const close = yield* threadManagement
           .closeAfterRun({
             action: "settle",
-            projectId,
             threadId,
             runId: (yield* thread.runFor("finish")).id,
           })
@@ -5775,8 +5773,117 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination);
 
-      const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
-      assert.match(error.message, /Finish or stop/);
+      const second = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-move-after-turn-" });
+      const projectId = ProjectId.make("move-after-turn");
+      yield* projects.create({
+        commandId: CommandId.make("move-after-turn-project"),
+        projectId,
+        title: "Next",
+        workspaceRoot: second,
+      });
+      const move = workspace.moveWorkspace({ threadId, target: { type: "project", projectId } });
+      assert.isTrue((yield* move).deferred);
+      assert.equal((yield* shellOf(threadId))?.pendingProjectMove?.projectId, projectId);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("workspace-moves"), [threadId]);
+      yield* workspace.moveWorkspace({ threadId, target: { type: "cancel", projectId } });
+      assert.isUndefined((yield* shellOf(threadId))?.pendingProjectMove);
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("workspace-moves"), []);
+      assert.isTrue((yield* move).deferred);
+      yield* tasks.runNow({ id: task.id });
+      const awaitTask = (state: "queued" | "ended") =>
+        tasks.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter((current) =>
+            state === "queued"
+              ? current?.lastRunQueued === true
+              : current?.lastRunQueued !== true && current?.lastRunInProgress !== true,
+          ),
+          Stream.runHead,
+        );
+      yield* awaitTask("queued");
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const run = projection.runs[0]!;
+      const now = yield* DateTime.now;
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "fixture supplies completion",
+      });
+      yield* eventSink.writeWithEffects({
+        commandId: CommandId.make("move-after-turn-end"),
+        events: [
+          {
+            id: EventId.make("move-after-turn-ended"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+        effects: [
+          {
+            id: `effect:checkpoint.capture:${run.id}`,
+            commandId: CommandId.make("move-after-turn-capture"),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: run.id,
+              scopeId: projection.checkpointScopes[0]!.id,
+            },
+          },
+        ],
+      });
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(before.thread.projectId, newProjectId);
+      assert.equal(before.runs.at(-1)?.status, "queued");
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("move-after-turn-rebind"),
+        threadId,
+        worktreePath: folder,
+      });
+      const afterSequence = yield* eventSink.latestSequence({ threadId });
+      yield* outbox.signalCancellations(
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["checkpoint.capture"],
+          reason: "fixture settles checkpoint",
+        }),
+      );
+      yield* eventSink.stream({ threadId, afterSequence }).pipe(
+        Stream.filter(
+          ({ event }) => event.type === "run.updated" && event.payload.status === "starting",
+        ),
+        Stream.runHead,
+      );
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(after.thread.projectId, projectId);
+      assert.isUndefined(after.thread.pendingProjectMove);
+      assert.equal(after.checkpointScopes.at(-1)?.cwd, second);
+      assert.equal((yield* tasks.find(task.id))?.projectId, projectId);
+      const occurrence = after.runs.at(-1)!;
+      const endedAt = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("move-after-turn-occurrence-ended"),
+            type: "run.updated",
+            threadId,
+            runId: occurrence.id,
+            occurredAt: endedAt,
+            payload: {
+              ...occurrence,
+              status: "completed",
+              startedAt: endedAt,
+              completedAt: endedAt,
+            },
+          },
+        ],
+      });
+      yield* awaitTask("ended");
     }).pipe(Effect.scoped),
   );
 

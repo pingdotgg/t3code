@@ -536,6 +536,7 @@ const migrationEntries = [
     "RunningNativeSubagentIndex",
     () => import("./Migrations/187_RunningNativeSubagentIndex.ts"),
   ],
+  [188, "PendingProjectMoveIndex", () => import("./Migrations/188_PendingProjectMoveIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

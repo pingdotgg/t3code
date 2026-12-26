@@ -67,6 +67,11 @@ export function textDirectionIsolate(text: string): string {
   return direction === "rtl" ? "\u2067" : direction === "ltr" ? "\u2066" : "\u2068";
 }
 
+/** `text` in its own bidi isolate, for a name inside a translated string that cannot hold `<bdi>`. */
+export function isolateTextDirection(text: string): string {
+  return textDirectionIsolate(text) + text + POP_DIRECTIONAL_ISOLATE;
+}
+
 export const DIRECTION_MARK = { ltr: "\u200e", rtl: "\u200f" } as const;
 
 /**

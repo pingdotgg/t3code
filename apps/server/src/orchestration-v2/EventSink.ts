@@ -248,6 +248,7 @@ export interface EventSinkV2Shape {
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly cancelUnsettledEffects?: EffectCancellation;
+    readonly moveThreadTasksTo?: ProjectId;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
   }) => Effect.Effect<
@@ -1409,6 +1410,13 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
+          if (input.moveThreadTasksTo !== undefined) {
+            // Clearing a pending move also clears its retry path. Commit bound tasks with it.
+            yield* sql`
+              UPDATE scheduled_tasks SET project_id = ${input.moveThreadTasksTo}
+              WHERE thread_id = ${input.threadId} AND project_id != ${input.moveThreadTasksTo}
+            `;
+          }
           const cancelledEffectIds = yield* cancelUnsettledEffects(
             input.threadId,
             input.cancelUnsettledEffects,

@@ -239,7 +239,8 @@ export interface ThreadManagementSendResult {
 
 export interface ThreadManagementWaitInput {
   readonly questionCursor?: string;
-  readonly projectId: ProjectId;
+  /** See getProjectThreadRecords. */
+  readonly projectId: ProjectId | null;
   readonly threadId: ThreadId;
   readonly runId?: RunId;
   readonly timeoutMs: number;
@@ -294,12 +295,14 @@ export type ThreadManagementInterruptResult =
 export class ThreadManagementThreadNotFoundError extends Schema.TaggedError<ThreadManagementThreadNotFoundError>()(
   "ThreadManagementThreadNotFoundError",
   {
-    projectId: ProjectId,
+    projectId: Schema.NullOr(ProjectId),
     threadId: ThreadId,
   },
 ) {
   override get message(): string {
-    return `Thread ${this.threadId} was not found in project ${this.projectId}.`;
+    return this.projectId === null
+      ? `Thread ${this.threadId} was not found.`
+      : `Thread ${this.threadId} was not found in project ${this.projectId}.`;
   }
 }
 
@@ -375,13 +378,15 @@ export class ThreadManagementThreadNotInterruptibleError extends Schema.TaggedEr
 export class ThreadManagementProjectionLoadError extends Schema.TaggedError<ThreadManagementProjectionLoadError>()(
   "ThreadManagementProjectionLoadError",
   {
-    projectId: ProjectId,
+    projectId: Schema.NullOr(ProjectId),
     threadId: ThreadId,
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Unable to load thread ${this.threadId} in project ${this.projectId}.`;
+    return this.projectId === null
+      ? `Unable to load thread ${this.threadId}.`
+      : `Unable to load thread ${this.threadId} in project ${this.projectId}.`;
   }
 }
 
@@ -537,8 +542,10 @@ export interface ThreadManagementServiceShape {
     ServerEnvironment.ServerEnvironmentIdentity
   >;
   readonly getThreadSnapshotWindow: Orchestrator.OrchestratorV2["Service"]["getThreadSnapshotWindow"];
+  /** Null follows the thread across projects, for the server's own long waits. A caller limited
+   * to one project must pass it. */
   readonly getProjectThreadRecords: <K extends ProjectionRecordField>(
-    input: { readonly projectId: ProjectId; readonly threadId: ThreadId },
+    input: { readonly projectId: ProjectId | null; readonly threadId: ThreadId },
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<
@@ -623,7 +630,6 @@ export interface ThreadManagementServiceShape {
    * A new user turn or an unsuccessful ending leaves the thread active. */
   readonly closeAfterRun: (input: {
     readonly action: "settle" | "archive";
-    readonly projectId: ProjectId;
     readonly threadId: ThreadId;
     readonly runId: RunId;
   }) => Effect.Effect<void, ThreadManagementFailure>;
@@ -1024,7 +1030,8 @@ const make = Effect.gen(function* () {
       ),
       Effect.filterOrFail(
         (projection) =>
-          projection.thread.projectId === input.projectId && projection.thread.deletedAt === null,
+          (input.projectId === null || projection.thread.projectId === input.projectId) &&
+          projection.thread.deletedAt === null,
         (_projection) =>
           new ThreadManagementThreadNotFoundError({
             projectId: input.projectId,
@@ -1850,7 +1857,8 @@ const make = Effect.gen(function* () {
 
   const closeAfterRun: ThreadManagementServiceShape["closeAfterRun"] = Effect.fn(
     "orchestrationV2.threadManagement.closeAfterRun",
-  )(function* (input) {
+  )(function* (request) {
+    const input = { ...request, projectId: null };
     const requestedAt = yield* DateTime.now;
     const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const { run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
@@ -1997,7 +2005,6 @@ const make = Effect.gen(function* () {
       // Whatever cancels this request also cancels an older one, so only the newest waits.
       yield* closeAfterRun({
         action: input.action,
-        projectId: shell.projectId,
         threadId: shell.id,
         runId: shell.activeRunId,
       }).pipe(

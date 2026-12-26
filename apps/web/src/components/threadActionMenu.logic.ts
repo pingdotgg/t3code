@@ -435,7 +435,6 @@ export function buildSidebarThreadMenuItems(
           {
             id: "move-workspace" as const,
             label: resolve(msg("Move to project…")),
-            disabled: state.isRunning,
           },
         ]
       : []),
@@ -636,7 +635,6 @@ export function buildThreadActionMenuItems(
             id: "move-workspace" as const,
             label: resolve(msg("Move to project…")),
             icon: "folder",
-            disabled: state.isRunning,
           },
         ]
       : []),

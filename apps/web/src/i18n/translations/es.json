@@ -5295,6 +5295,7 @@
   "795f6b613f378165": "Quitar",
   "e5898d81e5421df5": "Este servidor MCP ya no existe.",
   "c372405c9b02c6d2": ["Se quita de: ", ["environments"]],
+  "aa2eea0be2befa46": "Mover al terminar este turno",
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "32cfc1bf9dd250a7": "Cambiar la carpeta del proyecto",
   "23e7449cfd05fb45": "Elegir carpeta",

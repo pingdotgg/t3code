@@ -1,22 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   isMoveThreadTarget,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { FolderIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../../hooks/useProjectGroupUpdate";
-import { readProject, useProject } from "../../state/entities";
+import { readProject, readThreadShell, useProject } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import type { ThreadWorkspaceDialogRequest } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { isolateTextDirection } from "~/textDirection";
+import { resolveThreadRouteRef } from "../../threadRoutes";
 import { type CommandPaletteActionItem, filterCommandPaletteGroups } from "../CommandPalette.logic";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { useEnvironmentLookups, useSortedProjectGroups } from "../CommandPaletteLookups";
@@ -26,6 +30,8 @@ import { isProjectPinShortcut } from "../ProjectPinButton";
 import { CommandDialog, CommandDialogPopup } from "../ui/command";
 import { toastManager } from "../ui/toast";
 
+const hasActiveRun = (shell: EnvironmentThreadShell | null) => shell?.runtime?.activeRunId != null;
+
 /** The command palette's project list, for moving one thread. */
 export function ThreadProjectPicker(props: {
   readonly request: ThreadWorkspaceDialogRequest;
@@ -34,7 +40,9 @@ export function ThreadProjectPicker(props: {
   const { thread, projectId: droppedOn } = props.request;
   const gt = useGT();
   const m = useMessages();
+  const router = useRouter();
   const shell = useAtomValue(environmentThreadShells.threadWorkspaceAtom(thread));
+  const running = useAtomValue(environmentThreadShells.threadShellAtom(thread), hasActiveRun);
   const currentRef = shell ? scopeProjectRef(thread.environmentId, shell.projectId) : null;
   const current = useProject(currentRef);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -56,14 +64,23 @@ export function ThreadProjectPicker(props: {
       reportProjectFailure(gt`Could not change the workspace.`, result, m);
       return;
     }
-    toastManager.add({
-      type: "success",
-      title: gt`Thread moved`,
-      description:
-        projectId === null
-          ? gt`No project`
-          : readProject(scopeProjectRef(thread.environmentId, projectId))?.title,
-    });
+    const title =
+      projectId === null
+        ? gt`No project`
+        : readProject(scopeProjectRef(thread.environmentId, projectId))?.title;
+    if (result.value.deferred) {
+      // The composer banner already says so for the thread on screen.
+      const shown = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+      if (shown !== null && scopedThreadKey(shown) === scopedThreadKey(thread)) return;
+      const machine = isolateTextDirection(title ?? "");
+      toastManager.add({
+        type: "info",
+        title: gt`Moving to ${{ machine }} when this turn ends`,
+        description: readThreadShell(thread)?.title,
+      });
+      return;
+    }
+    toastManager.add({ type: "success", title: gt`Thread moved`, description: title });
   };
 
   const groups = pickableProjectGroups(useSortedProjectGroups(environmentLabelById));
@@ -100,7 +117,8 @@ export function ThreadProjectPicker(props: {
         : null;
     },
     runProject: (project) => moveTo(project.id),
-    noProject: current?.isScratch ? null : { title: gt`No project`, run: () => moveTo(null) },
+    noProject:
+      running || current?.isScratch ? null : { title: gt`No project`, run: () => moveTo(null) },
   });
   // Enter confirms a drop, so the project it landed on leads.
   const droppedOnFirst = (item: CommandPaletteActionItem) =>
@@ -135,7 +153,7 @@ export function ThreadProjectPicker(props: {
         <CommandPaletteContent
           aria-label={label}
           autoHighlight="always"
-          footerActionLabel={gt`Move`}
+          footerActionLabel={running ? gt`Move after this turn` : gt`Move`}
           footerTrailing={
             <span className="text-muted-foreground text-xs">
               <T>Files don't move</T>

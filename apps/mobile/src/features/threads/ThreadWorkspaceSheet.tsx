@@ -7,6 +7,7 @@ import { isMoveThreadTarget } from "@t3tools/client-runtime/state/project-groupi
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isolateTextDirection } from "@t3tools/shared/textDirection";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -32,6 +33,36 @@ type WorkspaceTarget = {
   readonly threadId: ThreadId;
   readonly mode: "project" | "scratch";
 };
+
+export function PendingProjectMoveCard({
+  thread,
+  move,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly move: NonNullable<EnvironmentThreadShell["pendingProjectMove"]>;
+}) {
+  const permitted = useCanMoveThreadWorkspace(thread.environmentId);
+  const navigation = useNavigation();
+  const open = () =>
+    navigation.navigate("ThreadWorkspace", {
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      mode: "project",
+    });
+  const gt = useGT();
+  const project = useProject(scopeProjectRef(thread.environmentId, move.projectId));
+  const machine = isolateTextDirection(project?.title ?? move.projectId);
+  return (
+    <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+      <Text className="text-sm font-t3-medium text-foreground">
+        {move.failed
+          ? gt`Could not move to ${{ machine }}`
+          : gt`Moving to ${{ machine }} when this turn ends`}
+      </Text>
+      {permitted ? <Button label={gt`Move to project…`} size="compact" onPress={open} /> : null}
+    </View>
+  );
+}
 
 export function MissingWorkspaceCard({
   thread,
@@ -96,9 +127,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const thread = useAtomValue(
-    environmentThreadShells.threadWorkspaceAtom({ environmentId, threadId }),
-  );
+  const thread = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
   const current = useProject(thread ? scopeProjectRef(environmentId, thread.projectId) : null);
   const projects = useProjectsInSidebarOrder(
     useProjects().filter(
@@ -109,20 +138,30 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pendingMove = thread?.pendingProjectMove;
+  const pendingProjectId = pendingMove?.projectId;
+  const running = thread?.runtime?.activeRunId != null;
+  const pendingProject = useProject(
+    pendingProjectId ? scopeProjectRef(environmentId, pendingProjectId) : null,
+  );
   const source = thread?.worktreePath ?? current?.workspaceRoot;
   const close = () => navigation.goBack();
   const title = mode === "scratch" ? gt`Continue without project` : gt`Move thread to project`;
-  const submit = async () => {
+  const submit = async (cancel = false) => {
     const target =
       mode === "scratch" || selection === "scratch"
         ? ({ type: "scratch" } as const)
         : selection === null
           ? null
           : ({ type: "project", projectId: selection } as const);
-    if (target === null || pending) return;
+    const destination =
+      cancel && pendingProjectId
+        ? { type: "cancel" as const, projectId: pendingProjectId }
+        : target;
+    if (!destination || pending) return;
     setPending(true);
     setError(null);
-    const result = await move({ environmentId, input: { threadId, target } });
+    const result = await move({ environmentId, input: { threadId, target: destination } });
     setPending(false);
     if (result._tag === "Failure") {
       setError(
@@ -148,6 +187,16 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
           <T>The conversation stays with the thread. Files stay in their current folder.</T>
         )}
       </Text>
+      {mode === "project" && pendingProjectId ? (
+        <View className="gap-2">
+          <Text>
+            {pendingMove?.failed
+              ? gt`Could not move to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }}`
+              : gt`Moving to ${{ machine: isolateTextDirection(pendingProject?.title ?? pendingProjectId) }} when this turn ends`}
+          </Text>
+          <Button label={gt`Keep it here`} disabled={pending} onPress={() => void submit(true)} />
+        </View>
+      ) : null}
       {mode === "project" && source ? (
         <View className="gap-1">
           <Text className="font-t3-medium">
@@ -187,7 +236,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
               </Text>
             </Pressable>
           ))}
-          {!current?.isScratch ? (
+          {!running && !current?.isScratch ? (
             <Pressable
               accessibilityRole="radio"
               accessibilityLabel={gt`No project`}
@@ -218,7 +267,13 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
         </Text>
       ) : null}
       <Button
-        label={mode === "scratch" ? gt`Continue` : gt`Move thread`}
+        label={
+          mode === "scratch"
+            ? gt`Continue`
+            : running && selection !== "scratch"
+              ? gt`Move after this turn`
+              : gt`Move thread`
+        }
         tone="primary"
         onPress={() => void submit()}
         loading={pending}

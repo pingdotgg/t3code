@@ -342,7 +342,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       ),
     );
   const requireProjectThreadRecords = (input: {
-    readonly projectId: ProjectId;
+    readonly projectId: ProjectId | null;
     readonly threadId: ThreadId;
   }) =>
     projectionOf(input.threadId).pipe(
