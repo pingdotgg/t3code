@@ -106,7 +106,8 @@ const GITLAB_HOST_NOT_LOGGED_IN_PATTERN =
   /\bnot (?:been )?authenticated with glab\b|\bno gitlab instances? ha(?:s|ve) been authenticated\b/iu;
 
 function refineUnknownGitLabRemote(input: SourceControlUnknownRemoteRefinementInput) {
-  const host = input.context.provider.name.toLowerCase();
+  const { provider, sshHostName } = input.context;
+  const host = sshHostName ?? provider.name.toLowerCase();
   const output = combinedAuthOutput(input.auth);
   const authenticated = parseGitLabAuthStatusHosts(output).some(
     (entry) => entry.account !== null && entry.host === host,
@@ -118,8 +119,8 @@ function refineUnknownGitLabRemote(input: SourceControlUnknownRemoteRefinementIn
 
   return {
     kind: SourceControlProviderKind.make("gitlab"),
-    name: "GitLab Self-Hosted",
-    baseUrl: input.context.provider.baseUrl,
+    name: host === "gitlab.com" ? "GitLab" : "GitLab Self-Hosted",
+    baseUrl: sshHostName ? `https://${sshHostName}` : provider.baseUrl,
   } as const;
 }
 
@@ -178,8 +179,10 @@ export const discovery = {
       ? {}
       : GitLabCli.WITHOUT_ENVIRONMENT_TOKEN;
   },
-  // glab host matching requires the remote's exact spelling.
-  remoteRefinementArgs: ({ provider, remoteUrl }) => {
+  // glab host matching requires the remote's exact spelling. Its other commands follow an ssh
+  // alias to the server by themselves; `--hostname` does not.
+  remoteRefinementArgs: ({ provider, remoteUrl, sshHostName }) => {
+    if (sshHostName) return ["auth", "status", "--hostname", sshHostName];
     const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/iu.exec(remoteUrl.trim())?.[1];
     const remoteHost = authority
       ? authority.slice(authority.lastIndexOf("@") + 1)

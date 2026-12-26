@@ -24,8 +24,10 @@ import {
   type UnknownRemoteVerdict,
 } from "@t3tools/source-control-core/server/discovery";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 
 import * as ServerConfig from "../config.ts";
+import { sshResolvedRemoteUrl } from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
@@ -294,6 +296,28 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
 
   let lastDiscovery: string | undefined;
 
+  // A dotted name can be a real SSH server apart from the web host, so only a bare one is resolved.
+  const withSshHostName = Effect.fnUntraced(function* (
+    cwd: string,
+    context: SourceControlProvider.SourceControlProviderContext,
+  ) {
+    if (context.provider.name.includes(".")) return context;
+    const resolvedUrl = yield* sshResolvedRemoteUrl(context.remoteUrl, (args) =>
+      process
+        .run({
+          operation: "source-control.discovery.ssh-host-name",
+          command: "ssh",
+          args,
+          cwd,
+          timeoutMs: 5_000,
+        })
+        .pipe(Effect.map((result) => result.stdout)),
+    );
+    const sshHostName =
+      resolvedUrl === context.remoteUrl ? undefined : parseGitRemoteHost(resolvedUrl)?.hostname;
+    return sshHostName === undefined ? context : { ...context, sshHostName };
+  });
+
   const refineContext = (
     cwd: string,
     context: SourceControlProvider.SourceControlProviderContext | null,
@@ -304,13 +328,14 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
           unknownRemoteCache,
           new UnknownRemoteLookup(
             context,
-            input
-              .discoverySpecs(claimingKind(context.remoteUrl))
-              .pipe(
-                Effect.flatMap((specs) =>
-                  refineUnknownRemoteProvider({ specs, process, cwd, context }),
-                ),
+            Effect.all({
+              specs: input.discoverySpecs(claimingKind(context.remoteUrl)),
+              context: withSshHostName(cwd, context),
+            }).pipe(
+              Effect.flatMap((resolved) =>
+                refineUnknownRemoteProvider({ ...resolved, process, cwd }),
               ),
+            ),
           ),
         ).pipe(Effect.map(({ provider }) => (provider ? { ...context, provider } : context)));
 
