@@ -52,6 +52,7 @@ import {
   TURN_INTERRUPT_PROMPT,
   WEB_SEARCH_PROMPT,
 } from "../testkit/fixtures/shared.ts";
+import { NATIVE_SLEEP_PROMPT } from "../testkit/fixtures/native_sleep/input.ts";
 import { codexReplayRecordingOutputRecords } from "./codexReplayRecordingRecords.ts";
 import { makeReplayRecorderDeferredRegistry } from "./replayRecorderDeferredRegistry.ts";
 
@@ -69,6 +70,7 @@ const CODEX_REPLAY_MODEL_OVERRIDE = readArgValue("--model") ?? process.env.T3_CO
 
 const SCENARIO_NAMES = [
   "simple",
+  "native_sleep",
   "tool_call_read_only_on_request",
   "tool_call_workspace_never",
   "tool_call_restricted_granular",
@@ -336,6 +338,21 @@ function scenarios(): ReadonlyArray<ReplayScenario> {
           description: "Single text-only turn.",
           prompt: SIMPLE_PROMPT,
           steps: [{ type: "turn", label: "simple", prompt: SIMPLE_PROMPT }],
+        },
+      ],
+    },
+    {
+      name: "native_sleep",
+      fileName: "native_sleep.ndjson",
+      description: "One native clock.sleep followed by a reply.",
+      runs: [
+        {
+          name: "native-sleep",
+          description: "Wait one second without running a shell command.",
+          prompt: NATIVE_SLEEP_PROMPT,
+          threadConfig: { "skills.include_instructions": false },
+          turnDefaults: { sandboxPolicy: readOnlyFullAccessSandbox() },
+          steps: [{ type: "turn", label: "sleep", prompt: NATIVE_SLEEP_PROMPT }],
         },
       ],
     },

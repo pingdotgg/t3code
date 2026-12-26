@@ -143,6 +143,8 @@ import { assertQueuedCancelledWhileActiveOutput } from "./queued_cancelled_while
 import { queuedCancelledWhileActiveInput } from "./queued_cancelled_while_active/input.ts";
 import { assertQueuedTurnOutput } from "./queued_turn/codex_output.ts";
 import { queuedTurnInput } from "./queued_turn/input.ts";
+import { assertNativeSleepOutput } from "./native_sleep/codex_output.ts";
+import { nativeSleepInput } from "./native_sleep/input.ts";
 import { assertSimpleClaudeOutput } from "./simple/claude_output.ts";
 import { assertSkillInvocationCursorOutput } from "./skill_invocation/cursor_output.ts";
 import { skillInvocationInput } from "./skill_invocation/input.ts";
@@ -763,6 +765,19 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: ACP_REGISTRY_MODEL_SELECTION,
         runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
         assertOutput: assertAcpTitledMultiSelectOutput,
+      },
+    ],
+  },
+  {
+    name: "native_sleep",
+    buildInput: nativeSleepInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("codex"),
+        transcriptFile: new URL("./native_sleep/codex_transcript.ndjson", import.meta.url),
+        modelSelection: CODEX_MODEL_SELECTION,
+        runtimePolicyOverride: READ_ONLY_NEVER_POLICY,
+        assertOutput: assertNativeSleepOutput,
       },
     ],
   },
