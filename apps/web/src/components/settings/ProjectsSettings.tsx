@@ -25,7 +25,11 @@ import { SettingsItem } from "./SettingsItem";
 import { SettingsEnvironmentPicker } from "./SettingsScopeSentence";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { rememberSettingsListRow, settingsListRowRef } from "./settingsListReturn";
+import {
+  rememberedSettingsListQuery,
+  rememberSettingsListRow,
+  settingsListRowRef,
+} from "./settingsListReturn";
 import {
   ALL_ENVIRONMENTS_VALUE,
   ALL_PROJECTS_VALUE,
@@ -36,7 +40,7 @@ import {
 
 export function ProjectsSettings() {
   const gt = useGT();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(rememberedSettingsListQuery);
   const { search: value, scope, selectScope } = useSettingsScope();
   const projectMissing =
     scope.kind === "unavailable" &&
@@ -211,7 +215,12 @@ function ProjectList({ query, setQuery }: { query: string; setQuery: (value: str
         </SettingsEmpty>
       ) : (
         ordered.map((group) => (
-          <ProjectListItem key={group.projectKey} group={group} defer={ordered.length > 6} />
+          <ProjectListItem
+            key={group.projectKey}
+            group={group}
+            query={query}
+            defer={ordered.length > 6}
+          />
         ))
       )}
     </SettingsSection>
@@ -220,9 +229,11 @@ function ProjectList({ query, setQuery }: { query: string; setQuery: (value: str
 
 function ProjectListItem({
   group,
+  query,
   defer,
 }: {
   readonly group: SidebarProjectSnapshot;
+  readonly query: string;
   readonly defer: boolean;
 }) {
   const gt = useGT();
@@ -271,7 +282,7 @@ function ProjectListItem({
           )
         }
         onOpen={() => {
-          rememberSettingsListRow(group.projectKey);
+          rememberSettingsListRow(group.projectKey, query);
           selectScope({ project: group.projectKey });
         }}
         menu={

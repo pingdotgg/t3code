@@ -744,47 +744,41 @@ function McpGatewayServerRow({
             </>
           )
         }
+        remedy={
+          !canManage ? undefined : offersSignIn ? (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={gt`Sign in to ${{ server: name }}`}
+              onClick={() => void begin()}
+            >
+              <T>Sign in</T>
+            </Button>
+          ) : own.tone === "danger" ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isRefreshing}
+              aria-busy={isRefreshing}
+              aria-label={gt`Check ${{ server: name }} again`}
+              onClick={onRecheck}
+            >
+              {isRefreshing ? <Spinner size="xs" /> : null}
+              <T>Check again</T>
+            </Button>
+          ) : failure?.signIn ? (
+            <McpSessionSignIn environmentId={environmentId} server={name} target={failure.signIn} />
+          ) : null
+        }
         actions={
-          !canManage ? undefined : (
-            <>
-              {offersSignIn ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label={gt`Sign in to ${{ server: name }}`}
-                  onClick={() => void begin()}
-                >
-                  <T>Sign in</T>
-                </Button>
-              ) : own.tone === "danger" ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={isRefreshing}
-                  aria-busy={isRefreshing}
-                  aria-label={gt`Check ${{ server: name }} again`}
-                  onClick={onRecheck}
-                >
-                  {isRefreshing ? <Spinner size="xs" /> : null}
-                  <T>Check again</T>
-                </Button>
-              ) : failure?.signIn ? (
-                <McpSessionSignIn
-                  environmentId={environmentId}
-                  server={name}
-                  target={failure.signIn}
-                />
-              ) : null}
-              {config === undefined ? null : (
-                <McpServerSwitch
-                  name={name}
-                  checked={config.enabled}
-                  disabled={!canEdit}
-                  disabledReason={disabledReason}
-                  onCheckedChange={actions.setEnabled}
-                />
-              )}
-            </>
+          !canManage || config === undefined ? undefined : (
+            <McpServerSwitch
+              name={name}
+              checked={config.enabled}
+              disabled={!canEdit}
+              disabledReason={disabledReason}
+              onCheckedChange={actions.setEnabled}
+            />
           )
         }
       />
@@ -841,19 +835,17 @@ function ProjectFailureRow({
             </>
           ) : undefined
         }
+        remedy={<McpSessionSignIn environmentId={environmentId} server={name} target={signIn} />}
         actions={
-          <>
-            <McpSessionSignIn environmentId={environmentId} server={name} target={signIn} />
-            {config === undefined || projectId === null ? null : (
-              <McpServerSwitch
-                name={name}
-                checked={config.enabled}
-                disabled={false}
-                disabledReason={disabledReason}
-                onCheckedChange={actions.setEnabled}
-              />
-            )}
-          </>
+          config === undefined || projectId === null ? undefined : (
+            <McpServerSwitch
+              name={name}
+              checked={config.enabled}
+              disabled={false}
+              disabledReason={disabledReason}
+              onCheckedChange={actions.setEnabled}
+            />
+          )
         }
       />
       {actions.dialog}
@@ -984,9 +976,9 @@ function AgentMcpServerRows({
             </MenuItem>
           ) : undefined
         }
+        remedy={<McpSessionSignIn environmentId={environmentId} server={name} target={signIn} />}
         actions={
           <>
-            <McpSessionSignIn environmentId={environmentId} server={name} target={signIn} />
             {server === undefined || off ? null : server.transport === undefined ? (
               <SharedTooltipTrigger
                 render={<span tabIndex={0} className="text-xs text-muted-foreground" />}

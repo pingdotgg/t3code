@@ -21,6 +21,7 @@ import {
   AgentFeedbackMode,
   IDLE_COMPACTION_MODES,
   globalIdleCompaction,
+  DEFAULT_SERVER_SETTINGS,
   DEFAULT_UNIFIED_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -28,6 +29,7 @@ import {
   ToolCallVisibility,
   type IdleCompactionMode,
   type ResponseStreamingMode,
+  type UnifiedSettings,
 } from "@t3tools/contracts/settings";
 import {
   managedUpdatesDenial,
@@ -58,6 +60,7 @@ import {
   readThemePreference,
   useTheme,
 } from "../../hooks/useTheme";
+import { mergeEnvironmentSettings, useClientSettings } from "../../hooks/useSettings";
 import { DEFAULT_THEME_ID } from "../../themePalette";
 import {
   useScopedSettings,
@@ -448,16 +451,11 @@ export function useSettingsRestore(onRestored?: () => void) {
     clearThemeHalves,
     themeHalves,
   } = useTheme();
-  const settings = useScopedSettings();
+  const { connectedEnvironments } = useSettingsScope();
+  const clientSettings = useClientSettings();
   const updateSettings = useUpdateScopedSettings();
 
-  const isTextGenerationModelDirty = !Equal.equals(
-    settings.textGenerationModelSelection ?? null,
-    DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
-  );
-  const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
-
-  const changedSettingLabels = [
+  const labelsOf = (settings: UnifiedSettings) => [
     ...(hiddenNavigationEntries.length > 0 ? [gt`Navigation entries`] : []),
     ...(theme !== DEFAULT_THEME_ID ? [gt`Theme`] : []),
     ...(!followSystem ? [gt`Follow system`] : []),
@@ -596,7 +594,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
       ? [gt`Continue threads after restarts`]
       : []),
-    ...(isBackgroundActivityDirty ? [gt`Background activity`] : []),
+    ...(hasChangedBackgroundActivitySettings(settings) ? [gt`Background activity`] : []),
     ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork
       ? [gt`Keep awake while agents work`]
       : []),
@@ -626,7 +624,12 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Delete confirmation`]
       : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
-    ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
+    ...(!Equal.equals(
+      settings.textGenerationModelSelection ?? null,
+      DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
+    )
+      ? [gt`Text generation model`]
+      : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt`Thread title instructions`]
       : []),
@@ -635,6 +638,19 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Agent browser access`]
       : []),
   ];
+  const deviceLabels = labelsOf(mergeEnvironmentSettings(DEFAULT_SERVER_SETTINGS, clientSettings));
+  // The reset reaches every connected environment, so each one's own changes are listed.
+  const environmentChanges = connectedEnvironments.flatMap((environment) => {
+    const settings = environment.serverConfig?.settings;
+    if (!settings) return [];
+    const labels = labelsOf(mergeEnvironmentSettings(settings, clientSettings)).filter(
+      (label) => !deviceLabels.includes(label),
+    );
+    return labels.length > 0 ? [{ name: environment.label, labels }] : [];
+  });
+  const changedSettingLabels = [
+    ...new Set([...deviceLabels, ...environmentChanges.flatMap(({ labels }) => labels)]),
+  ];
 
   const restoreDefaults = async () => {
     if (changedSettingLabels.length === 0) return;
@@ -642,7 +658,17 @@ export function useSettingsRestore(onRestored?: () => void) {
     const confirmed = await (api ?? ensureLocalApi()).dialogs.confirm(
       [
         gt`Restore default settings?`,
-        gt`This will reset: ${{ settings: changedSettingLabels.join(", ") }}.`,
+        ...(connectedEnvironments.length > 1
+          ? [
+              ...(deviceLabels.length > 0
+                ? [gt`On this device: ${{ settings: deviceLabels.join(", ") }}.`]
+                : []),
+              ...environmentChanges.map(
+                ({ name, labels }) =>
+                  gt`On ${{ environment: name }}: ${{ settings: labels.join(", ") }}.`,
+              ),
+            ]
+          : [gt`This will reset: ${{ settings: changedSettingLabels.join(", ") }}.`]),
       ].join("\n"),
       { variant: "destructive" },
     );
@@ -925,7 +951,9 @@ export function GeneralSettingsPanel() {
       <TelemetryExportSettings />
 
       <SettingsSection title={gt`Defaults`} hideTitle>
-        <RestoreDefaultsRow />
+        <EmbeddedEnvironmentScope>
+          <RestoreDefaultsRow />
+        </EmbeddedEnvironmentScope>
       </SettingsSection>
     </SettingsPageContainer>
   );

@@ -702,7 +702,9 @@ function WhenClauseControl({
   variables,
   onSave,
   variant = "inline",
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   /** `field` always looks editable, for a form. */
   variant?: "inline" | "field";
   editLabel: string;
@@ -715,6 +717,7 @@ function WhenClauseControl({
   // A reopened editor starts from the saved condition, even while the last one is still closing.
   const [session, setSession] = useState(0);
   const words = whenInWords(value, m);
+  if (readOnly) return <span className="text-xs text-muted-foreground">{words}</span>;
 
   return (
     <Popover
@@ -731,14 +734,20 @@ function WhenClauseControl({
           ) : (
             <button
               type="button"
-              className="group/when -mx-1.5 inline-flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:text-foreground"
+              className="group/when -mx-1.5 inline-flex min-h-6 min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-md px-1.5 text-start text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:text-foreground"
             />
           )
         }
         className={variant === "field" ? "w-full" : undefined}
         aria-label={editLabel}
       >
-        <span className="truncate">{words}</span>
+        <span
+          className={
+            variant === "field" ? "truncate" : "min-w-0 @min-[42rem]/shortcut-row:truncate"
+          }
+        >
+          {words}
+        </span>
         {variant === "inline" ? (
           <ChevronDownIcon
             aria-hidden
@@ -776,6 +785,16 @@ function heldModifierLabel(event: KeyboardEvent<HTMLInputElement>): string {
     shiftKey: event.shiftKey,
   }).filter(Boolean);
   return parts.length === 0 ? "" : `${parts.join(" ")} …`;
+}
+
+function ShortcutKeys({ shortcut }: { shortcut: KeybindingShortcut | null }) {
+  return shortcut === null ? (
+    <span className="text-xs text-muted-foreground">
+      <T context="keyboard shortcut with no key assigned">Unassigned</T>
+    </span>
+  ) : (
+    <KeybindingPill shortcut={shortcut} />
+  );
 }
 
 /** Null shows the keys, an empty string listens, and a key waits for Save. */
@@ -816,13 +835,7 @@ function ShortcutField({
         aria-label={editLabel}
         className="inline-flex h-7 cursor-pointer items-center rounded-md px-1 outline-none transition-colors hover:bg-foreground/[0.05] active:translate-y-px focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        {shortcut === null ? (
-          <span className="text-xs text-muted-foreground">
-            <T context="keyboard shortcut with no key assigned">Unassigned</T>
-          </span>
-        ) : (
-          <KeybindingPill shortcut={shortcut} />
-        )}
+        <ShortcutKeys shortcut={shortcut} />
       </button>
     );
   }
@@ -939,8 +952,10 @@ function ShortcutRow({
   isSaving,
   renderProblem,
   blocks = false,
+  readOnly = false,
   onSave,
 }: {
+  readOnly?: boolean;
   anchorId?: string | undefined;
   name: string;
   nameTooltip?: string;
@@ -1009,17 +1024,21 @@ function ShortcutRow({
               recorded && "@min-[42rem]/shortcut-row:w-auto",
             )}
           >
-            <ShortcutField
-              recorded={recorded}
-              shortcut={shortcut}
-              editLabel={editLabel}
-              fieldLabel={fieldLabel}
-              onRecordedChange={setRecorded}
-              onSubmit={save}
-            />
+            {readOnly ? (
+              <ShortcutKeys shortcut={shortcut} />
+            ) : (
+              <ShortcutField
+                recorded={recorded}
+                shortcut={shortcut}
+                editLabel={editLabel}
+                fieldLabel={fieldLabel}
+                onRecordedChange={setRecorded}
+                onSubmit={save}
+              />
+            )}
           </div>
           <div className="w-7 shrink-0">
-            {menu ? (
+            {menu && !readOnly ? (
               <Menu>
                 <MenuTrigger
                   render={
@@ -1054,6 +1073,8 @@ function rowKeybindingTarget(row: KeybindingRow): ServerRemoveKeybindingInput {
 }
 
 interface KeybindingRowActions {
+  /** The keys can be looked up but not changed from here. */
+  readOnly: boolean;
   allRows: ReadonlyArray<KeybindingRow>;
   variables: ReadonlyArray<WhenVariableOption>;
   onSave: (input: ServerUpsertKeybindingInput) => void;
@@ -1075,8 +1096,18 @@ function SourceBadge({ source }: { source: KeybindingRow["source"] }) {
 }
 
 const KeybindingSettingsRow = memo(function KeybindingSettingsRow(props: KeybindingRowProps) {
-  const { row, isSaving, anchorId, allRows, variables, onSave, onReset, onUnassign, onRemove } =
-    props;
+  const {
+    row,
+    isSaving,
+    anchorId,
+    readOnly,
+    allRows,
+    variables,
+    onSave,
+    onReset,
+    onUnassign,
+    onRemove,
+  } = props;
   const gt = useGT();
   const m = useMessages();
   const name = commandLabel(row.command, m);
@@ -1098,6 +1129,7 @@ const KeybindingSettingsRow = memo(function KeybindingSettingsRow(props: Keybind
   return (
     <ShortcutRow
       anchorId={anchorId}
+      readOnly={readOnly}
       name={name}
       nameTooltip={row.command}
       badge={<SourceBadge source={row.source} />}
@@ -1105,6 +1137,7 @@ const KeybindingSettingsRow = memo(function KeybindingSettingsRow(props: Keybind
         shortcut === null ? null : (
           <WhenClauseControl
             editLabel={gt`Edit when clause for ${{ command: name }}`}
+            readOnly={readOnly}
             value={row.binding?.whenAst}
             variables={variables}
             onSave={(next) => {
@@ -1771,6 +1804,7 @@ export function KeybindingsSettingsPanel() {
   };
 
   const rowActions: KeybindingRowActions = {
+    readOnly: !canWriteSettings,
     allRows,
     variables: whenVariables,
     onSave: saveKeybinding,
@@ -1833,7 +1867,7 @@ export function KeybindingsSettingsPanel() {
         </div>
       </SettingsSection>
 
-      <div inert={!canWriteSettings} className="flex flex-col gap-6">
+      <div className="flex flex-col gap-6">
         {shownGroups.map((group) => (
           <KeybindingsGroupSection
             key={group.id}

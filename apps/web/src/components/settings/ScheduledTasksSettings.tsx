@@ -161,6 +161,7 @@ import {
   type ScheduleMode,
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
+import { cn } from "../../lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Label } from "../ui/label";
 import { SelectButton } from "../ui/select";
@@ -399,6 +400,32 @@ function Field({
         ) : null}
       </Label>
       {children}
+    </div>
+  );
+}
+
+/** Names a field inside the task composer, and says what is missing beside it. */
+function ComposerFieldLabel({
+  htmlFor,
+  problem,
+  className,
+  children,
+}: {
+  readonly htmlFor: string;
+  readonly problem: string | null;
+  readonly className?: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className={cn("flex items-baseline justify-between gap-2 px-3 pt-2.5 text-xs", className)}>
+      <label htmlFor={htmlFor} className="text-muted-foreground">
+        {children}
+      </label>
+      {problem ? (
+        <span id={`${htmlFor}-problem`} role="alert" className="text-destructive">
+          {problem}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -1798,6 +1825,10 @@ function ScheduledTaskEditorForm({
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // An empty field is only a mistake once someone tried to save.
+  const [submitted, setSubmitted] = useState(false);
+  const titleMissing = submitted && !draft.title.trim();
+  const promptMissing = submitted && !draft.prompt.trim();
   const submissionPending = useRef(false);
   const editingTaskMissing =
     draft.editingId !== null &&
@@ -1953,13 +1984,19 @@ function ScheduledTaskEditorForm({
     )
       return;
     const selection = activeSelection;
-    if (
-      !draft.title.trim() ||
-      !draft.prompt.trim() ||
-      !projects.some((project) => project.id === selectedProjectId) ||
-      selection === null
-    ) {
-      reportFailure(gt`Scheduled task is incomplete`, gt`Add a title, prompt, project, and model.`);
+    setSubmitted(true);
+    if (!draft.title.trim() || !draft.prompt.trim()) {
+      document
+        .getElementById(draft.title.trim() ? "scheduled-task-prompt" : "scheduled-task-title")
+        ?.focus();
+      return;
+    }
+    if (!projects.some((project) => project.id === selectedProjectId)) {
+      reportFailure(gt`Choose a project`, gt`The task needs a project to run in.`);
+      return;
+    }
+    if (selection === null) {
+      reportFailure(gt`Choose a model`, gt`The task needs a model to run with.`);
       return;
     }
     const sendWebhookSettings = cannotInheritWebhookSettings(
@@ -2088,11 +2125,18 @@ function ScheduledTaskEditorForm({
             </p>
           ) : null}
           <div className="overflow-hidden rounded-xl border border-input bg-background shadow-xs/5 transition-colors has-[[data-slot=input]:focus-visible,[data-slot=textarea]:focus-visible]:border-ring dark:bg-input/20">
-            <div className="px-1 pt-2 text-base font-medium">
+            <ComposerFieldLabel
+              htmlFor="scheduled-task-title"
+              problem={titleMissing ? gt`Add a name` : null}
+            >
+              <T>Name</T>
+            </ComposerFieldLabel>
+            <div className="px-1 text-base font-medium sm:text-sm">
               <Input
                 unstyled
                 id="scheduled-task-title"
-                aria-label={gt`Name`}
+                aria-invalid={titleMissing || undefined}
+                aria-describedby={titleMissing ? "scheduled-task-title-problem" : undefined}
                 dir={textDirection(draft.title)}
                 placeholder={gt`e.g. Check for Sentry issues`}
                 value={draft.title}
@@ -2101,11 +2145,19 @@ function ScheduledTaskEditorForm({
                 }
               />
             </div>
+            <ComposerFieldLabel
+              htmlFor="scheduled-task-prompt"
+              problem={promptMissing ? gt`Add a prompt` : null}
+              className="border-t border-border/60"
+            >
+              <T>Prompt</T>
+            </ComposerFieldLabel>
             <div className="px-1 text-base sm:text-sm">
               <Textarea
                 unstyled
                 id="scheduled-task-prompt"
-                aria-label={gt`Prompt`}
+                aria-invalid={promptMissing || undefined}
+                aria-describedby={promptMissing ? "scheduled-task-prompt-problem" : undefined}
                 rows={5}
                 placeholder={gt`What should the agent do each time this runs?`}
                 dir={markdownProseDirection(draft.prompt)}

@@ -787,7 +787,7 @@ function Lane(props: {
       </div>
       {tokens.length > 1 ? (
         <p className="mt-2 px-2 text-xs text-muted-foreground pointer-coarse:hidden">
-          {gt`Hold ${{ key: isMacPlatform(navigator.platform) ? "⌘" : "Ctrl" }} or Shift to select several.`}
+          {gt`Hold ${{ key: isMacPlatform(navigator.platform) ? "⌘" : "Ctrl" }} or Shift to select several. ← and → reorder, ↑ and ↓ move to another line.`}
         </p>
       ) : null}
     </section>

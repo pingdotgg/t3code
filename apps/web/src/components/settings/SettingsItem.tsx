@@ -18,6 +18,7 @@ export function SettingsItem({
   status,
   detail,
   problem,
+  remedy,
   actions,
   menu,
   onOpen,
@@ -36,6 +37,8 @@ export function SettingsItem({
   readonly detail?: ReactNode;
   /** What is wrong with it, in words. */
   readonly problem?: ReactNode;
+  /** The button that fixes the problem. It moves under the words when the row is narrow. */
+  readonly remedy?: ReactNode;
   readonly actions?: ReactNode;
   /** Menu items behind the ⋮ button. */
   readonly menu?: ReactNode;
@@ -53,9 +56,14 @@ export function SettingsItem({
     <div
       data-slot="settings-item"
       {...props}
-      className={cn("group/settings-item relative", className)}
+      className={cn("group/settings-item @container/settings-item relative", className)}
     >
-      <div className={cn("relative flex min-h-14 items-center gap-3 py-2.5")}>
+      <div
+        className={cn(
+          "relative flex min-h-14 items-center gap-3 py-2.5",
+          remedy && "flex-wrap gap-y-2 @min-[32rem]/settings-item:flex-nowrap",
+        )}
+      >
         {onOpen ? (
           <button
             type="button"
@@ -99,13 +107,34 @@ export function SettingsItem({
               {status ? <SettingsStatusDot tone={status.tone} /> : null}
               {status?.label ? <span className="shrink-0">{status.label}</span> : null}
               {/* The padding keeps a blurred account name from being cut off square. */}
-              {detail ? <span className="-m-2 min-w-0 truncate p-2">{detail}</span> : null}
+              {detail ? (
+                <span
+                  className={cn(
+                    "-m-2 min-w-0 truncate p-2",
+                    // What went wrong is read in full, also on a phone.
+                    (status?.tone === "warning" || status?.tone === "danger") &&
+                      "@max-[32rem]/settings-item:whitespace-normal @max-[32rem]/settings-item:[overflow-wrap:anywhere]",
+                  )}
+                >
+                  {detail}
+                </span>
+              ) : null}
             </div>
           ) : null}
           {problem ? (
             <p className="mt-0.5 text-xs text-destructive [overflow-wrap:anywhere]">{problem}</p>
           ) : null}
         </div>
+        {remedy ? (
+          <div
+            className={cn(
+              "relative order-last basis-full empty:hidden @min-[32rem]/settings-item:order-none @min-[32rem]/settings-item:basis-auto",
+              icon && "ps-8 @min-[32rem]/settings-item:ps-0",
+            )}
+          >
+            {remedy}
+          </div>
+        ) : null}
         {actions || menu ? (
           <div className="relative flex shrink-0 items-center gap-2">
             {menu ? (

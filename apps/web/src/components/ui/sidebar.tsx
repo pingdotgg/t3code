@@ -912,6 +912,8 @@ const sidebarMenuButtonVariants = cva(
       },
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
+        // For a list of pages, where every entry is a destination and a faint one reads as disabled.
+        page: "font-medium text-sidebar-foreground/85",
         outline: "bg-sidebar-control-surface ring-1 ring-sidebar-border",
       },
     },

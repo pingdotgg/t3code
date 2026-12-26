@@ -126,6 +126,7 @@ export function SettingsSidebarNav({
                         return (
                           <SidebarMenuItem key={to}>
                             <SidebarMenuButton
+                              variant="page"
                               className="pointer-coarse:min-h-11"
                               data-settings-section={to}
                               ref={isActive ? revealCurrentSection : undefined}
