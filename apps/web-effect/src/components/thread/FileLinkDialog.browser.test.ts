@@ -171,6 +171,8 @@ it.live(
       yield* step(() => poll(() => line(1)?.textContent).toContain("needle"));
 
       // apps/web's CodeView find: the Find key anywhere in the dialog opens the file's search.
+      // The dialog takes focus a frame after it opens, and only keys inside it reach the file.
+      yield* step(() => poll(() => dialog()?.contains(document.activeElement)).toBe(true));
       yield* step(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
       yield* step(() => poll(findInput).not.toBeNull());
       expect(findInThread()).toBeNull();
