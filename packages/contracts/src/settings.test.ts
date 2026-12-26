@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  ClientServerSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -371,6 +372,11 @@ describe("requiredScopesForProjectMutation", () => {
 });
 
 describe("server model preferences", () => {
+  it("does not let a client choose where agents start projects without creating one there", () => {
+    const decode = Schema.decodeUnknownSync(ClientServerSettingsPatch);
+    expect(decode({ newProjectParentDirectory: "/srv" })).toEqual({});
+  });
+
   it("distinguishes unmigrated lists from deliberately cleared lists", () => {
     expect(decodeServerSettings({})).toMatchObject({
       favorites: null,

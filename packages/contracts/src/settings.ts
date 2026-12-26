@@ -2573,11 +2573,13 @@ export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
 /**
  * Clients choose approvals through the request that offered them. Theme tools validate their
- * defaults. Only server.setTelemetryTier checks locks and clears the queue.
+ * defaults. Only server.setTelemetryTier checks locks and clears the queue. Creating a project in a
+ * folder takes more grants than changing settings, so only that sets where the next one goes.
  */
 export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
   Struct.omit([
     "rememberCodexMcpToolApproval",
+    "newProjectParentDirectory",
     "telemetryTier",
     "telemetryTierUpdatedAt",
     "defaultTheme",

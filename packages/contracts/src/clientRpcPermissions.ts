@@ -146,7 +146,7 @@ export function clientRpcRequiredScopes(
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
   }
   // Outside the server's own projects folder this writes files and a repository where the caller
-  // says, and its errors tell whether that folder exists.
+  // says, and its errors tell whether that folder exists. It also saves the folder in the settings.
   if (
     method === WS_METHODS.projectsCreateNew &&
     (input as ProjectCreateNewInput | undefined)?.parentDirectory !== undefined
@@ -156,6 +156,7 @@ export function clientRpcRequiredScopes(
       AuthFilesystemReadScope,
       AuthFilesystemWriteScope,
       AuthSourceControlWriteScope,
+      AuthSettingsWriteScope,
     ];
   }
   // Handing out access takes holding it: the caller gets back a credential it can spend itself.

@@ -898,7 +898,7 @@ describe("thread context authorization", () => {
   );
 });
 
-it.effect("requires file and repository grants to create a project in a chosen folder", () =>
+it.effect("requires each file, repository and settings grant to use a chosen folder", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
@@ -929,6 +929,7 @@ it.effect("requires file and repository grants to create a project in a chosen f
       AuthFilesystemReadScope,
       AuthFilesystemWriteScope,
       AuthSourceControlWriteScope,
+      AuthSettingsWriteScope,
     ];
 
     yield* createWith([AuthOrchestrationOperateScope], { name: "App" });

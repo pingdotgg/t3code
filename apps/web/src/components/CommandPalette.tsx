@@ -2979,6 +2979,7 @@ function OpenCommandPaletteDialog(props: {
     startAddProjectSourceSelection(environmentId);
   };
   const switchNewProjectEnvironment = (environmentId: EnvironmentId) => {
+    if (environmentId === newProjectFlow?.environmentId) return;
     setNewProjectFlow(
       (flow) => flow && { environmentId, sourcesEnvironmentId: flow.sourcesEnvironmentId },
     );

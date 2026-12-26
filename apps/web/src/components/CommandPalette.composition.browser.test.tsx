@@ -159,6 +159,7 @@ vi.mock("../state/environments", async (original) => ({
               serverConfig: {
                 environment: { platform: { os: "linux" }, capabilities: {} },
                 settings: { addProjectBaseDirectory: "/remote/" },
+                newProjectsRoot: "/remote/",
                 providers: scopes.remoteProviders,
               },
             },
@@ -275,22 +276,28 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
 
 it("creates a new project in a folder picked with the native dialog", async () => {
   setup();
+  scopes.hasRemote = true;
   using _bridge = stubGlobal("desktopBridge", {
     getWslState: async () => null,
     pickFolder: async () => "/picked/code",
   });
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("This device").first().click();
   await page.getByText("New project", { exact: true }).click();
   await page.getByRole("combobox").fill("My App");
-  await expect.element(page.getByText("Creates /last/used/my-app")).toBeVisible();
+  await expect.element(page.getByText("Creates /last/used/my-app on This device")).toBeVisible();
   await page.getByText("Project location", { exact: true }).click();
   await expect.element(page.getByText("Use default", { exact: true })).toBeVisible();
   await act(() =>
     (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
   );
-  await expect.element(page.getByText("Creates /picked/code/my-app")).toBeVisible();
-  await userEvent.keyboard("{Enter}");
+  // Choosing the environment already in use keeps the folder.
+  await page.getByText("This device").first().click();
+  await expect.element(page.getByText("Creates /picked/code/my-app on This device")).toBeVisible();
+  await act(() =>
+    (page.getByRole("button", { name: /^Create/ }).element() as HTMLButtonElement).click(),
+  );
   await vi.waitFor(() =>
     expect(scopes.createNewProject).toHaveBeenCalledWith(
       expect.objectContaining({ input: { name: "My App", parentDirectory: "/picked/code" } }),
