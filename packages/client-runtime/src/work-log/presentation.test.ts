@@ -91,6 +91,26 @@ describe("liveThoughtLine", () => {
   ])("keeps only the label of a markdown link in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
+
+  it.each([
+    ["هل الخطأ في المحلل؟ سأتحقق من الملف.", "هل الخطأ في المحلل؟"],
+    ["میں فائل دیکھ رہا ہوں۔ پھر ٹیسٹ چلاؤں گا۔", "میں فائل دیکھ رہا ہوں۔"],
+    ["मैं फ़ाइल देख रहा हूँ। फिर टेस्ट चलाऊँगा।", "मैं फ़ाइल देख रहा हूँ।"],
+    [`मैं फ़ाइल देख रहा हूँ॥ फिर टेस्ट।\n\n${"आगे। ".repeat(20)}`, "मैं फ़ाइल देख रहा हूँ॥"],
+  ])("stops at a non-Latin sentence end in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it("does not stop at a quoted punctuation mark", () => {
+    expect(liveThoughtLine('Split on "." and trim. Then test.')).toBe('Split on "." and trim.');
+  });
+
+  it.each([
+    'Use `text.split("। ")` to separate sentences. Then test.',
+    `Use \`text.split("। ")\` to separate sentences. Then test.\n\n${"More. ".repeat(20)}`,
+  ])("does not stop at punctuation inside a code span in %j", (thought) => {
+    expect(liveThoughtLine(thought)).toBe('Use text.split("। ") to separate sentences.');
+  });
 });
 
 function commandItem(

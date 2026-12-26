@@ -473,6 +473,11 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
     expect(workflowOneLine("我修复了这个错误。测试全部通过。")).toBe("我修复了这个错误。");
     expect(workflowOneLine("「修正しました。」テストも通ります。")).toBe("「修正しました。」");
+    expect(workflowOneLine("أصلحت الخطأ؟ نجحت الاختبارات.")).toBe("أصلحت الخطأ؟");
+    expect(workflowOneLine("میں نے غلطی ٹھیک کر دی۔ ٹیسٹ پاس ہو گئے۔")).toBe(
+      "میں نے غلطی ٹھیک کر دی۔",
+    );
+    expect(workflowOneLine("मैंने बग ठीक किया। टेस्ट पास हुए।")).toBe("मैंने बग ठीक किया।");
     expect(workflowOneLine('I set the flag to "on." Tests pass.')).toBe('I set the flag to "on."');
     expect(workflowOneLine("He asked “Why?” She smiled.")).toBe("He asked “Why?”");
     expect(workflowOneLine("Renamed it to ‘draft.’ Tests pass.")).toBe("Renamed it to ‘draft.’");

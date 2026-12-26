@@ -1263,10 +1263,22 @@ const plainText = (unlinked: string) =>
 
 const maxThoughtPrefix = 1024;
 
-function firstSentence(text: string): string | undefined {
+function firstSentence(unlinked: string): string | undefined {
+  // Code spans are placeholders while the end is found, so their punctuation never ends it.
+  const code: string[] = [];
+  const text = plainText(
+    unlinked.replace(codeSpanPattern, (span, ticks: string) => {
+      const inner = span.slice(ticks.length, -ticks.length).replace(/`+/g, "");
+      return `\0${code.push(inner.replace(/\s+/g, " ")) - 1}\0`;
+    }),
+  ).trimStart();
   // CJK sentences end in full-width marks with no space after them.
-  const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
-  return end ? text.slice(0, end.index + end[0].length) : undefined;
+  const end = /(?<!(?:^|\s)["'“‘])[.?!؟۔।॥]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
+  return end
+    ? text
+        .slice(0, end.index + end[0].length)
+        .replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match)
+    : undefined;
 }
 
 const leadingHeadingPattern = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/;
@@ -1323,14 +1335,14 @@ export function liveThoughtLine(detail: string, sliceSource?: (text: string) => 
   ) {
     const prefix = markdown.slice(0, blankLine.lastIndex);
     blankLine.lastIndex *= 2;
-    if (!/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
+    if (!/[.?!؟۔।॥][^\s\p{L}\p{N}.?!؟۔।॥]*\s|[。！？]/u.test(prefix)) continue;
     const unlinked = unlinkedText(prefix);
     if (unlinked.includes("[")) continue;
-    // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
-    if (unlinked.includes("**") && unlinked.replace(codeSpanPattern, "").includes("`")) continue;
-    const sentence = firstSentence(plainText(unlinked).trimStart());
+    // A code span left open may close past the prefix and hide the sentence end found here.
+    if (unlinked.replace(codeSpanPattern, "").includes("`")) continue;
+    const sentence = firstSentence(unlinked);
     if (sentence !== undefined) return sentence;
   }
-  const text = plainText(unlinkedText(markdown)).trim();
-  return firstSentence(text) ?? text;
+  const unlinked = unlinkedText(markdown);
+  return firstSentence(unlinked) ?? plainText(unlinked).trim();
 }
