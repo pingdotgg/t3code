@@ -100,6 +100,8 @@ export interface SearchRange {
 // field is a few bytes per character.
 const fieldCache = new Map<string, SearchField>();
 const FIELD_CACHE_LIMIT = 100_000;
+let fieldCacheOrder: string[] | undefined;
+let oldestFieldIndex = 0;
 
 // Letters with a stroke or no dot do not decompose, so NFKD leaves them; each has one plain look-alike.
 const STROKE_LETTERS: Readonly<Record<string, string>> = {
@@ -333,12 +335,15 @@ function foldSearchField(source: string): SearchField {
 function prepareSearchField(source: string): SearchField {
   const cached = fieldCache.get(source);
   if (cached) return cached;
-  // Oldest first out. A read does not re-insert: that would cost more than the
-  // fold it saves, and the limit holds far more fields than a keystroke reads.
-  if (fieldCache.size >= FIELD_CACHE_LIMIT) {
-    fieldCache.delete(fieldCache.keys().next().value!);
-  }
   const field = foldSearchField(source);
+  if (fieldCache.size >= FIELD_CACHE_LIMIT) {
+    // Restarting a Map iterator for each eviction rescans all the deleted slots.
+    // Once full, keep insertion order in a ring. Hits never move a key.
+    fieldCacheOrder ??= Array.from(fieldCache.keys());
+    fieldCache.delete(fieldCacheOrder[oldestFieldIndex]!);
+    fieldCacheOrder[oldestFieldIndex] = source;
+    oldestFieldIndex = (oldestFieldIndex + 1) % FIELD_CACHE_LIMIT;
+  }
   fieldCache.set(source, field);
   return field;
 }
