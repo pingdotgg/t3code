@@ -2903,6 +2903,33 @@ describe("PiAdapter", () => {
       const pending = yield* harness.awaitRequest(
         (r) => r.nativeRequestRef?.nativeId === "ui-trust",
       );
+      const beforeRequest = harness.events().slice(
+        0,
+        harness
+          .events()
+          .findIndex(
+            (event) =>
+              event.type === "runtime_request.updated" && event.runtimeRequest.id === pending.id,
+          ),
+      );
+      assert.isTrue(
+        beforeRequest.some(
+          (event) =>
+            event.type === "node.updated" &&
+            event.node.id === pending.nodeId &&
+            event.node.status === "waiting",
+        ),
+        "the node must exist before an immediately answerable request",
+      );
+      assert.isTrue(
+        beforeRequest.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nodeId === pending.nodeId &&
+            event.turnItem.status === "waiting",
+        ),
+        "the card must exist before an immediately answerable request",
+      );
       yield* harness.session.respondToRuntimeRequest({
         requestId: pending.id,
         decision: "acceptForSession",
