@@ -19,21 +19,28 @@ export function patchFiles(
   omitted: ReadonlyArray<PullRequestOmittedFileStat> = [],
 ): string {
   const lines: string[] = [];
+  const remaining = new Map(omitted.map((stat) => [stat.path, stat]));
+  const omittedLine = (stat: PullRequestOmittedFileStat, path = stat.path) =>
+    `${stat.additions}\t${stat.deletions}\t${path} (not in the patch)`;
   for (const section of patch.split(/^(?=diff --git )/m)) {
     const hunks = section.search(/^@@ /m);
     const [file] = parseDiffFilePaths(hunks === -1 ? section : section.slice(0, hunks));
     if (file === undefined) continue;
     const { oldPath, newPath } = file;
-    const path =
-      oldPath !== null && newPath !== null && oldPath !== newPath
-        ? `${oldPath} => ${newPath}`
-        : (newPath ?? oldPath);
+    const path = newPath ?? oldPath;
+    if (path === null) continue;
+    const name = oldPath !== null && oldPath !== path ? `${oldPath} => ${path}` : path;
+    // GitHub can keep a file's header but report its counts separately from the patch.
+    const stat = remaining.get(path);
+    remaining.delete(path);
+    if (hunks === -1 && stat !== undefined) {
+      lines.push(omittedLine(stat, name));
+      continue;
+    }
     const body = hunks === -1 ? "" : section.slice(hunks);
-    lines.push(`${body.match(/^\+/gm)?.length ?? 0}\t${body.match(/^-/gm)?.length ?? 0}\t${path}`);
+    lines.push(`${body.match(/^\+/gm)?.length ?? 0}\t${body.match(/^-/gm)?.length ?? 0}\t${name}`);
   }
-  for (const { additions, deletions, path } of omitted) {
-    lines.push(`${additions}\t${deletions}\t${path} (not in the patch)`);
-  }
+  for (const stat of remaining.values()) lines.push(omittedLine(stat));
   return lines.join("\n");
 }
 
