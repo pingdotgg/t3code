@@ -641,6 +641,7 @@ export interface ProjectionRuntimeResponseContext {
 
 const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "runIds",
+  "runOrdinal",
   "throughRunId",
   "runForMessageId",
   "scheduledRunMessageId",
@@ -686,6 +687,7 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
+  readonly runOrdinal?: number;
   /** Limits loaded runs to this thread's runs at or before `throughRunId`'s ordinal. */
   readonly throughRunId?: RunId;
   /** Stop keeps the live queue, latest runs, and older runs with work it still owns. */
@@ -766,8 +768,6 @@ export interface ProjectionRecordFilter {
     readonly keepRunIds: ReadonlyArray<RunId>;
     /** Keeps the run that already holds this message, for a message that is sent again. */
     readonly keepMessageId?: MessageId;
-    /** Keeps the last run started on this provider thread, whose model a background wake reuses. */
-    readonly keepLatestRunForProviderThreadId?: ProviderThreadId;
     /** Same-provider planning can omit completed runs superseded by a visible prompt. */
     readonly omitOlderCompletedRuns?: true | "dispatch";
   };
@@ -5541,19 +5541,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND message.thread_id = ${threadId} AND message.run_id IS NOT NULL`
         }
         ${
-          keep.keepLatestRunForProviderThreadId === undefined
-            ? sql``
-            : sql`
-        UNION
-        SELECT run_id
-        FROM orchestration_v2_projection_runs
-          INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
-        WHERE thread_id = ${threadId} AND ordinal = (
-          SELECT last_run_ordinal FROM orchestration_v2_projection_provider_threads
-          WHERE provider_thread_id = ${keep.keepLatestRunForProviderThreadId}
-        )`
-        }
-        ${
           forStop
             ? sql`
         UNION
@@ -6258,6 +6245,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )`
               }
               ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRestartContinuations)}
+              ${filter?.runOrdinal === undefined ? sql`` : sql`AND ordinal = ${filter.runOrdinal}`}
               ${
                 filter?.throughRunId === undefined
                   ? sql``

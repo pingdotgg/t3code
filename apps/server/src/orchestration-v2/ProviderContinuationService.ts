@@ -98,14 +98,21 @@ export const layer = Layer.effectDiscard(
           : [],
       )[0];
       if (created === undefined) return;
-      const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting ?? request.clearIfCurrent;
+      const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
+      const release = onRunEndedWithoutStarting ?? request.clearIfCurrent;
       // It queues when the run before it has not closed yet. A held run waits for the user.
       const isOnItsWay = (run: OrchestrationV2Run) =>
         run.status === "queued" && run.queueHeld !== true;
       let latest = created;
       const track = () => (isOnItsWay(latest) ? requests.track?.(request.threadId) : undefined);
       let settle = track();
-      if (settle === undefined && onRunEndedWithoutStarting === undefined) return;
+      if (
+        settle === undefined &&
+        onRunEndedWithoutStarting === undefined &&
+        (release === undefined || created.status !== "queued")
+      ) {
+        return;
+      }
       yield* threads
         .streamStoredEventsFrom({
           threadId: request.threadId,
@@ -125,17 +132,20 @@ export const layer = Layer.effectDiscard(
             return latest;
           }),
           Stream.filter((run) =>
-            onRunEndedWithoutStarting === undefined
-              ? !isOnItsWay(run)
-              : ThreadManagementService.isTerminalRunStatus(run.status),
+            onRunEndedWithoutStarting !== undefined
+              ? ThreadManagementService.isTerminalRunStatus(run.status)
+              : release === undefined
+                ? !isOnItsWay(run)
+                : run.status !== "queued",
           ),
           Stream.runHead,
           // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
           Effect.flatMap((ended) =>
-            onRunEndedWithoutStarting !== undefined &&
+            release !== undefined &&
             Option.isSome(ended) &&
+            ThreadManagementService.isTerminalRunStatus(ended.value.status) &&
             ended.value.startedAt === null
-              ? onRunEndedWithoutStarting()
+              ? release()
               : Effect.void,
           ),
           Effect.ensuring(Effect.sync(() => settle?.())),

@@ -1095,20 +1095,7 @@ export const layer = Layer.effect(
             )
           : [],
       );
-      const endedSessionIds = new Set(
-        waiting.length === 0
-          ? []
-          : (yield* threadManagement.getThreadRecords(threadId, [
-              "providerSessions",
-            ])).providerSessions
-              .filter((session) => session.status === "stopped" || session.status === "error")
-              .map((session) => session.id),
-      );
-      const awaitingRunIds = new Set(
-        waiting.flatMap(({ runId, sessionId }) =>
-          sessionId !== null && endedSessionIds.has(sessionId) ? [] : [runId],
-        ),
-      );
+      const awaitingRunIds = new Set(waiting.map(({ runId }) => runId));
       const awaiting =
         awaitingRunIds.size === 0
           ? []
@@ -1130,13 +1117,28 @@ export const layer = Layer.effect(
         .toSorted((left, right) => left.ordinal - right.ordinal);
       const [firstQueued] = occurrences;
       const message = firstQueued && taskMessages.get(firstQueued.userMessageId);
-      return occurrences.some((run) => run.queueHeld === true)
-        ? { state: "held" as const }
-        : firstQueued !== undefined && message !== undefined
-          ? { state: "queued" as const, runId: firstQueued.id, message }
-          : awaiting.some((run) => taskMessages.has(run.userMessageId))
-            ? { state: "awaiting" as const }
-            : null;
+      if (occurrences.some((run) => run.queueHeld === true)) return { state: "held" as const };
+      if (firstQueued !== undefined && message !== undefined) {
+        return { state: "queued" as const, runId: firstQueued.id, message };
+      }
+      const holding = new Set(
+        awaiting.filter((run) => taskMessages.has(run.userMessageId)).map((run) => run.id),
+      );
+      if (holding.size === 0) return null;
+      const { providerSessions } = yield* threadManagement.getThreadRecords(threadId, [
+        "providerSessions",
+      ]);
+      const ended = new Set(
+        providerSessions
+          .filter((session) => session.status === "stopped" || session.status === "error")
+          .map((session) => session.id),
+      );
+      return waiting.some(
+        ({ runId, sessionId }) =>
+          holding.has(runId) && (sessionId === null || !ended.has(sessionId)),
+      )
+        ? { state: "awaiting" as const }
+        : null;
     });
 
     // The run already started the thread, so a failed write only costs the binding.

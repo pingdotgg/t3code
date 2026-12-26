@@ -710,7 +710,10 @@ describe("ProviderContinuationService", () => {
         event.payload.status === status,
     );
   /** The latch shares one permit with the dispatch, as in the ACP adapter. */
-  const offerWake = Effect.fnUntraced(function* (providerThreadId: ProviderThreadId) {
+  const offerWake = Effect.fnUntraced(function* (
+    providerThreadId: ProviderThreadId,
+    delivery: ProviderContinuationRequests.ProviderContinuationRequest["delivery"] = "adapter_buffered",
+  ) {
     const permit = yield* Semaphore.make(1);
     const cleared = yield* Deferred.make<void>();
     yield* (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
@@ -718,6 +721,7 @@ describe("ProviderContinuationService", () => {
       providerThreadId,
       driver,
       detail: null,
+      delivery,
       dispatchIfCurrent: (effect) => permit.withPermit(Effect.asSome(effect)),
       clearIfCurrent: () =>
         permit.withPermit(Deferred.succeed(cleared, undefined).pipe(Effect.asVoid)),
@@ -767,6 +771,31 @@ describe("ProviderContinuationService", () => {
       assert.deepEqual(
         (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
         modelSelection,
+      );
+      yield* completeRun(6);
+
+      // A turn delivered ahead of a queued wake changes the model its session runs on.
+      yield* send("main-7");
+      yield* send("main-8", {
+        modelSelection: newerModel,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* TestClock.adjust("1 second");
+      const textWakeQueued = yield* awaitRunStatus(9, "queued");
+      yield* offerWake(main.providerThreadId!, "message_text");
+      yield* Fiber.join(textWakeQueued);
+      const switched = yield* awaitRunStatus(8, "starting");
+      yield* completeRun(7);
+      yield* Fiber.join(switched);
+      const textWakeStarted = yield* awaitRunStatus(9, "starting");
+      yield* completeRun(8);
+      yield* Fiber.join(textWakeStarted);
+      const textWakeRun = yield* readRun(9);
+      assert.equal(textWakeRun.providerThreadId, main.providerThreadId);
+      assert.deepEqual(textWakeRun.modelSelection, newerModel);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
+        newerModel,
       );
     }).pipe(Effect.provide(harnessLayer("continuation-owning-session")), Effect.scoped),
   );

@@ -1333,6 +1333,13 @@ function queuedRunModelSelection(
     : run.modelSelection;
 }
 
+function lastRunOnProviderThread(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+  providerThread: OrchestrationV2ProviderThread,
+): OrchestrationV2Run | undefined {
+  return projection.runs.findLast((run) => run.ordinal === providerThread.lastRunOrdinal);
+}
+
 /** The selection the thread will be on once every queued run has started. */
 function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
@@ -1489,11 +1496,9 @@ function pullRequestWatchWakeAwaitsRead(
 
 function isStalePullRequestWatchWake(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
-  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage | undefined,
 ): boolean {
-  const stamps = monitorPullRequestStamps(
-    projection.messages.find((message) => message.id === run.userMessageId)?.notification?.source,
-  );
+  const stamps = monitorPullRequestStamps(message?.notification?.source);
   return (
     stamps.length > 0 && stamps.every((stamp) => isStalePullRequestWatchStamp(projection, stamp))
   );
@@ -1927,12 +1932,14 @@ function isRetiredContinuationProviderThread(
   providerThread: OrchestrationV2ProviderThread,
 ): boolean {
   const { instanceId } = projection.thread.modelSelection;
-  if (
-    providerThread.providerInstanceId !== instanceId ||
-    providerThreadPredatesBoundary(providerThread, contextBoundaryOrdinal(projection))
-  ) {
-    return true;
-  }
+  if (providerThread.providerInstanceId !== instanceId) return true;
+  // Usually the owner also ran last, which settles it without searching the history.
+  const lastRun = projection.runs.findLast(
+    (run) => run.status !== "queued" && run.status !== "rolled_back" && !cancelledBeforeStart(run),
+  );
+  if (lastRun?.providerThreadId === providerThread.id) return false;
+  const boundary = contextBoundaryOrdinal(projection);
+  if (providerThreadPredatesBoundary(providerThread, boundary)) return true;
   if (
     providerThread.ownerNodeId !== null ||
     startedByScheduledFreshRun(projection, providerThread)
@@ -1940,9 +1947,14 @@ function isRetiredContinuationProviderThread(
     return false;
   }
   // Another provider's compaction makes the conversation return in a new session on this one.
-  const [current] = rootProviderThreadsForProvider(projection, instanceId, new Set());
-  return (
-    current !== undefined && (current.lastRunOrdinal ?? 0) > (providerThread.lastRunOrdinal ?? 0)
+  return projection.providerThreads.some(
+    (other) =>
+      (other.lastRunOrdinal ?? 0) > (providerThread.lastRunOrdinal ?? 0) &&
+      other.providerInstanceId === instanceId &&
+      other.appThreadId === projection.thread.id &&
+      other.ownerNodeId === null &&
+      !providerThreadPredatesBoundary(other, boundary) &&
+      !startedByScheduledFreshRun(projection, other),
   );
 }
 
@@ -3249,22 +3261,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
-      const isStaleContinuationWake = (
+      const isStaleWake = (
         current: OrchestrationV2ThreadProjection,
         run: OrchestrationV2Run,
       ): boolean => {
         const message = current.messages.find((candidate) => candidate.id === run.userMessageId);
+        if (isStalePullRequestWatchWake(current, message)) return true;
         if (message?.continuationProviderThreadId === undefined) return false;
         const target = current.providerThreads.find(
           (candidate) => candidate.id === message.continuationProviderThreadId,
         );
         return target !== undefined && isRetiredContinuationProviderThread(current, target);
       };
-      while (
-        storedQueuedRun !== undefined &&
-        (isStalePullRequestWatchWake(projection, storedQueuedRun) ||
-          isStaleContinuationWake(projection, storedQueuedRun))
-      ) {
+      while (storedQueuedRun !== undefined && isStaleWake(projection, storedQueuedRun)) {
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
@@ -3299,7 +3308,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      // A turn delivered ahead of a wake can have changed its session's model since it queued.
+      const wakeOwner =
+        queuedMessage?.continuationProviderThreadId === undefined
+          ? undefined
+          : projection.providerThreads.find(
+              (candidate) => candidate.id === queuedMessage.continuationProviderThreadId,
+            );
+      const modelSelection =
+        (wakeOwner && lastRunOnProviderThread(projection, wakeOwner)?.modelSelection) ??
+        queuedRunModelSelection(projection, storedQueuedRun);
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -9020,9 +9038,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {
             keepRunIds,
             keepMessageId: command.messageId,
-            ...(command.continuationProviderThreadId === undefined
-              ? {}
-              : { keepLatestRunForProviderThreadId: command.continuationProviderThreadId }),
             omitOlderCompletedRuns: "dispatch",
           }
         : undefined,
@@ -9460,12 +9475,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       projection = applyToProjection(projection, event);
     }
-    const continuationModelSelection =
-      requestedContinuationProviderThread === undefined
-        ? undefined
-        : projection.runs.find(
-            (run) => run.ordinal === requestedContinuationProviderThread.lastRunOrdinal,
-          )?.modelSelection;
+    let continuationModelSelection =
+      requestedContinuationProviderThread &&
+      lastRunOnProviderThread(projection, requestedContinuationProviderThread)?.modelSelection;
+    // The projection omits the owner's last run only when other sessions ran after it.
+    if (
+      continuationModelSelection === undefined &&
+      requestedContinuationProviderThread !== undefined &&
+      requestedContinuationProviderThread.lastRunOrdinal !== null
+    ) {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runOrdinal: requestedContinuationProviderThread.lastRunOrdinal,
+        })
+        .pipe(mapDispatchError(command));
+      continuationModelSelection = runs[0]?.modelSelection;
+    }
     let modelSelection =
       command.modelSelection ?? continuationModelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
