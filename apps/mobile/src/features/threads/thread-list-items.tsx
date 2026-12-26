@@ -2590,8 +2590,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
 
   // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
+  // Not collapsable: without an opacity Android drops the native view, and a quick change back can
+  // leave the row's old status text on screen under the new one.
   const dimmedCardContent = (
-    <View style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
+    <View
+      collapsable={false}
+      style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}
+    >
       {cardContent}
     </View>
   );
@@ -2751,6 +2756,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         style={slimStyle}
       >
         <View
+          collapsable={false}
           style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
           className={cn(
             "flex-row items-center gap-2",
