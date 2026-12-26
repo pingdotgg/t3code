@@ -37,5 +37,6 @@ export const webGhosttyHost: GhosttyHost = {
   subscribeLabels,
   selectionMultiClickIntervalMs: SELECTION_MULTI_CLICK_INTERVAL_MS,
   primaryPasteEnabled: () => window.desktopBridge?.getPrimaryPasteEnabled?.() !== false,
+  windowZoomFactor: () => window.desktopBridge?.getWindowZoomFactor() ?? 1,
   isPressMove,
 };
