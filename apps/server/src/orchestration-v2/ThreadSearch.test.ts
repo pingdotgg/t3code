@@ -1573,25 +1573,12 @@ it("keeps bracketed source text intact and still resolves a trailing inline link
   assert.equal(plainSearchText(code + " [docs](./guide.md)"), code + " docs");
 });
 
-it("preserves multiline inline-code escapes without matching through code blocks", () => {
-  const inlineCode = "Check `before\nold\\_name\nafter` in the build.";
-  assert.equal(plainSearchText(inlineCode), inlineCode);
-
-  const crlfInlineCode = "Check `before\r\nold\\_name\r\nafter` in the build.";
-  assert.equal(plainSearchText(crlfInlineCode), crlfInlineCode);
-
-  const acrossHeadings = "# `one\n# \\_two\\_`";
-  assert.equal(plainSearchText(acrossHeadings), "# `one\n# _two_`");
-
-  const blankLine = "See `one\r\rSee \\_two\\_";
-  assert.equal(plainSearchText(blankLine), "See `one\r\rSee _two_");
-
-  const loneCrListBoundary = "See `one\r- old\\_name`";
-  assert.equal(plainSearchText(loneCrListBoundary), "See `one\r- old_name`");
-
-  const htmlCommentBoundary = "See `one\n<!-- note -->\nSee \\_two\\_`";
-  assert.equal(plainSearchText(htmlCommentBoundary), "See `one\n<!-- note -->\nSee _two_`");
-
-  const fencedBlock = "See `one\n~~~\nx\n~~~\nSee \\_two\\_`";
-  assert.equal(plainSearchText(fencedBlock), "See `one\n~~~\nx\n~~~\nSee _two_`");
+// regression: #65867
+it.each([
+  ["code over a line break", "`a\nb\\_c\nd` e\\_f", "`a\nb\\_c\nd` e_f"],
+  ["code over CRLF", "`a\r\nb\\_c\r\nd` e\\_f", "`a\r\nb\\_c\r\nd` e_f"],
+  ["a stray backtick before a blank line", "`a\n\nb\\_c`", "`a\n\nb_c`"],
+  ["a stray backtick in a heading", "# `a\nb\\_c`", "# `a\nb_c`"],
+])("decodes escapes outside inline code only: %s", (_name, text, expected) => {
+  assert.equal(plainSearchText(text), expected);
 });

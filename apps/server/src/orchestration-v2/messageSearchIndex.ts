@@ -1,7 +1,7 @@
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
-  hasMarkdownBlockSyntax,
+  inlineCodeRanges,
   markdownLinkDestinationScanner,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
@@ -95,37 +95,12 @@ const readableText = (row: string) =>
 const ESCAPE = /\\([!-/:-@[-`{-~])|&#9([13]);/y;
 const DRIVE_PATH = /(?<!\w)[A-Za-z]:[\\/]\S*/y;
 
-const indexBackticks = (
-  text: string,
-  start: number,
-  limit: number,
-  literals: ReadonlyMap<number, { readonly end: number }>,
-) => {
+const indexLineBackticks = (text: string, start: number, limit: number) => {
   const runs = new Map<number, number[]>();
-  const excluded = [...literals]
-    .map(([start, literal]) => ({ start, end: literal.end }))
-    .sort((left, right) => left.start - right.start);
-  let excludedIndex = 0;
   let j = start;
   while (j < limit) {
-    while (excludedIndex < excluded.length && excluded[excludedIndex]!.end <= j) {
-      excludedIndex += 1;
-    }
-    const literal = excluded[excludedIndex];
-    if (literal !== undefined && literal.start <= j) {
-      j = literal.end;
-      continue;
-    }
     j = text.indexOf("`", j);
     if (j === -1 || j >= limit) break;
-    while (excludedIndex < excluded.length && excluded[excludedIndex]!.end <= j) {
-      excludedIndex += 1;
-    }
-    const containingLiteral = excluded[excludedIndex];
-    if (containingLiteral !== undefined && containingLiteral.start <= j) {
-      j = containingLiteral.end;
-      continue;
-    }
     let end = j + 1;
     while (end < limit && text[end] === "`") end += 1;
     const len = end - j;
@@ -148,38 +123,15 @@ const decodeSearchText = (base: string) => {
 
   // Quoted passages and comments are plain text, even when they contain Markdown escapes.
   const literals = new Map<number, { end: number; replacement?: string }>();
-  const blockBoundaries: number[] = [];
   for (const { start, end, citation } of collectAssistantCitations(base)) {
     const comment = citation.comment === undefined ? "" : `\nComment: ${citation.comment}`;
     literals.set(start, { end, replacement: citation.text + comment });
   }
-  const markdownText = base.includes("\r") ? base.replace(/\r(?!\n)/g, "\n") : base;
-  if (hasMarkdownBlockSyntax(markdownText)) {
-    visitMarkdownLines(markdownText, (line, start, code, boundary) => {
+  if (/ {4}|\t|```|~~~/.test(base)) {
+    visitMarkdownLines(base.replace(/\r(?!\n)/g, "\n"), (line, start, code) => {
       if (code) literals.set(start, { end: start + line.length });
-      if (boundary === "around") blockBoundaries.push(start, start + line.length);
-      else if (boundary === "start") blockBoundaries.push(start);
     });
   }
-  const literalRanges = [...literals]
-    .map(([start, literal]) => ({ start, end: literal.end }))
-    .sort((left, right) => left.start - right.start);
-  const literalPrefixMaxEnds: number[] = [];
-  for (const [index, literal] of literalRanges.entries()) {
-    literalPrefixMaxEnds.push(
-      Math.max(literal.end, literalPrefixMaxEnds[index - 1] ?? Number.NEGATIVE_INFINITY),
-    );
-  }
-  const crossesLiteral = (start: number, end: number) => {
-    let low = 0;
-    let high = literalRanges.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (literalRanges[middle]!.start < end) low = middle + 1;
-      else high = middle;
-    }
-    return low > 0 && literalPrefixMaxEnds[low - 1]! > start;
-  };
 
   // Scan raw Markdown for delimiters. Decode only the prose we emit so escapes in
   // code stay literal and decoded brackets never become link syntax.
@@ -187,7 +139,9 @@ const decodeSearchText = (base: string) => {
   const stack: Array<{ open: "[" | "!["; tokenIndex: number; active: boolean }> = [];
   const activeLinks: Array<{ active: boolean }> = [];
   const backtickCursors = new Map<number, number>();
-  let backtickRuns: Map<number, number[]> | null = null;
+  let lineBackticks: Map<number, number[]> | null = null;
+  let codeRanges: ReadonlyMap<number, number> | undefined;
+  let codeEnd = 0;
   let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   let nextLf = -2;
   let nextCr = -2;
@@ -210,21 +164,6 @@ const decodeSearchText = (base: string) => {
     return nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
   };
 
-  const blankLineBreak = /(?:\r\n|\r(?!\n)|(?<!\r)\n)[ \t]*(?:\r\n|\r(?!\n)|(?<!\r)\n)/g;
-  let nextBlankLine = -2;
-  const currentParagraphEnd = (from: number) => {
-    if (nextBlankLine === -2 || nextBlankLine < from) {
-      blankLineBreak.lastIndex = from;
-      nextBlankLine = blankLineBreak.exec(base)?.index ?? base.length;
-    }
-    return nextBlankLine;
-  };
-  let blockBoundaryIndex = 0;
-  const crossesBlockBoundary = (start: number, end: number) => {
-    while ((blockBoundaries[blockBoundaryIndex] ?? Infinity) <= start) blockBoundaryIndex += 1;
-    return (blockBoundaries[blockBoundaryIndex] ?? Infinity) <= end;
-  };
-
   for (let i = 0; i < base.length;) {
     const ch = base[i]!;
     const literal = literals.get(i);
@@ -236,6 +175,11 @@ const decodeSearchText = (base: string) => {
         sliceStart = literal.end;
       }
       i = literal.end;
+      continue;
+    }
+    // Code keeps its escapes and brackets; only a quote in it is replaced, above.
+    if (i < codeEnd && ch !== "\n" && ch !== "\r") {
+      i += 1;
       continue;
     }
     // Keep drive paths intact across brackets, as in C:\logs[old]\.t3.
@@ -258,6 +202,8 @@ const decodeSearchText = (base: string) => {
     if (ch === "\n" || ch === "\r") {
       stack.length = 0;
       activeLinks.length = 0;
+      lineBackticks = null;
+      backtickCursors.clear();
       i += 1;
       continue;
     }
@@ -265,34 +211,22 @@ const decodeSearchText = (base: string) => {
       let openEnd = i + 1;
       while (openEnd < base.length && base[openEnd] === "`") openEnd += 1;
       const ticks = openEnd - i;
-      if (backtickRuns === null) {
-        backtickRuns = indexBackticks(base, openEnd, base.length, literals);
+      if (lineBackticks === null) {
+        lineBackticks = indexLineBackticks(base, openEnd, currentLineEnd(openEnd));
       }
-      const positions = backtickRuns.get(ticks);
-      let closeStart = -1;
+      const positions = lineBackticks.get(ticks);
+      let end: number | undefined;
       if (positions !== undefined) {
         let cursor = backtickCursors.get(ticks) ?? 0;
         while (cursor < positions.length && positions[cursor]! < openEnd) cursor += 1;
-        const candidate = positions[cursor];
-        if (
-          candidate !== undefined &&
-          candidate < currentParagraphEnd(i) &&
-          !crossesLiteral(openEnd, candidate) &&
-          !crossesBlockBoundary(openEnd, candidate)
-        ) {
-          closeStart = candidate;
+        if (cursor < positions.length) {
+          end = positions[cursor]! + ticks;
           cursor += 1;
         }
         backtickCursors.set(ticks, cursor);
       }
-      if (closeStart !== -1) {
-        const closeEnd = closeStart + ticks;
-        flushRaw(i);
-        tokens.push(base.slice(i, closeEnd));
-        i = closeEnd;
-        sliceStart = i;
-        continue;
-      }
+      // Few messages leave a backtick open at the end of its line, so only they pay for this scan.
+      codeEnd = end ?? (codeRanges ??= inlineCodeRanges(base)).get(i) ?? 0;
       i = openEnd;
       continue;
     }

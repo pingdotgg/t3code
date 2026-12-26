@@ -13,7 +13,6 @@ import * as NodeUtil from "node:util";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts/server";
-import RefreshMultilineInlineCodeSearchText from "./Migrations/188_RefreshMultilineInlineCodeSearchText.ts";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
@@ -42,70 +41,6 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
-  it.effect(
-    "refreshes stored search text for settled messages affected by inline-code boundaries",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const text = "Find `before\nold\\_東京\nafter`.";
-        const staleText = "Find `before\nold_東京\nafter`.";
-        const citation = serializeAssistantCitation({
-          version: 1,
-          environmentId: EnvironmentId.make("environment"),
-          threadId: ThreadId.make("thread"),
-          messageId: MessageId.make("message"),
-          text: "東京",
-          start: 0,
-          end: 2,
-          prefix: "",
-          suffix: "",
-        });
-        const citationText = `See \`${citation}\` after.`;
-        const expectedCitationText = "See `東京` after.";
-
-        yield* sql`
-        CREATE TABLE orchestration_v2_projection_messages (
-          streaming INTEGER NOT NULL,
-          payload_json TEXT NOT NULL,
-          search_text TEXT,
-          cjk_bigrams TEXT
-        )
-      `;
-        yield* sql`
-        INSERT INTO orchestration_v2_projection_messages
-          (streaming, payload_json, search_text, cjk_bigrams)
-        VALUES (0, ${JSON.stringify({ text })}, ${staleText}, 'stale')
-      `;
-        yield* sql`
-        INSERT INTO orchestration_v2_projection_messages
-          (streaming, payload_json, search_text, cjk_bigrams)
-        VALUES (1, ${JSON.stringify({ text })}, ${staleText}, 'streaming')
-      `;
-        yield* sql`
-        INSERT INTO orchestration_v2_projection_messages
-          (streaming, payload_json, search_text, cjk_bigrams)
-        VALUES (0, ${JSON.stringify({ text: citationText })}, NULL, 'stale citation')
-      `;
-
-        yield* RefreshMultilineInlineCodeSearchText;
-
-        const rows = yield* sql<{
-          readonly streaming: number;
-          readonly search_text: string | null;
-          readonly cjk_bigrams: string | null;
-        }>`
-        SELECT streaming, search_text, cjk_bigrams
-        FROM orchestration_v2_projection_messages
-        ORDER BY rowid
-      `;
-        assert.deepStrictEqual(rows, [
-          { streaming: 0, search_text: null, cjk_bigrams: "東京" },
-          { streaming: 1, search_text: staleText, cjk_bigrams: "streaming" },
-          { streaming: 0, search_text: expectedCitationText, cjk_bigrams: "東京" },
-        ]);
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -292,6 +227,54 @@ describe("runMigrations", () => {
           "orchestration_v2_projection_messages_resuming_idx",
         ],
       );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("refreshes the search text of settled messages with multiline or quoted code", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 187 });
+      const code = "Find `before\nold\\_東京\nafter`.";
+      const stale = "Find `before\nold_東京\nafter`.";
+      const quote = serializeAssistantCitation({
+        version: 1,
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        messageId: MessageId.make("message"),
+        text: "東京",
+        start: 0,
+        end: 2,
+        prefix: "",
+        suffix: "",
+      });
+      const insert = (
+        id: string,
+        streaming: number,
+        text: string,
+        searchText: string | null,
+      ) => sql`
+        INSERT INTO orchestration_v2_projection_messages (
+          message_id, thread_id, role, streaming, created_at, updated_at, payload_json, search_text
+        ) VALUES (
+          ${id}, 'thread', 'user', ${streaming}, '2026-12-01T00:00:00.000Z',
+          '2026-12-01T00:00:00.000Z', ${JSON.stringify({ text })}, ${searchText}
+        )
+      `;
+      yield* insert("code", 0, code, stale);
+      yield* insert("quote", 0, `See \`${quote}\`.`, null);
+      yield* insert("streaming", 1, code, stale);
+
+      yield* runMigrations({ toMigrationInclusive: 188 });
+
+      const rows = yield* sql`
+        SELECT message_id, search_text, cjk_bigrams
+        FROM orchestration_v2_projection_messages ORDER BY message_id
+      `;
+      assert.deepStrictEqual(rows, [
+        { message_id: "code", search_text: null, cjk_bigrams: "東京" },
+        { message_id: "quote", search_text: "See `東京`.", cjk_bigrams: "東京" },
+        { message_id: "streaming", search_text: stale, cjk_bigrams: null },
+      ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

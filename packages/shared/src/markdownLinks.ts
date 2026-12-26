@@ -1147,10 +1147,6 @@ export function markdownLinkDestinationScanner(markdown: string) {
 const LINK_SCAN_BLOCK_PATTERN =
   / {4}|\t|```|~~~|#|>|\||:-|-:|[-*_=] *(?:[\r\n]|$)|(?:^|\n) {0,3}(?:[-+*]|\d{1,9}[.)])(?: |[\r\n]|$)|\[\^/;
 
-export function hasMarkdownBlockSyntax(text: string) {
-  return LINK_SCAN_BLOCK_PATTERN.test(text);
-}
-
 // Code blocks keep their offsets; block boundaries end inline labels and code spans.
 function linkScanSource(text: string, blankHtmlComments = false) {
   const boundaries: number[] = [];
@@ -1258,6 +1254,15 @@ export function maskMultilineCodeSpans(text: string): string {
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
+/** Where each inline code span starts and ends, including spans that run over line breaks. */
+export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
+  const markdown = normalizeLoneCarriageReturns(text);
+  const ranges = new Map<number, number>();
+  const visitCode = (start: number, end: number) => ranges.set(start, end);
+  visitLinkTails(markdown, undefined, visitCode, linkScanSource(markdown, true));
+  return ranges;
 }
 
 /** Blank code blocks, code spans and HTML block comments, keeping every offset. */

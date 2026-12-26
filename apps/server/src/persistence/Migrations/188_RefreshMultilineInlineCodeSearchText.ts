@@ -6,6 +6,7 @@ import { cjkSearchPairs, readableSearchText } from "../../orchestration-v2/messa
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pageSize = 500;
+  // Read in table order. A text cursor preserves all 64 bits of SQLite's rowid.
   let afterRowid: string | undefined;
   while (true) {
     const rows = yield* sql<{
@@ -17,14 +18,9 @@ export default Effect.gen(function* () {
       FROM orchestration_v2_projection_messages
       WHERE streaming = 0
         ${afterRowid === undefined ? sql`` : sql`AND rowid > ${afterRowid}`}
+        AND instr(payload_json, '\`') > 0
         AND json_valid(payload_json)
         AND json_type(payload_json, '$.text') = 'text'
-        AND instr(json_extract(payload_json, '$.text'), '\`') > 0
-        AND (
-          instr(json_extract(payload_json, '$.text'), char(10)) > 0
-          OR instr(json_extract(payload_json, '$.text'), char(13)) > 0
-          OR instr(json_extract(payload_json, '$.text'), 't3-citation://v1/') > 0
-        )
       ORDER BY rowid
       LIMIT ${pageSize}
     `;
