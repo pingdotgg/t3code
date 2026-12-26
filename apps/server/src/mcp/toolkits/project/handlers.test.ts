@@ -67,6 +67,7 @@ const clientLaunchHarness = (input: {
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
+  readonly importedThread?: OrchestrationV2ThreadShell;
   readonly callerThread?: OrchestrationV2ThreadShell;
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
   readonly onDeleteProject?: (projectId: ProjectId) => void;
@@ -144,6 +145,7 @@ const clientLaunchHarness = (input: {
         ...real,
         // A thread exists once a launch started it.
         getThreadShell: (threadId) => {
+          if (threadId === input.importedThread?.id) return Effect.succeed(input.importedThread);
           if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
           const launch = input.launched.find((candidate) => candidate.threadId === threadId);
           return Effect.succeed(
@@ -1145,5 +1147,49 @@ it.effect("a move follows the account across instance IDs and refuses a differen
       code: "invalid_request",
     });
     expect(captured).toHaveLength(1);
+    const unprobed = {
+      ...login,
+      auth: { status: "authenticated" as const, email: login.auth.email },
+    };
+    const partial = yield* handoffAccount(crypto, source.handoffId, unprobed);
+    yield* call("t3_thread_import", { ...input, providerAccount: partial! });
+    expect(captured).toHaveLength(2);
+  }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
+);
+
+it.effect("a limited link retries a saved mode but cannot set it on a new import", () =>
+  Effect.gen(function* () {
+    const source = {
+      environmentId: EnvironmentId.make("other"),
+      threadId: ThreadId.make("remote"),
+      handoffId: "accepted",
+    };
+    const id = yield* ThreadImportService.importedThreadId(yield* Digest.Digest, source);
+    const modelSelection = {
+      instanceId: login.instanceId,
+      model: "gpt-5.4",
+      options: [{ id: "_t3/session-mode", value: "yolo" }],
+    };
+    const { projectId, call } = yield* clientLaunchHarness({
+      linked: true,
+      runtimeModeCeiling: "auto",
+      launched: [],
+      providers: [login],
+      importedThread: { ...liveThreadShell(id), modelSelection },
+      importThread: (input) =>
+        Effect.succeed({ threadId: id, projectId: input.projectId, created: false, runId: null }),
+    });
+    const input = { projectId, title: "Move", messages: [], modelSelection };
+    const retry = yield* call("t3_thread_import", {
+      ...input,
+      source,
+      modelSelection: { instanceId: login.instanceId, model: "gpt-5.4" },
+    });
+    expect(retry.at(-1)?.result).toMatchObject({ threadId: id, created: false });
+    const fresh = yield* call("t3_thread_import", {
+      ...input,
+      source: { ...source, handoffId: "new" },
+    });
+    expect(fresh.at(-1)?.result).toMatchObject({ code: "runtime_mode_escalation_denied" });
   }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
 );

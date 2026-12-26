@@ -17,7 +17,7 @@ import type { Project as ProjectRecord } from "@t3tools/contracts/project";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as Digest from "effect/crypto/Digest";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import { handoffAccount } from "../../../peer/handoff/providerAccount.ts";
+import { matchHandoffProvider } from "../../../peer/handoff/providerAccount.ts";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
@@ -871,17 +871,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               p.auth.status !== "unauthenticated" &&
               resolveProjectProviderInstanceEnabled(settings, projectId, p.instanceId),
           );
-          const matches =
-            input.providerAccount === undefined
-              ? candidates.filter((p) => p.instanceId === input.modelSelection.instanceId)
-              : yield* Effect.filter(candidates, (p) =>
-                  handoffAccount(crypto, input.source.handoffId, p).pipe(
-                    Effect.map((key) => key === input.providerAccount),
-                  ),
-                );
-          const match =
-            matches.find((p) => p.instanceId === input.modelSelection.instanceId) ??
-            (matches.length === 1 ? matches[0] : undefined);
+          const match = yield* matchHandoffProvider(crypto, input, candidates);
           if (!match)
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
@@ -905,7 +895,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           callerRuntimeMode: runtimeMode,
           picked: options,
           descriptors: providerOptionDescriptors(provider),
-          held: undefined,
+          held: existing?.modelSelection.options,
         });
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
         const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
