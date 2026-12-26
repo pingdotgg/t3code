@@ -182,6 +182,7 @@
     "./markdownTaskList": "./src/markdownTaskList.ts",
     "./markdownListIndentation": "./src/markdownListIndentation.ts",
     "./proposedPlanText": "./src/proposedPlanText.ts",
+    "./markdownSpacedFilePaths": "./src/markdownSpacedFilePaths.ts",
     "./markdownWindowsPaths": "./src/markdownWindowsPaths.ts",
     "./generatedImageMarkdown": "./src/generatedImageMarkdown.ts",
     "./markdownPipeline": "./src/markdownPipeline.ts",

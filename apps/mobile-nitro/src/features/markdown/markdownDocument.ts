@@ -12,6 +12,7 @@ import {
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
+  spacedFilePathDestinationEnd,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -19,6 +20,7 @@ import {
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
+import { markdownWithSpacedFilePaths as wrapSpacedFilePaths } from "@t3tools/shared/markdownSpacedFilePaths";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
@@ -589,33 +591,57 @@ function parseMarkdownImageAt(
     while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
 
     // Optional title: "..." or '...' or (...)
+    let validInline = true;
     if (pos < text.length && text[pos] !== ")") {
       const openQuote = text[pos]!;
       const closeQuote =
         openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
-      if (closeQuote === null) return null;
-      pos += 1;
-      while (pos < text.length && text[pos] !== closeQuote) {
-        if (text[pos] === "\\" && pos + 1 < text.length) {
-          pos += 2;
-          continue;
-        }
+      if (closeQuote === null) {
+        validInline = false;
+      } else {
         pos += 1;
+        while (pos < text.length && text[pos] !== closeQuote) {
+          if (text[pos] === "\\" && pos + 1 < text.length) {
+            pos += 2;
+            continue;
+          }
+          pos += 1;
+        }
+        if (text[pos] !== closeQuote) {
+          validInline = false;
+        } else {
+          pos += 1;
+          while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
+        }
       }
-      if (text[pos] !== closeQuote) return null;
-      pos += 1;
-      while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
     }
 
-    if (text[pos] !== ")") return null;
-    return {
-      start,
-      end: pos + 1,
-      destStart,
-      destEnd,
-      angled,
-      image: { alt, url: imageDestination(url) },
-    };
+    if (validInline && text[pos] === ")") {
+      return {
+        start,
+        end: pos + 1,
+        destStart,
+        destEnd,
+        angled,
+        image: { alt, url: imageDestination(url) },
+      };
+    }
+
+    if (!angled) {
+      const spaced = spacedFilePathDestinationEnd(text, destStart);
+      if (spaced !== null) {
+        return {
+          start,
+          end: spaced.end,
+          destStart,
+          destEnd: spaced.hrefEnd,
+          angled: false,
+          image: { alt, url: imageDestination(text.slice(destStart, spaced.hrefEnd)) },
+        };
+      }
+    }
+
+    return null;
   }
 
   // Reference image: ![alt][ref] or ![alt][]
@@ -1068,6 +1094,11 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
 /** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
 export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
+/** Bare local file/media destinations containing spaces wrapped in `<...>`. */
+const markdownWithSpacedFilePaths = cached((markdown: string): string =>
+  wrapSpacedFilePaths(markdown),
+);
+
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
@@ -1079,15 +1110,16 @@ const HTML_IMAGE = /<img\b/i;
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
-  const markdown = markdownWithHtmlImages(text);
+  const markdown = markdownWithSpacedFilePaths(markdownWithHtmlImages(text));
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   const prepared = (block: string) => {
+    const spaced = wrapSpacedFilePaths(block);
     const { markdown, closed } = multilineFileLinks(
-      nativeAutolinks ? wrapNativeAutolinks(block) : block,
+      nativeAutolinks ? wrapNativeAutolinks(spaced) : spaced,
       fileLink,
     );
     return { markdown: markdownWithProseFileLinks(markdown, windowsDrivePaths), closed };
