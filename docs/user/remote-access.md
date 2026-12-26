@@ -158,7 +158,7 @@ Open a device to revoke it on every environment shown that lists it and that you
 
 ## Desktop app as a remote only
 
-Switch off **Settings → Environments → Local environment** in the desktop app to run with no local server, WSL backend, or incoming connections while continuing to drive remote hosts (if a local background service uses the same T3 home, **Open in** still works locally).
+Switch off **Settings → Environments → Local environment** in the desktop app to run with no local server, WSL backend, or incoming connections while continuing to drive remote hosts (if a local background service uses the same T3 home, **Open in** and [browser cookie import](./browser-import.md) still work locally).
 
 ## Troubleshooting
 
