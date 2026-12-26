@@ -3879,7 +3879,19 @@ layer("GitHubPullRequestApi.layer", (it) => {
                             createdAt: "2026-07-01T00:00:00Z",
                             description: null,
                           },
-                          checkRun({ name: "build", conclusion: "FAILURE" }),
+                          checkRun({
+                            name: "build",
+                            conclusion: "FAILURE",
+                            completedAt: "2026-07-01T00:00:00Z",
+                            detailsUrl: "https://github.com/acme/repo/actions/runs/1/job/1",
+                          }),
+                          // Another workflow's check of the same name must not replace the failure.
+                          checkRun({
+                            name: "build",
+                            conclusion: "SUCCESS",
+                            completedAt: "2026-07-01T00:01:00Z",
+                            detailsUrl: "https://github.com/acme/repo/actions/runs/2/job/2",
+                          }),
                         ],
                         pageInfo: { hasNextPage: false, endCursor: null },
                       },
@@ -3889,18 +3901,24 @@ layer("GitHubPullRequestApi.layer", (it) => {
               ],
             },
           }),
-          errors: [
-            refusedChecks(
-              ["nodes", 1, "checkSuite", "workflowRun"],
-              "Resource not accessible by integration",
-            ),
-          ],
         };
-        mockedExecute.mockImplementation((call) =>
-          Effect.succeed(
-            output(encodeJson(matches(call, "contexts(") ? answer : { data: answer.data })),
+        const refusedRuns = [1, 2].map((index) =>
+          refusedChecks(
+            ["nodes", index, "checkSuite", "workflowRun"],
+            "Resource not accessible by integration",
           ),
         );
+        mockedExecute.mockImplementation((call) => {
+          const variables = call.kind === "graphql" ? call.variables : undefined;
+          // One read can also be refused its requested reviewers.
+          const errors =
+            (variables?.["requestedReviewers"] ?? 0) === 0
+              ? refusedRuns
+              : [refusedReviewer, ...refusedRuns];
+          return Effect.succeed(
+            output(encodeJson(matches(call, "contexts(") ? { ...answer, errors } : answer)),
+          );
+        });
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const detail = yield* cli.getPullRequestDetail({
           ...pullRequestInput,
@@ -3911,6 +3929,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
           ["build", "failure"],
           ["deploy", "success"],
+          ["build", "success"],
         ]);
       }),
   );

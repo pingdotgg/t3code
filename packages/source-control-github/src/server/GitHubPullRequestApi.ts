@@ -437,9 +437,12 @@ const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
   error.reason._tag === "ResponseError" &&
   error.reason.status === 200 &&
-  // A missing pull ref can come along; the retried read tolerates it.
+  // A missing pull ref or refused workflow runs can come along; the retried read tolerates them.
   error.reason.errors.every(
-    (graphQlError) => isMissingPullRef(graphQlError) || isRefusedRequestedReviewer(graphQlError),
+    (graphQlError) =>
+      isMissingPullRef(graphQlError) ||
+      isRefusedRequestedReviewer(graphQlError) ||
+      isRefusedCheckWorkflowRun(graphQlError),
   );
 
 // Check suites need access to checks, which a pull request with only commit statuses does not.
