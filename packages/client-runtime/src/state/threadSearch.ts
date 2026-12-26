@@ -450,10 +450,11 @@ export interface ShownOrder {
 const LATE_ROOM = 3;
 
 /**
- * How long multi-environment message results may freely re-rank after the first
- * environment responds (until the user navigates/hovers into results).
+ * How long multi-environment message results may freely re-rank after the first environment
+ * responds, unless the user touches the results first. A server with a large history takes about
+ * a second to answer.
  */
-export const THREAD_SEARCH_SETTLE_MS = 250;
+export const THREAD_SEARCH_SETTLE_MS = 2_000;
 
 /**
  * The message match to list above threads matched only by project or environment name, or null

@@ -332,6 +332,7 @@ export function useCommandPaletteThreadItems(input: {
     threadMessageItems,
     leadingMessageValue: leadFor(order, threadSearchQuery),
     now,
+    holdSearchOrder: messageSearch.holdOrder,
     isSearchPending: messageSearch.isPending,
     isSearchFailed: messageSearch.failed,
   };
