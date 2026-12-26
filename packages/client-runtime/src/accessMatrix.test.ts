@@ -16,6 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type AccessEnvironment,
+  accessLinkExpiries,
   buildAccessClientRows,
   createAccessEnvironmentsAtom,
   deviceRevocation,
@@ -25,6 +26,7 @@ import {
   revokeDevice,
   withUnansweredPlaces,
 } from "./accessMatrix.ts";
+import { recordServerClock } from "./clock.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { environmentAccessLists } from "./environmentAccess.ts";
 import { RemoteEnvironmentAuthTimeoutError } from "./rpc/http.ts";
@@ -235,13 +237,70 @@ describe("access clients", () => {
       environment("mac", []),
       { ...vps, online: false, read: "pending", canWrite: false, lists: null } as const,
     ];
-    const kept = withUnansweredPlaces(rowsOf(frozen)[0], seen, frozen)!;
+    const kept = withUnansweredPlaces(rowsOf(frozen)[0], seen, frozen, NOW)!;
     expect(kept.places.map((place) => place.environment.label)).toEqual(["vps"]);
     const revocation = deviceRevocation(kept, frozen, OWN)!;
     expect([revocation.targets, revocation.locked]).toEqual([[], []]);
 
     const answered = [environment("mac", []), environment("vps", [])];
-    expect(withUnansweredPlaces(rowsOf(answered)[0], kept, answered)).toBeUndefined();
+    expect(withUnansweredPlaces(rowsOf(answered)[0], kept, answered, NOW)).toBeUndefined();
+  });
+
+  it("drops an open pairing link at its server expiry and reports client-clock deadlines", () => {
+    const skewedId = EnvironmentId.make("skewed-link-env");
+    const skewMs = 5_000;
+    const expiresAtMs = NOW + 10_000;
+    const expiresAt = DateTime.makeUnsafe(expiresAtMs);
+    recordServerClock(skewedId, {
+      serverTimeMs: NOW + skewMs,
+      requestedAtMs: NOW,
+      receivedAtMs: NOW,
+    });
+    try {
+      const ready: AccessEnvironment = {
+        ...environment("skewed-link-env", []),
+        environmentId: skewedId,
+        lists: environmentAccessLists({
+          pairingLinks: [
+            {
+              id: "link-1",
+              scopes: [],
+              subject: "one-time-token",
+              createdAt: at,
+              expiresAt,
+            },
+          ],
+          clientSessions: [],
+          connectDevices: [],
+        }),
+      };
+      const offline = { ...ready, online: false };
+      expect(accessLinkExpiries([ready, offline])).toEqual([expiresAtMs - skewMs]);
+
+      const [seen] = buildAccessClientRows([ready], OWN, NOW, mSource).filter(
+        ({ kind }) => kind === "link",
+      );
+      expect(seen).toBeDefined();
+
+      // Still listed from a stale snapshot: expires once client clock reaches expiresAt - skew.
+      expect(withUnansweredPlaces(seen, seen, [ready], expiresAtMs - skewMs - 1)).toBeDefined();
+      expect(withUnansweredPlaces(seen, seen, [ready], expiresAtMs - skewMs)).toBeUndefined();
+
+      // Environment stops answering: stays open until expiry, then drops.
+      const pending: AccessEnvironment = { ...ready, read: "pending", lists: null };
+      expect(
+        withUnansweredPlaces(undefined, seen, [pending], expiresAtMs - skewMs - 1),
+      ).toBeDefined();
+      expect(
+        withUnansweredPlaces(undefined, seen, [pending], expiresAtMs - skewMs),
+      ).toBeUndefined();
+    } finally {
+      recordServerClock(skewedId, {
+        serverTimeMs: undefined,
+        requestedAtMs: 0,
+        receivedAtMs: 0,
+      });
+    }
   });
 
   it("keeps a list through a refresh, and drops it once its stream has failed", () => {
