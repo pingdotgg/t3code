@@ -51,10 +51,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2RuntimeRequest,
+import {
+  type OrchestrationV2Run,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2RuntimeRequest,
+  withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
@@ -5304,6 +5305,58 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nThis step's reply.",
       });
     }),
+  );
+
+  it.effect.each(["new", "continued"] as const)(
+    "tells the agent that a workflow sent a step's prompt: %s thread",
+    (kind) =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projectId = ProjectId.make(`workflow-sender-${kind}`);
+        const continuedThreadId = ThreadId.make(`workflow-sender-${kind}`);
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}:project`),
+          projectId,
+          title: "Workflow sender",
+          workspaceRoot: `/tmp/${projectId}`,
+        });
+        if (kind === "continued") {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${continuedThreadId}:thread`),
+            threadId: continuedThreadId,
+            projectId,
+            title: "Workflow sender",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+        }
+        const agents = yield* WorkflowAgents;
+        const turn = yield* agents.start({
+          key: `workflow-sender-${kind}/fix/0`,
+          origin: { runId: `workflow-sender-${kind}`, workflow: "triage", step: "fix" },
+          title: "triage: fix",
+          prompt: "Fix it.",
+          outputSchema: undefined,
+          model: kind === "new" ? modelSelection : undefined,
+          project: kind === "new" ? projectId : undefined,
+          environment: undefined,
+          thread: kind === "continued" ? continuedThreadId : undefined,
+        });
+        const { messages } = yield* orchestrator.getThreadProjection(ThreadId.make(turn.threadId));
+        const sent = messages.find((message) => message.role === "user");
+        assert.isDefined(sent);
+        assert.match(
+          withMessageSenderNote(sent, sent.text),
+          /^\[T3 Code: .*workflow.*\]\n\nFix it\.$/,
+        );
+      }).pipe(Effect.provide(layerWorkflowAgentThreads)),
   );
 
   it.effect("starts a step's turn without waiting on its issue tracker, and gives up on it", () =>
