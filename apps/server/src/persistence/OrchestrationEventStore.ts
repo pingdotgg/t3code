@@ -600,7 +600,7 @@ const makeEventStore = Effect.gen(function* () {
           ? sql`INDEXED BY idx_orch_events_command_id`
           : input.onlyAgentEvents === true
             ? input.threadId === undefined
-              ? sql``
+              ? sql`INDEXED BY idx_orchestration_events_application_high_water`
               : sql`INDEXED BY idx_orchestration_events_agent_stream_sequence`
             : sql`INDEXED BY idx_orchestration_events_application_high_water`
       }
@@ -609,7 +609,13 @@ const makeEventStore = Effect.gen(function* () {
         AND (
           ${
             input.onlyAgentEvents === true
-              ? sql`application_event_version = 2 AND aggregate_kind = 'thread'`
+              ? input.threadId === undefined
+                ? sql`(
+                      aggregate_kind = 'project'
+                      OR (application_event_version = 2 AND aggregate_kind = 'thread')
+                    )
+                    AND application_event_version = 2 AND aggregate_kind = 'thread'`
+                : sql`application_event_version = 2 AND aggregate_kind = 'thread'`
               : sql`aggregate_kind = 'project'
                     OR (application_event_version = 2 AND aggregate_kind = 'thread')`
           }
@@ -887,13 +893,22 @@ const makeEventStore = Effect.gen(function* () {
       FROM orchestration_events
       ${
         threadId === undefined
-          ? // The planner can otherwise pick the covering stream index and scan every agent event.
-            sql`INDEXED BY idx_orchestration_events_application_sequence`
+          ? // Match the partial index predicate so SQLite seeks backwards from the high-water tail.
+            sql`INDEXED BY idx_orchestration_events_application_high_water`
           : sql`INDEXED BY idx_orchestration_events_agent_stream_sequence`
       }
-      WHERE application_event_version = 2
-        AND aggregate_kind = 'thread'
-        ${threadId === undefined ? sql`` : sql`AND stream_id = ${threadId}`}
+      WHERE ${
+        threadId === undefined
+          ? sql`(
+              aggregate_kind = 'project'
+              OR (application_event_version = 2 AND aggregate_kind = 'thread')
+            )
+            AND application_event_version = 2
+            AND aggregate_kind = 'thread'`
+          : sql`application_event_version = 2
+            AND aggregate_kind = 'thread'
+            AND stream_id = ${threadId}`
+      }
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.map((rows) => rows[0]?.sequence ?? 0),

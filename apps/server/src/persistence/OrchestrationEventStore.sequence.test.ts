@@ -241,3 +241,111 @@ it.effect("holds a cursor across a restart, but not one a restored backup never 
     assert.isTrue(restored.holdsCursor({ sequence: lost, eventLogId: undefined }));
   }).pipe(Effect.scoped, Effect.provide(Layer.fresh(SqlitePersistence.layerMemory))),
 );
+
+it.effect("uses high-water and legacy V1 partial indexes without sqlite_stat1", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+
+    yield* seedEvents([
+      eventRow(1, "thread", 1, "legacy:1"),
+      eventRow(2, "project", 1, "project:1"),
+      eventRow(3, "thread", 2, "thread:1"),
+      eventRow(4, "project", 1, "project:2"),
+    ]);
+
+    const indexes = yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master
+      WHERE type = 'index' AND tbl_name = 'orchestration_events'
+    `;
+    const indexNames = new Set(indexes.map((row) => row.name));
+    assert.isFalse(indexNames.has("idx_orchestration_events_application_sequence"));
+    assert.isTrue(indexNames.has("idx_orchestration_events_application_high_water"));
+    assert.isTrue(indexNames.has("idx_orchestration_events_legacy_v1_sequence"));
+
+    // Verify query plans without ANALYZE statistics (startup clears sqlite_stat1).
+    const planDetails = (rows: ReadonlyArray<{ readonly detail: string }>) =>
+      rows.map((row) => row.detail).join("\n");
+
+    const maxV2Plan = planDetails(
+      yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT MAX(sequence) AS sequence
+        FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
+        WHERE (
+            aggregate_kind = 'project'
+            OR (application_event_version = 2 AND aggregate_kind = 'thread')
+          )
+          AND application_event_version = 2
+          AND aggregate_kind = 'thread'
+      `,
+    );
+    assert.include(
+      maxV2Plan,
+      "SEARCH orchestration_events USING INDEX idx_orchestration_events_application_high_water",
+    );
+
+    const rangeV2Plan = planDetails(
+      yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT sequence
+        FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
+        WHERE sequence > 0
+          AND sequence <= 100
+          AND (
+            aggregate_kind = 'project'
+            OR (application_event_version = 2 AND aggregate_kind = 'thread')
+          )
+          AND application_event_version = 2
+          AND aggregate_kind = 'thread'
+        ORDER BY sequence ASC
+        LIMIT 10
+      `,
+    );
+    assert.include(
+      rangeV2Plan,
+      "SEARCH orchestration_events USING INDEX idx_orchestration_events_application_high_water",
+    );
+
+    const legacyV1Plan = planDetails(
+      yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT sequence
+        FROM orchestration_events INDEXED BY idx_orchestration_events_legacy_v1_sequence
+        WHERE application_event_version = 1
+          AND sequence > 0
+          AND sequence <= 100
+        ORDER BY sequence ASC
+        LIMIT 50
+      `,
+    );
+    assert.include(
+      legacyV1Plan,
+      "SEARCH orchestration_events USING COVERING INDEX idx_orchestration_events_legacy_v1_sequence",
+    );
+
+    const offlineLegacyDeletePlan = planDetails(
+      yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        DELETE FROM orchestration_events
+          INDEXED BY idx_orchestration_events_legacy_v1_sequence
+        WHERE application_event_version = 1
+          AND sequence <= 100
+          AND aggregate_kind = 'thread'
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
+            WHERE legacy_import.thread_id = orchestration_events.stream_id
+              AND legacy_import.transcript_imported_at IS NOT NULL
+          )
+      `,
+    );
+    assert.include(
+      offlineLegacyDeletePlan,
+      "SEARCH orchestration_events USING INDEX idx_orchestration_events_legacy_v1_sequence",
+    );
+
+    // Trailing project event must not mask the latest V2 agent sequence.
+    assert.equal(yield* store.latestAgentSequence(), 3);
+    assert.equal(yield* store.latestApplicationSequence, 4);
+  }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
+);
