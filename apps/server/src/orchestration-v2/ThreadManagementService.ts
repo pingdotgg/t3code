@@ -2573,33 +2573,28 @@ const make = Effect.gen(function* () {
         : [],
     );
     const stoppedChildThreadIds = new Set<ThreadId>();
+    const finishedRemoteTaskIds: Array<NodeId> = [];
     for (const task of subagents) {
       if (task.origin !== "app_owned") continue;
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
         if (task.remoteChild === undefined) continue;
-        const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
-        yield* (input.remoteDispatch ?? dispatch)(
-          task.result === null
-            ? {
-                type: "delegated_task.remote.complete",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-                status: "interrupted",
-                result:
-                  input.reason === undefined
-                    ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
-              }
-            : {
-                type: "delegated_task.remote.stop",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-              },
-        ).pipe(
+        if (task.result !== null) {
+          finishedRemoteTaskIds.push(task.id);
+          continue;
+        }
+        yield* (input.remoteDispatch ?? dispatch)({
+          type: "delegated_task.remote.complete",
+          commandId: CommandId.make(`${input.commandId}:stop:${task.id}`),
+          parentThreadId: input.threadId,
+          taskId: task.id,
+          status: "interrupted",
+          result:
+            input.reason === undefined
+              ? "Stopped with its parent."
+              : `Stopped with its parent: ${input.reason}`,
+        }).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Unable to stop a delegated task", {
               parentThreadId: input.threadId,
@@ -2665,6 +2660,40 @@ const make = Effect.gen(function* () {
           Effect.logWarning("Unable to stop a delegated task", {
             parentThreadId: input.threadId,
             threadId,
+            error,
+          }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
+        ),
+      );
+    }
+    // A coordinator can have thousands of these, so they share one write, after the work still
+    // running here. The newest goes first, being likeliest to have follow-up work there.
+    if (finishedRemoteTaskIds.length > 0) {
+      const stopFinished = (commandId: string, taskIds: ReadonlyArray<NodeId>) =>
+        (input.remoteDispatch ?? dispatch)({
+          type: "delegated_task.remote.stop",
+          commandId: CommandId.make(commandId),
+          parentThreadId: input.threadId,
+          taskIds,
+        });
+      yield* Effect.gen(function* () {
+        const { storedEvents } = yield* stopFinished(
+          `${input.commandId}:stop-finished:${input.threadId}`,
+          finishedRemoteTaskIds.toReversed(),
+        );
+        // A retry only replays that write, so a task that finished since the first try needs its own.
+        const stopped = new Set(
+          storedEvents.map(({ event }) =>
+            event.type === "subagent.updated" ? event.payload.id : null,
+          ),
+        );
+        for (const taskId of finishedRemoteTaskIds) {
+          if (stopped.has(taskId)) continue;
+          yield* stopFinished(`${input.commandId}:stop:${taskId}`, [taskId]);
+        }
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Unable to stop finished remote tasks", {
+            parentThreadId: input.threadId,
             error,
           }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
         ),
