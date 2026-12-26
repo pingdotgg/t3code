@@ -503,6 +503,12 @@ export interface AcpAdapterFlavor {
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
+  /** Whether the prompt's own failure report already accounts for this assistant chunk. */
+  readonly isPromptFailureCopy?: (
+    check: AcpPromptOutcomeCheck,
+    messageId: string | null | undefined,
+    text: string,
+  ) => Effect.Effect<boolean> | undefined;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -8484,6 +8490,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             case "agent_message_chunk": {
               const text = acpContentBlockDisplayText(update.content);
               if (text !== undefined) {
+                const check = context.inactivityOutcomeCheck;
+                const duplicate =
+                  check && flavor.isPromptFailureCopy?.(check, update.messageId, text);
+                if (duplicate !== undefined && (yield* duplicate)) break;
                 yield* appendText(context, "assistant", text, update.messageId);
               }
               break;
