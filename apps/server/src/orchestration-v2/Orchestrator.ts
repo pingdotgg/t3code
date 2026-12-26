@@ -196,6 +196,7 @@ import {
   unattendedSteerAllowed,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
+import { quoteSlashCommands } from "./ContextHandoffDelivery.ts";
 import { idleCompactionWindow } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
@@ -1225,7 +1226,8 @@ function legacyPullRequestLink(
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
 
-function delegatedCompletionWakeDetail(
+// agy runs a slash command found anywhere in a prompt, so a child titled or answering with `/goal` would arm a goal on its parent.
+export function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
 ): string {
@@ -1250,6 +1252,7 @@ function delegatedCompletionWakeDetail(
       }
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
+    .map(quoteSlashCommands)
     .join("\n\n");
 }
 
