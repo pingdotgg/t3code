@@ -60,7 +60,7 @@ function Mark({ className }: { readonly className: string }) {
   );
 }
 
-/** The first slide: a sentence, the T3 on its own reflection, and what to do next. */
+/** The first slide: a sentence, the mark on its own reflection, and what to do next. */
 function StartSlide({
   title,
   machines,

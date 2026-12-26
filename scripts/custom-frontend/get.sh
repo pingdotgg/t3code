@@ -118,6 +118,7 @@ EOF
        $state/frontend
   3. Choose Trust and Use.
 
+  Better T3 is unofficial: not made, supported or endorsed by T3 Tools, Inc.
   It updates itself from now on. ⇧⌘F switches to the standard frontend and back.
   Turn automatic updates off with: ~/.local/bin/t3-frontend auto-update off
 EOF

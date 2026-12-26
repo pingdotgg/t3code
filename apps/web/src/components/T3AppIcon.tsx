@@ -1,6 +1,18 @@
-// The production icon, as GitHub shows the T3 Code app, whatever this build's channel.
-import appIconUrl from "../../../../assets/prod/t3-black-web-apple-touch-180.png";
+import { AppWindowIcon } from "lucide-react";
 
+import { cn } from "~/lib/utils";
+
+/** T3 Code's own GitHub App. A plain icon, since a published fork can't use its logo. */
 export function T3AppIcon(props: { readonly className?: string }) {
-  return <img src={appIconUrl} alt="" className={props.className} />;
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "grid place-items-center rounded-sm bg-muted text-muted-foreground",
+        props.className,
+      )}
+    >
+      <AppWindowIcon className="size-3/5" />
+    </span>
+  );
 }
