@@ -72,6 +72,19 @@ describe("appendTerminalOutput", () => {
     expect(feed([`a\u001b[${"1".repeat(200_000)}`])).toMatchObject({ text: "a", pending: "" });
   });
 
+  it("reports missing output even when restoring the color makes the tail longer", () => {
+    const red = "\u001b[31m";
+    const line = "x".repeat(16);
+    for (const chunks of [[red + "!" + line], [red + "!", line]]) {
+      const tail = feed(chunks, 16);
+      expect(terminalOutputPlainText(tail.text)).toBe(line);
+      expect(tail.truncated).toBe(true);
+      expect(spans(tail.text)).toEqual(spans(red + line));
+      expect(appendTerminalOutput(tail, "\r\u001b[Kok", 16).truncated).toBe(true);
+    }
+    expect(feed([red + line], 16).truncated).toBe(false);
+  });
+
   it("keeps a bounded tail that starts on a fresh line and never inside an escape", () => {
     const lines = Array.from({ length: 2_000 }, (_, index) => `line ${index}\n`);
     const state = feed(lines, 1_000);
