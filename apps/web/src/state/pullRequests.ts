@@ -13,6 +13,7 @@ import {
   comparePullRequestSummaries,
   createLinkedPullRequestSummaryAtomFamily,
   newestPullRequestSummary,
+  withMergeSeenByChecks,
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
   pullRequestPendingEditsFor,
@@ -220,6 +221,8 @@ export interface ObservedPullRequestChecks {
 export interface PullRequestObservations {
   readonly metadata: ObservedPullRequestSummary | null;
   readonly checks: ObservedPullRequestChecks | null;
+  /** Checks reported the merge first. They carry no title or date, so metadata keeps its own. */
+  readonly mergedByChecks?: true;
 }
 
 const noObservations: PullRequestObservations = { metadata: null, checks: null };
@@ -582,6 +585,15 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
           }),
       );
     }),
+  mergedByChecks: ({ environmentId, input }, _detail, registry) =>
+    Effect.sync(() =>
+      recordObservation(
+        registry,
+        checkoutObservationKey(registry, environmentId, input),
+        (current) =>
+          current.mergedByChecks === true ? current : { ...current, mergedByChecks: true },
+      ),
+    ),
   // Covers runs started elsewhere (another client, an agent) as well as this client's own.
   reviewGuide: ({ environmentId, input }, guide) =>
     Effect.map(Clock.currentTimeMillis, (since) => {
@@ -796,9 +808,10 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
   return Atom.make((get) => {
     const identity = projectRepositoryIdentity(get, environmentId, reference);
     const observationReference = pullRequestObservationReference(reference, identity);
-    const observed = observedPullRequestSummary(
-      get(pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference))),
+    const observations = get(
+      pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference)),
     );
+    const observed = observedPullRequestSummary(observations);
     const saved = get(
       savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference)),
     );
@@ -813,7 +826,9 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
         : summary;
     return applyPullRequestSummaryEdits(
       reference,
-      withDraft,
+      withDraft === null
+        ? null
+        : withMergeSeenByChecks(withDraft, observations.mergedByChecks === true),
       get(pullRequestPendingEditsFor(environmentId, reference)),
     );
   }).pipe(Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)));

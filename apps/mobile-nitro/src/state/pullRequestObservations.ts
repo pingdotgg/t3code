@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  comparePullRequestSummaries,
+  observePullRequestMergeByChecks,
+  observePullRequestStatus,
   type ObservedPullRequestStatus,
   reconcileThreadPullRequestSnapshots,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -31,31 +32,50 @@ const observationKey = (
   link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
 ) => JSON.stringify([environmentId, threadPullRequestKeyOf(link)]);
 
-/** Records a host answer so linked rows and badges show it over an older saved link. */
-export function observePullRequestSummary(
+function record(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   summary: PullRequestSummary,
+  observe: (previous: ObservedPullRequestStatus | undefined) => ObservedPullRequestStatus,
 ): void {
   const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
   if (link === undefined) return;
   const key = observationKey(environmentId, link);
-  const { state, isDraft, title, updatedAt } = summary;
   registry.update(pullRequestObservationsAtom, (current) => {
     const previous = current.get(key);
-    // A late answer read before a merge must not reopen it.
-    if (previous !== undefined && comparePullRequestSummaries(previous, summary) < 0) {
-      return current;
-    }
+    const observed = observe(previous);
+    if (observed === previous) return current;
     const next = new Map(current);
     next.delete(key);
-    next.set(key, { state, isDraft, title, updatedAt });
+    next.set(key, observed);
     for (const oldest of next.keys()) {
       if (next.size <= MAX_OBSERVATIONS) break;
       next.delete(oldest);
     }
     return next;
   });
+}
+
+/** Records a host answer so linked rows and badges show it over an older saved link. */
+export function observePullRequestSummary(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  summary: PullRequestSummary,
+): void {
+  record(registry, environmentId, summary, (previous) =>
+    observePullRequestStatus(previous, summary),
+  );
+}
+
+/** Records a merge that checks reported while the loaded `detail` still shows another state. */
+export function observePullRequestMerge(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  detail: PullRequestSummary,
+): void {
+  record(registry, environmentId, detail, (previous) =>
+    observePullRequestMergeByChecks(previous, detail),
+  );
 }
 
 // Returns `links` itself when nothing applies, so callers keep their identity checks.

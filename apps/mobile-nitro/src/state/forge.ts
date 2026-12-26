@@ -45,7 +45,7 @@ import {
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { environmentPresentations, environmentShell } from "./environments.ts";
-import { observePullRequestSummary } from "./pullRequestObservations.ts";
+import { observePullRequestMerge, observePullRequestSummary } from "./pullRequestObservations.ts";
 
 export const pullRequestListPagesKey = (target: {
   readonly environmentId: EnvironmentId;
@@ -148,6 +148,8 @@ export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRunt
         registry.refresh(pullRequests.filesViewed(target));
       }
     }),
+  mergedByChecks: (target, detail, registry) =>
+    Effect.sync(() => observePullRequestMerge(registry, target.environmentId, detail)),
   filesViewed: (target, _value, registry) =>
     Effect.sync(() =>
       registry.update(filesViewedReadsFamily(filesViewedReadsKey(target)), (reads) => reads + 1),

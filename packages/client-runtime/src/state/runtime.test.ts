@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewEvent } from "@t3tools/contracts/preview";
 import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -41,6 +41,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
+import { createPullRequestEnvironmentAtoms } from "./pullRequests.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
@@ -150,6 +151,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     run,
     followStream,
     stateChanges: () => SubscriptionRef.changes(supervisorState),
+    entries: yield* SubscriptionRef.make(new Map()),
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
   const runtime = Atom.runtime(
     Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
@@ -201,6 +203,40 @@ const mountEnvironmentQuery = Effect.fn("TestEnvironmentQuery.mount")(function* 
   );
   return registry;
 });
+
+it.effect("reports a merge that checks see before the loaded detail does", () =>
+  Effect.gen(function* () {
+    const loaded = { state: "open", title: "Loaded title", observedAt: 1 };
+    let checksState = "open";
+    const rpcSession = {
+      client: {
+        [WS_METHODS.pullRequestsDetail]: () => Effect.succeed(loaded),
+        [WS_METHODS.pullRequestsChecks]: () =>
+          Effect.sync(() => ({ state: checksState, checks: [] })),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const reported: Array<unknown> = [];
+    // The harness provides only the environment registry, which is enough for these two reads.
+    const pullRequests = createPullRequestEnvironmentAtoms<never, never>(harness.runtime as never, {
+      mergedByChecks: (_target, detail) => Effect.sync(() => void reported.push(detail)),
+    });
+    const target = {
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: { projectId: ProjectId.make("project"), repository: "acme/widget", number: 7 },
+    };
+    const checks = pullRequests.checks(target);
+    const registry = yield* mountEnvironmentQuery(pullRequests.detail(target));
+    yield* readEnvironmentQuery(registry, pullRequests.detail(target));
+    yield* readEnvironmentQuery(registry, checks);
+    expect(reported).toEqual([]);
+
+    checksState = "merged";
+    registry.refresh(checks);
+    yield* readEnvironmentQuery(registry, checks);
+    expect(reported).toEqual([loaded]);
+  }),
+);
 
 it.effect("keeps complete review metadata visible while a refresh is held", () =>
   Effect.gen(function* () {

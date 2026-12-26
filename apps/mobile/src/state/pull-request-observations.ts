@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  comparePullRequestSummaries,
+  observePullRequestMergeByChecks,
+  observePullRequestStatus,
   reconcileThreadPullRequestSnapshots,
   type ObservedPullRequestStatus,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -26,23 +27,42 @@ const observationKey = (
   link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
 ) => JSON.stringify([environmentId, threadPullRequestKeyOf(link)]);
 
+function record(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  summary: PullRequestSummary,
+  observe: (previous: ObservedPullRequestStatus | undefined) => ObservedPullRequestStatus,
+): void {
+  const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
+  if (link === undefined) return;
+  const key = observationKey(environmentId, link);
+  registry.update(pullRequestObservationsAtom, (current) => {
+    const previous = current.get(key);
+    const next = observe(previous);
+    return next === previous ? current : rememberBounded(current, key, next, MAX_OBSERVATIONS);
+  });
+}
+
 /** Records a host answer so linked rows, counts and badges show it over an older saved link. */
 export function observePullRequestSummary(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   summary: PullRequestSummary,
 ): void {
-  const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
-  if (link === undefined) return;
-  const key = observationKey(environmentId, link);
-  const { state, isDraft, title, updatedAt } = summary;
-  registry.update(pullRequestObservationsAtom, (current) => {
-    const previous = current.get(key);
-    // A late answer read before a merge must not reopen it.
-    return previous !== undefined && comparePullRequestSummaries(previous, summary) < 0
-      ? current
-      : rememberBounded(current, key, { state, isDraft, title, updatedAt }, MAX_OBSERVATIONS);
-  });
+  record(registry, environmentId, summary, (previous) =>
+    observePullRequestStatus(previous, summary),
+  );
+}
+
+/** Records a merge that checks reported while the loaded `detail` still shows another state. */
+export function observePullRequestMerge(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  detail: PullRequestSummary,
+): void {
+  record(registry, environmentId, detail, (previous) =>
+    observePullRequestMergeByChecks(previous, detail),
+  );
 }
 
 /** The thread's links with each saved snapshot overlaid by any newer host answer. */

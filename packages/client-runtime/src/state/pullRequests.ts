@@ -515,7 +515,48 @@ export function newestPullRequestSummary(
 export type ObservedPullRequestStatus = Pick<
   PullRequestSummary,
   "state" | "isDraft" | "title" | "updatedAt"
->;
+> & {
+  /**
+   * A checks read reported the merge before any answer with a title or date did. Kept apart from
+   * `state` so this answer is still ordered by its own date: merged would otherwise outrank a
+   * newer title.
+   */
+  readonly mergedByChecks?: true;
+};
+
+/** A merge checks reported, laid over whichever summary was chosen as the newest. */
+export function withMergeSeenByChecks<T extends Pick<PullRequestSummary, "state">>(
+  summary: T,
+  mergedByChecks: boolean,
+): T {
+  return mergedByChecks && summary.state !== "merged" ? { ...summary, state: "merged" } : summary;
+}
+
+/** What a client holds after a host answer: `previous` itself when it is the newer one. */
+export function observePullRequestStatus(
+  previous: ObservedPullRequestStatus | undefined,
+  answer: Pick<PullRequestSummary, "state" | "isDraft" | "title" | "updatedAt" | "observedAt">,
+): ObservedPullRequestStatus {
+  // A late answer read before a merge must not reopen it.
+  if (previous !== undefined && comparePullRequestSummaries(previous, answer) < 0) return previous;
+  const { state, isDraft, title, updatedAt } = answer;
+  return previous?.mergedByChecks === true && state !== "merged"
+    ? { state, isDraft, title, updatedAt, mergedByChecks: true }
+    : { state, isDraft, title, updatedAt };
+}
+
+/**
+ * What a client holds after checks report a merge that the loaded `detail` does not show yet:
+ * `previous` itself when it already shows the merge.
+ */
+export function observePullRequestMergeByChecks(
+  previous: ObservedPullRequestStatus | undefined,
+  detail: Pick<PullRequestSummary, "state" | "isDraft" | "title" | "updatedAt" | "observedAt">,
+): ObservedPullRequestStatus {
+  if (previous?.state === "merged" || previous?.mergedByChecks === true) return previous;
+  const held = observePullRequestStatus(previous, detail);
+  return held.state === "merged" ? held : { ...held, mergedByChecks: true };
+}
 
 /**
  * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
@@ -535,12 +576,20 @@ export function reconcileThreadPullRequestSnapshots(
       state: snapshot.state,
       updatedAt: snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
     };
-    if (comparePullRequestSummaries(saved, answer) < 0) return link;
-    const isDraft = answer.isDraft ?? snapshot.isDraft;
+    const newest =
+      comparePullRequestSummaries(saved, answer) < 0
+        ? snapshot
+        : {
+            state: answer.state,
+            isDraft: answer.isDraft ?? snapshot.isDraft,
+            title: answer.title,
+            updatedAt: answer.updatedAt,
+          };
+    const { state } = withMergeSeenByChecks(newest, answer.mergedByChecks === true);
     if (
-      answer.state === snapshot.state &&
-      isDraft === snapshot.isDraft &&
-      answer.title === snapshot.title
+      state === snapshot.state &&
+      newest.isDraft === snapshot.isDraft &&
+      newest.title === snapshot.title
     )
       return link;
     changed = true;
@@ -548,10 +597,10 @@ export function reconcileThreadPullRequestSnapshots(
       ...link,
       snapshot: {
         ...snapshot,
-        state: answer.state,
-        isDraft,
-        title: answer.title,
-        updatedAt: answer.updatedAt,
+        state,
+        isDraft: newest.isDraft,
+        title: newest.title,
+        updatedAt: newest.updatedAt,
       },
     };
   });
@@ -1463,6 +1512,11 @@ export interface PullRequestAnswerHandlers {
   readonly detail?: QueryAnswerHandler<PullRequestRef, PullRequestDetail>;
   readonly filesViewed?: QueryAnswerHandler<PullRequestRef, PullRequestFilesViewedResult>;
   readonly checks?: QueryAnswerHandler<PullRequestRef, PullRequestChecks | null>;
+  /**
+   * A checks read reported a merge that the loaded detail, passed here, does not show yet. The
+   * detail names the pull request; its title and date are as old as its own read.
+   */
+  readonly mergedByChecks?: QueryAnswerHandler<PullRequestRef, PullRequestDetail>;
   readonly reviewGuide?: QueryAnswerHandler<PullRequestRef, PullRequestReviewGuideResult>;
   /** Once per action reply, after the loaded readers show it; unscoped references only. */
   readonly actionReply?: QueryAnswerHandler<PullRequestRef, PullRequestSummary>;
@@ -1895,6 +1949,26 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   });
   const checksLabel = "environment-data:pull-requests:checks";
   const checksPersistence = persistQuery(Schema.NullOr(PullRequestChecks));
+  // Panels take the state from the newest of detail and checks, so a merge made on the host shows
+  // there up to a detail refresh before any detail or summary read says so.
+  const onChecksAnswer: QueryAnswerHandler<PullRequestRef, PullRequestChecks | null> = (
+    target,
+    value,
+    registry,
+  ) =>
+    Effect.andThen(
+      onAnswer.checks?.(target, value, registry) ?? Effect.void,
+      Effect.suspend(() => {
+        if (value?.state !== "merged" || onAnswer.mergedByChecks === undefined) return Effect.void;
+        const loaded = loadedDetails(registry, target).flatMap((atom) =>
+          Option.toArray(loadedValue<PullRequestDetail>(registry, atom)),
+        );
+        const held = loaded[0];
+        return held === undefined || loaded.some((detail) => detail.state === "merged")
+          ? Effect.void
+          : onAnswer.mergedByChecks(target, held, registry);
+      }),
+    );
   // Panels take the state from the newest of detail and checks, so checks show writes too.
   const checks = normalizePullRequestQuery(
     actionPatchedQuery(
@@ -1905,7 +1979,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         execute: (input) => routedRequest(WS_METHODS.pullRequestsChecks, input),
         staleTimeMs: 45_000,
         refreshTrigger: refRefreshTrigger,
-        ...(onAnswer.checks === undefined ? {} : { onAnswer: onAnswer.checks }),
+        onAnswer: onChecksAnswer,
       }),
       {
         label: checksLabel,

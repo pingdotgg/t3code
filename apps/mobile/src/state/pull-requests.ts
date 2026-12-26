@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { observePullRequestSummary } from "./pull-request-observations";
+import { observePullRequestMerge, observePullRequestSummary } from "./pull-request-observations";
 import {
   EMPTY_PULL_REQUEST_STATS_CACHE,
   pullRequestListHead,
@@ -124,6 +124,8 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
       if (Option.isSome(previous) && previous.value.headSha !== value.headSha)
         registry.refresh(composerPullRequests.filesViewed(target));
     }),
+  mergedByChecks: (target, detail, registry) =>
+    Effect.sync(() => observePullRequestMerge(registry, target.environmentId, detail)),
   filesViewed: (target, _value, registry) =>
     Effect.sync(() =>
       registry.update(filesViewedReadsFamily(filesViewedReadsKey(target)), (reads) => reads + 1),

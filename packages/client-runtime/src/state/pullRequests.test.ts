@@ -5,10 +5,13 @@ import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
+  observePullRequestMergeByChecks,
+  observePullRequestStatus,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
   pullRequestRefreshMatchesStack,
+  reconcileThreadPullRequestSnapshots,
 } from "./pullRequests.ts";
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
@@ -596,4 +599,53 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
   expect(pullRequestRefreshMatchesListStats(coldAzureMutation, { refs: [otherOrgLegacyRef] })).toBe(
     false,
   );
+});
+
+it("shows a merge checks found first on a linked row without taking back a newer title", () => {
+  const loaded = {
+    state: "open",
+    isDraft: false,
+    title: "Loaded title",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+  } as const;
+  const link = {
+    host: "github.com",
+    repository: "acme/widget",
+    number: 7,
+    url: "https://github.com/acme/widget/pull/7",
+    source: "agent",
+    linkedAt: "2026-12-01T09:00:00.000Z",
+    snapshot: {
+      state: "open",
+      title: "Renamed",
+      headBranch: "improve-widget",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: "2026-12-01T10:01:00.000Z",
+      syncedAt: "2026-12-01T10:01:00.000Z",
+    },
+    stack: null,
+  } as const;
+  const links = [link];
+  const held = observePullRequestStatus(undefined, loaded);
+  expect(reconcileThreadPullRequestSnapshots(links, () => held)).toBe(links);
+
+  const merged = observePullRequestMergeByChecks(held, loaded);
+  expect(reconcileThreadPullRequestSnapshots(links, () => merged)[0]?.snapshot).toMatchObject({
+    state: "merged",
+    title: "Renamed",
+    updatedAt: "2026-12-01T10:01:00.000Z",
+  });
+  // A repeated checks answer changes nothing, so nothing is published again.
+  expect(observePullRequestMergeByChecks(merged, loaded)).toBe(merged);
+
+  // A stale detail answer read before the merge keeps it; the read that shows it settles it.
+  const reread = observePullRequestStatus(merged, { ...loaded, observedAt: 5 });
+  expect(reread.mergedByChecks).toBe(true);
+  const settled = observePullRequestStatus(reread, {
+    ...loaded,
+    state: "merged",
+    updatedAt: "2026-12-01T10:02:00.000Z",
+  });
+  expect(settled).toEqual({ ...loaded, state: "merged", updatedAt: "2026-12-01T10:02:00.000Z" });
 });

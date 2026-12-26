@@ -363,6 +363,33 @@ describe("pull request list answers across a reload", () => {
     }),
   );
 
+  effectIt.effect("a merge checks found first keeps the newest title", () =>
+    Effect.gen(function* () {
+      const projectLookup = vi
+        .spyOn(environmentProjects, "projectAtom")
+        .mockReturnValue(Atom.make(project));
+      try {
+        const handlers = observations.handlers!;
+        const target = { environmentId: gitlabEnvironment, input: { ...hosted, number: 77 } };
+        const loaded = { ...openMergeRequest, number: 77, title: "Loaded title" };
+        yield* handlers.detail!(target, loaded, registry);
+        yield* handlers.detail!(
+          target,
+          { ...loaded, title: "Renamed", updatedAt: "2099-01-01T00:00:00.000Z" },
+          registry,
+        );
+        yield* handlers.mergedByChecks!(target, loaded, registry);
+        expect(useSharedPullRequestSummary(gitlabEnvironment, target.input)).toMatchObject({
+          state: "merged",
+          title: "Renamed",
+          updatedAt: "2099-01-01T00:00:00.000Z",
+        });
+      } finally {
+        projectLookup.mockRestore();
+      }
+    }),
+  );
+
   effectIt.effect("shares live observations between GitLab checkout and hosted references", () =>
     Effect.gen(function* () {
       const projectLookup = vi
