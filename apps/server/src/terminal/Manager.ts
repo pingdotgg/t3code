@@ -4,6 +4,9 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ResourceMonitorProcessTableEntry } from "@t3tools/contracts/resourceTelemetry";
+import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
@@ -35,15 +38,11 @@ import {
   type TerminalOpenInput,
   type TerminalObserveInput,
   type TerminalResizeInput,
-  type ResourceMonitorProcessTableEntry,
   type TerminalSessionSnapshot,
   type TerminalSessionStatus,
   type TerminalSummary,
   type TerminalWriteInput,
-  ClaudeSettings,
-  CodexSettings,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import { makeKeyedCoalescingWorker } from "@t3tools/shared/KeyedCoalescingWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -478,6 +477,7 @@ function terminalWireLabel(session: TerminalSessionState): string {
 function snapshot(
   session: TerminalSessionState,
   supportsSnapshotSequenceState = false,
+  maxHistoryBytes?: number,
 ): TerminalSessionSnapshot {
   return {
     threadId: session.threadId,
@@ -487,7 +487,7 @@ function snapshot(
     status: session.status,
     pid: session.pid,
     supportsConditionalWrites: true,
-    ...snapshotHistory(session, supportsSnapshotSequenceState),
+    ...snapshotHistory(session, supportsSnapshotSequenceState, maxHistoryBytes),
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     label: terminalWireLabel(session),
@@ -568,7 +568,7 @@ function snapshotForAttach(
     input.maxHistoryBytes,
   );
   if (delta === null) {
-    return snapshot(session, input.supportsSnapshotSequenceState);
+    return snapshot(session, input.supportsSnapshotSequenceState, input.maxHistoryBytes);
   }
   return {
     threadId: session.threadId,
@@ -807,10 +807,13 @@ function shellCandidateFromCommand(
   if (platform === "win32" && (shellName === "bash.exe" || shellName === "bash")) {
     return { shell: command, args: ["--login", "-i"] };
   }
+  // macOS terminals start login shells so ~/.zprofile and ~/.bash_profile load.
+  if (platform === "darwin" && shellName === "zsh") {
+    return { shell: command, args: ["-l", "-o", "nopromptsp"] };
+  }
   if (platform !== "win32" && shellName === "zsh") {
     return { shell: command, args: ["-o", "nopromptsp"] };
   }
-  // Login shells load ~/.bash_profile, matching macOS terminal startup.
   if (platform === "darwin" && shellName === "bash") {
     return { shell: command, args: ["-l"] };
   }
@@ -892,7 +895,12 @@ const resolveShellCandidates = Effect.fn("terminal.resolveShellCandidates")(func
   terminalShell: string | undefined,
 ) {
   // This is an executable path, not a command line; spaces belong to the path.
-  const configured = shellCandidateFromCommand(terminalShell?.trim() || null, platform);
+  const name = terminalShell?.trim();
+  // Windows node-pty checks the exact file name on PATH without appending .exe.
+  const configured = shellCandidateFromCommand(
+    platform === "win32" && name && !/[:.\\/]/.test(name) ? `${name}.exe` : name || null,
+    platform,
+  );
   const requested = shellCandidateFromCommand(
     yield* normalizeShellCommand(shellResolver(), platform),
     platform,
@@ -1425,6 +1433,53 @@ export class BoundedTerminalHistory {
     };
   }
 
+  private sequenceStateAt(endChunk: number): number {
+    let startChunk = this.start;
+    let state = this.sequenceState;
+    for (let index = endChunk - 1; index >= this.start; index -= 1) {
+      const data = this.chunks[index]!.data;
+      const escape = data.lastIndexOf("\u001b");
+      if (escape >= 0) {
+        state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, data, escape);
+        startChunk = index + 1;
+        break;
+      }
+    }
+    for (
+      let index = startChunk;
+      index < endChunk && state !== TERMINAL_SEQUENCE_GROUND;
+      index += 1
+    ) {
+      state = terminalSequenceStateAfter(state, this.chunks[index]!.data);
+    }
+    return state;
+  }
+
+  /** Return at least the final `maxBytes` UTF-8 bytes without flattening earlier chunks. */
+  tail(maxBytes: number): { readonly history: string; readonly prefixState: number } {
+    if (this.cachedValue !== null || this.byteLength <= maxBytes) {
+      return { history: this.value(), prefixState: this.sequenceState };
+    }
+    if (maxBytes <= 0) {
+      return { history: "", prefixState: this.sequenceStateAt(this.chunks.length) };
+    }
+    let collected = 0;
+    let firstKept = this.chunks.length;
+    while (firstKept > this.start && collected < maxBytes) {
+      firstKept -= 1;
+      collected += this.chunks[firstKept]!.byteLength;
+    }
+    if (firstKept === this.start) {
+      return { history: this.value(), prefixState: this.sequenceState };
+    }
+    const prefixState = this.sequenceStateAt(firstKept);
+    const history = this.chunks
+      .slice(firstKept)
+      .map((chunk) => chunk!.data)
+      .join("");
+    return { history, prefixState };
+  }
+
   value(): string {
     if (this.cachedValue !== null) return this.cachedValue;
     this.cachedValue = this.chunks
@@ -1480,6 +1535,24 @@ function isCsiFinalByte(codePoint: number): boolean {
 
 function isControlSequenceCancel(codePoint: number): boolean {
   return codePoint === 0x18 || codePoint === 0x1a;
+}
+
+function isStrippableCsiFinalByte(codePoint: number): boolean {
+  return (
+    codePoint === 0x6e ||
+    codePoint === 0x52 ||
+    codePoint === 0x63 ||
+    codePoint === 0x70 ||
+    codePoint === 0x79 ||
+    codePoint === 0x71 ||
+    codePoint === 0x75
+  );
+}
+
+// Inside a CSI Ghostty executes 0x00-0x0F and ignores DEL and 0x10-0x1F, which it would
+// print in ground state. None join the parameters; only executed ones survive a strip.
+function executedCsiControls(input: string, contentStart: number, cursor: number): string {
+  return input.slice(contentStart, cursor).replace(/[^\x00-\x0f]+/g, "");
 }
 
 function shouldStripCsiSequence(body: string, finalByte: string): boolean {
@@ -1637,8 +1710,6 @@ function findEscapeSequenceEndIndex(input: string, start: number): number | null
 }
 
 // libghostty prints UTF-8 C1 code points (U+0080-U+009F) as text, so only ESC starts a sequence.
-const HISTORY_SEQUENCE_START = /\u001b/;
-const NEXT_HISTORY_SEQUENCE_START = new RegExp(HISTORY_SEQUENCE_START.source, "g");
 // Most output only colours text: a chunk whose every sequence is a whole CSI that history keeps
 // passes through as it came.
 const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))/;
@@ -1685,26 +1756,45 @@ function unfinishedSequenceReplay(held: string): string {
   return introducer + tail;
 }
 
-function snapshotHistory(session: TerminalSessionState, supportsSnapshotSequenceState: boolean) {
-  const history = session.history.value();
+function snapshotHistory(
+  session: TerminalSessionState,
+  supportsSnapshotSequenceState: boolean,
+  maxHistoryBytes?: number,
+) {
   const held = String(session.pendingHistoryControlSequence);
   const oversized = held.startsWith(OVERSIZED_SEQUENCE);
+  const { history, prefixState } =
+    maxHistoryBytes === undefined
+      ? { history: session.history.value(), prefixState: TERMINAL_SEQUENCE_GROUND }
+      : session.history.tail(maxHistoryBytes);
   // A long CSI compacts into a faithful replay, so only strings and oversized prefixes are omitted.
-  if (
+  const base =
     !supportsSnapshotSequenceState ||
     (!oversized && (held.length <= MAX_SNAPSHOT_SEQUENCE_LENGTH || held.startsWith("\u001b[")))
-  ) {
-    return { history: history + unfinishedSequenceReplay(held) };
+      ? { history: history + unfinishedSequenceReplay(held) }
+      : (() => {
+          const state = terminalSequenceStateAfter(
+            TERMINAL_SEQUENCE_GROUND,
+            held,
+            oversized ? 1 : 0,
+          );
+          // The omitted prefix's ESC may also have ended the preceding string in history.
+          const closedHistory =
+            terminalSequenceStateAfter(prefixState, history) === TERMINAL_SEQUENCE_GROUND
+              ? history
+              : history + STRING_TERMINATOR;
+          return state === TERMINAL_SEQUENCE_GROUND
+            ? { history: closedHistory }
+            : { history: closedHistory, historySequenceState: state };
+        })();
+  if (maxHistoryBytes === undefined) {
+    return base;
   }
-  const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, held, oversized ? 1 : 0);
-  // The omitted prefix's ESC may also have ended the preceding string in history.
-  const closedHistory =
-    terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, history) === TERMINAL_SEQUENCE_GROUND
-      ? history
-      : history + STRING_TERMINATOR;
-  return state === TERMINAL_SEQUENCE_GROUND
-    ? { history: closedHistory }
-    : { history: closedHistory, historySequenceState: state };
+  const retained = retainTerminalSnapshotHistory(base.history, maxHistoryBytes, prefixState);
+  return {
+    ...base,
+    ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
+  };
 }
 
 // An OSC, DCS, PM or APC string still waiting for its end, kept as the chunks it arrived in.
@@ -1773,12 +1863,21 @@ export function sanitizeTerminalHistoryChunk(
   // across chunks.
   const pendingScanStart = Math.max(0, held.length - 1);
   let visibleText = "";
+  let keptStart = 0;
   let index = 0;
   // Set when a C1 code point began the sequence at `index`: the ESC form that stands in for it.
   let c1Introducer = "";
 
-  const append = (value: string) => {
+  const flushKept = (end: number) => {
+    if (end > keptStart) {
+      visibleText += input.slice(keptStart, end);
+    }
+  };
+
+  const replaceSpan = (start: number, nextIndex: number, value: string) => {
+    flushKept(start);
     visibleText += value;
+    keptStart = nextIndex;
   };
 
   while (index < input.length) {
@@ -1792,30 +1891,39 @@ export function sanitizeTerminalHistoryChunk(
       const contentStart = prefix.length > 0 ? index : index + 2;
       const nextCodePoint = (prefix || input).charCodeAt(prefix.length > 0 ? 1 : index + 1);
       if (Number.isNaN(nextCodePoint)) {
+        flushKept(index);
         return { visibleText, pendingControlSequence: input.slice(index) };
       }
 
       if (nextCodePoint === 0x5b) {
         // A held CSI has not ended, so only its last code unit is scanned again.
         let cursor = index === 0 ? Math.max(contentStart, pendingScanStart) : contentStart;
-        // Inside a CSI Ghostty executes 0x00-0x0F and ignores DEL and 0x10-0x1F, which it would
-        // print in ground state. None join the parameters; only executed ones survive a strip.
-        const executedControls = () =>
-          input.slice(contentStart, cursor).replace(/[^\x00-\x0f]+/g, "");
         while (cursor < input.length) {
           const cursorCodePoint = input.charCodeAt(cursor);
           const cancelled = isControlSequenceCancel(cursorCodePoint);
           if (cancelled || isCsiFinalByte(cursorCodePoint)) {
-            const body = input.slice(contentStart, cursor).replace(/[^\x20-\x7e]+/g, "");
-            if (!oversized && (cancelled || !shouldStripCsiSequence(body, input[cursor] ?? ""))) {
-              append(prefix + input.slice(index, cursor + 1));
+            const strip =
+              oversized ||
+              (!cancelled &&
+                isStrippableCsiFinalByte(cursorCodePoint) &&
+                shouldStripCsiSequence(
+                  input.slice(contentStart, cursor).replace(/[^\x20-\x7e]+/g, ""),
+                  input[cursor] ?? "",
+                ));
+            const end = cursor + 1;
+            if (!strip) {
+              if (prefix.length > 0) {
+                replaceSpan(index, end, prefix + input.slice(index, end));
+              }
             } else {
-              // History keeps the executed controls, so the replay copy must not run them again.
-              const query = input.slice(index, cursor + 1).replace(/[\x00-\x0f]/g, "");
-              if (!oversized) omitted?.push(prefix + query);
-              append(executedControls());
+              if (!oversized && omitted) {
+                // History keeps the executed controls, so the replay copy must not run them again.
+                const query = input.slice(index, end).replace(/[\x00-\x0f]/g, "");
+                omitted.push(prefix + query);
+              }
+              replaceSpan(index, end, executedCsiControls(input, contentStart, cursor));
             }
-            index = cursor + 1;
+            index = end;
             break;
           }
           if (cursorCodePoint >= 0x80) {
@@ -1826,9 +1934,11 @@ export function sanitizeTerminalHistoryChunk(
               // The CSI ends here undispatched, so it is kept only when the terminal is back in
               // ground with nothing to answer.
               if (!oversized && c1.next.length === 0 && !c1.query) {
-                append(prefix + input.slice(index, end));
+                if (prefix.length > 0) {
+                  replaceSpan(index, end, prefix + input.slice(index, end));
+                }
               } else {
-                append(executedControls() + c1.safe);
+                replaceSpan(index, end, executedCsiControls(input, contentStart, cursor) + c1.safe);
               }
               c1Introducer = c1.next;
               index = end;
@@ -1839,7 +1949,7 @@ export function sanitizeTerminalHistoryChunk(
           }
           // An ESC abandons the CSI and starts the next sequence, which may be stripped.
           if (cursorCodePoint === 0x1b) {
-            append(executedControls());
+            replaceSpan(index, cursor, executedCsiControls(input, contentStart, cursor));
             index = cursor;
             break;
           }
@@ -1849,13 +1959,19 @@ export function sanitizeTerminalHistoryChunk(
           const unfinished = prefix + input.slice(index);
           if (oversized || unfinished.length > MAX_HELD_SEQUENCE_LENGTH) {
             // The terminal has run these controls already, so history takes them as they come.
-            append((oversized ? "" : STRING_TERMINATOR) + executedControls());
+            replaceSpan(
+              index,
+              input.length,
+              (oversized ? "" : STRING_TERMINATOR) +
+                executedCsiControls(input, contentStart, cursor),
+            );
             const endStart = /[\ud800-\udbff]$/.exec(unfinished)?.[0] ?? "";
             return {
               visibleText,
               pendingControlSequence: `${OVERSIZED_SEQUENCE}\u001b[${endStart}`,
             };
           }
+          flushKept(index);
           return { visibleText, pendingControlSequence: unfinished };
         }
         continue;
@@ -1875,13 +1991,14 @@ export function sanitizeTerminalHistoryChunk(
         if (stringEnd === null) {
           const unfinished = prefix + input.slice(index);
           if (oversized || unfinished.length > MAX_HELD_SEQUENCE_LENGTH) {
-            append(oversized ? "" : STRING_TERMINATOR);
+            replaceSpan(index, input.length, oversized ? "" : STRING_TERMINATOR);
             const endStart = /[\u001b\ud800-\udbff]$/.exec(unfinished)?.[0] ?? "";
             return {
               visibleText,
               pendingControlSequence: OVERSIZED_SEQUENCE + unfinished.slice(0, 2) + endStart,
             };
           }
+          flushKept(index);
           return { visibleText, pendingControlSequence: unfinished };
         }
         const { end, c1 } = stringEnd;
@@ -1898,7 +2015,7 @@ export function sanitizeTerminalHistoryChunk(
           /[\x07\x18\x1a]$|\x1b\\$/.test(input.slice(index, end))
         ) {
           omitted?.push(prefix + input.slice(index, end));
-          append("\u001b\\");
+          replaceSpan(index, end, "\u001b\\");
           index = end;
           continue;
         }
@@ -1908,20 +2025,25 @@ export function sanitizeTerminalHistoryChunk(
           (nextCodePoint === 0x50 && shouldStripDcsSequence(content));
         if (c1 === undefined || (!strip && c1.effect.next.length === 0 && !c1.effect.query)) {
           if (!strip) {
-            append(prefix + input.slice(index, end));
-          } else if (
-            !oversized &&
-            (nextCodePoint === 0x50 || content.includes("?")) &&
-            /[\x07\x18\x1a]$|\x1b\\$/.test(input.slice(index, end))
-          ) {
-            // Only dispatched queries: a colour setter would repaint the viewer, and a string an
-            // ESC cut short would leave its parser inside the string.
-            omitted?.push(prefix + input.slice(index, end));
+            if (prefix.length > 0) {
+              replaceSpan(index, end, prefix + input.slice(index, end));
+            }
+          } else {
+            if (
+              !oversized &&
+              (nextCodePoint === 0x50 || content.includes("?")) &&
+              /[\x07\x18\x1a]$|\x1b\\$/.test(input.slice(index, end))
+            ) {
+              // Only dispatched queries: a colour setter would repaint the viewer, and a string an
+              // ESC cut short would leave its parser inside the string.
+              omitted?.push(prefix + input.slice(index, end));
+            }
+            replaceSpan(index, end, "");
           }
         } else {
           // ST stands in for a code point that cannot be replayed as it came.
           const closed = strip ? "" : `${prefix}${input.slice(index, c1.index)}\u009c`;
-          append(closed + c1.effect.safe);
+          replaceSpan(index, end, closed + c1.effect.safe);
           c1Introducer = c1.effect.next;
         }
         index = end;
@@ -1930,28 +2052,26 @@ export function sanitizeTerminalHistoryChunk(
 
       const escapeSequenceEndIndex = findEscapeSequenceEndIndex(input, index + 1);
       if (escapeSequenceEndIndex === null) {
+        flushKept(index);
         return {
           visibleText,
           pendingControlSequence: input.slice(index, index + MAX_HELD_ESCAPE_LENGTH),
         };
       }
       // ESC Z (DECID) is the legacy primary device attributes query.
-      if (nextCodePoint !== 0x5a) {
-        append(input.slice(index, escapeSequenceEndIndex));
-      } else {
+      if (nextCodePoint === 0x5a) {
         omitted?.push(input.slice(index, escapeSequenceEndIndex));
+        replaceSpan(index, escapeSequenceEndIndex, "");
       }
       index = escapeSequenceEndIndex;
       continue;
     }
 
-    // One slice per printable run: every chunk of coloured output reaches this loop.
-    NEXT_HISTORY_SEQUENCE_START.lastIndex = index + 1;
-    const nextSequenceStart = NEXT_HISTORY_SEQUENCE_START.exec(input)?.index ?? input.length;
-    append(input.slice(index, nextSequenceStart));
-    index = nextSequenceStart;
+    const nextSequenceStart = input.indexOf("\u001b", index + 1);
+    index = nextSequenceStart === -1 ? input.length : nextSequenceStart;
   }
 
+  flushKept(input.length);
   return { visibleText, pendingControlSequence: c1Introducer };
 }
 
@@ -1991,6 +2111,19 @@ function shouldExcludeTerminalEnvKey(key: string): boolean {
   return TERMINAL_ENV_BLOCKLIST.has(normalizedKey);
 }
 
+// `npx t3` exports the launching Node's own prefix as npm_config_prefix. In a terminal it makes nvm
+// refuse to switch, or sends global installs to that Node. Any other prefix is the user's choice.
+function launcherNpmPrefix(
+  baseEnv: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (platform === "win32") return undefined;
+  const execPath = baseEnv.npm_node_execpath;
+  if (!execPath) return undefined;
+  // Homebrew's Node runs from <prefix>/Cellar/<formula>/<version>/bin/node.
+  return execPath.replace(/(?:\/Cellar\/[^/]+\/[^/]+)?\/bin\/node$/u, "");
+}
+
 // Unset names are applied as a set (case-insensitively on Windows), so order and duplicates
 // must not count as a change to the shell environment.
 function normalizedRuntimeUnsetEnv(
@@ -2013,10 +2146,12 @@ function createTerminalSpawnEnv(
 ): NodeJS.ProcessEnv {
   const envName = (key: string) => (platform === "win32" ? key.toUpperCase() : key);
   const unset = new Set(runtimeUnsetEnv.map(envName));
+  const npmPrefix = launcherNpmPrefix(baseEnv, platform);
   const spawnEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
     if (shouldExcludeTerminalEnvKey(key)) continue;
+    if (key === "npm_config_prefix" && value === npmPrefix) continue;
     if (unset.has(envName(key))) continue;
     if (platform === "win32") {
       const normalizedKey = key.toUpperCase();
@@ -2511,6 +2646,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const reservedSessions = new Set<TerminalSessionState>();
   const threadLocks = yield* KeyedLock.make<string>();
   const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
+  const sessionEventListeners = new Map<
+    string,
+    Set<(event: TerminalEvent) => Effect.Effect<void>>
+  >();
   const metadataListeners = new Set<(change: TerminalMetadataChange) => void>();
   const enqueueMetadataChange = (change: TerminalMetadataChange) => {
     for (const listener of metadataListeners) listener(change);
@@ -2620,6 +2759,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           threadId: event.threadId,
           terminalId: event.terminalId,
         });
+      }
+      const scopedListeners = sessionEventListeners.get(
+        toSessionKey(event.threadId, event.terminalId),
+      );
+      if (scopedListeners !== undefined) {
+        for (const listener of scopedListeners) {
+          yield* listener(event).pipe(Effect.ignoreCause({ log: true }));
+        }
       }
       for (const listener of terminalEventListeners) {
         yield* listener(event).pipe(Effect.ignoreCause({ log: true }));
@@ -4186,12 +4333,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const openLocked = (
     input: TerminalOpenInput & LaunchEnvironmentUnset,
     supportsSnapshotSequenceState?: boolean,
+    maxHistoryBytes?: number,
   ) =>
     withTerminalLease(
       path.resolve(input.worktreePath ?? input.cwd),
       openWithWorkspaceLease(input).pipe(
         Effect.scoped,
-        Effect.map((session) => snapshot(session, supportsSnapshotSequenceState)),
+        Effect.map((session) => snapshot(session, supportsSnapshotSequenceState, maxHistoryBytes)),
       ),
     );
 
@@ -4238,7 +4386,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cwd: input.cwd,
       });
       return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState),
+        openLocked(resolvedInput, input.supportsSnapshotSequenceState, input.maxHistoryBytes),
       );
     }
 
@@ -4253,7 +4401,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cwd: input.cwd,
       });
       return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState),
+        openLocked(resolvedInput, input.supportsSnapshotSequenceState, input.maxHistoryBytes),
       );
     }
 
@@ -4290,6 +4438,31 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       terminalEventListeners.add(listener);
       const stop = () => {
         terminalEventListeners.delete(listener);
+      };
+      // Transfer ownership before an interrupt can discard the returned handle.
+      registerCleanup?.(stop);
+      return stop;
+    });
+
+  const subscribeSession = (
+    threadId: string,
+    terminalId: string,
+    listener: (event: TerminalEvent) => Effect.Effect<void>,
+    registerCleanup?: (stop: () => void) => void,
+  ) =>
+    Effect.sync(() => {
+      const key = toSessionKey(threadId, terminalId);
+      let listeners = sessionEventListeners.get(key);
+      if (listeners === undefined) {
+        listeners = new Set();
+        sessionEventListeners.set(key, listeners);
+      }
+      listeners.add(listener);
+      const stop = () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          sessionEventListeners.delete(key);
+        }
       };
       // Transfer ownership before an interrupt can discard the returned handle.
       registerCleanup?.(stop);
@@ -4333,12 +4506,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       let deliverLive = false;
       let snapshotFloor: number | null = null;
 
-      yield* subscribe(
+      yield* subscribeSession(
+        input.threadId,
+        input.terminalId,
         (event) => {
           if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
             return Effect.void;
           }
-
           if (!deliverLive) {
             bufferedEvents.push(event);
             return Effect.void;
@@ -4370,7 +4544,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
       const initialSnapshot = yield* initial;
 
-      yield* listener(
+      yield* rawListener(
         initialSnapshot === null
           ? { type: "closed", threadId: input.threadId, terminalId: input.terminalId }
           : { type: "snapshot", snapshot: initialSnapshot },
@@ -4494,7 +4668,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       getSession(input.threadId, input.terminalId).pipe(
         Effect.map((session) =>
           Option.isSome(session)
-            ? snapshot(session.value, input.supportsSnapshotSequenceState)
+            ? snapshot(session.value, input.supportsSnapshotSequenceState, input.maxHistoryBytes)
             : null,
         ),
       ),

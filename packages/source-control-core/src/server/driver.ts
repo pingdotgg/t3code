@@ -4,11 +4,13 @@ import type {
   SourceControlSignInError,
   SourceControlSignInPrompt,
   SourceControlSignInResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import type * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
-import type { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import type * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientError from "effect/http/HttpClientError";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
@@ -60,7 +62,8 @@ export interface SourceControlDriverInstance {
   readonly issues?: IssueTrackerApi;
   /**
    * Fetches media the definition's `mediaUrl` claimed, with the credential the host serves it
-   * to. Null when the fetch went nowhere a response could come from, such as a redirect loop.
+   * to. Null when the server cannot fetch it, such as without a credential for its host or on a
+   * redirect loop; the client is then sent to the URL itself.
    */
   readonly fetchMedia?: (
     request: SourceControlMediaRequest,
