@@ -272,23 +272,33 @@ export const ProviderEvents = {
       readonly childTurnsContinue?: true;
     } = {},
   ) =>
-    builder(threadId, "turn completed", (turn) =>
-      Effect.succeed({
-        events: [
-          {
-            type: "turn.terminal",
-            driver: turn.driver,
-            providerThreadId: turn.providerThreadId,
-            providerTurnId: turn.providerTurnId,
-            runOrdinal: turn.runOrdinal,
-            status: "completed",
-            failure: null,
-            threadDisposition: "reusable",
-            ...(options.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
-            ...retained(options.retainRequests),
-          },
-        ],
-        ingested: runIs(turn, "completed"),
+    builder(
+      threadId,
+      "turn completed",
+      Effect.fn("Story.Provider.turnCompleted")(function* (turn, ctx) {
+        const { runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const run = runs.find((candidate) => candidate.id === turn.runId);
+        return {
+          events: [
+            {
+              type: "turn.terminal",
+              driver: turn.driver,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.providerTurnId,
+              runOrdinal: turn.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+              ...(options.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
+              ...retained(options.retainRequests),
+            },
+          ],
+          // A run a Stop already ended emits no run update.
+          ingested:
+            run?.status === "interrupted"
+              ? providerTurnIs(turn, "completed")
+              : runIs(turn, "completed"),
+        };
       }),
     ),
 
