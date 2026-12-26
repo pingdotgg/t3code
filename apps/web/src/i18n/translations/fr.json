@@ -9341,7 +9341,7 @@
   "97c143e17621f8a1": "Modèle par défaut non enregistré",
   "c64ab020a8d1c210": "Modèle",
   "3ff3dc70aa94787d": "Modèle des nouveaux fils de ce projet.",
-  "d7aedaf2fd73c419": "Modèle par défaut des nouveaux fils, sélectionné automatiquement. Les projets peuvent le remplacer.",
+  "f644a73f0a47810d": "Les nouveaux fils utilisent le modèle du fil actuel ou votre dernier choix. À défaut, ils utilisent le modèle affiché ici. Les projets peuvent remplacer ce réglage.",
   "da6b32170d640ab8": "Modèle par défaut des nouveaux fils. Les projets peuvent le remplacer.",
   "7e128bf076790e29": "Les valeurs automatiques diffèrent. Sélectionnez un environnement ou choisissez un modèle commun pour modifier l’effort.",
   "fccf8a01b9edab46": "Les valeurs par défaut diffèrent. Sélectionnez un environnement ou choisissez un modèle commun pour modifier l’effort.",
