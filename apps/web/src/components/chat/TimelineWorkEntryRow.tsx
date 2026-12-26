@@ -47,6 +47,7 @@ import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
+import { QuestionAnswerText } from "./QuestionAnswerText";
 import * as DateTime from "effect/DateTime";
 import {
   ChevronRightIcon,
@@ -602,13 +603,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
       : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
-  const answerPreview = workEntry.questionAnswer
+  const answerHistory = workEntry.questionAnswer
     ? getQuestionAnswerHistory(
         workEntry.questionAnswer,
         userInputRequestQuestions(workEntry.structuredPayload),
         m,
-      ).preview
+      )
     : null;
+  const answerPreview = answerHistory?.preview;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
   const payload = workEntry.structuredPayload;
   const mcpSignIn =
@@ -821,7 +823,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 )
               )}
             </span>
-            {answerPreview ? (
+            {answerHistory && answerPreview ? (
               <span
                 dir="auto"
                 className={cn(
@@ -829,7 +831,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   expanded ? "text-muted-foreground" : "text-foreground",
                 )}
               >
-                {answerPreview}
+                <QuestionAnswerText parts={answerHistory.previewParts} />
               </span>
             ) : null}
             {mcpSignIn}
@@ -1021,7 +1023,9 @@ function QuestionAnswerHistory({
               </p>
             ) : null}
             {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">
+                <QuestionAnswerText parts={entry.parts} />
+              </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {

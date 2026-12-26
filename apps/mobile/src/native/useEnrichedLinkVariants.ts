@@ -120,6 +120,17 @@ function presentation(
     : undefined;
 }
 
+/** The text style a context chip has in a message, for chips drawn outside markdown. */
+export function useContextChipTextStyle(kind: string) {
+  const theme = useUniwindTheme();
+  const { fontFamilies } = useAppearancePreferences();
+  const { accent } = contextChipPresentation(kind);
+  return {
+    color: contextChipAccent(accent, theme, theme["--color-foreground"]),
+    fontFamily: fontFamilies.medium,
+  };
+}
+
 export function useEnrichedLinkVariants(
   urls: ReadonlyArray<string>,
   props: SelectableMarkdownTextProps,
