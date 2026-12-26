@@ -166,6 +166,14 @@ const STREAM_UNEXPECTED_EOF_ERROR = Buffer.from(
 const STREAM_IDLE_TIMEOUT_ERROR = Buffer.from(
   "API error (attempt 1): request failed: stream idle timeout (5m0s): context deadline exceeded2(5a73b415-4a99-488e-8134-6f9bbc556d6f-213",
 );
+// Antigravity 1.5.12, when a reply broke off while a tool call was still streaming.
+const INCOMPLETE_TOOL_CALL_ERROR = Buffer.from(
+  "Agent execution terminated due to error.\u0012Yagent executor error: expected tool step at index 10257, got CORTEX_STEP_TYPE_UNSPECIFIED(\u0001",
+);
+// Antigravity 1.5.12, for a request that was in flight when the hourly access token ran out.
+const EXPIRED_TOKEN_ERROR = Buffer.from(
+  "Agent execution terminated due to error.\u0012\u0094\u0002agent executor error: generating and executing: UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
+);
 const UNKNOWN_INTERNAL_ERROR = errorPayload("unexpected planner state transition");
 // The model's reply quoting the agent's quota notice is an ordinary planner response.
 const QUOTED_NOTICE = Buffer.from(
@@ -446,6 +454,49 @@ describe("watchAntigravityPromptOutcome", () => {
           }),
           resumeWith: "continue",
         },
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+          [ERROR_MESSAGE, INCOMPLETE_TOOL_CALL_ERROR],
+        ]),
+        {
+          ...reusable({
+            class: "transport_error",
+            message: "Antigravity's reply broke off inside a tool call. Retry this turn.",
+            code: "INCOMPLETE_TOOL_CALL",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+        },
+      );
+      // An access token that ran out mid-turn is renewed within a minute; before the model answered,
+      // the login itself is missing.
+      const expiredToken = {
+        class: "provider_error",
+        message: "Request had invalid authentication credentials.",
+        code: "UNAUTHENTICATED",
+      } as const;
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+          [TOOL, reply],
+          [ERROR_MESSAGE, EXPIRED_TOKEN_ERROR],
+        ]),
+        {
+          ...reusable({ ...expiredToken, retryable: true }),
+          resumeWith: "continue",
+          resumeAfter: "1 minute",
+        },
+      );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, EXPIRED_TOKEN_ERROR],
+        ]),
+        reusable({ ...expiredToken, retryable: false }),
       );
       // Unrecognized non-HTTP errors still fall back to a generic non-auto-resuming provider error.
       assert.deepEqual(
@@ -737,6 +788,91 @@ describe("watchAntigravityPromptOutcome", () => {
         ]) {
           assert.isUndefined(yield* outcomeOf(payload));
         }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "requires a completed planner response for 401 without blocking EOF, 404, or cut-off tool calls",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const sessionId = "6e391b74-9c42-4f88-a5b7-08c5c4b141a1";
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        let nextIndex = 0;
+        const turnWithStatus = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const database = new NodeSqlite.DatabaseSync(
+              path.join(conversations, `${sessionId}.db`),
+            );
+            try {
+              database.exec(
+                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+              );
+              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+              for (const [type, status, payload] of steps) {
+                insert.run(nextIndex++, type, status, payload);
+              }
+            } finally {
+              database.close();
+            }
+            return failureOf(yield* check({ stopReason: "end_turn" }));
+          });
+        const input = Buffer.from("Run the fixture.");
+        const reply = Buffer.from("FIXTURE_OK");
+        const empty = new Uint8Array();
+        const expiredToken = {
+          class: "provider_error",
+          message: "Request had invalid authentication credentials.",
+          code: "UNAUTHENTICATED",
+        } as const;
+
+        // An unfinished PLANNER_RESPONSE (status 2) before a 401 is a sign-in error, not a
+        // mid-turn token expiry.
+        assert.deepEqual(
+          yield* turnWithStatus([
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 2, empty],
+            [ERROR_MESSAGE, 3, EXPIRED_TOKEN_ERROR],
+          ]),
+          reusable({ ...expiredToken, retryable: false }),
+        );
+        // Unfinished or errored first replies (status 2 or 6) still auto-resume on transport
+        // drops, 404s, and cut-off tool calls.
+        for (const [status, error] of [
+          [2, REQUEST_EOF_ERROR],
+          [2, STATUS_NOT_FOUND_ERROR],
+          [2, INCOMPLETE_TOOL_CALL_ERROR],
+          [6, INCOMPLETE_TOOL_CALL_ERROR],
+        ] as const) {
+          assert.equal(
+            (yield* turnWithStatus([
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, status, empty],
+              [ERROR_MESSAGE, 3, error],
+            ]))?.resumeWith,
+            "continue",
+          );
+        }
+        // Once an earlier DONE planner response exists in the turn, a later unfinished step
+        // followed by a 401 still resumes after token renewal.
+        assert.deepEqual(
+          yield* turnWithStatus([
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 3, reply],
+            [TOOL, 3, reply],
+            [PLANNER_RESPONSE, 2, empty],
+            [ERROR_MESSAGE, 3, EXPIRED_TOKEN_ERROR],
+          ]),
+          {
+            ...reusable({ ...expiredToken, retryable: true }),
+            resumeWith: "continue",
+            resumeAfter: "1 minute",
+          },
+        );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

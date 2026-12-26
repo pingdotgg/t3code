@@ -6,6 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -115,6 +116,12 @@ const NETWORK_ISSUE_BANNER =
   /There was a network issue connecting to the server, please try again\./;
 const TRANSPORT_ERROR_LINE =
   /\b(?:stream reading error|request failed: (?:Post|Get) "https?:\/\/[^"\n]{1,512}"): [^\n]{0,256}(?:unexpected EOF|(?<![A-Za-z0-9_])EOF|connection reset by peer|broken pipe|network is unreachable|no such host|TLS handshake timeout|i\/o timeout|context deadline exceeded|connection refused|use of closed network connection)(?![A-Za-z_])/;
+// The harness stops when the model's reply broke off inside a tool call: the step it reserved for
+// that call never got a type. The saved conversation stays valid.
+const INCOMPLETE_TOOL_CALL = /\bexpected tool step at index \d+, got CORTEX_STEP_TYPE_UNSPECIFIED/;
+// Antigravity checks once a minute whether its access token ran out, so a request can fail before
+// the new token is there.
+const TOKEN_RENEWAL_WAIT: Duration.Input = "1 minute";
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
@@ -122,6 +129,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly completedPlannerResponse: boolean;
   readonly plannerFinal: boolean;
   readonly blankReply: boolean;
 }
@@ -214,11 +222,19 @@ const lastStepAfter =
       database
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    // Only a completed planner response proves the access token worked in this turn; an unfinished
+    // row can already exist when sign-in fails before any reply.
+    const completedPlannerResponse = hasStatus
+      ? database
+          .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? AND status = ? LIMIT 1")
+          .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE, DONE_STEP_STATUS) !== undefined
+      : reachedModel;
     return {
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
+      completedPlannerResponse,
       plannerFinal,
       blankReply,
     };
@@ -311,6 +327,7 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly resumeAfter?: Duration.Input;
     }
   | undefined {
   const errorText =
@@ -372,13 +389,25 @@ function turnFailure(
   }
   if (apiError === null) {
     const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
-    if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {
+    const incompleteToolCall = INCOMPLETE_TOOL_CALL.test(text);
+    if (
+      streamIdleTimeout ||
+      incompleteToolCall ||
+      NETWORK_ISSUE_BANNER.test(text) ||
+      TRANSPORT_ERROR_LINE.test(text)
+    ) {
       const failure = makeProviderFailure({
         class: "transport_error",
         message: streamIdleTimeout
           ? "Antigravity timed out waiting for a response from the server. Retry this turn."
-          : "There was a network issue connecting to Antigravity. Retry this turn.",
-        code: streamIdleTimeout ? "STREAM_IDLE_TIMEOUT" : "NETWORK_ERROR",
+          : incompleteToolCall
+            ? "Antigravity's reply broke off inside a tool call. Retry this turn."
+            : "There was a network issue connecting to Antigravity. Retry this turn.",
+        code: streamIdleTimeout
+          ? "STREAM_IDLE_TIMEOUT"
+          : incompleteToolCall
+            ? "INCOMPLETE_TOOL_CALL"
+            : "NETWORK_ERROR",
         retryable: true,
       });
       return step?.reachedModel === true
@@ -406,18 +435,27 @@ function turnFailure(
     };
   }
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
-  // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
-  const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
+  // Before the model answered, a 404 is an unknown or unentitled model and a 401 a missing login.
+  // After, a 404 is a transient edge error, and a 401 means the hourly access token ran out.
+  // Require a completed planner response for 401 so an unfinished step before a sign-in failure is
+  // not delayed for a minute, while broken-off replies still resume on transport errors and 404s.
+  const transient =
+    (httpStatus === "404" && step?.reachedModel === true) ||
+    (httpStatus === "401" && step?.completedPlannerResponse === true);
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),
     code: status ?? null,
-    retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
+    retryable: rateLimited || transient || Number(httpStatus) >= 500,
     resetAt: resetAtFrom(text, now) ?? null,
   });
-  return transientNotFound
-    ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
-    : reusable(failure);
+  if (!transient) return reusable(failure);
+  return {
+    failure,
+    threadDisposition: "reusable",
+    resumeWith: "continue",
+    ...(httpStatus === "401" ? { resumeAfter: TOKEN_RENEWAL_WAIT } : {}),
+  };
 }
 
 // agy retries an empty answer itself, but takes one of only whitespace as final.
