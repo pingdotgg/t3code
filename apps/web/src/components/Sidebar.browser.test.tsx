@@ -23,6 +23,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -48,6 +49,7 @@ import {
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
 import { settleAndAdvance } from "../settleAndAdvance";
+import { toastManager } from "./ui/toast";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -876,7 +878,11 @@ describe("sidebar settle sweep", () => {
 });
 
 describe("sidebar settle and advance", () => {
-  it("opens the next thread before the server answers", async () => {
+  it.each([
+    ["comes back when it is refused", false, "/local/thread-0"],
+    ["leaves the user where they went since", true, "/local/elsewhere"],
+  ])("opens the next thread before the server answers and %s", async (_name, moved, ends) => {
+    const reply = Promise.withResolvers<AsyncResult.Failure<never, Error>>();
     const activeProject = project("active");
     const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];
     const refs = threads.map((thread) => scopeThreadRef(thread.environmentId, thread.id));
@@ -889,7 +895,7 @@ describe("sidebar settle and advance", () => {
       vi.mocked(useQuietThreadShells).mockReturnValue(threads),
       vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: refs[0]! }),
       vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
-      vi.mocked(useOrchestrationCommand).mockReturnValue(() => new Promise(() => {})),
+      vi.mocked(useOrchestrationCommand).mockReturnValue(() => reply.promise),
       vi
         .mocked(readThreadShell)
         .mockImplementation((ref) => (ref.threadId === first.id ? first : threads[1]!)),
@@ -931,6 +937,16 @@ describe("sidebar settle and advance", () => {
       publish(first);
     });
     await expect.poll(() => router.state.location.pathname).toBe("/local/thread-1");
+
+    using failed = vi.spyOn(toastManager, "add");
+    if (moved) await act(() => router.history.push("/local/elsewhere"));
+    await act(async () => {
+      first = threads[0]!;
+      reply.resolve(AsyncResult.failure(Cause.fail(new Error("Still working"))));
+      await reply.promise;
+    });
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+    await expect.poll(() => router.state.location.pathname).toBe(ends);
   });
 });
 
