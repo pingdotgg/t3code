@@ -1,4 +1,4 @@
-import { sameData, sameDataIgnoring } from "@t3tools/client-runtime/state/same-data";
+import { sameDataIgnoring } from "@t3tools/client-runtime/state/same-data";
 import type { Element, Nodes, Root } from "hast";
 import { toJsxRuntime, type Components } from "hast-util-to-jsx-runtime";
 import { urlAttributes } from "html-url-attributes";
@@ -62,7 +62,7 @@ function recordLinkSource(node: Element, text: string) {
   if (start === undefined || end === undefined) return;
   const source = text.slice(start, end);
   if (source.startsWith("[") && source.includes("](")) {
-    linkSourceByNode.set(node, source);
+    linkSourceByNode.set(node, detached(source));
   }
 }
 
@@ -108,18 +108,37 @@ export function transformMarkdownUrls(
 
 const CHILDREN: ReadonlySet<string> = new Set(["children"]);
 
-/** Puts the nodes `next` shares with `previous` into `next`. Returns whether the two are equal. */
-function reuseNodes(previous: Nodes, next: Nodes): boolean {
-  if (!("children" in previous) || !("children" in next)) return sameData(previous, next);
-  const children: Nodes[] = next.children;
-  let same = previous.children.length === children.length;
-  for (let index = 0; index < children.length; index += 1) {
-    const known = previous.children[index];
-    if (known === undefined) break;
-    if (reuseNodes(known, children[index]!)) children[index] = known;
-    else same = false;
+// A slice keeps the whole string it was cut from alive. Reused nodes outlive their parse, so without
+// a copy a long reply would hold the HTML of every streamed update.
+const detached = (value: string) => ` ${value}`.slice(1);
+
+function detachStrings(node: Nodes) {
+  if (node.type === "text") node.value = detached(node.value);
+  if (node.type !== "element") return;
+  const { properties } = node;
+  for (const key in properties) {
+    const value = properties[key];
+    if (typeof value === "string") properties[key] = detached(value);
+    else if (Array.isArray(value)) {
+      properties[key] = value.map((item) => (typeof item === "string" ? detached(item) : item));
+    }
   }
-  return same && sameDataIgnoring(previous, next, CHILDREN);
+}
+
+/** Puts the nodes `next` shares with `previous` into `next`. Returns whether the two are equal. */
+function reuseNodes(previous: Nodes | undefined, next: Nodes): boolean {
+  let same = previous !== undefined && sameDataIgnoring(previous, next, CHILDREN);
+  if ("children" in next) {
+    const known: Nodes[] = previous && "children" in previous ? previous.children : [];
+    const children: Nodes[] = next.children;
+    same &&= known.length === children.length;
+    for (let index = 0; index < children.length; index += 1) {
+      if (reuseNodes(known[index], children[index]!)) children[index] = known[index]!;
+      else same = false;
+    }
+  }
+  if (!same) detachStrings(next);
+  return same;
 }
 
 /** Renders markdown with Words, keeping one parse cache per option set. */

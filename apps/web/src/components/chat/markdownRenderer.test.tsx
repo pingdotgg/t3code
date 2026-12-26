@@ -1,4 +1,3 @@
-import type { Element } from "hast";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -37,7 +36,7 @@ describe("createMarkdownRenderer", () => {
 
   it("keeps the nodes a streamed update did not change", () => {
     // A list stays one open block, so each update parses it whole.
-    const streamed = "- one [a](b.ts)\n- two\n- thr";
+    const streamed = "- [**one**](b.ts)\n- two\n- thr";
     const items = (text: string, parser = renderer) => {
       const list = parser.parse(text).tree.children[0];
       return list?.type === "element"
@@ -48,24 +47,8 @@ describe("createMarkdownRenderer", () => {
     const after = items(`${streamed}ee\n- four`);
     expect(after.map((item, index) => item === before[index])).toEqual([true, true, false, false]);
     expect(after).toEqual(items(`${streamed}ee\n- four`, createMarkdownRenderer(options)));
-  });
-
-  it("keeps authored link markdown for clipboard copy across streamed updates", () => {
-    const parser = createMarkdownRenderer(options);
-    const findLink = (text: string): Element | undefined => {
-      const list = parser.parse(text).tree.children[0];
-      if (list?.type !== "element") return undefined;
-      const item = list.children.find((node) => node.type === "element");
-      if (item?.type !== "element") return undefined;
-      return item.children.find(
-        (node): node is Element => node.type === "element" && node.tagName === "a",
-      );
-    };
-    const streamed = "- [**Guide**](src/guide.md) and [`a.ts`](src/a.ts)\n- next";
-    const beforeLink = findLink(streamed);
-    const afterLink = findLink(`${streamed} item`);
-    expect(afterLink).toBe(beforeLink);
-    expect(authoredMarkdownLinkSource(afterLink)).toBe("[**Guide**](src/guide.md)");
+    const link = after[0]?.children.find((node) => node.type === "element");
+    expect(authoredMarkdownLinkSource(link)).toBe("[**one**](b.ts)");
   });
 
   it("adds speech offsets only when requested", () => {
