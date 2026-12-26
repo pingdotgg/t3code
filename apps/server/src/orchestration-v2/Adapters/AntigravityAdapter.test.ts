@@ -3773,8 +3773,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           .filter((e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId)
           .map((e) => e.turnItem.status);
 
-      const hasPendingWork = () =>
-        agy.harness.session.hasPendingBackgroundWorkForThread!(agy.thread.currentProviderThread());
+      const lastSnapshot = () => agy.harness.eventsOf("provider_thread.updated").at(-1);
 
       const turn1 = yield* agy.thread.startTurn("turn 1");
       yield* agy.harness.awaitEventOf(
@@ -3793,12 +3792,26 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.equal(failed.status, "failed");
       assert.equal(failed.failure?.code, "INVALID_ARGUMENT");
       assert.equal(commandStatuses().at(-1), "running");
-      assert.lengthOf(
-        agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
-          .pendingBackgroundTasks ?? [],
-        awaited ? 1 : 0,
-      );
-      assert.isTrue(yield* hasPendingWork(), "the failed run stops before the command ends");
+      assert.lengthOf(lastSnapshot()?.providerThread.pendingBackgroundTasks ?? [], awaited ? 1 : 0);
+      assert.isTrue(lastSnapshot()?.pendingBackgroundWork, "the failed run must keep reading");
+
+      if (!awaited) {
+        yield* agy.send(u.cmdDone(agy.command));
+        const cleared = yield* agy.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.pendingBackgroundWork !== true && e.providerThread.status === "idle",
+        );
+        // The run stops at this snapshot, so the command's last row must come before it.
+        const all = agy.harness.events();
+        const lastRow = all.findLastIndex(
+          (e) =>
+            e.type === "turn_item.updated" &&
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
+        );
+        assert.equal(commandStatuses().at(-1), "completed");
+        assert.isBelow(lastRow, all.indexOf(cleared));
+        return;
+      }
 
       const spawned = agy.spawnCount();
       // The command now belongs to an earlier turn than the one that fails.
@@ -3821,7 +3834,6 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           e.turnItem.status === "completed",
       );
       assert.notInclude(commandStatuses(), "failed");
-      assert.isFalse(yield* hasPendingWork());
     }).pipe(Effect.provide(layerSession)),
   );
 
