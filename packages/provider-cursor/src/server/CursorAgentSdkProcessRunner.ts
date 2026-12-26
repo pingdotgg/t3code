@@ -1,3 +1,4 @@
+import { gitMaintenanceEnv } from "@t3tools/provider-core/server/instanceEnvironment";
 import type { AgentMessage, InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
@@ -175,6 +176,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           ...launch.env,
           ELECTRON_RUN_AS_NODE: "1",
         };
+        Object.assign(env, gitMaintenanceEnv(env, yield* HostProcess.Platform));
         const wrapped = yield* agentScope.wrap({
           command: launch.command,
           args: launch.args,

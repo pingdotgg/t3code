@@ -2257,13 +2257,29 @@ it.layer(
       yield* manager.open(
         openInput({
           terminalId: "explicit",
-          env: { TMUX_PANE: "%9", T3CODE_THREAD_ID: "client-thread" },
+          env: {
+            TMUX_PANE: "%9",
+            T3CODE_THREAD_ID: "client-thread",
+            GIT_CONFIG_COUNT: "1",
+            GIT_CONFIG_KEY_0: "gc.auto",
+            GIT_CONFIG_VALUE_0: "6700",
+          },
         }),
       );
       const spawnInput = ptyAdapter.spawnInputs[0];
       expect(spawnInput).toBeDefined();
       if (!spawnInput) return;
 
+      expect(spawnInput.env.GIT_CONFIG_COUNT).toBe("2");
+      expect(ptyAdapter.spawnInputs[1]?.env).toMatchObject({
+        GIT_CONFIG_COUNT: "3",
+        GIT_CONFIG_KEY_0: "gc.auto",
+        GIT_CONFIG_VALUE_0: "6700",
+        GIT_CONFIG_KEY_1: "maintenance.auto",
+        GIT_CONFIG_VALUE_1: "false",
+        GIT_CONFIG_KEY_2: "gc.auto",
+        GIT_CONFIG_VALUE_2: "0",
+      });
       expect(spawnInput.env.PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_THREAD_ID).toBe("thread-1");

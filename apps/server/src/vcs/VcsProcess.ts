@@ -1,3 +1,8 @@
+import {
+  gitConfigEntriesEnv,
+  GIT_MAINTENANCE_CONFIG,
+  mergeProcessEnv,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -123,58 +128,6 @@ const gitMetricOperations = new Set([
   "GitVcsDriver.resolveGitCommonDir",
 ]);
 
-/**
- * Append after inherited entries without changing argv or the user's config.
- * Windows env keys ignore case: read the last spelling of the count so command overrides win,
- * then update every spelling because Node may keep any one.
- * Leave invalid counts untouched so Git reports them.
- */
-const gitConfigEntriesEnv = (
-  env: NodeJS.ProcessEnv,
-  entries: ReadonlyArray<readonly [string, string]>,
-  platform: NodeJS.Platform,
-): NodeJS.ProcessEnv => {
-  if (entries.length === 0) return {};
-  const isWin = platform === "win32";
-  let countKey: string | undefined;
-  let extraCountKeys: string[] | undefined;
-  for (const name in env) {
-    if (isWin ? name.toUpperCase() === "GIT_CONFIG_COUNT" : name === "GIT_CONFIG_COUNT") {
-      if (countKey !== undefined) {
-        extraCountKeys ??= [countKey];
-        extraCountKeys.push(name);
-      }
-      countKey = name;
-    }
-  }
-  const resolvedCountKey = countKey ?? "GIT_CONFIG_COUNT";
-  const inherited = countKey === undefined ? undefined : env[countKey];
-  if (
-    inherited !== undefined &&
-    inherited !== "" &&
-    // Match Git's strtoul count syntax, including whitespace, signs and non-negative -0.
-    /^[ \t\r\n\v\f]*(?:\+?\d+|-0+)/.exec(inherited)?.[0] !== inherited
-  ) {
-    return {};
-  }
-  const count = inherited === undefined || inherited === "" ? 0 : Number.parseInt(inherited, 10);
-  const nextCount = String(count + entries.length);
-  const result: NodeJS.ProcessEnv = {};
-  if (extraCountKeys !== undefined) {
-    for (const name of extraCountKeys) {
-      result[name] = nextCount;
-    }
-  } else {
-    result[resolvedCountKey] = nextCount;
-  }
-  for (let i = 0; i < entries.length; i++) {
-    const [key, value] = entries[i]!;
-    result[`GIT_CONFIG_KEY_${count + i}`] = key;
-    result[`GIT_CONFIG_VALUE_${count + i}`] = value;
-  }
-  return result;
-};
-
 export const gitConfigEnv = (
   env: NodeJS.ProcessEnv,
   key: string,
@@ -193,8 +146,7 @@ export const explicitBareRepositoryEnv = (env: NodeJS.ProcessEnv, platform: Node
 // `tmp_pack_*` each time, so T3's frequent background Git calls could fill the disk.
 const SERVER_GIT_CONFIG = [
   ["safe.bareRepository", "explicit"],
-  ["maintenance.auto", "false"],
-  ["gc.auto", "0"],
+  ...GIT_MAINTENANCE_CONFIG,
   // A fetch checks the HEAD of every worktree, and up to Git 2.43 it fails at one that is still
   // being made. Git before 2.41 ignores this setting.
   ["fetch.hideRefs", "worktrees"],
@@ -322,6 +274,7 @@ export const make = Effect.gen(function* () {
     baseError: VcsProcessErrorContext,
   ) {
     let failedExit = false;
+    const effectiveEnv = mergeProcessEnv(process.env, input.env, hostPlatform);
     const execution = processRunner
       .run({
         command: input.command,
@@ -350,9 +303,9 @@ export const make = Effect.gen(function* () {
               }
             : {}),
           ...input.env,
-          ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
+          ...serverGitConfigEnv(effectiveEnv, hostPlatform),
           ...(input.command === "git" && Option.isSome(baseDir)
-            ? ceilingDirectoriesEnv({ ...process.env, ...input.env }, baseDir.value, hostPlatform)
+            ? ceilingDirectoriesEnv(effectiveEnv, baseDir.value, hostPlatform)
             : {}),
         },
         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
