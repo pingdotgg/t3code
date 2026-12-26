@@ -80,7 +80,8 @@ export function t3ToolOutcomeLabel(
     action !== "create-pr" &&
     action !== "merge-pr" &&
     action !== "write-pr-guides" &&
-    action !== "ci-rerun"
+    action !== "ci-rerun" &&
+    action !== "watch-pr"
   ) {
     return undefined;
   }
@@ -95,9 +96,11 @@ export function t3ToolOutcomeLabel(
         : action === "write-pr-guides"
           ? Array.isArray(output?.guides) &&
             output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
-          : Array.isArray(output?.checks) &&
-            (output.checks.length === 0 ||
-              output.checks.some((check) => asRecord(check)?.rerun !== true));
+          : action === "watch-pr"
+            ? output?.state !== undefined
+            : Array.isArray(output?.checks) &&
+              (output.checks.length === 0 ||
+                output.checks.some((check) => asRecord(check)?.rerun !== true));
   return contradicted ? summarizeT3ToolCalls(action, [call], resolve).label : undefined;
 }
 
@@ -832,26 +835,38 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "watch-pr": {
-      const count = selected.length;
-      label = done
+      // The result carries a state only when the pull request had already ended, so no watch began.
+      const ended = selected.filter((call) => call.output?.state !== undefined).length;
+      const count = selected.length - ended;
+      label = !done
         ? resolve(
             msg`${plural(
-              { count },
+              { count: selected.length },
               {
-                one: part`Watching ${{ count }} pull request`,
-                other: part`Watching ${{ count }} pull requests`,
+                one: part`Tried to watch ${{ count: selected.length }} pull request`,
+                other: part`Tried to watch ${{ count: selected.length }} pull requests`,
               },
             )}`,
           )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to watch ${{ count }} pull request`,
-                other: part`Tried to watch ${{ count }} pull requests`,
-              },
-            )}`,
-          );
+        : count === 0
+          ? resolve(
+              msg`${plural(
+                { count: ended },
+                {
+                  one: part`Found ${{ count: ended }} pull request already merged or closed`,
+                  other: part`Found ${{ count: ended }} pull requests already merged or closed`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Watching ${{ count }} pull request`,
+                  other: part`Watching ${{ count }} pull requests`,
+                },
+              )}`,
+            );
       break;
     }
     case "unwatch-pr": {

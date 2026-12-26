@@ -315,6 +315,7 @@
   "4d039d9988e03605": [["count", "plural", { "other": ["尝试丢弃 ", ["count"], " 个待发送附件"] }]],
   "d5bd9f385954e282": [["count", "plural", { "other": ["正在关注 ", ["count"], " 个 pull request "] }]],
   "48a25443db00cfd3": [["count", "plural", { "other": ["尝试关注 ", ["count"], " 个 PR"] }]],
+  "3aa1ed9ad22434bb": [["count", "plural", { "other": ["找到 ", ["count"], " 个已合并或已关闭的 PR"] }]],
   "ad84e1d9c7551773": [["count", "plural", { "other": ["已停止关注 ", ["count"], " 个 pull request "] }]],
   "b0207a2c1cec365b": [["count", "plural", { "other": ["尝试停止关注 ", ["count"], " 个 PR"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "other": ["已读取 ", ["count"], " 份审查导览"] }]],

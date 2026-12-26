@@ -3361,6 +3361,7 @@
   "4d039d9988e03605": [["count", "plural", { "one": ["Tentou descartar ", ["count"], " anexo pendente"], "other": ["Tentou descartar ", ["count"], " anexos pendentes"] }]],
   "d5bd9f385954e282": [["count", "plural", { "one": ["Acompanhando ", ["count"], " pull request"], "other": ["Acompanhando ", ["count"], " pull requests"] }]],
   "48a25443db00cfd3": [["count", "plural", { "one": ["Tentou acompanhar ", ["count"], " pull request"], "other": ["Tentou acompanhar ", ["count"], " pull requests"] }]],
+  "3aa1ed9ad22434bb": [["count", "plural", { "one": ["Encontrou ", ["count"], " pull request já mesclado ou fechado"], "other": ["Encontrou ", ["count"], " pull requests já mesclados ou fechados"] }]],
   "ad84e1d9c7551773": [["count", "plural", { "one": ["Parou de acompanhar ", ["count"], " pull request"], "other": ["Parou de acompanhar ", ["count"], " pull requests"] }]],
   "b0207a2c1cec365b": [["count", "plural", { "one": ["Tentou parar de acompanhar ", ["count"], " pull request"], "other": ["Tentou parar de acompanhar ", ["count"], " pull requests"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "one": ["Leu ", ["count"], " guia de revisão"], "other": ["Leu ", ["count"], " guias de revisão"] }]],

@@ -3355,6 +3355,7 @@
   "4d039d9988e03605": [["count", "plural", { "one": ["Försökte kasta ", ["count"], " väntande bilaga"], "other": ["Försökte kasta ", ["count"], " väntande bilagor"] }]],
   "d5bd9f385954e282": [["count", "plural", { "one": ["Bevakar ", ["count"], " pull request"], "other": ["Bevakar ", ["count"], " pull requests"] }]],
   "48a25443db00cfd3": [["count", "plural", { "one": ["Försökte bevaka ", ["count"], " pull request"], "other": ["Försökte bevaka ", ["count"], " pull requests"] }]],
+  "3aa1ed9ad22434bb": [["count", "plural", { "one": ["Hittade ", ["count"], " pull request som redan är mergad eller stängd"], "other": ["Hittade ", ["count"], " pull requests som redan är mergade eller stängda"] }]],
   "ad84e1d9c7551773": [["count", "plural", { "one": ["Slutade bevaka ", ["count"], " pull request"], "other": ["Slutade bevaka ", ["count"], " pull requests"] }]],
   "b0207a2c1cec365b": [["count", "plural", { "one": ["Försökte sluta bevaka ", ["count"], " pull request"], "other": ["Försökte sluta bevaka ", ["count"], " pull requests"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "one": ["Läste ", ["count"], " granskningsguide"], "other": ["Läste ", ["count"], " granskningsguider"] }]],

@@ -404,6 +404,18 @@
   ],
   "d5bd9f385954e282": [["count", "plural", { "few": ["Obserwowano ", ["count"], " pull requesty"], "many": ["Obserwowano ", ["count"], " pull requestów"], "one": ["Obserwowano ", ["count"], " pull request"], "other": ["Obserwowano ", ["count"], " pull requestów"] }]],
   "48a25443db00cfd3": [["count", "plural", { "few": ["Próbowano obserwować ", ["count"], " pull requesty"], "many": ["Próbowano obserwować ", ["count"], " pull requestów"], "one": ["Próbowano obserwować ", ["count"], " pull request"], "other": ["Próbowano obserwować ", ["count"], " pull requestów"] }]],
+  "3aa1ed9ad22434bb": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Znaleziono ", ["count"], " już scalone lub zamknięte pull requesty"],
+        "many": ["Znaleziono ", ["count"], " już scalonych lub zamkniętych pull requestów"],
+        "one": ["Znaleziono ", ["count"], " już scalony lub zamknięty pull request"],
+        "other": ["Znaleziono ", ["count"], " już scalonych lub zamkniętych pull requestów"]
+      }
+    ]
+  ],
   "ad84e1d9c7551773": [["count", "plural", { "few": ["Zakończono obserwację ", ["count"], " pull requestów"], "many": ["Zakończono obserwację ", ["count"], " pull requestów"], "one": ["Zakończono obserwację ", ["count"], " pull requesta"], "other": ["Zakończono obserwację ", ["count"], " pull requestów"] }]],
   "b0207a2c1cec365b": [
     [

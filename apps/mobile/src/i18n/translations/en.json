@@ -3355,6 +3355,7 @@
   "4d039d9988e03605": [["count", "plural", { "one": ["Tried to discard ", ["count"], " pending attachment"], "other": ["Tried to discard ", ["count"], " pending attachments"] }]],
   "d5bd9f385954e282": [["count", "plural", { "one": ["Watching ", ["count"], " pull request"], "other": ["Watching ", ["count"], " pull requests"] }]],
   "48a25443db00cfd3": [["count", "plural", { "one": ["Tried to watch ", ["count"], " pull request"], "other": ["Tried to watch ", ["count"], " pull requests"] }]],
+  "3aa1ed9ad22434bb": [["count", "plural", { "one": ["Found ", ["count"], " pull request already merged or closed"], "other": ["Found ", ["count"], " pull requests already merged or closed"] }]],
   "ad84e1d9c7551773": [["count", "plural", { "one": ["Stopped watching ", ["count"], " pull request"], "other": ["Stopped watching ", ["count"], " pull requests"] }]],
   "b0207a2c1cec365b": [["count", "plural", { "one": ["Tried to stop watching ", ["count"], " pull request"], "other": ["Tried to stop watching ", ["count"], " pull requests"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "one": ["Read ", ["count"], " review guide"], "other": ["Read ", ["count"], " review guides"] }]],

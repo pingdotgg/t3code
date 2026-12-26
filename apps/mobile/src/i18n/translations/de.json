@@ -3389,6 +3389,7 @@
   "4d039d9988e03605": [["count", "plural", { "one": ["Versucht, ", ["count"], " ausstehenden Anhang zu verwerfen"], "other": ["Versucht, ", ["count"], " ausstehende Anhänge zu verwerfen"] }]],
   "d5bd9f385954e282": [["count", "plural", { "one": ["Beobachtet ", ["count"], " Pull Request"], "other": ["Beobachtet ", ["count"], " Pull Requests"] }]],
   "48a25443db00cfd3": [["count", "plural", { "one": ["Versucht, ", ["count"], " Pull Request zu beobachten"], "other": ["Versucht, ", ["count"], " Pull Requests zu beobachten"] }]],
+  "3aa1ed9ad22434bb": [["count", "plural", { "one": [["count"], " bereits gemergten oder geschlossenen Pull Request gefunden"], "other": [["count"], " bereits gemergte oder geschlossene Pull Requests gefunden"] }]],
   "ad84e1d9c7551773": [["count", "plural", { "one": ["Beobachtung von ", ["count"], " Pull Request beendet"], "other": ["Beobachtung von ", ["count"], " Pull Requests beendet"] }]],
   "b0207a2c1cec365b": [["count", "plural", { "one": ["Versucht, das Beobachten von ", ["count"], " Pull Request zu beenden"], "other": ["Versucht, das Beobachten von ", ["count"], " Pull Requests zu beenden"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "one": [["count"], " Review-Leitfaden gelesen"], "other": [["count"], " Review-Leitfäden gelesen"] }]],

@@ -3361,6 +3361,7 @@
   "4d039d9988e03605": [["count", "plural", { "one": ["Tentative d’abandon de ", ["count"], " pièce jointe en attente"], "other": ["Tentative d’abandon de ", ["count"], " pièces jointes en attente"] }]],
   "d5bd9f385954e282": [["count", "plural", { "one": ["Surveillance de ", ["count"], " pull request"], "other": ["Surveillance de ", ["count"], " pull requests"] }]],
   "48a25443db00cfd3": [["count", "plural", { "one": ["Tentative de suivi de ", ["count"], " pull request"], "other": ["Tentative de suivi de ", ["count"], " pull requests"] }]],
+  "3aa1ed9ad22434bb": [["count", "plural", { "one": [["count"], " pull request déjà fusionnée ou fermée trouvée"], "other": [["count"], " pull requests déjà fusionnées ou fermées trouvées"] }]],
   "ad84e1d9c7551773": [["count", "plural", { "one": ["Fin de la surveillance de ", ["count"], " pull request"], "other": ["Fin de la surveillance de ", ["count"], " pull requests"] }]],
   "b0207a2c1cec365b": [["count", "plural", { "one": ["Tentative d’arrêt du suivi de ", ["count"], " pull request"], "other": ["Tentative d’arrêt du suivi de ", ["count"], " pull requests"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "one": [["count"], " guide de revue lu"], "other": [["count"], " guides de revue lus"] }]],

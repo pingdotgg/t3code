@@ -315,6 +315,7 @@
   "4d039d9988e03605": [["count", "plural", { "other": ["대기 중인 첨부 파일 ", ["count"], "개 삭제 시도함"] }]],
   "d5bd9f385954e282": [["count", "plural", { "other": ["풀 리퀘스트 ", ["count"], "개 지켜보는 중"] }]],
   "48a25443db00cfd3": [["count", "plural", { "other": ["풀 리퀘스트 ", ["count"], "개 지켜보기 시도함"] }]],
+  "3aa1ed9ad22434bb": [["count", "plural", { "other": ["이미 병합되었거나 닫힌 풀 리퀘스트 ", ["count"], "개를 찾음"] }]],
   "ad84e1d9c7551773": [["count", "plural", { "other": ["풀 리퀘스트 ", ["count"], "개 지켜보기 중지함"] }]],
   "b0207a2c1cec365b": [["count", "plural", { "other": ["풀 리퀘스트 ", ["count"], "개 지켜보기 중지 시도함"] }]],
   "d5a3e620a8c7c609": [["count", "plural", { "other": ["검토 가이드 ", ["count"], "개를 읽음"] }]],
