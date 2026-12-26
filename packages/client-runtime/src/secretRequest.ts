@@ -106,7 +106,7 @@ function trimPunctuation(link: string): string {
     if (char === "(") extraClosers -= 1;
     if (char === ")") extraClosers += 1;
   }
-  while (end > 0 && ".,;:!?)".includes(link[end - 1]!)) {
+  while (end > 0 && ".,;:!?)।॥".includes(link[end - 1]!)) {
     if (link[end - 1] === ")") {
       if (extraClosers <= 0) break;
       extraClosers -= 1;

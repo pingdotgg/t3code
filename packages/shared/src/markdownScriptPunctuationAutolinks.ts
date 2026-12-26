@@ -1,17 +1,48 @@
 import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } from "mdast";
 import type { Processor, Transformer } from "unified";
-import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
+import {
+  bareUrlEnd,
+  SCRIPT_PUNCTUATION,
+  scriptPunctuationAfterAscii,
+  trailingDandaIndex,
+} from "./markdownLinks.ts";
 
 /**
  * GFM runs a bare URL on until whitespace, so Chinese, Japanese, and Arabic punctuation joins it,
  * along with the rest of the sentence and any `**` that should have closed around it. A URL that is
  * ASCII up to such a mark ends there. Unicode earlier in the URL means the mark may belong to it, so it stays.
+ * A Hindi or Bangla danda ends a URL only as its last character (`trailingDandaIndex`).
  */
 function scriptPunctuationIndex(link: Link): number {
+  const label = bareUrlLabel(link);
+  if (label === null) return -1;
+  const mark = scriptPunctuationAfterAscii(label);
+  return mark >= 0 ? mark : trailingDandaIndex(label);
+}
+
+function bareUrlLabel(link: Link): string | null {
   const label = link.children.length === 1 ? link.children[0] : undefined;
-  if (label?.type !== "text" || !/^https?:\/\//i.test(link.url)) return -1;
-  if (link.url !== label.value && link.url !== `http://${label.value}`) return -1;
-  return scriptPunctuationAfterAscii(label.value);
+  if (label?.type !== "text" || !/^https?:\/\//i.test(link.url)) return null;
+  return link.url === label.value || link.url === `http://${label.value}` ? label.value : null;
+}
+
+const DANDA = /[।॥]/g;
+const URL_START = /:\/\/|www\./i;
+
+/**
+ * Whether a danda at or after `from` follows a URL's start with no whitespace between, which is
+ * the only text whose links a danda can end. Reads each character once.
+ */
+function mayEndUrlAtDanda(source: string, from: number): boolean {
+  let scanned = 0;
+  DANDA.lastIndex = from;
+  for (let match = DANDA.exec(source); match; match = DANDA.exec(source)) {
+    let start = match.index;
+    while (start > scanned && source.charCodeAt(start - 1) > 32) start -= 1;
+    if (URL_START.test(source.slice(start, match.index))) return true;
+    scanned = match.index + 1;
+  }
+  return false;
 }
 
 /** GFM's text pass links bare URLs without positions; its tokenizer's links span their URL. */
@@ -31,8 +62,9 @@ export function isBareLink(link: Link, source: string): boolean {
 /** Source offsets of the marks that tokenized bare URLs run past. */
 function scriptPunctuationOffsets(node: RootContent, source: string): number[] {
   if (node.type === "link") {
-    const index = scriptPunctuationIndex(node);
     const start = node.position?.start.offset;
+    // A danda is not among these: nothing follows it in its URL, so the link is split in place.
+    const index = scriptPunctuationAfterAscii(bareUrlLabel(node) ?? "");
     return index > 0 && start !== undefined && isBareLink(node, source) ? [start + index] : [];
   }
   return "children" in node && node.type !== "linkReference"
@@ -152,16 +184,8 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
     const at = isBareLink(child, source) ? scriptPunctuationIndex(child) : -1;
     const label = child.children[0];
     if (at < 0 || label?.type !== "text") continue;
-    // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
-    // `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
-    const text = label.value.slice(0, at);
-    let length = text.search(/[!"'),*.:;?_~]*$/);
-    const opens = text.split("(").length - 1;
-    let closes = text.slice(0, length).split(")").length - 1;
-    while (text[length] === ")" && closes < opens) {
-      length++;
-      closes++;
-    }
+    // The URL ends as GFM would end it there; remarkKeepAutolinkSuffixes restores `_` and `~`.
+    const length = bareUrlEnd(label.value.slice(0, at));
     const tail: Text = { type: "text", value: label.value.slice(length) };
     const start = child.position?.start;
     if (child.position && start?.offset !== undefined) {
@@ -181,11 +205,16 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
   }
 }
 
+const SCRIPT_PUNCTUATION_OR_DANDA = new RegExp(`${SCRIPT_PUNCTUATION.source}|[।॥]`, "u");
+
 export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transformer<Root> {
   return (tree, file) => {
     // Positions skip a leading BOM, so the source they index must too.
     const source = String(file).replace(/^\uFEFF/, "");
-    if (!SCRIPT_PUNCTUATION.test(source)) return;
+    // One search, as before dandas counted: only text that holds a danda is looked at again.
+    const first = source.search(SCRIPT_PUNCTUATION_OR_DANDA);
+    if (first < 0) return;
+    if (!SCRIPT_PUNCTUATION.test(source.slice(first)) && !mayEndUrlAtDanda(source, first)) return;
     const visit = (node: RootContent) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = scriptPunctuationOffsets(node, source);

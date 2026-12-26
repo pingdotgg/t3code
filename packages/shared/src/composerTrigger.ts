@@ -1,4 +1,4 @@
-import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { parseMarkdownFileLink, COMPOSER_TRIGGER_BOUNDARY } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
@@ -111,7 +111,7 @@ export function isLineReferenceQuery(query: string): boolean {
 
 // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
 const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+  String.raw`(?:^|\p{Ps}|${COMPOSER_TRIGGER_BOUNDARY.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
   "u",
 );
 
@@ -130,13 +130,13 @@ function detectComposerPullRequestTrigger(token: string, cursor: number) {
 
 // Skill chips also start right after full-width punctuation, as in `请用，$review`.
 const SKILL_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
+  String.raw`(?:^|(?<=${COMPOSER_TRIGGER_BOUNDARY.source}))\p{Sc}((?:(?!${COMPOSER_TRIGGER_BOUNDARY.source})\S)*)$`,
   "u",
 );
 
 // `:skill-name` expands a local skill into prompt text; `:` alone or before a letter, digit, `_` or `-`.
 const COLON_SKILL_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source})):(?=[\p{L}\p{N}_-]|$)((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
+  String.raw`(?:^|(?<=${COMPOSER_TRIGGER_BOUNDARY.source})):(?=[\p{L}\p{N}_-]|$)((?:(?!${COMPOSER_TRIGGER_BOUNDARY.source})\S)*)$`,
   "u",
 );
 
@@ -158,7 +158,7 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
 // File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
 // so a later `，@` begins the next mention while full-width marks inside a file name stay in the query.
 const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
+  String.raw`(?:^|(?<=^\()|(?<=${COMPOSER_TRIGGER_BOUNDARY.source}))@((?:(?!${COMPOSER_TRIGGER_BOUNDARY.source}@)\S)*)$`,
   "u",
 );
 

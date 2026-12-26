@@ -23,7 +23,12 @@ import {
 } from "@t3tools/shared/markdownGithubAlerts";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  bareUrlEnd,
+  literalFileLinkLabel,
+  trailingDandaIndex,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -979,6 +984,32 @@ const link = (href: string, label: string, properties: Element["properties"] = {
   children: [{ type: "text", value: label }],
 });
 
+/**
+ * Words reads the danda that ends a Hindi or Bangla sentence into the bare URL before it. Ends
+ * the link where GFM would without the danda and returns the text after it, or null. The rule
+ * belongs with Words' `autolinkBoundaries`; here it costs one look at each link's last character.
+ */
+function endBareLinkBeforeDandas(anchor: Element, source: string): string | null {
+  const label = anchor.children.length === 1 ? anchor.children[0] : undefined;
+  const { position } = anchor;
+  const start = position?.start.offset;
+  if (label?.type !== "text" || !position || start === undefined) return null;
+  const dandas = trailingDandaIndex(label.value);
+  // Only a bare URL spans its own text: `<url>` and `[label](url)` keep what was written.
+  if (dandas < 0 || source.slice(start, position.end.offset) !== label.value) return null;
+  const end = bareUrlEnd(label.value.slice(0, dandas));
+  // `_` and `~` stay in the URL, as `autolinkBoundaries` keeps them.
+  const length = end + (/^[_~]+/.exec(label.value.slice(end))?.[0].length ?? 0);
+  const tail = label.value.slice(length);
+  const href = String(anchor.properties.href);
+  const written = [tail, encodeURI(tail)].find((end) => href.endsWith(end));
+  if (length === 0 || written === undefined) return null;
+  anchor.properties.href = href.slice(0, -written.length);
+  label.value = label.value.slice(0, length);
+  position.end = { line: 1, column: start + length + 1, offset: start + length };
+  return tail;
+}
+
 /** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
 function linkText(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
@@ -1110,6 +1141,13 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         children: [{ type: "text", value: "Footnotes" }],
       });
     } else if (tagName === "a" && typeof props.href === "string") {
+      const tail = endBareLinkBeforeDandas(child, walk.source);
+      if (tail !== null) {
+        (expanded ??= expandChildren(children)).replace(index, [
+          child,
+          { type: "text", value: tail },
+        ]);
+      }
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;

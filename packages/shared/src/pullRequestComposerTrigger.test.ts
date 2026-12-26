@@ -21,6 +21,7 @@ describe("detectPullRequestComposerTrigger", () => {
     ["Thanks (@ju)", 8, "@", "ju"],
     ["(cc @ju)", 4, "@", "ju"],
     ["请看，@ju", 3, "@", "ju"],
+    ["देखें॥@ju", 6, "@", "ju"],
     ["请看（#12）", 3, "#", "12"],
   ])("finds the trigger in %j", (text, rangeStart, sigil, query) => {
     const cursor = rangeStart + 1 + query.length;

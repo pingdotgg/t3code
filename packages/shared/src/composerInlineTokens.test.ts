@@ -183,6 +183,13 @@ describe("collectComposerInlineTokens", () => {
       },
     ]);
     expect(collectComposerInlineTokens("Ignore @... and @expo/ui, next")).toEqual([]);
+    // What the menus insert right after a Hindi or Bangla danda.
+    expect(collectComposerInlineTokens("देखें।[a.ts](src/a.ts) go")).toMatchObject([
+      { type: "mention", value: "src/a.ts" },
+    ]);
+    expect(collectComposerInlineTokens("देखें॥$review go")).toMatchObject([
+      { type: "skill", value: "review" },
+    ]);
     for (const [text, value, start] of [
       ["看 @AGENTS.md。 谢谢", "AGENTS.md", 2],
       ["（看 @AGENTS.md）。 谢谢", "AGENTS.md", 3],

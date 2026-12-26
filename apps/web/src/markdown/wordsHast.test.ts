@@ -30,6 +30,15 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<table dir="ltr">\n<thead>\n<tr>\n<th align="left">a</th>\n<th align="right">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td align="left"><code data-inline-code="" dir="ltr">x | y</code></td>\n<td align="right"><strong>2</strong></td>\n</tr>\n<tr>\n<td align="left">3</td>\n<td align="right"></td>\n</tr>\n</tbody>\n</table>',
   ],
   [
+    "देखें https://example.com/docs। (https://a.dev/x)॥ https://a.dev/report।final.pdf <https://a.dev/y।>",
+    '<p dir="ltr">देखें <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="https://example.com/docs">https://example.com/docs</a>।</span> (<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="https://a.dev/x">https://a.dev/x</a>)॥</span> <a href="https://a.dev/report%E0%A5%A4final.pdf">https://a.dev/report।final.pdf</a> <a href="https://a.dev/y%E0%A5%A4">https://a.dev/y।</a></p>',
+  ],
+  [
+    "**http://localhost:3000**। फिर *देखें https://a.dev/x_*॥",
+    // The link is right; closing the emphasis is the parser's job, as it is on main.
+    '<p dir="ltr">**<a href="http://localhost:3000">http://localhost:3000</a>**। फिर *देखें <a href="https://a.dev/x_">https://a.dev/x_</a>*॥</p>',
+  ],
+  [
     "- [ ] open\n- [x] done\n- [X]   spaced",
     '<ul class="contains-task-list" dir="ltr">\n<li class="task-list-item"><input type="checkbox" disabled> open</li>\n<li class="task-list-item"><input type="checkbox" checked disabled> done</li>\n<li class="task-list-item"><input type="checkbox" checked disabled>   spaced</li>\n</ul>',
   ],

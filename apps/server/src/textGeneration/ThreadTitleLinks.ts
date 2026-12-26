@@ -24,7 +24,7 @@ export const resolveThreadTitleLinks = Effect.fn("resolveThreadTitleLinks")(func
       const afterHost = hostEnd >= 0 ? hostEnd + "https://".length : -1;
       const end = afterHost >= 0 ? scriptPunctuationAfterAscii(match[0].slice(afterHost)) : -1;
       const cut = end > 0 ? match[0].slice(0, afterHost + end) : match[0];
-      const candidate = cut.replace(/[.,:;!?*]+$/, "");
+      const candidate = cut.replace(/[.,:;!?*।॥]+$/, "");
       if (!URL.canParse(candidate)) continue;
       const url = new URL(candidate);
       url.hash = "";

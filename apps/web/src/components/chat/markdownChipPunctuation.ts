@@ -8,7 +8,7 @@ type HastNode = {
 
 // Closing curly quotes and guillemets, as German writes „…“ and »…«.
 const LEADING_PUNCTUATION =
-  /^[.,:;!?…)\]}"'‘’“”‹›«»、。，．：；！？）］｝〕〉》」』】〙〗〛｠〞〟｡｣､]+/;
+  /^[.,:;!?…।॥)\]}"'‘’“”‹›«»、。，．：；！？）］｝〕〉》」』】〙〗〛｠〞〟｡｣､]+/;
 
 // Only an emphasis holding nothing but the chip, as in `**[a.ts](a.ts)**:`: the group is nowrap,
 // so a longer emphasised phrase would lose every wrap point inside it.

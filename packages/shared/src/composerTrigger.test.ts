@@ -111,6 +111,7 @@ describe("detectComposerTrigger", () => {
     for (const [text, query] of [
       ["请看，#", ""],
       ["请看，#123", "123"],
+      ["देखें।#12", "12"],
       ["请看，#123，#456", "456"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
@@ -161,6 +162,19 @@ describe("detectComposerTrigger", () => {
       query: "src",
       rangeStart: "请看，".length,
       rangeEnd: text.length,
+    });
+  });
+
+  it("detects a path right after a Hindi or Bangla danda and keeps one inside a name", () => {
+    for (const text of ["देखें।@src", "দেখুন॥@src"]) {
+      expect(detectComposerTrigger(text, text.length)).toMatchObject({
+        kind: "path",
+        query: "src",
+      });
+    }
+    const named = "@docs/रिपोर्ट।final";
+    expect(detectComposerTrigger(named, named.length)).toMatchObject({
+      query: "docs/रिपोर्ट।final",
     });
   });
 

@@ -1370,6 +1370,40 @@ export function scriptPunctuationAfterAscii(text: string): number {
   return index > 0 && SCRIPT_PUNCTUATION.test(text.charAt(index)) ? index : -1;
 }
 
+const DANDAS = "।॥";
+
+/**
+ * Hindi and Bangla end a sentence with a danda, written right after its last word with a space
+ * only behind it. Where the dandas that end `text` start, or -1. A danda with more of the URL or
+ * name after it (`report।final.pdf`) may belong to it, so it stays.
+ */
+export function trailingDandaIndex(text: string): number {
+  let end = text.length;
+  while (end > 0 && DANDAS.includes(text[end - 1]!)) end -= 1;
+  return end > 0 && end < text.length ? end : -1;
+}
+
+/**
+ * Where GFM ends a bare URL that reads `text` up to whitespace: before trailing punctuation,
+ * except `)`s that open the run and close an earlier `(`, so `a(b_)` ends at `b`.
+ */
+export function bareUrlEnd(text: string): number {
+  let length = text.search(/[!"'),*.:;?_~]*$/);
+  const opens = text.split("(").length - 1;
+  let closes = text.slice(0, length).split(")").length - 1;
+  while (text[length] === ")" && closes < opens) {
+    length++;
+    closes++;
+  }
+  return length;
+}
+
+/** What a composer trigger (`@`, `#`, a skill sigil) may follow without a space: script punctuation or a danda. */
+export const COMPOSER_TRIGGER_BOUNDARY = new RegExp(
+  `(?:${SCRIPT_PUNCTUATION.source}|[${DANDAS}])`,
+  "u",
+);
+
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.
 const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
@@ -1404,7 +1438,7 @@ function bareFilePath(source: string): string | null {
     const character = source[end - 1]!;
     if (character === ")" && parentheses < 0) parentheses += 1;
     else if (character === "]" && brackets < 0) brackets += 1;
-    else if (!".,;!?:…".includes(character) && !SCRIPT_PUNCTUATION.test(character)) break;
+    else if (!`.,;!?:…${DANDAS}`.includes(character) && !SCRIPT_PUNCTUATION.test(character)) break;
     end -= 1;
   }
   const path = source.slice(0, end);

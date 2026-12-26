@@ -594,7 +594,7 @@ function threadLinkMenusJson(
     // Both spellings get the menu, since the renderers differ on which trailing punctuation they
     // leave out; the kind is read without it either way.
     for (const [bare] of markdown.matchAll(BARE_URL)) {
-      const trimmed = bare.replace(/[.,;:!?]+$/, "");
+      const trimmed = bare.replace(/[.,;:!?।॥]+$/, "");
       if (!urls.has(bare)) urls.set(bare, trimmed);
       if (!urls.has(trimmed)) urls.set(trimmed, trimmed);
     }

@@ -138,6 +138,13 @@ describe("secretRequestReasonParts", () => {
       link: { href: "https://a.dev/login", host: "a.dev" },
       after: ". Then paste it.",
     });
+    expect(secretRequestReasonParts({ reason: "यहाँ साइन इन करें https://a.dev/login। फिर" })).toEqual(
+      {
+        before: "यहाँ साइन इन करें ",
+        link: { href: "https://a.dev/login", host: "a.dev" },
+        after: "। फिर",
+      },
+    );
     expect(
       secretRequestReasonParts({ url: "https://a.dev", reason: "Open https://a.dev to sign in" }),
     ).toMatchObject({ before: "Open ", after: " to sign in" });

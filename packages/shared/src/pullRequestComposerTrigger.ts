@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 
 import { replaceTextRange } from "./composerTrigger.ts";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { COMPOSER_TRIGGER_BOUNDARY } from "./markdownLinks.ts";
 import { foldSearchText } from "./path.ts";
 
 export type PullRequestComposerTrigger = {
@@ -33,13 +33,13 @@ export type PullRequestCompletionSupport = Pick<
 >;
 
 function isTriggerBoundary(char: string): boolean {
-  return /\s/.test(char) || SCRIPT_PUNCTUATION.test(char);
+  return /\s/.test(char) || COMPOSER_TRIGGER_BOUNDARY.test(char);
 }
 
 /**
  * The `@login`, `#123` or `!123` being typed at the caret, when the caret sits at its end and the
  * host completes that sigil. A mention may also sit in parentheses (`(@login)`, `(cc @login)`),
- * and full-width or script punctuation (`SCRIPT_PUNCTUATION`) bounds a trigger like whitespace.
+ * and full-width or script punctuation (`COMPOSER_TRIGGER_BOUNDARY`) bounds a trigger like whitespace.
  */
 export function detectPullRequestComposerTrigger(
   text: string,
@@ -73,7 +73,7 @@ export function detectPullRequestComposerTrigger(
 
 /**
  * Replaces the trigger with `token` and leaves the caret past the space after it. Before `)` or
- * `SCRIPT_PUNCTUATION` no space is added and the caret stays at the token's end, where the trigger
+ * `COMPOSER_TRIGGER_BOUNDARY` no space is added and the caret stays at the token's end, where the trigger
  * is detected again: `stillTriggers` tells the caller to keep its suggestions closed until the
  * text changes.
  */
@@ -83,7 +83,7 @@ export function insertPullRequestCompletion(
   token: string,
 ): { text: string; cursor: number; stillTriggers: boolean } {
   const following = text[trigger.rangeEnd] ?? "";
-  const stillTriggers = following === ")" || SCRIPT_PUNCTUATION.test(following);
+  const stillTriggers = following === ")" || COMPOSER_TRIGGER_BOUNDARY.test(following);
   const followedBySpace = /[ \t]/.test(following);
   const inserted = replaceTextRange(
     text,
