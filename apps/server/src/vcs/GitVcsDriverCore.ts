@@ -7795,8 +7795,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { concurrency: 2 },
     );
     const stagedDeletions = new Set(stdout.split("\0").filter(Boolean));
+    // ls-files appends a slash to nested repositories, but diff names the gitlink without it.
+    const isStagedDeletion = (file: string) =>
+      stagedDeletions.has(file.endsWith("/") ? file.slice(0, -1) : file);
     worktreesWithListedDeletions.delete(cwd);
-    if (untrackedPaths.some((file) => stagedDeletions.has(file))) {
+    if (untrackedPaths.some(isStagedDeletion)) {
       worktreesWithListedDeletions.add(cwd);
       if (worktreesWithListedDeletions.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
         const oldest = worktreesWithListedDeletions.values().next().value;
@@ -7806,7 +7809,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* prepared;
     }
     // Staged deletions never enter the index, so their worktree copies must not spend the budget.
-    return yield* prepare(untrackedPaths.filter((file) => !stagedDeletions.has(file)));
+    return yield* prepare(untrackedPaths.filter((file) => !isStagedDeletion(file)));
   });
 
   const readEmptyTreeHash = Effect.fn("readEmptyTreeHash")(function* (cwd: string) {

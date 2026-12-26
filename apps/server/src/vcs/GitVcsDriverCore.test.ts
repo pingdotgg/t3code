@@ -5579,6 +5579,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           insertions: 3,
           deletions: 1,
         });
+
+        yield* git(cwd, ["add", "committed"]);
+        yield* git(cwd, ["commit", "-m", "track nested repository"]);
+        yield* git(cwd, ["rm", "--cached", "committed"]);
+        const removed = yield* driver.getReviewDiffPreview({ cwd, metadataOnly: true });
+        const files = removed.sources.find((source) => source.kind === "working-tree")?.files;
+        assert.equal(files?.find((file) => file.path === "committed")?.changeType, "deleted");
       }),
     );
 
