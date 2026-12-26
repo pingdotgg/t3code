@@ -8,6 +8,7 @@ import {
   officialAcpRegistryIconUrlForAgentId,
 } from "@t3tools/contracts/acpRegistry";
 
+import { localAcpIconUrl } from "@t3tools/shared/localAcpIcon";
 import { cn } from "../../lib/utils";
 import { ACPRegistryIcon } from "../Icons";
 
@@ -99,21 +100,25 @@ const NO_ICON_SOURCE_ATOM = Atom.make(AsyncResult.initial<string>());
 
 export function AcpRegistryAgentIcon({
   icon,
+  localIcon: local,
   className,
   fallbackClassName,
 }: {
   readonly icon: string | null;
+  readonly localIcon?: string | undefined;
   readonly className?: string;
   readonly fallbackClassName?: string;
 }) {
   const colorFilterId = useId();
-  const iconUrl = resolveOfficialAcpRegistryIconUrl(icon);
+  const localIcon = localAcpIconUrl(local);
+  const iconUrl = localIcon ? null : resolveOfficialAcpRegistryIconUrl(icon);
   // Render only after the load pipeline resolves, so the fallback icon does
   // not flash a broken image.
-  const source = AsyncResult.getOrElse(
+  const remote = AsyncResult.getOrElse(
     useAtomValue(iconUrl === null ? NO_ICON_SOURCE_ATOM : acpRegistryIconSourceAtom(iconUrl)),
     () => null,
   );
+  const source = localIcon ?? remote;
   const [image, setImage] = useState<{
     readonly source: string;
     readonly status: "loaded" | "failed";
@@ -151,7 +156,7 @@ export function AcpRegistryAgentIcon({
             "size-full object-contain",
             status !== "loaded" && "invisible absolute inset-0",
           )}
-          style={{ filter: `url(#${colorFilterId})` }}
+          style={localIcon ? undefined : { filter: `url(#${colorFilterId})` }}
           decoding="async"
           referrerPolicy="no-referrer"
           src={source}

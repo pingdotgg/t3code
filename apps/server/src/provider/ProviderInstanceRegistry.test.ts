@@ -16,6 +16,8 @@ import {
 import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
 import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import { AcpRegistryDriver } from "@t3tools/provider-acp-registry/server/driver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -322,6 +324,33 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* PubSub.take(changes);
       expect(yield* instance!.snapshot.getSnapshot).toMatchObject({ displayName: "Renamed" });
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("syncs a local ACP icon and its removal without retiring the instance", () =>
+    Effect.gen(function* () {
+      const id = ProviderInstanceId.make("studio");
+      const entry = {
+        driver: AcpRegistryDriver.driverKind,
+        enabled: false,
+        config: { source: "local", commandPath: "studio-agent" },
+      };
+      const icon =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [AcpRegistryDriver],
+        configMap: { [id]: entry },
+      });
+      const instance = yield* registry.getInstance(id);
+      const changes = yield* registry.subscribeChanges;
+      yield* mutator.reconcile({ [id]: { ...entry, localAcpIcon: icon } });
+      yield* PubSub.take(changes);
+      expect(yield* registry.getInstance(id)).toBe(instance);
+      expect((yield* instance!.snapshot.getSnapshot).iconUrl).toBe(icon);
+      yield* mutator.reconcile({ [id]: entry });
+      yield* PubSub.take(changes);
+      expect(yield* registry.getInstance(id)).toBe(instance);
+      expect((yield* instance!.snapshot.getSnapshot).iconUrl).toBeUndefined();
+    }).pipe(Effect.provide(AcpRegistrySupport.layerFromHost.pipe(Layer.provideMerge(layerTest)))),
   );
 
   it.effect("tells clients which instances can investigate a checkout", () =>

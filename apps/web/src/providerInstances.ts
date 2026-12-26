@@ -1,3 +1,4 @@
+import { localAcpInstanceIcon } from "@t3tools/shared/localAcpIcon";
 import * as Function from "effect/Function";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
@@ -160,7 +161,11 @@ function applyProviderInstanceBranding(
       ? (explicitInstance.config as Readonly<Record<string, unknown>>)
       : null;
   if (config?.source === "local") {
-    return { ...entry, acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
+    return {
+      ...entry,
+      acpRegistryAgentId: undefined,
+      acpRegistryIconUrl: localAcpInstanceIcon(explicitInstance),
+    };
   }
   const agentId = config?.agentId;
   const iconUrl = config?.registryIconUrl;

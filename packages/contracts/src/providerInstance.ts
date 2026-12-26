@@ -75,11 +75,21 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
 
+// A thumbnail must fit the existing ServerProvider.iconUrl wire limit, including the data URL header.
+export const LOCAL_ACP_ICON_MAX_LENGTH = 2_048;
+export const LocalAcpIcon = Schema.String.check(
+  Schema.isMaxLength(LOCAL_ACP_ICON_MAX_LENGTH),
+  Schema.isPattern(
+    /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+={0,2}$/,
+  ),
+);
+
 /** Drivers decode their own config; unknown-driver envelopes round-trip verbatim across versions. */
 export const ProviderInstanceConfig = Schema.Struct({
   driver: ProviderDriverKind,
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
+  localAcpIcon: Schema.optionalKey(LocalAcpIcon),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),
