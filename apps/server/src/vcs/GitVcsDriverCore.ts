@@ -12401,8 +12401,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     );
 
-  const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = Effect.fn(
-    "GitVcsDriver.listWorktreePaths",
+  const inspectWorktrees: GitVcsDriver.GitVcsDriver["Service"]["inspectWorktrees"] = Effect.fn(
+    "GitVcsDriver.inspectWorktrees",
   )(function* (cwd, include) {
     const { stdout, stdoutTruncated } = yield* executeWorktreeList(
       "GitVcsDriver.listWorktreePaths",
@@ -12413,27 +12413,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (stdoutTruncated) return [];
     const candidates = stdout.split("\0\0").flatMap((record, index) => {
       const [header, ...fields] = record.split("\0");
-      if (
-        !header?.startsWith("worktree ") ||
-        fields.some(
-          (field) => field === "bare" || field === "prunable" || field.startsWith("prunable "),
-        )
-      ) {
-        return [];
-      }
+      if (!header?.startsWith("worktree ") || fields.includes("bare")) return [];
       const worktree = header.slice("worktree ".length);
       if (!path.isAbsolute(worktree)) return [];
       const normalized = path.normalize(worktree);
-      return include === undefined || include(normalized)
-        ? [{ worktree: normalized, main: index === 0 }]
-        : [];
+      if (include && !include(normalized)) return [];
+      const value = (prefix: string) =>
+        fields.find((field) => field.startsWith(prefix))?.slice(prefix.length) ?? null;
+      const flag = (key: string) =>
+        fields.some((field) => field === key || field.startsWith(key + " "));
+      const head = value("HEAD ");
+      return [
+        {
+          worktree: normalized,
+          main: index === 0,
+          branch: value("branch refs/heads/"),
+          head: head && /^[0-9a-f]{40,64}$/.test(head) && !/^0+$/.test(head) ? head : null,
+          locked: flag("locked"),
+          prunable: flag("prunable"),
+        },
+      ];
     });
     if (candidates.length === 0) return [];
     const commonDir = yield* readGitCommonDir(cwd);
     if (commonDir === null) return [];
 
     const valid = yield* Effect.filter(
-      candidates,
+      candidates.filter((entry) => !entry.prunable),
       ({ worktree, main }) =>
         Effect.gen(function* () {
           // Locked registrations can outlive their checkouts, and Git can list a separate metadata
@@ -12492,7 +12498,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }).pipe(Effect.orElseSucceed(() => false)),
       { concurrency: 8 },
     );
-    return valid.map(({ worktree }) => worktree);
+    const verified = new Set(valid);
+    return candidates.map((entry) => ({ ...entry, valid: verified.has(entry) }));
+  });
+
+  const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = Effect.fn(
+    "GitVcsDriver.listWorktreePaths",
+  )(function* (cwd, include) {
+    const registrations = yield* inspectWorktrees(cwd, include);
+    return registrations.filter((entry) => entry.valid).map(({ worktree }) => worktree);
   });
 
   const findWorktreePath: GitVcsDriver.GitVcsDriver["Service"]["findWorktreePath"] = Effect.fn(
@@ -12694,6 +12708,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(cwd, Effect.void);
     }),
     listLocalBranchNames,
+    inspectWorktrees,
     listWorktreePaths,
     findWorktreePath,
   });

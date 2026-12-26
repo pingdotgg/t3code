@@ -15,6 +15,7 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { WorktreeManager } from "./WorktreeManager";
 
 function StartFromRemoteRow() {
   const gt = useGT();
@@ -62,6 +63,7 @@ export function WorktreesSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <WorktreeManager />
       <SettingsSection
         id="worktree-creation"
         title={gt({ context: "settings section about creating worktrees" })`Creation`}

@@ -226,6 +226,23 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             chevron
             onPress={() => openFromInspector(() => navigation.push("GitBranches", threadRef))}
           />
+          {target !== null ? (
+            <GroupedRow
+              icon="square.on.square"
+              title={m(msg("Manage worktrees"))}
+              subtitle={m(msg("Review branches and remove unused checkouts"))}
+              disabled={busy}
+              chevron
+              onPress={() =>
+                openFromInspector(() =>
+                  navigation.push("ManageWorktrees", {
+                    targets: [{ environmentId: target.environmentId, projectId: target.projectId }],
+                    cwd: target.workspaceRoot,
+                  }),
+                )
+              }
+            />
+          ) : null}
         </GroupedSection>
         {worktreePath === null ? null : (
           <GroupedSection key="worktree" title={m(msg("Worktree"))}>

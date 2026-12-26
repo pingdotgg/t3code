@@ -242,6 +242,13 @@ export type DetailRoutes = AddProjectRoutes & {
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitBranches: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ManageWorktrees: {
+    readonly targets: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly projectId: string | null;
+    }>;
+    readonly cwd?: string;
+  };
   /** apps/mobile's GitConfirmSheet: `confirmAction` was asked for on the default branch. */
   GitConfirm: {
     readonly environmentId: EnvironmentId;
@@ -324,6 +331,7 @@ export type DetailRoutes = AddProjectRoutes & {
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
 export type SettingsRoutes = {
+  ManageWorktrees: DetailRoutes["ManageWorktrees"];
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };

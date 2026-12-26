@@ -10,6 +10,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { VcsListWorktreesResult } from "@t3tools/contracts/git";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -21,6 +22,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
@@ -35,6 +38,7 @@ import * as DesktopTelemetryReceiver from "../../../resourceTelemetry/DesktopTel
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsStatusBroadcaster from "../../../vcs/VcsStatusBroadcaster.ts";
+import * as WorktreeManagement from "../../../vcs/WorktreeManagement.ts";
 import * as LayoutCommandApprovals from "../../../workspace/LayoutCommandApprovals.ts";
 import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -45,6 +49,7 @@ import * as WorktreeHandlers from "./handlers.ts";
 import { WorktreeToolkit } from "./tools.ts";
 
 const projectId = ProjectId.make("project:task-folders");
+const decodeWorktreeInventory = Schema.decodeUnknownEffect(VcsListWorktreesResult);
 const threadId = ThreadId.make("thread:handoff");
 const runId = RunId.make("run:handoff");
 const environmentId = EnvironmentId.make("environment:handoff");
@@ -59,10 +64,78 @@ const belowFullAccess: ReadonlyArray<Modes> = [
   { runtimeMode: "full-access", interactionMode: "plan" },
 ];
 
+it.effect(
+  "requires local full access, worktree capability and confirmation for checkout removal",
+  () =>
+    Effect.gen(function* () {
+      const toolkit = yield* WorktreeToolkit.pipe(
+        Effect.provide(McpToolAccess.HandlersLayer.layer(WorktreeHandlers.layer)),
+      );
+      const scope = (
+        access: McpInvocationContext.McpClientCaller["access"],
+        linked = false,
+      ): McpInvocationContext.McpInvocationScope => ({
+        environmentId,
+        issuedAt: 0,
+        requestNamespace: "client:worktree",
+        thread: undefined,
+        client: { access, linked, sessionId: "test", label: "CLI" },
+        capabilities: new Set(["orchestration", "worktree"]),
+      });
+      const remove = (caller: McpInvocationContext.McpInvocationScope, confirm = true) =>
+        toolkit
+          .handle("t3_worktree_remove", {
+            projectId,
+            path: "/checkout",
+            expectedHead: "a".repeat(40),
+            expectedBranch: "docs",
+            confirm,
+          })
+          .pipe(
+            Stream.unwrap,
+            Stream.run(Sink.last()),
+            Effect.flatMap(Effect.fromOption),
+            Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
+          );
+      const readOnly = scope("read-only");
+      const full = scope("full-access");
+      const inventory = yield* toolkit
+        .handle("t3_worktree_inventory", { projectId })
+        .pipe(
+          Stream.unwrap,
+          Stream.run(Sink.last()),
+          Effect.flatMap(Effect.fromOption),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, readOnly),
+        );
+      assert.deepEqual(inventory.result, { cwd: "/repo", baseBranch: "main", worktrees: [] });
+      for (const caller of [
+        readOnly,
+        scope("auto"),
+        scope("full-access", true),
+        { ...full, capabilities: new Set(["orchestration"] as const) },
+        { ...full, runtimeModeCeiling: "auto" as const },
+      ]) {
+        assert.include((yield* remove(caller)).result, { code: "capability_denied" });
+      }
+      assert.include((yield* remove(full, false)).result, { code: "invalid_request" });
+      assert.deepEqual((yield* remove(full)).result, { path: "/checkout", branch: "docs" });
+    }).pipe(
+      Effect.provideService(WorktreeManagement.WorktreeManagement, {
+        listWorktrees: () => Effect.succeed({ cwd: "/repo", baseBranch: "main", worktrees: [] }),
+        cleanupWorktree: (input, beforeRemove) =>
+          (beforeRemove ?? Effect.die("Missing permission recheck")).pipe(
+            Effect.as({ path: input.path, branch: input.expectedBranch }),
+          ),
+      }),
+      Effect.provide(McpToolAccessTestkit.liveThreadsLayer),
+    ),
+);
+
 type HandoffServices =
   | McpInvocationContext.McpInvocationContext
   | ThreadManagementService.ThreadManagementService
   | WorktreeMcpService.WorktreeMcpService
+  | WorktreeManagement.WorktreeManagement
   | TaskFolders.TaskFolders
   | FileSystem.FileSystem;
 
@@ -73,6 +146,9 @@ type HandoffServices =
 const handoffFrom = <A, E>(
   modes: Modes,
   test: (context: {
+    readonly toolkit: Effect.Success<typeof WorktreeToolkit>;
+    readonly checkout: string;
+    readonly git: (...args: ReadonlyArray<string>) => Effect.Effect<string>;
     readonly handoff: Effect.Effect<
       WorktreeMcpHandoffResult & { readonly message?: string },
       never,
@@ -167,7 +243,7 @@ const handoffFrom = <A, E>(
     ),
     Layer.provide(layerWithSetupRecorder),
   );
-  const layerWorktree = WorktreeMcpService.layer.pipe(
+  const layerWorktree = Layer.merge(WorktreeMcpService.layer, WorktreeManagement.layer).pipe(
     Layer.provideMerge(layerVcsStatusBroadcaster),
     Layer.provideMerge(layerWithSetupRecorder),
     Layer.provideMerge(Layer.succeed(McpInvocationContext.McpInvocationContext, scope)),
@@ -267,6 +343,13 @@ const handoffFrom = <A, E>(
       Effect.provide(McpToolAccess.HandlersLayer.layer(WorktreeHandlers.layer)),
     );
     return yield* test({
+      toolkit,
+      checkout: path.join(tmp, "clean checkout"),
+      git: (...args) =>
+        run(project, ...args).pipe(
+          Effect.map((result) => result.stdout.trim()),
+          Effect.orDie,
+        ),
       handoff: toolkit
         .handle("t3_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
         .pipe(
@@ -294,6 +377,85 @@ const handoffFrom = <A, E>(
     });
   }).pipe(Effect.provide(layerWorktree), Effect.scoped);
 };
+
+it.live(
+  "cleanup rechecks the checkout, merge result and working tree even after confirmation",
+  () =>
+    handoffFrom({ runtimeMode: "full-access", interactionMode: "default" }, ({ checkout, git }) =>
+      Effect.gen(function* () {
+        const service = yield* WorktreeManagement.WorktreeManagement;
+        const fs = yield* FileSystem.FileSystem;
+        yield* git("worktree", "add", "-b", "topic", checkout, "main");
+        const original = yield* git("rev-parse", "main");
+        const request = {
+          projectId,
+          path: checkout,
+          expectedBranch: "topic",
+          expectedHead: original,
+        };
+        yield* git("-C", checkout, "commit", "--allow-empty", "-m", "new work");
+        const expectedHead = yield* git("rev-parse", "topic");
+        assert.notEqual(original, expectedHead);
+        const stale = yield* Effect.flip(
+          service.cleanupWorktree({ ...request, allowUnmerged: true }),
+        );
+        assert.include(stale.detail, "has changed");
+        const unmerged = yield* Effect.flip(service.cleanupWorktree({ ...request, expectedHead }));
+        assert.include(unmerged.detail, "not known to be merged");
+        const confirmed = { ...request, expectedHead, allowUnmerged: true };
+        yield* git("worktree", "lock", checkout);
+        assert.include((yield* Effect.flip(service.cleanupWorktree(confirmed))).detail, "locked");
+        yield* git("worktree", "unlock", checkout);
+        yield* git("-C", checkout, "config", "status.showUntrackedFiles", "no");
+        const file = checkout + "/untracked";
+        yield* fs.writeFileString(file, "keep me");
+        assert.include((yield* Effect.flip(service.cleanupWorktree(confirmed))).detail, "dirty");
+        assert.equal(yield* fs.readFileString(file), "keep me");
+        assert.isTrue(
+          yield* Effect.isFailure(
+            service.cleanupWorktree({
+              ...confirmed,
+              path: (yield* service.listWorktrees({ projectId })).cwd,
+            }),
+          ),
+        );
+      }),
+    ),
+);
+
+it.live("removes exactly the confirmed merged checkout and keeps its branch", () =>
+  handoffFrom(
+    { runtimeMode: "full-access", interactionMode: "default" },
+    ({ toolkit, checkout, git }) =>
+      Effect.gen(function* () {
+        yield* git("worktree", "add", "-b", "docs", checkout, "main");
+        const inventory = yield* toolkit.handle("t3_worktree_inventory", { projectId }).pipe(
+          Stream.unwrap,
+          Stream.run(Sink.last()),
+          Effect.flatMap(Effect.fromOption),
+          Effect.flatMap(({ result }) => decodeWorktreeInventory(result)),
+        );
+        const entry = inventory.worktrees.find((item) => item.path === checkout);
+        assert.isDefined(entry);
+        assert.isTrue(entry.merged);
+        assert.isNull(entry.blockedReason);
+        assert.isString(entry.branch);
+        assert.isString(entry.head);
+        const removed = yield* toolkit
+          .handle("t3_worktree_remove", {
+            projectId,
+            path: entry.path,
+            expectedBranch: entry.branch,
+            expectedHead: entry.head,
+            confirm: true,
+          })
+          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+        assert.deepEqual(removed.result, { path: checkout, branch: "docs" });
+        assert.isFalse(yield* (yield* FileSystem.FileSystem).exists(checkout));
+        assert.equal(yield* git("rev-parse", "refs/heads/docs"), entry.head);
+      }),
+  ),
+);
 
 it.live.each(belowFullAccess)(
   "t3_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",

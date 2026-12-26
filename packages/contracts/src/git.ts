@@ -161,6 +161,62 @@ export const VcsListRefsInput = Schema.Struct({
 });
 export type VcsListRefsInput = typeof VcsListRefsInput.Type;
 
+export const VcsListWorktreesInput = Schema.Struct({
+  projectId: ProjectId,
+  cwd: Schema.optionalKey(NonBlankString),
+  baseBranch: Schema.optionalKey(GitRefName),
+});
+export type VcsListWorktreesInput = typeof VcsListWorktreesInput.Type;
+
+export const VcsWorktreeEntry = Schema.Struct({
+  path: NonBlankString,
+  branch: Schema.NullOr(GitRefName),
+  head: Schema.NullOr(NonBlankString),
+  upstream: Schema.NullOr(GitRefName),
+  merged: Schema.NullOr(Schema.Boolean),
+  dirty: Schema.NullOr(Schema.Boolean),
+  main: Schema.Boolean,
+  locked: Schema.Boolean,
+  prunable: Schema.Boolean,
+  threadCount: NonNegativeInt,
+  blockedReason: Schema.NullOr(
+    Schema.Literals([
+      "main",
+      "project",
+      "locked",
+      "missing",
+      "dirty",
+      "detached",
+      "active",
+      "unknown",
+      "taskFolder",
+    ]),
+  ),
+});
+export type VcsWorktreeEntry = typeof VcsWorktreeEntry.Type;
+
+export const VcsListWorktreesResult = Schema.Struct({
+  cwd: NonBlankString,
+  baseBranch: Schema.NullOr(GitRefName),
+  worktrees: Schema.Array(VcsWorktreeEntry),
+});
+export type VcsListWorktreesResult = typeof VcsListWorktreesResult.Type;
+
+export const VcsCleanupWorktreeInput = Schema.Struct({
+  ...VcsListWorktreesInput.fields,
+  path: NonBlankString,
+  expectedHead: NonBlankString,
+  expectedBranch: GitRefName,
+  allowUnmerged: Schema.optionalKey(Schema.Boolean),
+});
+export type VcsCleanupWorktreeInput = typeof VcsCleanupWorktreeInput.Type;
+
+export const VcsCleanupWorktreeResult = Schema.Struct({
+  path: NonBlankString,
+  branch: GitRefName,
+});
+export type VcsCleanupWorktreeResult = typeof VcsCleanupWorktreeResult.Type;
+
 export const VcsCreateWorktreeInput = Schema.Struct({
   cwd: NonBlankString,
   refName: GitRefName,

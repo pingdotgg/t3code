@@ -93,7 +93,8 @@ const ProjectListRow = Schema.Struct({
 export type ProjectListRow = typeof ProjectListRow.Type;
 const ProjectListTool = Tool.make("t3_project_list", {
   ...shared,
-  description: "List projects. Pages can shift.",
+  description:
+    "List project ids, names and workspace paths. Pages can shift. Use t3_worktree_inventory for a project's Git checkouts.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     cursor: Schema.optional(NonNegativeInt),

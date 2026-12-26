@@ -916,6 +916,22 @@ export function ServerSettingsScreen() {
 
         {page === "worktrees" ? (
           <>
+            <GroupedSection>
+              <GroupedRow
+                icon="square.on.square"
+                title={m(msg("Manage worktrees"))}
+                subtitle={m(msg("Review branches and remove unused checkouts"))}
+                chevron
+                onPress={() =>
+                  navigation.push("ManageWorktrees", {
+                    targets: targets.map(({ environment, projectId }) => ({
+                      environmentId: environment.environmentId,
+                      projectId,
+                    })),
+                  })
+                }
+              />
+            </GroupedSection>
             <GroupedSection title={m(msg("New worktrees"))}>
               {toggle(
                 "newWorktreesStartFromOrigin",

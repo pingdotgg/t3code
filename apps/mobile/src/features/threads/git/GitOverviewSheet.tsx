@@ -484,7 +484,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         />
       ) : null}
 
-      {repository === undefined || isPinnedRepository ? (
+      {repository === undefined || isPinnedRepository || selectedThreadProject !== null ? (
         <ListSection>
           {repository === undefined ? (
             <>
@@ -559,6 +559,22 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                 unpinRepositoryFromThread(threadRef, repository.key);
                 navigation.goBack();
               }}
+            />
+          ) : null}
+          {selectedThreadProject !== null ? (
+            <ListRow
+              icon="square.on.square"
+              label={gt`Manage worktrees`}
+              description={gt`Review branches and remove unused checkouts`}
+              disabled={busy}
+              onPress={() =>
+                presentRoute(() =>
+                  navigation.navigate("ManageWorktrees", {
+                    targets: [{ environmentId, projectId: selectedThreadProject.id }],
+                    cwd: repository?.key ?? selectedThreadProject.workspaceRoot,
+                  }),
+                )
+              }
             />
           ) : null}
         </ListSection>

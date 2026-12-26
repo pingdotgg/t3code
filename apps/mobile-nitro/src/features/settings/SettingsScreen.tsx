@@ -553,6 +553,8 @@ function settingsSections(input: {
           title: m(msg("Worktrees")),
           disabled: noServer,
           terms: [
+            msg("Manage worktrees"),
+            msg("Delete worktree"),
             msg("Worktree branch naming"),
             msg("Branch naming instructions"),
             msg({ context: "settings search keyword" })`worktree`,

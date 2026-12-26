@@ -638,6 +638,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "worktree-remove": {
+      const count = countEntities(entityIds("path"));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Removed ${{ count }} worktree`,
+                other: part`Removed ${{ count }} worktrees`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to remove ${{ count }} worktree`,
+                other: part`Tried to remove ${{ count }} worktrees`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "project-read": {
       const count = countEntities(projectIds);
       label = done

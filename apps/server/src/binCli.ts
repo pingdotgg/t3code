@@ -43,6 +43,7 @@ import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
 import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
+import type { worktreeCommand } from "./cli/worktree.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import {
@@ -131,6 +132,7 @@ type LoadedCliSubcommand =
   | typeof mcpCommand
   | typeof browserCommand
   | typeof projectCommand
+  | typeof worktreeCommand
   | typeof threadCommand
   | typeof feedbackCommand
   | typeof usageCommand
@@ -228,8 +230,13 @@ function makeSubcommandEntries(
     },
     {
       name: "project",
-      description: "Manage projects.",
+      description: "List and manage projects.",
       load: () => import("./cli/project.ts").then((m) => m.projectCommand),
+    },
+    {
+      name: "worktree",
+      description: "List a project's Git worktrees or remove a checkout while keeping its branch.",
+      load: () => import("./cli/worktree.ts").then((m) => m.worktreeCommand),
     },
     {
       name: "thread",

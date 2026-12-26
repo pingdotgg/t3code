@@ -588,6 +588,22 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "worktrees" ? (
               <>
+                <SettingsSection>
+                  <SettingsRow
+                    icon="square.on.square"
+                    label={gt`Manage worktrees`}
+                    value={gt`Review branches and remove unused checkouts`}
+                    valuePosition="below"
+                    onPress={() =>
+                      navigation.navigate("ManageWorktrees", {
+                        targets: targets.map(({ environment, projectId }) => ({
+                          environmentId: environment.environmentId,
+                          projectId,
+                        })),
+                      })
+                    }
+                  />
+                </SettingsSection>
                 <SettingsSection title={gt`New worktrees`}>
                   <SettingsSwitchRow
                     icon="arrow.triangle.branch"

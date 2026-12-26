@@ -262,6 +262,13 @@ const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
 
 const SETTINGS_SEARCH_ITEMS = [
   {
+    id: "manage-worktrees",
+    title: msg("Manage worktrees"),
+    to: "/settings/worktrees",
+    scope: "project-defaults",
+    searchTerms: [msg("git checkout branch upstream merged clean dirty remove delete")],
+  },
+  {
     id: "storage-worktree-keep-when",
     targetId: "storage-worktrees",
     title: msg("Keep worktrees with local changes"),

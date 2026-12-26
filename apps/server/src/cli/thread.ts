@@ -200,6 +200,7 @@ const ProjectListResult = Schema.Struct({
       title: Schema.String,
       workspaceRoot: Schema.String,
       trackedFolders: Schema.optional(ProjectTrackedFolders),
+      archivedAt: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
   nextCursor: Schema.NullOr(Schema.Int),
@@ -282,6 +283,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    readonly readOnly?: boolean;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
@@ -304,7 +306,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         label: flags.clientLabel ?? "t3 thread cli",
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
-        access: "full-access",
+        access: flags.readOnly ? "read-only" : "full-access",
         peerLink: false,
         client: { deviceType: "bot" },
       }),
@@ -378,7 +380,9 @@ const withAllPullRequests = Effect.fn("cli.thread.withAllPullRequests")(function
   };
 });
 
-const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools: ThreadTools) {
+export const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (
+  tools: ThreadTools,
+) {
   const projects: Array<(typeof ProjectListResult.Type)["projects"][number]> = [];
   let cursor: number | null = 0;
   while (cursor !== null) {
@@ -1106,13 +1110,15 @@ const decodeThreadId = (value: string) =>
     ),
   );
 
+export const projectFlag = Flag.String("project").pipe(
+  Flag.withSchema(NonBlankString),
+  Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
+  Flag.withDefault("."),
+);
+
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
-  project: Flag.String("project").pipe(
-    Flag.withSchema(NonBlankString),
-    Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
-    Flag.withDefault("."),
-  ),
+  project: projectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription("List a project's threads, newest first."),

@@ -301,6 +301,7 @@ import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
+import * as WorktreeManagement from "./vcs/WorktreeManagement.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
@@ -3563,6 +3564,7 @@ const layerWsRpc = (
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
         const taskFolders = yield* TaskFolders.TaskFolders;
+        const worktreeManagement = yield* WorktreeManagement.WorktreeManagement;
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -5010,6 +5012,8 @@ const layerWsRpc = (
                 )
               : gitWorkflow.preparePullRequestThread(input)
             ).pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
+          [WS_METHODS.vcsListWorktrees]: (input) => worktreeManagement.listWorktrees(input),
+          [WS_METHODS.vcsCleanupWorktree]: (input) => worktreeManagement.cleanupWorktree(input),
           [WS_METHODS.vcsListRefs]: (input) => gitWorkflow.listRefs(input),
           [WS_METHODS.vcsCreateWorktree]: (input) =>
             // A project that tracks repositories gets a task folder, as its new worktree threads do.

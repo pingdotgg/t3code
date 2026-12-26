@@ -38,6 +38,13 @@ import { projectMutationOperation } from "../project/ProjectMutation.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
+import {
+  jsonFlag,
+  listAllProjects,
+  printJson,
+  reportThreadErrors,
+  withThreadTools,
+} from "./thread.ts";
 
 type ProjectMutationTarget = {
   readonly id: ProjectId;
@@ -720,7 +727,35 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
+const projectListCommand = Command.make("list", {
+  ...projectLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "List projects on the running server with their ids and workspace paths.",
+  ),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      { ...flags, readOnly: true, clientLabel: "t3 project list" },
+      Effect.fn("cli.project.list")(function* (tools) {
+        const projects = yield* listAllProjects(tools);
+        if (flags.json) return yield* printJson(projects);
+        for (const project of projects) {
+          yield* Console.log(
+            `${project.id}  ${project.title}${project.archivedAt ? " (archived)" : ""}  ${project.workspaceRoot}`,
+          );
+        }
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 export const projectCommand = Command.make("project").pipe(
-  Command.withDescription("Manage projects."),
-  Command.withSubcommands([projectAddCommand, projectRemoveCommand, projectRenameCommand]),
+  Command.withDescription("List and manage projects."),
+  Command.withSubcommands([
+    projectListCommand,
+    projectAddCommand,
+    projectRemoveCommand,
+    projectRenameCommand,
+  ]),
 );

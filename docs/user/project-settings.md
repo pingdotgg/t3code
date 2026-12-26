@@ -26,6 +26,10 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 
 ## Worktree settings
 
+To review checkouts, open **Settings → Worktrees → Manage worktrees** and choose a repository on the right machine. Search for a path or branch, or turn on **Merged only**. Each checkout shows its upstream, local changes and linked threads. Merge status compares the checkout's commit with the displayed base branch using local Git history. Fetch first if the tracking branch is stale. A squash merge can still appear unmerged.
+
+Before removing a checkout, check its path and keep any ignored files you need. Removal keeps the branch, history and chats. T3 protects the main checkout and worktrees with local changes, locks or linked threads. The [CLI](./cli.md) can also list and remove worktrees.
+
 Configure worktrees in **Settings → Worktrees** (environment default or project override):
 
 - **Projects inside another repository**: A project folder that sits inside a repository without being committed to it can't start a worktree; T3 Code names that repository's root instead of checking out the whole parent tree. Add the repository root as the project, or run `git init` in the folder and create an initial commit.

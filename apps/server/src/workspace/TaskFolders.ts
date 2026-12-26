@@ -262,6 +262,8 @@ export class TaskFolders extends Context.Service<
       readonly path: string;
       readonly force: boolean;
       readonly projectCommands: ProjectCommandsNow;
+      /** A single-checkout cleanup may never expand to a whole task folder. */
+      readonly beforeRemoveCheckout?: Effect.Effect<void, GitCommandError>;
     }) => Effect.Effect<void, TaskFolderError | GitCommandError>;
     /**
      * Threads using the worktree at `worktreePath`, archived ones included: at it or in a folder
@@ -1932,7 +1934,16 @@ const make = Effect.gen(function* () {
     initialFound: TaskFolder | null,
   ) {
     // Read again under the lease: another add or remove may have changed the folder.
-    const found = initialFound === null ? null : yield* store.findContaining(target);
+    const found =
+      initialFound === null && !input.beforeRemoveCheckout
+        ? null
+        : yield* store.findContaining(target);
+    if (input.beforeRemoveCheckout && (initialFound || found)) {
+      return yield* new TaskFolderError({
+        operation: "remove",
+        detail: "This checkout belongs to a task folder.",
+      });
+    }
     const taskFolder =
       found !== null && (target === found.root || target === found.projectPath) ? found : null;
     if (initialFound !== null && found === null && !(yield* exists(target))) return;
@@ -1970,6 +1981,7 @@ const make = Effect.gen(function* () {
       }
     });
     if (taskFolder === null) {
+      if (input.beforeRemoveCheckout) yield* input.beforeRemoveCheckout;
       yield* checkUnused;
       return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
     }

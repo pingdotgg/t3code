@@ -454,6 +454,19 @@ function OpenCommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "Environments" } }),
       },
       {
+        key: "manageWorktrees",
+        kind: "action",
+        title: m(msg("Manage worktrees")),
+        searchTerms: ["git", "worktree", "branch", "checkout", "merged", "cleanup"],
+        run: () =>
+          openTabDetail("SettingsTab", "ManageWorktrees", {
+            targets: searchEnvironmentIds.map((environmentId) => ({
+              environmentId,
+              projectId: null,
+            })),
+          }),
+      },
+      {
         key: "scheduledTasks",
         kind: "action",
         title: m(msg("Scheduled tasks")),
@@ -669,6 +682,7 @@ function OpenCommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    searchEnvironmentIds,
     boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,

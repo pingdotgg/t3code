@@ -1,5 +1,12 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
+import {
+  VcsCleanupWorktreeInput,
+  VcsCleanupWorktreeResult,
+  VcsListRefsInput,
+  VcsListRefsResult,
+  VcsListWorktreesInput,
+  VcsListWorktreesResult,
+} from "@t3tools/contracts/git";
 import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -13,6 +20,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as WorktreeManagement from "../../../vcs/WorktreeManagement.ts";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -65,7 +73,7 @@ const WorktreeStatusTool = Tool.make("t3_worktree_status", {
 
 const WorktreeListTool = Tool.make("t3_worktree_list", {
   description:
-    "List branch refs and checkout paths for a thread's workspace. Omit `threadId` for this thread. Detached worktrees with no branch are left out.",
+    "List branch refs and attached checkout paths for a thread. Omit threadId for this thread. For all checkouts including detached worktrees, use t3_worktree_inventory.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -87,8 +95,52 @@ const WorktreeListTool = Tool.make("t3_worktree_list", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+
+const projectWorktreeTools = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    WorktreeManagement.WorktreeManagement,
+  ],
+};
+
+const WorktreeInventoryTool = Tool.make("t3_worktree_inventory", {
+  ...projectWorktreeTools,
+  description:
+    "List a project's Git checkouts, including detached worktrees. Get projectId from t3_project_list. Optional cwd selects a registered repository. Shows branch, upstream, local merge status against baseBranch, changes and removal blockers. A null status is unknown.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...VcsListWorktreesInput.fields,
+  }),
+  success: VcsListWorktreesResult,
+})
+  .annotate(Tool.Title, "List project worktrees")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const WorktreeRemoveTool = Tool.make("t3_worktree_remove", {
+  ...projectWorktreeTools,
+  description:
+    "Remove one clean, unused Git checkout on this host. Keeps its branch. Use only after the user confirms that checkout. Copy path, expectedBranch and expectedHead from t3_worktree_inventory and set confirm to true. Only set allowUnmerged if the user explicitly accepts removal without proof of a merge. Never force a blocked removal.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...VcsCleanupWorktreeInput.fields,
+    confirm: Schema.Boolean,
+  }),
+  success: VcsCleanupWorktreeResult,
+})
+  .annotate(Tool.Title, "Remove a Git worktree")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false);
+
 export const WorktreeToolkit = Toolkit.make(
   WorktreeHandoffTool,
   WorktreeStatusTool,
   WorktreeListTool,
+  WorktreeInventoryTool,
+  WorktreeRemoveTool,
 );

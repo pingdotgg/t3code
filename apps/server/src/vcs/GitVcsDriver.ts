@@ -74,6 +74,17 @@ import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import type { PreparedCheckout } from "./worktreeCheckoutCache.ts";
 
+export interface RegisteredWorktree {
+  readonly worktree: string;
+  readonly main: boolean;
+  readonly branch: string | null;
+  readonly head: string | null;
+  readonly locked: boolean;
+  readonly prunable: boolean;
+  /** False for a missing folder or one that no longer belongs to this repository. */
+  readonly valid: boolean;
+}
+
 export interface ExecuteGitInput {
   readonly operation: string;
   readonly cwd: string;
@@ -642,6 +653,10 @@ export class GitVcsDriver extends Context.Service<
       readonly path: string;
       readonly branch?: string;
     }) => Effect.Effect<void, GitCommandError>;
+    readonly inspectWorktrees: (
+      cwd: string,
+      include?: (worktree: string) => boolean,
+    ) => Effect.Effect<readonly RegisteredWorktree[], GitCommandError>;
     /** `include` skips registrations before their per-worktree Git probe. */
     readonly listWorktreePaths: (
       cwd: string,

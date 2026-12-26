@@ -118,6 +118,7 @@ import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
 import * as KnownWorkspaces from "../src/workspace/KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "../src/workspace/LayoutCommandApprovals.ts";
 import { layerThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
+import * as WorktreeManagement from "../src/vcs/WorktreeManagement.ts";
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
@@ -623,6 +624,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
   ).pipe(Layer.provideMerge(stageGitAndEnrichment));
 
   const stageProjectDerived = Layer.mergeAll(
+    WorktreeManagement.layer,
     ProjectCloneTracker.layer,
     ProjectSetupScriptRunner.layer,
     TextGeneration.layer,

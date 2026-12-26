@@ -1449,6 +1449,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: gt`Pin project`, icon: "pin" },
                   ]
                 : []),
+              ...(!group.isScratch
+                ? [{ id: "manage-worktrees", label: gt`Manage worktrees`, icon: "folder-tree" }]
+                : []),
               { id: "project-settings", label: gt`Project settings`, icon: "settings" },
             ],
             position,
@@ -1466,6 +1469,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "pin":
           case "unpin":
             setProjectGroupPinned(group, clicked.value === "pin");
+            return;
+          case "manage-worktrees":
+            if (isMobile) setOpenMobile(false);
+            void router.navigate({
+              to: "/settings/worktrees",
+              search: { project: group.projectKey, machine: undefined, checkout: undefined },
+              hash: "manage-worktrees",
+            });
             return;
           case "project-settings":
             openProjectSettings(group);

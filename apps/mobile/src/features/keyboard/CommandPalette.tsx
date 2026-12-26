@@ -388,6 +388,19 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsEnvironments"),
       },
       {
+        key: "manageWorktrees",
+        kind: "action",
+        title: gt`Manage worktrees`,
+        searchTerms: ["git", "worktree", "branch", "checkout", "merged", "cleanup"],
+        run: () =>
+          navigation.navigate("ManageWorktrees", {
+            targets: searchEnvironmentIds.map((environmentId) => ({
+              environmentId,
+              projectId: null,
+            })),
+          }),
+      },
+      {
         key: "scheduledTasks",
         kind: "action",
         title: gt`Scheduled tasks`,
@@ -602,6 +615,7 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    searchEnvironmentIds,
     boringSidebarEnabled,
     savePreferences,
     environments.length,

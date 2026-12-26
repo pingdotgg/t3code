@@ -30,8 +30,22 @@ See [Install T3 Code](./install.md#command-line) for installation (`curl -fsSL h
 | Command       | Description                                                                                                                                                                                                                                                 |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `t3 thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `settle`, `unsettle`, `list`; supports `--wait`, `--json`, `--worktree`, `--local`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread). |
-| `t3 project`  | Manage projects on the host (e.g. `t3 project add <path> --track <folder>`).                                                                                                                                                                                |
+| `t3 project`  | Run `t3 project list [--json]` to find project ids and paths on the running host. Add, rename or remove projects with `t3 project add`, `rename` or `remove`.                                                                                               |
+| `t3 worktree` | [Inspect worktrees and remove a checkout](#inspect-and-remove-worktrees) while keeping the branch.                                                                                                                                                          |
 | `t3 workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                                                      |
+
+### Inspect and remove worktrees
+
+On a running host, use `t3 worktree list` inside a project or pass `--project` with a project id or path. For a project with several repositories, select a tracked repository with `--cwd`. Both commands support `--json`.
+
+```sh
+t3 worktree list --project /code/app --base-branch main
+t3 worktree remove /code/checkouts/docs --project /code/app --base-branch main --yes
+```
+
+The list shows each checkout's branch, upstream, merge status and any reason it is protected. Merge status uses local Git history. An unknown result means T3 Code could not verify the merge. Review the exact path before using `--yes`. If the branch is unmerged or the result is unknown, removal also requires `--allow-unmerged`.
+
+Removal keeps the branch and refuses protected checkouts, including project roots, dirty or locked worktrees, and worktrees linked to threads. A checkout that changes branch or commit during the operation must be reviewed again.
 
 ## Environments, auth, themes, and policy
 

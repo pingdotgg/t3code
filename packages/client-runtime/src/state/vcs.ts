@@ -470,6 +470,25 @@ export function createVcsEnvironmentAtoms<R, E>(
       label: "environment-data:vcs:cancel-worktree-setup",
       tag: WS_METHODS.worktreeSetupCancel,
     }),
+    listWorktrees: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:list-worktrees",
+      tag: WS_METHODS.vcsListWorktrees,
+    }),
+    cleanupWorktree: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:cleanup-worktree",
+      tag: WS_METHODS.vcsCleanupWorktree,
+      scheduler: vcsCommandScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.cwd ?? input.projectId]),
+      },
+      onSettled: ({ environmentId, input }, registry) => {
+        return input.cwd
+          ? invalidateCachedVcsRefs(registry, { environmentId, cwd: input.cwd })
+          : Effect.void;
+      },
+    }),
     removeWorktree: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:remove-worktree",
       tag: WS_METHODS.vcsRemoveWorktree,

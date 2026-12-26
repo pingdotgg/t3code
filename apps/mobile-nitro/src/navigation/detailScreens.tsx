@@ -38,6 +38,7 @@ import { ThreadReviewScreen } from "../features/review/ThreadReviewScreen.tsx";
 import { TerminalOutputScreen } from "../features/terminal/TerminalOutputScreen.tsx";
 import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.tsx";
 import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
+import { WorktreeManagerScreen } from "../features/thread/git/WorktreeManagerScreen.tsx";
 import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
 import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
 import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
@@ -266,6 +267,11 @@ export function detailScreens(m: MessageResolver) {
         name="GitBranches"
         component={GitBranchesScreen}
         options={{ title: m(msg("Branches & worktrees")) }}
+      />
+      <DetailStack.Screen
+        name="ManageWorktrees"
+        component={WorktreeManagerScreen}
+        options={{ title: m(msg("Manage worktrees")) }}
       />
       <DetailStack.Screen
         name="GitConfirm"
