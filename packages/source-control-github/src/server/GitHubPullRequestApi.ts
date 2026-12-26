@@ -371,7 +371,19 @@ class GitHubMergeMethodUnavailableError extends Schema.TaggedError<GitHubMergeMe
   }
 }
 
+class GitHubReviewReplyUnconfirmedError extends Schema.TaggedError<GitHubReviewReplyUnconfirmedError>()(
+  "GitHubReviewReplyUnconfirmedError",
+  { pending: Schema.Boolean },
+) {
+  override get message(): string {
+    return this.pending
+      ? "GitHub saved this reply in your pending review. Submit the review on GitHub to publish it."
+      : "GitHub did not confirm that the reply was published. Check the thread on GitHub before retrying.";
+  }
+}
+
 export type GitHubPullRequestApiError =
+  | GitHubReviewReplyUnconfirmedError
   | GitHubBranchDeletionRefusedError
   | GitHubMergeMethodUnavailableError
   | GitHubStackActionError
@@ -4114,15 +4126,17 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.asVoid);
     }),
 
-    replyToReviewThread: Effect.fn("GitHubPullRequestApi.replyToReviewThread")(function (input) {
+    replyToReviewThread: Effect.fn("GitHubPullRequestApi.replyToReviewThread")(function* (input) {
       const target = { ...input, operation: "replyToReviewThread" };
-      return requireThreadOfPullRequest(target).pipe(
-        Effect.andThen(
-          client
-            .AddReviewThreadReply({ threadId: input.threadId, body: input.body })
-            .pipe(graphql(target), Effect.asVoid),
-        ),
-      );
+      yield* requireThreadOfPullRequest(target);
+      const result = yield* client
+        .AddReviewThreadReply({ threadId: input.threadId, body: input.body })
+        .pipe(graphql(target));
+      // A successful mutation can add a draft to the viewer's pending review.
+      const state = result.addPullRequestReviewThreadReply?.comment?.state;
+      if (state !== "SUBMITTED") {
+        return yield* new GitHubReviewReplyUnconfirmedError({ pending: state === "PENDING" });
+      }
     }),
 
     getPullRequestFilesViewed: Effect.fn("GitHubPullRequestApi.getPullRequestFilesViewed")(
