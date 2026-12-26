@@ -21,9 +21,9 @@ const area = (parent: HTMLElement, name: string, order: number) => {
  * Settles once focus recovery has run: the browser drops focus from a disabled control when it
  * next renders, and recovery runs in the frame after that focusout, before a frame asked for later.
  */
-const recovered = () =>
+const recovered = (doc: Document = document) =>
   new Promise<void>((resolve) =>
-    document.addEventListener("focusout", () => requestAnimationFrame(() => resolve()), {
+    doc.addEventListener("focusout", () => requestAnimationFrame(() => resolve()), {
       once: true,
     }),
   );
@@ -152,10 +152,10 @@ it.effect(
       const view = frame.contentWindow as Window & typeof globalThis;
       Object.setPrototypeOf(code, view.HTMLPreElement.prototype);
       code.focus();
+      const lost = recovered();
       code.remove();
-      yield* Effect.promise(() =>
-        vi.waitFor(() => expect(document.activeElement).toBe(composer.button)),
-      );
+      yield* Effect.promise(() => lost);
+      expect(document.activeElement).toBe(composer.button);
     }),
 );
 
@@ -183,7 +183,9 @@ it.effect("recovers focus lost inside a thread pop-out's window, as apps/web (#6
     const prompt = conversation.appendChild(doc.createElement("button"));
     prompt.textContent = "Allow";
     prompt.focus();
+    const lost = recovered(doc);
     prompt.remove();
-    yield* Effect.promise(() => vi.waitFor(() => expect(doc.activeElement).toBe(composerButton)));
+    yield* Effect.promise(() => lost);
+    expect(doc.activeElement).toBe(composerButton);
   }),
 );
