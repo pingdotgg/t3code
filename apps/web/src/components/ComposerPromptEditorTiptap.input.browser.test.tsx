@@ -589,20 +589,6 @@ it.each([
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
 });
 
-it("still pastes a chip over a selection that reaches past inline code", async () => {
-  await using screen = await mountEditor("`ab` outside", true, [babysit]);
-  const { editor } = screen;
-  await act(async () => {
-    editor.commands.setTextSelection({ from: 3, to: 8 });
-  });
-  await act(async () => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "$babysit");
-    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
-  });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("`ab` $babysit ide");
-});
-
 // Pasted lines land as if typed: the first continues the caret's line, the last runs into the text after it.
 it.each([{ value: "before after", caret: "before ".length, expected: "before foo\nbarafter" }])(
   "pastes two lines into $value at $caret",

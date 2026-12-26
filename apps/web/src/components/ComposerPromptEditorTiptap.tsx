@@ -36,6 +36,7 @@ import {
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
   Fragment,
+  Mark,
   Slice,
   type Node as ProseMirrorNode,
   type NodeType,
@@ -964,8 +965,8 @@ function isInCode(view: EditorView): boolean {
     schema,
   } = view.state;
   if (schema.marks.code?.isInSet($from.marks())) return true;
-  const units = shownCodeUnits($from.parent);
   const at = $from.parentOffset;
+  const units = shownCodeUnits($from.parent, at, at);
   return Boolean(units[at - 1] || units[at]);
 }
 
@@ -977,11 +978,19 @@ function isSelectionInInlineCode(view: EditorView): boolean {
   const { empty, $from, $to } = view.state.selection;
   if (empty) return isInCode(view);
   if (!$from.sameParent($to)) return false;
-  const units = shownCodeUnits($from.parent);
-  for (let at = $from.parentOffset; at < $to.parentOffset; at += 1) {
-    const styled = $from.parent.nodeAt(at)?.marks.some((mark) => mark.type.name === "code");
-    if (!units[at] && !styled) return false;
+  const { parent, parentOffset: from } = $from;
+  const to = $to.parentOffset;
+  const marks = $from.nodeAfter?.marks ?? [];
+  if (marks.some((mark) => mark.type.name === "code")) {
+    // Touching spans that differ in styling are separate pieces of code.
+    let sameSpan = true;
+    parent.nodesBetween(from, to, (node) => {
+      sameSpan &&= Mark.sameSet(node.marks, marks);
+    });
+    return sameSpan;
   }
+  const units = shownCodeUnits(parent, from, to);
+  for (let at = from; at < to; at += 1) if (!units[at]) return false;
   return true;
 }
 
@@ -990,8 +999,11 @@ function pastesIntoCode(view: EditorView): boolean {
   return isInCode(view) || isSelectionInInlineCode(view);
 }
 
-/** Shown source keeps its delimiters as text, so parse it to see which characters are code. */
-function shownCodeUnits(parent: ProseMirrorNode): boolean[] {
+/**
+ * Which characters are code in the shown source that touches `start` to `end`. Shown source keeps
+ * its delimiters as text, so it has to be parsed.
+ */
+function shownCodeUnits(parent: ProseMirrorNode, start: number, end: number): boolean[] {
   const regions: { from: number; to: number }[] = [];
   parent.forEach((child, offset) => {
     if (!child.marks.some((mark) => mark.type.name === MARKDOWN_SOURCE_MARK)) return;
@@ -1001,6 +1013,7 @@ function shownCodeUnits(parent: ProseMirrorNode): boolean[] {
   });
   const units: boolean[] = [];
   for (const { from, to } of regions) {
+    if (to < start || from > end) continue;
     inlineMarkdownUnitMarks(parent.textBetween(from, to, undefined, "\uFFFC")).forEach(
       (marks, index) => (units[from + index] = marks?.includes("code") ?? false),
     );
