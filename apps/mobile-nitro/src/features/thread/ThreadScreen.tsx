@@ -1683,29 +1683,33 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     setHeldEntry(listsMessage ? null : outboxEntry);
   }
   const pendingEntry = listsMessage ? null : (outboxEntry ?? heldEntry);
-  const latestRecoveries = useMemo(
-    () =>
+  const supportsWorkLocally =
+    serverConfig?.environment.capabilities.worktreeSetupWorkLocally === true;
+  const latestRecoveries = useMemo(() => {
+    const found =
       projection === null
         ? null
         : workspacePreparationRecoveries(
             projection.runs,
             projection.turnItems,
             projection.thread.worktreePath,
-          ),
-    [projection],
-  );
-  const recoveriesKey =
-    latestRecoveries === null
-      ? ""
-      : Array.from(latestRecoveries, ([runId, recovery]) => `${recovery}:${runId}`).join("\n");
+          );
+    if (found === null || found.size === 0) return { byRun: null, live: false, key: "" };
+    // Rows offer Work locally only where the server knows it.
+    const byRun = supportsWorkLocally
+      ? found
+      : new Map(Array.from(found.keys(), (runId) => [runId, "retry" as const]));
+    return {
+      byRun,
+      live: workspacePreparationMayBeLive(found),
+      key: Array.from(byRun, ([runId, recovery]) => `${recovery}:${runId}`).join("\n"),
+    };
+  }, [projection, supportsWorkLocally]);
   // Rows read this from context, so it changes only when what a row offers does.
-  const [recoveries, setRecoveries] = useState({ key: recoveriesKey, byRun: latestRecoveries });
-  if (recoveries.key !== recoveriesKey) {
-    setRecoveries({ key: recoveriesKey, byRun: latestRecoveries });
-  }
+  const [recoveries, setRecoveries] = useState(latestRecoveries);
+  if (recoveries.key !== latestRecoveries.key) setRecoveries(latestRecoveries);
   const preparationRecoveries = recoveries.byRun;
-  const retryablePreparation =
-    latestRecoveries !== null && workspacePreparationMayBeLive(latestRecoveries);
+  const retryablePreparation = latestRecoveries.live;
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
@@ -1717,11 +1721,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   });
   const setupTurnStarted = latestRun?.startedAt != null;
   const preparingRunId =
-    latestRun?.status === "preparing" &&
-    !hasWorktree &&
-    serverConfig?.environment.capabilities.worktreeSetupWorkLocally === true
-      ? latestRun.runId
-      : null;
+    latestRun?.status === "preparing" && supportsWorkLocally ? latestRun.runId : null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
     () =>
       worktreeSetupSnapshot === null

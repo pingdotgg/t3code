@@ -65,6 +65,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRecoveries } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -1063,17 +1064,16 @@ function WorkspacePreparationRetryButton(props: {
   );
 }
 
-/** Mounted only beside a recoverable setup, so ordinary rows do not listen to the server config. */
+/** Reads the capability once: a server does not gain it while a client stays connected to it. */
 function WorkLocallyButton(props: {
   readonly environmentId: EnvironmentId;
   readonly disabled: boolean;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
-  const supported = useAtomValue(
-    serverEnvironment.configValueAtom(props.environmentId),
-    (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
-  );
+  const supported =
+    appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.environment
+      .capabilities.worktreeSetupWorkLocally === true;
   return supported ? (
     <Button
       label={gt`Work locally`}

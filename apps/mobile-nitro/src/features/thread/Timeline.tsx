@@ -86,7 +86,7 @@ import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useScheduledTaskTitle } from "../../state/server.ts";
+import { useScheduledTaskTitle } from "../../state/server.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -1568,29 +1568,16 @@ function WorkspacePreparationActions(props: { readonly runId: RunId }) {
         onPress={() => press(false)}
       />
       {recovery !== "retry" ? (
-        <WorkLocallyButton disabled={busy} onPress={() => press(true)} />
+        <Button
+          label={m(msg("Work locally"))}
+          tone="secondary"
+          compact
+          disabled={busy}
+          onPress={() => press(true)}
+        />
       ) : null}
     </View>
   );
-}
-
-/** Mounted only beside a recoverable setup, so ordinary rows do not listen to the server config. */
-function WorkLocallyButton(props: { readonly disabled: boolean; readonly onPress: () => void }) {
-  const m = useMessages();
-  const { threadRef } = useActions();
-  const supported = useAtomValue(
-    serverEnvironment.configValueAtom(threadRef.environmentId),
-    (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
-  );
-  return supported ? (
-    <Button
-      label={m(msg("Work locally"))}
-      tone="secondary"
-      compact
-      disabled={props.disabled}
-      onPress={props.onPress}
-    />
-  ) : null;
 }
 
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {

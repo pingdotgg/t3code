@@ -1994,7 +1994,7 @@ const make = Effect.gen(function* () {
     "ThreadLaunchService.retryPreparation",
   )(function* (input) {
     const retry = yield* setupTracker.trackWorkspaceRetry(input.threadId);
-    const { thread, runs } = yield* threads
+    const { runs } = yield* threads
       .getThreadRecords(input.threadId, ["runs"], { runIds: [input.runId] })
       .pipe(
         Effect.mapError(
@@ -2003,12 +2003,12 @@ const make = Effect.gen(function* () {
         ),
       );
     const run = runs[0];
-    // Work locally during setup ends that setup first, as Cancel setup does.
+    // Work locally during setup ends that setup first, as Cancel setup does. Its cleanup also
+    // unbinds a worktree that a setup script was still preparing.
     const stopsSetup =
       input.workLocally === true &&
       run?.status === "preparing" &&
-      run.workspacePreparation?.type === "worktree" &&
-      thread.worktreePath === null;
+      run.workspacePreparation?.type === "worktree";
     if (stopsSetup) yield* setupTracker.cancel(input.threadId);
     // The ended preparation can still be removing its checkout.
     if (stopsSetup || run?.status === "interrupted")

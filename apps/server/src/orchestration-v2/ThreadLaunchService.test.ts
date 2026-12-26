@@ -1169,7 +1169,7 @@ const mcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-it.live.each(["failed", "stopped", "running"] as const)(
+it.live.each(["failed", "stopped", "running", "scripted"] as const)(
   "[#46321] a %s worktree setup goes on in the project folder",
   (setup) =>
     withGitRepo("launch-work-locally-", ({ repo, git }) =>
@@ -1182,13 +1182,34 @@ it.live.each(["failed", "stopped", "running"] as const)(
             cwd: repo,
             args: ["remote", "add", "origin", `${repo}-missing`],
           });
-        } else {
+        } else if (setup !== "scripted") {
           // The hook keeps the checkout running until Stop.
           const hook = `${repo}/.git/hooks/post-checkout`;
           yield* fs.writeFileString(hook, "#!/bin/sh\nexec sleep 30\n");
           yield* fs.chmod(hook, 0o755);
         }
-        const fixture = makeLaunchFixture({ workspaceRoot: repo });
+        // "scripted" binds the worktree and then waits in a setup script the agent waits for.
+        const scriptStarted = yield* Deferred.make<void>();
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          ...(setup === "scripted"
+            ? {
+                runSetup: ({ worktreePath }) =>
+                  Effect.succeed({
+                    status: "started" as const,
+                    scriptId: "install",
+                    scriptName: "Install",
+                    scriptCommand: "npm install",
+                    terminalId: "setup-install",
+                    cwd: worktreePath,
+                    async: false,
+                    completion: Deferred.succeed(scriptStarted, undefined).pipe(
+                      Effect.andThen(Effect.never),
+                    ),
+                  }),
+              }
+            : {}),
+        });
         yield* Effect.gen(function* () {
           const launches = yield* ThreadLaunch.ThreadLaunchService;
           const threads = yield* ThreadManagement.ThreadManagementService;
@@ -1205,6 +1226,9 @@ it.live.each(["failed", "stopped", "running"] as const)(
           const runId = launched.projection.runs[0]!.id;
           if (failed) {
             yield* preparationSettled(threadId);
+          } else if (setup === "scripted") {
+            yield* Deferred.await(scriptStarted);
+            assert.isNotNull((yield* threads.getThreadProjection(threadId)).thread.worktreePath);
           } else {
             yield* setups.stream({ threadId }).pipe(
               Stream.filter(
@@ -1252,7 +1276,12 @@ it.live.each(["failed", "stopped", "running"] as const)(
           const { runs, turnItems } = yield* threads.getThreadProjection(threadId);
           assert.equal(
             runs[0]?.status,
-            { failed: "failed", stopped: "interrupted", running: "preparing" }[setup],
+            {
+              failed: "failed",
+              stopped: "interrupted",
+              running: "preparing",
+              scripted: "preparing",
+            }[setup],
           );
           assert.equal(
             turnItems.some((item) => item.type === "command_execution"),
@@ -1260,7 +1289,7 @@ it.live.each(["failed", "stopped", "running"] as const)(
           );
           assert.deepEqual(
             runs.slice(1).map((run) => [run.status, run.queueHeld === true]),
-            [["queued", setup !== "running"]],
+            [["queued", failed || setup === "stopped"]],
           );
 
           // An agent's tool makes the same choice as a client's button.

@@ -48,45 +48,38 @@ export function workspacePreparationRecoveries(
   worktreePath: string | null,
 ): ReadonlyMap<OrchestrationV2Run["id"], WorkspacePreparationRecovery> {
   const recoveries = new Map<OrchestrationV2Run["id"], WorkspacePreparationRecovery>();
-  const stopped = new Map<OrchestrationV2Run["id"], "failed" | "interrupted">();
+  // What each stopped run offers once its failure or its step is found.
+  const stopped = new Map<
+    OrchestrationV2Run["id"],
+    { readonly status: "failed" | "interrupted"; readonly recovery: WorkspacePreparationRecovery }
+  >();
   for (const run of runs) {
     if (run.workspacePreparation === undefined) continue;
+    const unstartedWorktree =
+      run.startedAt === null && run.workspacePreparation.type === "worktree";
+    const recovery = worktreePath === null && unstartedWorktree ? "retry_or_work_locally" : "retry";
     if (run.status === "failed") {
-      stopped.set(run.id, "failed");
-    } else if (
-      run.status === "interrupted" &&
-      run.startedAt === null &&
-      run.workspacePreparation.type === "worktree"
-    ) {
-      stopped.set(run.id, "interrupted");
+      stopped.set(run.id, { status: "failed", recovery });
+    } else if (run.status === "interrupted" && unstartedWorktree) {
+      stopped.set(run.id, { status: "interrupted", recovery });
       if (worktreePath === null) recoveries.set(run.id, "pruned");
     }
   }
   if (stopped.size === 0) return recoveries;
   for (const item of items) {
     if (item.runId === null) continue;
-    const status = stopped.get(item.runId);
+    const run = stopped.get(item.runId);
     if (
-      (status === "failed" &&
+      (run?.status === "failed" &&
         item.type === "error" &&
         item.status === "failed" &&
         item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) ||
-      (status === "interrupted" &&
+      (run?.status === "interrupted" &&
         item.type === "command_execution" &&
         item.input === WORKSPACE_PREPARATION_INPUT &&
         (item.status === "interrupted" || worktreePath === null))
     ) {
-      recoveries.set(item.runId, "retry");
-    }
-  }
-  if (worktreePath !== null) return recoveries;
-  for (const run of runs) {
-    if (
-      recoveries.get(run.id) === "retry" &&
-      run.startedAt === null &&
-      run.workspacePreparation?.type === "worktree"
-    ) {
-      recoveries.set(run.id, "retry_or_work_locally");
+      recoveries.set(item.runId, run.recovery);
     }
   }
   return recoveries;
