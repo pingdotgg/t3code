@@ -473,20 +473,22 @@ describe("DesktopLifecycle", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("stays open when the app is opened while its windows are still being hidden", () =>
-      Effect.gen(function* () {
-        const leftFullScreen = yield* Deferred.make<void>();
-        const { appListeners, events, agentWork, requestQuit } = yield* setup(
-          Effect.succeed("background"),
-          Deferred.await(leftFullScreen),
-        );
-        requestQuit();
-        appListeners.get("activate")?.();
-        yield* Deferred.succeed(leftFullScreen, undefined);
-        yield* Ref.set(agentWork, DesktopState.NO_AGENT_WORK);
-        yield* TestClock.adjust("1 minute");
-        assert.deepEqual(events, ["ask 2", "show", "tray null", "activate"]);
-      }).pipe(Effect.scoped),
+    it.effect.each(["activate", "second-instance"])(
+      "opens a window when %s arrives while the windows are still being hidden",
+      (event) =>
+        Effect.gen(function* () {
+          const leftFullScreen = yield* Deferred.make<void>();
+          const { appListeners, events, agentWork, requestQuit } = yield* setup(
+            Effect.succeed("background"),
+            Deferred.await(leftFullScreen),
+          );
+          requestQuit();
+          appListeners.get(event)?.();
+          yield* Deferred.succeed(leftFullScreen, undefined);
+          yield* Ref.set(agentWork, DesktopState.NO_AGENT_WORK);
+          yield* TestClock.adjust("1 minute");
+          assert.deepEqual(events, ["ask 2", "show", "tray null", "activate"]);
+        }).pipe(Effect.scoped),
     );
 
     it.effect("stops the agents when quit is requested again during the dialog", () =>
