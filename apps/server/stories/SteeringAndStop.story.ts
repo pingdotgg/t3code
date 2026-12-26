@@ -1146,6 +1146,43 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect("[#66630] starts queued work after recovering stopped prompts one at a time", () => {
+    const thread = Thread.ref("stopped-prompts");
+    const stop = [Story.when(Thread.stop(thread)), ...Story.turnInterrupts(thread)];
+    const history = (kept: boolean) => [
+      Story.call(Provider.nativeTurnKept, { threadId: thread }),
+      Story.succeed(Provider.nativeTurnKept, kept),
+    ];
+    return Story.make({
+      name: "stopped-prompts",
+      providers: { cursor: { driver: "cursor", scriptNativeTurnKept: true } },
+    })(
+      Story.runningTurn(thread, "first"),
+      stop,
+      Story.when(Thread.send(thread, "second")),
+      history(true),
+      Story.turnStarts(thread, "second"),
+      stop,
+      Story.when(Thread.send(thread, "third")),
+      history(true),
+      Story.turnStarts(thread, "third"),
+      stop,
+      Story.when(Thread.send(thread, "fourth")),
+      // Each check finds one more missing prompt before reaching a kept one.
+      history(false),
+      history(true),
+      history(false),
+      history(true),
+      history(false),
+      Story.when(Thread.queue(thread, "fifth")),
+      Story.turnStarts(thread, /first[\s\S]*second[\s\S]*third[\s\S]*fourth$/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "fifth"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["interrupted", "interrupted", "interrupted", "completed", "completed"]),
+    );
+  });
+
   it.effect(
     "[#66535] a completion reported while a stopped turn's history is checked is kept",
     () => {

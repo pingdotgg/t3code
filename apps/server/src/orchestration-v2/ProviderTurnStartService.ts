@@ -4052,26 +4052,16 @@ export const layer: Layer.Layer<
                 : undefined;
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
-            // Settling a turn a restart cut off, or moving to a compacted session, changes what a
-            // start reads, so it starts again; each can happen once.
-            const firstAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
-            // Each repeat follows an earlier turn's reported end, so the thread's turns bound it.
-            const startAttempt = Effect.gen(function* () {
-              let started = yield* firstAttempt;
-              while (started === EARLIER_TURN_ENDED) started = yield* firstAttempt;
+            const attempt = start(input, captureStartingRun, admissionValid, shared?.paths);
+            // Each retry follows a turn ending, at least one dropped prompt being settled,
+            // or a switch to a prepared session. Stopped prompts can surface one at a time.
+            const startSettled = Effect.gen(function* () {
+              let started = yield* attempt;
+              while (started === EARLIER_TURN_ENDED || started === CUT_TURN_SETTLED) {
+                started = yield* attempt;
+              }
               return started;
             });
-            const startSettled = startAttempt.pipe(
-              Effect.filterOrElse(
-                (started) => started !== CUT_TURN_SETTLED,
-                () => startAttempt,
-              ),
-              Effect.filterOrElse(
-                (started) => started !== CUT_TURN_SETTLED,
-                () => startAttempt,
-              ),
-              Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
-            );
             if (cwd === undefined) return yield* startSettled;
             const resolvedCwd = path.resolve(cwd);
             return yield* withTurnStartReservation(
