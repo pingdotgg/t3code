@@ -128,6 +128,23 @@ function patchedPaths(patch: string): ReadonlyArray<string> {
   );
 }
 
+it.effect("keeps each organization's sign-in apart", () =>
+  Effect.gen(function* () {
+    const provider = yield* make.pipe(
+      Effect.provide(Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({})),
+    );
+    const scope = (path: string) =>
+      provider.credentialScope!({
+        host: "dev.azure.com",
+        repository: "web",
+        remote: `dev.azure.com/${path}/_git/web`,
+      });
+
+    expect(yield* scope("org-a/site")).toBe(yield* scope("org-a/docs"));
+    expect(yield* scope("org-a/site")).not.toBe(yield* scope("org-b/site"));
+  }),
+);
+
 describe("getChangeRequest", () => {
   it.effect(
     "reads the pull request once for overlapping detail and conversation, then its diff",

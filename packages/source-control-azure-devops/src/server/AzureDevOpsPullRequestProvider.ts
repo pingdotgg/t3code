@@ -384,6 +384,8 @@ export const make = Effect.gen(function* () {
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
     // The bare repository name repeats across an organization; the project path does not.
     repositoryKey: ({ canonicalKey }) => canonicalKey,
+    // `az devops login` keeps one token per organization, so each can be a different account.
+    credentialScope: ({ remote }) => Effect.succeed(remote.split("/").slice(0, 2).join("/")),
 
     getViewer: (input) =>
       cli.getViewer({ cwd: input.cwd }).pipe(Effect.mapError(fail("getViewer"))),

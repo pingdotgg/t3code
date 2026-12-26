@@ -435,13 +435,15 @@ export interface PullRequestProviderApi {
   readonly servesHost?: (host: string) => boolean;
 
   /**
-   * Which credential a repository is read with, for a host whose settings choose one per
-   * repository rather than once. Repositories with the same scope share a viewer and may share
-   * one batched read. Absent means one account for the whole host.
+   * Which credential a repository is read with, for a host that can use more than one.
+   * Repositories with the same scope share a viewer and may share one batched read. Absent
+   * means one account for the whole host.
    */
   readonly credentialScope?: (input: {
     readonly host: string;
     readonly repository: string;
+    /** The canonical remote path, for a host whose `repository` does not name its owner. */
+    readonly remote: string;
   }) => Effect.Effect<string>;
 
   /** `repository` picks the account for a host with a `credentialScope`. */

@@ -1441,6 +1441,47 @@ it.effect("keeps two hosts of one provider kind as two accounts", () =>
   }),
 );
 
+it.effect("reads each Azure organization as its own account, never another's", () =>
+  Effect.gen(function* () {
+    const accounts: Record<string, string> = { "/a": "alice", "/b": "bob" };
+    const azure = SourceControlProviderKind.make("azure-devops");
+    const searches: Array<string> = [];
+    const service = yield* makeService({
+      projects: ["a", "b"].map((id) =>
+        project({
+          id,
+          title: id,
+          workspaceRoot: `/${id}`,
+          repository: `org-${id}/project/_git/web`,
+          provider: azure,
+          host: "dev.azure.com",
+        }),
+      ),
+      providers: [
+        fakePullRequestProvider(azure, {
+          repositoryKey: ({ canonicalKey }) => canonicalKey,
+          credentialScope: ({ remote }) => Effect.succeed(remote.split("/")[1]!),
+          getViewer: ({ cwd }) => Effect.succeed(accounts[cwd]!),
+          listChangeRequests: ({ cwd, viewer }) =>
+            Effect.sync(() => {
+              searches.push(`${cwd} ${viewer}`);
+              return { items: [], truncated: false, continues: true };
+            }),
+        }),
+      ],
+    });
+
+    yield* service.list({ projectId: "a" as ProjectId, state: "open", involvement: "authored" });
+    yield* service.list({ projectId: "b" as ProjectId, state: "open", involvement: "authored" });
+    assert.deepStrictEqual(searches, ["/a alice", "/b bob"]);
+
+    yield* service.invalidate({});
+    searches.length = 0;
+    yield* service.list({ state: "open", involvement: "authored" });
+    assert.deepStrictEqual(searches.toSorted(), ["/a alice", "/b bob"]);
+  }),
+);
+
 it.effect("stops new reads only for shared rate limits and leaves manual actions available", () =>
   Effect.gen(function* () {
     let listCalls = 0;

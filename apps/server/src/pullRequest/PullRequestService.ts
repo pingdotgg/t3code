@@ -453,6 +453,7 @@ interface WorkspaceProjects {
     string,
     { readonly kind: SourceControlProviderKind; readonly projectCount: number }
   >;
+  /** Every checkout of each repository, by `cursorKey`. */
   readonly viewerRoots: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly refinedProjectIdsByHost: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
   readonly projectIdsByRepoKey: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
@@ -1226,8 +1227,11 @@ const make = Effect.gen(function* () {
     project: Omit<SupportedProject, "credentialScope">,
   ): Effect.Effect<SupportedProject> =>
     (
-      project.api.credentialScope?.({ host: project.host, repository: project.repository }) ??
-      Effect.succeed("")
+      project.api.credentialScope?.({
+        host: project.host,
+        repository: project.repository,
+        remote: project.repositoryKey ?? project.remote,
+      }) ?? Effect.succeed("")
     ).pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
@@ -1322,11 +1326,6 @@ const make = Effect.gen(function* () {
       }
       const registered = yield* registry.get(kind);
       const api = registered?.servesHost?.(host) === false ? null : registered;
-      if (api !== null) {
-        const roots = viewerRoots.get(host);
-        if (roots === undefined) viewerRoots.set(host, [project.workspaceRoot]);
-        else if (!roots.includes(project.workspaceRoot)) roots.push(project.workspaceRoot);
-      }
       const repositoryKey = api?.repositoryKey?.({ canonicalKey: identity.canonicalKey }) ?? null;
       const canonicalKey =
         repositoryKey === null
@@ -1334,6 +1333,9 @@ const make = Effect.gen(function* () {
           : sourceControlDefinitions.canonicalRepositoryKey(repositoryKey.toLowerCase());
       const key = listCursorKey(host, repositoryKey ?? repository);
       if (api !== null) {
+        const roots = viewerRoots.get(key);
+        if (roots === undefined) viewerRoots.set(key, [project.workspaceRoot]);
+        else if (!roots.includes(project.workspaceRoot)) roots.push(project.workspaceRoot);
         const repoProjects = projectIdsByRepoKey.get(key);
         if (repoProjects === undefined) projectIdsByRepoKey.set(key, [project.id]);
         else if (!repoProjects.includes(project.id)) repoProjects.push(project.id);
@@ -1723,8 +1725,9 @@ const make = Effect.gen(function* () {
           );
           const { host, api, credentialScope: scope } = forAccount[0]!;
           // Include deduplicated checkouts too; one unreadable worktree must not mark the whole host signed out.
-          const roots =
-            viewerRoots.get(host) ?? forAccount.map(({ project }) => project.workspaceRoot);
+          const roots = forAccount.flatMap(
+            ({ cursorKey, project }) => viewerRoots.get(cursorKey) ?? [project.workspaceRoot],
+          );
           // A scoped provider names the account of the repository it is asked about.
           const repository =
             scope === "" ? null : forAccount.map((project) => project.repository).toSorted()[0]!;
