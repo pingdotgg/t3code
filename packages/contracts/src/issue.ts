@@ -618,6 +618,26 @@ export const IssueLinkedThreadsResult = Schema.Struct({
 });
 export type IssueLinkedThreadsResult = typeof IssueLinkedThreadsResult.Type;
 
+const IssueTrackerCredentialForm = Schema.Struct({
+  /** What the tracker calls the credential: "Personal API key", "API token". */
+  label: TrimmedNonEmptyString,
+  /** Where to mint one, or null when the tracker has no stable page for it. */
+  helpUrl: Schema.NullOr(TrimmedNonEmptyString),
+  /**
+   * What the tracker must be told beside the secret, in the order a form asks: a Jira site, the
+   * account's email. None of it is secret. Absent for a tracker its key alone identifies.
+   */
+  fields: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        key: TrimmedNonEmptyString,
+        label: TrimmedNonEmptyString,
+        placeholder: Schema.NullOr(TrimmedNonEmptyString),
+      }),
+    ),
+  ),
+});
+
 /**
  * A tracker that is not a git host: it is reached with its own credential rather than a
  * checkout's, and a project opts into it by binding one of the tracker's scopes. Everything a
@@ -631,26 +651,50 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
   /** What the tracker calls its container, in the singular: "team" on Linear, "project" on Jira. */
   scopeNoun: TrimmedNonEmptyString,
   credential: Schema.Struct({
-    /** What the tracker calls the credential: "Personal API key", "API token". */
-    label: TrimmedNonEmptyString,
-    /** Where to mint one, or null when the tracker has no stable page for it. */
-    helpUrl: Schema.NullOr(TrimmedNonEmptyString),
+    ...IssueTrackerCredentialForm.fields,
     /**
-     * What the tracker must be told beside the secret, in the order a form asks: a Jira site, the
-     * account's email. None of it is secret. Absent for a tracker its key alone identifies.
+     * The ways to connect, when there is a choice. The first is the default, and the form above
+     * repeats it for clients that cannot offer the others.
      */
-    fields: Schema.optional(
+    types: Schema.optional(
       Schema.Array(
         Schema.Struct({
           key: TrimmedNonEmptyString,
-          label: TrimmedNonEmptyString,
-          placeholder: Schema.NullOr(TrimmedNonEmptyString),
+          title: TrimmedNonEmptyString,
+          ...IssueTrackerCredentialForm.fields,
         }),
       ),
     ),
   }),
 });
 export type StandaloneIssueTrackerDescriptor = typeof StandaloneIssueTrackerDescriptor.Type;
+
+/** Where a credential's `fields` name its connection type. Absent means the default one. */
+export const ISSUE_TRACKER_CONNECTION_TYPE = "type";
+
+/** The form for the connection type `values` names, and what of `values` belongs to it. */
+export function issueTrackerCredentialForm(
+  credential: StandaloneIssueTrackerDescriptor["credential"],
+  values: Readonly<Record<string, string>>,
+) {
+  const { types } = credential;
+  const type =
+    types?.find(({ key }) => key === values[ISSUE_TRACKER_CONNECTION_TYPE]) ?? types?.[0];
+  const { label, helpUrl, fields = [] } = type ?? credential;
+  const own = fields.map(({ key }) => [key, values[key]?.trim() ?? ""] as const);
+  return {
+    type,
+    label,
+    helpUrl,
+    fields,
+    missing: fields.find(({ key }) => !values[key]?.trim()),
+    values: Object.fromEntries(
+      type === undefined || type === types?.[0]
+        ? own
+        : [[ISSUE_TRACKER_CONNECTION_TYPE, type.key] as const, ...own],
+    ),
+  };
+}
 
 export const MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES = 250;
 
@@ -700,7 +744,7 @@ export const IssueTrackerConnection = Schema.Struct({
   /** The workspace the credential reaches, as its issue URLs name it; links elsewhere are foreign. */
   workspace: Schema.optional(TrimmedNonEmptyString),
   scopes: Schema.Array(IssueTrackerScope),
-  /** What was saved for each of `credential.fields`, so a form can show and resend it. */
+  /** What was saved beside the secret, so a form can show and resend it. */
   fields: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 export type IssueTrackerConnection = typeof IssueTrackerConnection.Type;
@@ -730,7 +774,7 @@ export const IssueTrackerConnectInput = Schema.Struct({
   accountId: Schema.optional(IssueTrackerAccountId),
   addAccount: Schema.optional(Schema.Boolean),
   token: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(4_096))),
-  /** A value for each of the tracker's `credential.fields`; ignored when disconnecting. */
+  /** The `values` of `issueTrackerCredentialForm`; ignored when disconnecting. */
   fields: Schema.optional(
     Schema.Record(Schema.String, TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   ),

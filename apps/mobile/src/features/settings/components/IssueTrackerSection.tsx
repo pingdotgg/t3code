@@ -9,7 +9,12 @@ import {
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import {
+  ISSUE_TRACKER_CONNECTION_TYPE,
+  issueTrackerCredentialForm,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+} from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
@@ -33,6 +38,7 @@ import type { SettingsTarget } from "../settings-environment-filter";
 import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { SettingsSelectRow } from "./SettingsSelectRow";
 
 const UNBOUND = "";
 const ThemedSvg = withUniwind(Svg);
@@ -155,13 +161,13 @@ export function IssueTrackerCredentialForm(props: {
   const { environmentId, tracker } = props;
   const connect = useAtomCommand(issueTrackerEnvironment.connect, { reportFailure: false });
   const [draft, setDraft] = useState("");
-  const fields = tracker.credential.fields ?? [];
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(
     props.addAccount ? {} : (tracker.fields ?? {}),
   );
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const complete = fields.every((field) => drafts[field.key]?.trim());
+  const form = issueTrackerCredentialForm(tracker.credential, drafts);
+  const complete = form.missing === undefined;
   const submit = async (token: string | null) => {
     if (token !== null && !complete) return;
     setBusy(true);
@@ -172,13 +178,7 @@ export function IssueTrackerCredentialForm(props: {
         tracker: tracker.tracker,
         token,
         ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
-        ...(token === null || fields.length === 0
-          ? {}
-          : {
-              fields: Object.fromEntries(
-                fields.map((field) => [field.key, drafts[field.key]!.trim()]),
-              ),
-            }),
+        ...(token === null ? {} : { fields: form.values }),
       },
     });
     setBusy(false);
@@ -190,72 +190,93 @@ export function IssueTrackerCredentialForm(props: {
     const error = squashAtomCommandFailure(result);
     setFailure(issueTrackerConnectFailure(error) ?? gt`The request failed.`);
   };
-  const helpUrl = tracker.credential.helpUrl;
+  const { helpUrl } = form;
   const locked = props.disabled || busy;
   const replacing = tracker.connected && !props.addAccount;
   return (
-    <View className="gap-3 p-4">
-      {fields.map((field) => (
-        <ConnectionFormField
-          key={field.key}
-          label={field.label}
-          autoCapitalize="none"
-          autoCorrect={false}
-          placeholder={field.placeholder ?? field.label}
-          editable={!locked}
-          value={drafts[field.key] ?? ""}
-          onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
-        />
-      ))}
-      <SecretTextInput
-        accessibilityLabel={tracker.credential.label}
-        placeholder={
-          replacing ? gt`Saved. Enter a new value to replace it` : tracker.credential.label
-        }
-        value={draft}
-        onChangeText={setDraft}
-        onSubmitEditing={(value) => {
-          if (value.trim()) void submit(value.trim());
-        }}
-        editable={!locked}
-      />
-      {failure ? (
-        <Text selectable className="text-xs text-danger-foreground">
-          {failure}
-        </Text>
-      ) : null}
-      <View className="flex-row flex-wrap justify-end gap-2">
-        {helpUrl ? (
-          <Button
-            label={gt`Create one`}
-            tone="text"
-            size="compact"
-            onPress={() => void tryOpenExternalUrl(helpUrl)}
-          />
-        ) : null}
-        {replacing ? (
-          <Button
-            label={gt`Disconnect`}
-            tone="secondary"
-            size="compact"
-            disabled={locked}
-            onPress={() => void submit(null)}
-          />
-        ) : null}
-        <Button
-          label={
-            replacing
-              ? gt({ context: "verb, replaces a saved credential" })`Replace`
-              : gt({ context: "verb, connects an issue tracker" })`Connect`
+    <>
+      {form.type ? (
+        <SettingsSelectRow
+          label={gt`Type`}
+          value={form.type.title}
+          actions={
+            locked
+              ? []
+              : (tracker.credential.types ?? []).map(({ key, title }) => ({
+                  id: key,
+                  title,
+                  state: key === form.type?.key ? "on" : "off",
+                }))
           }
-          tone="primary"
-          size="compact"
-          loading={busy}
-          disabled={locked || !draft.trim() || !complete}
-          onPress={() => void submit(draft.trim())}
+          onSelect={(type) => {
+            // A secret typed for one connection type is not sent as another's.
+            setDraft("");
+            setFailure(null);
+            setDrafts({ ...drafts, [ISSUE_TRACKER_CONNECTION_TYPE]: type });
+          }}
         />
+      ) : null}
+      <View className="gap-3 p-4">
+        {form.fields.map((field) => (
+          <ConnectionFormField
+            key={field.key}
+            label={field.label}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder={field.placeholder ?? field.label}
+            editable={!locked}
+            value={drafts[field.key] ?? ""}
+            onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
+          />
+        ))}
+        <SecretTextInput
+          accessibilityLabel={form.label}
+          placeholder={replacing ? gt`Saved. Enter a new value to replace it` : form.label}
+          value={draft}
+          onChangeText={setDraft}
+          onSubmitEditing={(value) => {
+            if (value.trim()) void submit(value.trim());
+          }}
+          editable={!locked}
+        />
+        {failure ? (
+          <Text selectable className="text-xs text-danger-foreground">
+            {failure}
+          </Text>
+        ) : null}
+        <View className="flex-row flex-wrap justify-end gap-2">
+          {helpUrl ? (
+            <Button
+              label={gt`Create one`}
+              tone="text"
+              size="compact"
+              onPress={() => void tryOpenExternalUrl(helpUrl)}
+            />
+          ) : null}
+          {replacing ? (
+            <Button
+              label={gt`Disconnect`}
+              tone="secondary"
+              size="compact"
+              disabled={locked}
+              onPress={() => void submit(null)}
+            />
+          ) : null}
+          <Button
+            label={
+              replacing
+                ? gt({ context: "verb, replaces a saved credential" })`Replace`
+                : gt({ context: "verb, connects an issue tracker" })`Connect`
+            }
+            tone="primary"
+            size="compact"
+            loading={busy}
+            disabled={locked || !draft.trim() || !complete}
+            onPress={() => void submit(draft.trim())}
+          />
+        </View>
       </View>
-    </View>
+    </>
   );
 }
 

@@ -198,7 +198,9 @@ export function SettingsIssueTrackerRouteScreen({
           <Text selectable className="px-2 text-sm text-foreground-muted">
             {issueTrackerSummary(tracker, issueTrackerBindings(query.data), messages)}
           </Text>
-          <SettingsSection title={tracker.credential.label}>
+          <SettingsSection
+            title={tracker.credential.types ? gt`Connection` : tracker.credential.label}
+          >
             <IssueTrackerCredentialForm
               environmentId={environmentId}
               tracker={tracker}

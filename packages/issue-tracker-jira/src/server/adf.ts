@@ -267,14 +267,17 @@ export function hasUnwritableContent(document: unknown): boolean {
   );
 }
 
-interface Mdast {
+export interface Mdast {
   readonly type: string;
   readonly value?: string;
   readonly depth?: number;
   readonly ordered?: boolean | null;
   readonly start?: number | null;
   readonly checked?: boolean | null;
-  readonly position?: { readonly start: { readonly offset?: number } };
+  readonly position?: {
+    readonly start: { readonly offset?: number; readonly line: number };
+    readonly end: { readonly offset?: number; readonly line: number };
+  };
   readonly lang?: string | null;
   readonly url?: string;
   readonly alt?: string | null;
@@ -425,8 +428,8 @@ function toBlocks(node: Mdast, nested: boolean): AdfNode[] {
   }
 }
 
-/** ADF has no link definitions, so a reference becomes the link it names; the first one wins. */
-function inlineReferences(root: Mdast): Mdast {
+/** Jira has no link definitions, so a reference becomes the link it names; the first one wins. */
+export function inlineReferences(root: Mdast): Mdast {
   const urls = new Map<string, string>();
   const collect = (node: Mdast): void => {
     if (node.type === "definition" && node.identifier !== undefined && !urls.has(node.identifier))

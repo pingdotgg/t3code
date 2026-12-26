@@ -24,7 +24,12 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import {
+  ISSUE_TRACKER_CONNECTION_TYPE,
+  issueTrackerCredentialForm,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+} from "@t3tools/contracts/issue";
 import type { SourceControlSignInPrompt } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -858,7 +863,6 @@ export function IssueTrackerScreen() {
     <SettingsPage lazy>
       <Note>{issueTrackerSummary(tracker, bindings, m)}</Note>
       <IssueTrackerCredentialForm
-        title={tracker.credential.label}
         environmentId={environmentId}
         tracker={tracker}
         disabled={disabled}
@@ -889,7 +893,8 @@ export function IssueTrackerScreen() {
 
 /** The credential for one tracker, with what replaces, removes or creates it. */
 function IssueTrackerCredentialForm(props: {
-  readonly title: string;
+  /** The credential's own name when left out. */
+  readonly title?: string;
   readonly footer?: string;
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
@@ -899,13 +904,14 @@ function IssueTrackerCredentialForm(props: {
 }) {
   const m = useMessages();
   const { environmentId, tracker } = props;
-  const fields = tracker.credential.fields ?? [];
-  const initialDrafts = props.addAccount ? {} : (tracker.fields ?? {});
-  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(initialDrafts);
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(
+    props.addAccount ? {} : (tracker.fields ?? {}),
+  );
   const [generation, setGeneration] = useState(0);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const complete = fields.every((field) => drafts[field.key]?.trim());
+  const form = issueTrackerCredentialForm(tracker.credential, drafts);
+  const complete = form.missing === undefined;
   const submit = async (token: string | null) => {
     if (token !== null && !complete) return;
     setBusy(true);
@@ -919,13 +925,7 @@ function IssueTrackerCredentialForm(props: {
           tracker: tracker.tracker,
           token,
           ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
-          ...(token === null || fields.length === 0
-            ? {}
-            : {
-                fields: Object.fromEntries(
-                  fields.map((field) => [field.key, drafts[field.key]!.trim()]),
-                ),
-              }),
+          ...(token === null ? {} : { fields: form.values }),
         },
       },
       { reportFailure: false },
@@ -941,18 +941,41 @@ function IssueTrackerCredentialForm(props: {
     const error = squashAtomCommandFailure(result);
     setFailure(issueTrackerConnectFailure(error) ?? mNow(msg("The request failed.")));
   };
-  const helpUrl = tracker.credential.helpUrl;
+  const { helpUrl, type } = form;
+  const types = tracker.credential.types ?? [];
+  const pickType = () =>
+    void chooseOption(
+      m(msg("Type")),
+      types.map(({ key, title }) => ({ title, selected: key === type?.key })),
+    ).then((index) => {
+      const picked = types[index];
+      if (picked === undefined) return;
+      setFailure(null);
+      setDrafts((current) => ({ ...current, [ISSUE_TRACKER_CONNECTION_TYPE]: picked.key }));
+    });
   const locked = props.disabled || busy;
   const replacing = tracker.connected && !props.addAccount;
   return (
     <>
-      <GroupedSection title={props.title} {...(props.footer ? { footer: props.footer } : {})}>
-        {fields.map((field) => (
+      <GroupedSection
+        title={props.title ?? form.label}
+        {...(props.footer ? { footer: props.footer } : {})}
+      >
+        {type ? (
+          <GroupedRow
+            title={m(msg("Type"))}
+            detail={type.title}
+            chevron
+            disabled={locked}
+            onPress={pickType}
+          />
+        ) : null}
+        {form.fields.map((field) => (
           <LabeledField
             key={`${field.key}-${generation}`}
             label={field.label}
             placeholder={field.placeholder ?? field.label}
-            defaultValue={initialDrafts[field.key] ?? ""}
+            defaultValue={drafts[field.key] ?? ""}
             onChange={(value) => setDrafts({ ...drafts, [field.key]: value })}
           />
         ))}
@@ -967,8 +990,8 @@ function IssueTrackerCredentialForm(props: {
                 : m(msg({ context: "verb, connects an issue tracker" })`Connect`)
           }
           {...(replacing ? { subtitle: m(msg("Saved. Enter a new value to replace it")) } : {})}
-          promptTitle={tracker.credential.label}
-          placeholder={tracker.credential.label}
+          promptTitle={form.label}
+          placeholder={form.label}
           confirmText={
             replacing
               ? m(msg({ context: "verb, replaces a saved credential" })`Replace`)

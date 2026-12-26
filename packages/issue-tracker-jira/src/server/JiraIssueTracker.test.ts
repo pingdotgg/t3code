@@ -215,7 +215,7 @@ describe("JiraIssueTracker", () => {
       const { tracker } = fakeJira({
         "GET /rest/api/3/myself": () => JULIUS,
         "GET /rest/api/3/issue/ENG-7": ({ query }) => {
-          expect(query.get("expand")).toBe("transitions,changelog");
+          expect(query.get("expand")).toBe("transitions,transitions.fields,changelog");
           return issue(
             "ENG-7",
             {
@@ -445,5 +445,20 @@ describe("JiraIssueTracker", () => {
           properties: [{ key: "sd.public.comment", value: { internal: false } }],
         });
       }),
+  );
+
+  it.effect("does not take a sign-in page for a saved comment", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": () => issue("ENG-7"),
+        "POST /rest/api/3/issue/ENG-7/comment": () =>
+          new Response("<html>Log in</html>", { headers: { "content-type": "text/html" } }),
+      });
+      const api = yield* tracker;
+      const error = yield* api
+        .comment({ ...target, key: "ENG-7", body: "Looking" })
+        .pipe(Effect.flip);
+      expect(error.reason).toBe("failed");
+    }),
   );
 });

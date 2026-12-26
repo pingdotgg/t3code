@@ -14,7 +14,12 @@ import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState, type ElementType } from "react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import {
+  ISSUE_TRACKER_CONNECTION_TYPE,
+  issueTrackerCredentialForm,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+} from "@t3tools/contracts/issue";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
@@ -136,15 +141,14 @@ function TrackerRow({
     readonly text: string;
   } | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
-  const fields = tracker.credential.fields ?? [];
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(tracker.fields ?? {});
+  const form = issueTrackerCredentialForm(tracker.credential, drafts);
 
-  const submit = async (token: string | null, values = drafts, addAccount = false) => {
-    const missing = fields.find((field) => !values[field.key]?.trim());
-    if (token !== null && missing !== undefined) {
+  const submit = async (token: string | null, submitted = form, addAccount = false) => {
+    if (token !== null && submitted.missing !== undefined) {
       setFailure({
         adding: addAccount,
-        text: gt`Enter the ${{ field: missing.label.toLowerCase() }} first.`,
+        text: gt`Enter the ${{ field: submitted.missing.label.toLowerCase() }} first.`,
       });
       return false;
     }
@@ -156,13 +160,7 @@ function TrackerRow({
         tracker: tracker.tracker,
         token,
         ...(addAccount ? { addAccount } : { accountId: tracker.accountId }),
-        ...(token === null || fields.length === 0
-          ? {}
-          : {
-              fields: Object.fromEntries(
-                fields.map((field) => [field.key, values[field.key]!.trim()]),
-              ),
-            }),
+        ...(token === null ? {} : { fields: submitted.values }),
       },
     });
     setBusy(false);
@@ -230,23 +228,22 @@ function TrackerRow({
                 tracker={tracker}
                 inputId={inputId}
                 values={drafts}
-                onChange={setDrafts}
+                onChange={(values) => {
+                  setFailure(null);
+                  setDrafts(values);
+                }}
               />
               <SettingsRow
-                title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
+                title={<label htmlFor={inputId}>{form.label}</label>}
                 description={
                   <>
                     <T>Stored on the server.</T>
-                    {tracker.credential.helpUrl ? (
+                    {form.helpUrl ? (
                       <>
                         {" "}
                         <InlineButton
                           render={
-                            <a
-                              href={tracker.credential.helpUrl}
-                              target="_blank"
-                              rel="noreferrer noopener"
-                            />
+                            <a href={form.helpUrl} target="_blank" rel="noreferrer noopener" />
                           }
                         >
                           <T>Create one</T>
@@ -264,6 +261,8 @@ function TrackerRow({
                 control={
                   <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
                     <SecretInput
+                      // A secret typed for one connection type is not sent as another's.
+                      key={form.type?.key}
                       id={inputId}
                       size="sm"
                       className="min-w-0 flex-1"
@@ -300,7 +299,8 @@ function TrackerRow({
                 <AddAccountRow
                   tracker={tracker}
                   failure={failure?.adding ? failure.text : null}
-                  onAdd={(token, values) => submit(token, values, true)}
+                  onEdit={() => setFailure(null)}
+                  onAdd={(token, added) => submit(token, added, true)}
                 />
               ) : null}
             </div>
@@ -418,7 +418,7 @@ function ProjectBindings({
 }
 
 /** A credential for another account of the tracker, kept beside this one. */
-/** What a tracker needs beside its secret, such as a Jira site and email. */
+/** What a tracker needs beside its secret: how to connect when there is a choice, a Jira site. */
 function CredentialFieldRows({
   tracker,
   inputId,
@@ -430,39 +430,83 @@ function CredentialFieldRows({
   readonly values: Readonly<Record<string, string>>;
   readonly onChange: (values: Readonly<Record<string, string>>) => void;
 }) {
-  return (tracker.credential.fields ?? []).map((field) => (
-    <SettingsRow
-      key={field.key}
-      title={<label htmlFor={`${inputId}-${field.key}`}>{field.label}</label>}
-      control={
-        <div className="w-full min-w-0 @min-[32rem]/settings-row:w-56">
-          <Input
-            id={`${inputId}-${field.key}`}
-            size="sm"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={field.placeholder ?? undefined}
-            value={values[field.key] ?? ""}
-            onChange={(event) => onChange({ ...values, [field.key]: event.target.value })}
-          />
-        </div>
-      }
-    />
-  ));
+  const form = issueTrackerCredentialForm(tracker.credential, values);
+  const typeId = `${inputId}-${ISSUE_TRACKER_CONNECTION_TYPE}`;
+  return (
+    <>
+      {form.type ? (
+        <SettingsRow
+          title={
+            <label htmlFor={typeId}>
+              <T>Type</T>
+            </label>
+          }
+          control={
+            <Select
+              value={form.type.key}
+              onValueChange={(type) => {
+                if (type) onChange({ ...values, [ISSUE_TRACKER_CONNECTION_TYPE]: type });
+              }}
+            >
+              <SelectTrigger
+                id={typeId}
+                className="w-full @min-[32rem]/settings-row:w-56"
+                size="sm"
+              >
+                <SelectValue>{form.type.title}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {tracker.credential.types?.map(({ key, title }) => (
+                  <SelectItem key={key} value={key}>
+                    {title}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+      ) : null}
+      {form.fields.map((field) => (
+        <SettingsRow
+          key={field.key}
+          title={<label htmlFor={`${inputId}-${field.key}`}>{field.label}</label>}
+          control={
+            <div className="w-full min-w-0 @min-[32rem]/settings-row:w-56">
+              <Input
+                id={`${inputId}-${field.key}`}
+                size="sm"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={field.placeholder ?? undefined}
+                value={values[field.key] ?? ""}
+                onChange={(event) => onChange({ ...values, [field.key]: event.target.value })}
+              />
+            </div>
+          }
+        />
+      ))}
+    </>
+  );
 }
 
 function AddAccountRow({
   tracker,
   failure,
+  onEdit,
   onAdd,
 }: {
   readonly tracker: IssueTrackerConnection;
   readonly failure: string | null;
-  readonly onAdd: (token: string, values: Readonly<Record<string, string>>) => Promise<boolean>;
+  readonly onEdit: () => void;
+  readonly onAdd: (
+    token: string,
+    form: ReturnType<typeof issueTrackerCredentialForm>,
+  ) => Promise<boolean>;
 }) {
   const gt = useGT();
   const [adding, setAdding] = useState(false);
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
+  const form = issueTrackerCredentialForm(tracker.credential, values);
   const inputId = `issue-tracker-${tracker.tracker}-add-account`;
   if (!adding) {
     return (
@@ -484,10 +528,13 @@ function AddAccountRow({
         tracker={tracker}
         inputId={inputId}
         values={values}
-        onChange={setValues}
+        onChange={(next) => {
+          onEdit();
+          setValues(next);
+        }}
       />
       <SettingsRow
-        title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
+        title={<label htmlFor={inputId}>{form.label}</label>}
         description={
           <>
             {gt`For the new ${{ tracker: tracker.displayName }} account.`}
@@ -500,13 +547,14 @@ function AddAccountRow({
         }
         control={
           <SecretInput
+            key={form.type?.key}
             id={inputId}
             size="sm"
             className="w-full min-w-0 @min-[32rem]/settings-row:w-56"
             value=""
             onCommit={(next) => {
               if (!next.trim()) return;
-              void onAdd(next.trim(), values).then((added) => {
+              void onAdd(next.trim(), form).then((added) => {
                 if (!added) return;
                 setAdding(false);
                 setValues({});
