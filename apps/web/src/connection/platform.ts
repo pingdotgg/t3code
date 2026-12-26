@@ -32,6 +32,7 @@ import {
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  SSH_RUNTIME_DOWNLOAD_FAILED_TEXT,
 } from "@t3tools/contracts/ipc";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -214,6 +215,9 @@ function sshPreparationError(cause: unknown) {
   }
   return new ConnectionTransientError({
     reason: "remote-unavailable",
+    ...(message.includes(SSH_RUNTIME_DOWNLOAD_FAILED_TEXT)
+      ? { hop: "server", failureCause: "runtime_download_failed" }
+      : {}),
     ...translatableDetail(msg`Could not prepare the SSH environment: ${{ message }}`),
   });
 }

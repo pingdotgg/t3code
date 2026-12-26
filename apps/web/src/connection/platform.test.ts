@@ -6,6 +6,7 @@ import {
   type DesktopEnvironmentBootstrap,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
+  SSH_RUNTIME_DOWNLOAD_FAILED_TEXT,
 } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
@@ -15,8 +16,10 @@ import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 import {
+  AVAILABLE_CONNECTION_STATE,
   ConnectionBlockedError,
   ConnectionTransientError,
+  presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
 
 import {
@@ -317,6 +320,29 @@ describe("desktop SSH pairing", () => {
 
       expect(prepared.bearerToken).toBe("bearer-token");
       expect(calls).toEqual(["ensure", "descriptor", "session", "ensure", "descriptor", "token"]);
+    }),
+  );
+
+  it.effect("says the host could not download T3 Code when the SSH launcher reports it", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(
+        new Error(
+          `Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: curl: (28) Operation timed out\n${SSH_RUNTIME_DOWNLOAD_FAILED_TEXT} 0.1.18 from https://example.test.`,
+        ),
+      );
+      const lastFailure = yield* prepareDesktopSshEnvironment(bridge, {
+        target: TARGET,
+        expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+        bearerToken: "saved-token",
+      }).pipe(Effect.flip);
+
+      const diagnosis = presentConnectionDiagnosis({
+        hostLabel: "Devbox",
+        state: { ...AVAILABLE_CONNECTION_STATE, phase: "backoff", lastFailure },
+        via: "direct",
+      });
+      expect(diagnosis?.headline).toBe("Devbox could not download the new T3 Code version");
     }),
   );
 

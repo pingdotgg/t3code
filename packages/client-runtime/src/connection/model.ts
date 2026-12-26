@@ -98,6 +98,7 @@ export const ConnectionFailureCause = Schema.Literals([
   "tunnel_not_enabled",
   "approval_pending",
   "sign_in_missing",
+  "runtime_download_failed",
 ]);
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 

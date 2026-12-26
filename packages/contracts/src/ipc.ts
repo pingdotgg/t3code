@@ -459,6 +459,12 @@ export interface DesktopSshPasswordPromptRequest {
   expiresAt: string;
 }
 
+/**
+ * Starts the SSH launcher's error when the host could not download the T3 Code runtime. Electron
+ * reduces IPC errors to their message, so the renderer recognizes the failure by this text.
+ */
+export const SSH_RUNTIME_DOWNLOAD_FAILED_TEXT = "Could not download t3";
+
 export const DesktopSshPasswordPromptCancelledType = "ssh-password-prompt-cancelled" as const;
 
 export const DesktopSshPasswordPromptCancelledResultSchema = Schema.Struct({

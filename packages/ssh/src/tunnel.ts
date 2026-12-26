@@ -2,6 +2,7 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
 } from "@t3tools/contracts/desktopBootstrap";
+import { SSH_RUNTIME_DOWNLOAD_FAILED_TEXT } from "@t3tools/contracts/ipc";
 import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentEnsureOptions,
@@ -76,13 +77,14 @@ const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
-// Cold archive launches download and extract ~70 MB and may wait on an install lock.
+// Cold archive launches download and extract ~200 MB and may wait on an install lock.
+// A download cut off here continues on the next launch, so slow hosts need several.
 // Lock waits must outlast both downloads and extraction; SSH must outlast install or wait plus readiness.
 // Leave slack for verification and extraction, which have no timeout.
 const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 30;
-const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 240;
-const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS = 360;
-const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = 900_000;
+const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 360;
+const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS = 480;
+const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = 1_020_000;
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
 const REMOTE_PID_EXIT_WAIT_MS = 2_000;
 // The server answers HTTP before it writes server-runtime.json, which is how
@@ -724,26 +726,43 @@ if ! t3_runtime_ready; then
     exit 1
   fi
   T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
+  # Outlives a failed launch so the next one resumes it. The .staging- prefix lets the
+  # server's runtime prune (pinnedRuntime.ts) remove one that no launch came back for.
+  T3_PARTIAL="$HOME/.t3/runtime/versions/.staging-$T3_ARCHIVE.partial"
   t3_fetch() {
-    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
-    elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
+    if command -v curl >/dev/null 2>&1; then
+      : >> "$2"
+      T3_HTTP_STATUS="$(curl -fsSL --connect-timeout 30 --max-time "$3" -w '%{http_code}' -C - "$1" -o "$2")" || {
+        # The server cannot resume (33) or has nothing past this file's end (416), so start over.
+        { [ "$?" = 33 ] || [ "$T3_HTTP_STATUS" = 416 ]; } &&
+          curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
+      }
+    elif command -v wget >/dev/null 2>&1; then wget -q -c --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$T3_ARCHIVE" >&2; exit 1
     fi || {
-      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
+      printf '@@T3_DOWNLOAD_FAILED_TEXT@@ %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
       exit 1
     }
   }
   t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/SHA256SUMS" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
-  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
   T3_EXPECTED="$(grep " \\*\\{0,1\\}$T3_ARCHIVE$" "$T3_STAGING/SHA256SUMS" | cut -d' ' -f1)"
-  if command -v sha256sum >/dev/null 2>&1; then
-    T3_ACTUAL="$(sha256sum < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
-  else
-    T3_ACTUAL="$(shasum -a 256 < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
+  t3_partial_complete() {
+    if command -v sha256sum >/dev/null 2>&1; then
+      T3_ACTUAL="$(sha256sum < "$T3_PARTIAL" | cut -d' ' -f1)"
+    else
+      T3_ACTUAL="$(shasum -a 256 < "$T3_PARTIAL" | cut -d' ' -f1)"
+    fi
+    [ -n "$T3_EXPECTED" ] && [ "$T3_ACTUAL" = "$T3_EXPECTED" ]
+  }
+  # BusyBox wget fails when asked to resume a file that is already complete.
+  if [ ! -f "$T3_PARTIAL" ] || ! t3_partial_complete; then
+    t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_PARTIAL" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
+    if ! t3_partial_complete; then
+      rm -f "$T3_PARTIAL"
+      printf 'Checksum mismatch for %s.\\n' "$T3_ARCHIVE" >&2; exit 1
+    fi
   fi
-  if [ -z "$T3_EXPECTED" ] || [ "$T3_ACTUAL" != "$T3_EXPECTED" ]; then
-    printf 'Checksum mismatch for %s.\\n' "$T3_ARCHIVE" >&2; exit 1
-  fi
+  mv "$T3_PARTIAL" "$T3_STAGING/$T3_ARCHIVE"
   if ! T3_TAR_ERROR="$(tar -xzf "$T3_STAGING/$T3_ARCHIVE" -C "$T3_STAGING" --strip-components=1 2>&1)"; then
     # Some tars (BusyBox) gunzip internally, so gzip is only blamed once extraction fails.
     if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$T3_TAR_ERROR" >&2
@@ -1430,6 +1449,7 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.
       T3_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
+      T3_DOWNLOAD_FAILED_TEXT: SSH_RUNTIME_DOWNLOAD_FAILED_TEXT,
       T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
       T3_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
       T3_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),

@@ -134,6 +134,8 @@ function headline(
       return resolve(msg("T3 Connect returned an error"));
     case "server_error":
       return resolve(msg`T3 Code on ${{ host }} returned an error`);
+    case "runtime_download_failed":
+      return resolve(msg`${{ host }} could not download the new T3 Code version`);
     case "tunnel_pending":
       return resolve(msg`${{ host }}'s tunnel is still being set up`);
     case "tunnel_not_enabled":
@@ -285,6 +287,13 @@ function steps(
           msg`If that doesn't help, copy the diagnostics and check T3 Code's log on ${{ host }} for the trace ID.`,
         ),
       ];
+    case "runtime_download_failed":
+      return [
+        resolve(msg("T3 Code retries on its own and continues the download where it stopped.")),
+        resolve(
+          msg`If it keeps failing, check the internet connection of ${{ host }}, or install T3 Code there yourself as the error below describes.`,
+        ),
+      ];
     case "tunnel_not_enabled":
       return [
         resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`),
@@ -390,6 +399,7 @@ function helpSection(
     case "tunnel_pending":
       return "the-hosts-tunnel-is-offline";
     case "server_error":
+    case "runtime_download_failed":
       return "t3-code-on-the-host-returned-an-error";
     case "origin_unreachable":
     case "invalid_response":
