@@ -20,6 +20,8 @@ const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 /** A track can mute for a moment (a device renegotiating) and recover with the take intact. */
 const MUTE_GRACE_MS = 1_000;
+/** Chunks this soon after a mute can still hold sound captured before it. */
+const MUTE_SETTLE_MS = 500;
 
 type PreparedBrowserTranscription = PreparedVoiceTranscription & {
   readonly streaming?: VoiceStreamingSession & { readonly feed: (pcm: Float32Array) => void };
@@ -48,6 +50,8 @@ export function createBrowserPcmCapture(
   let feed: ((pcm: Float32Array) => void) | undefined;
   let recordingStarted: (() => void) | undefined;
   let muteTimeout: ReturnType<typeof setTimeout> | undefined;
+  let mutedAt = 0;
+  let onRecord: (() => void) | undefined;
   let stopped:
     | { readonly resolve: () => void; readonly reject: (error: Error) => void }
     | undefined;
@@ -55,6 +59,7 @@ export function createBrowserPcmCapture(
   const cleanupCapture = () => {
     clearTimeout(muteTimeout);
     muteTimeout = undefined;
+    onRecord = undefined;
     worklet?.disconnect();
     worklet?.port.close();
     worklet = undefined;
@@ -117,20 +122,28 @@ export function createBrowserPcmCapture(
             code: "microphone-disconnected",
           });
         };
+        let recording = false;
         const onTrackMuted = () => {
-          muteTimeout ??= setTimeout(onTrackSilenced, MUTE_GRACE_MS);
+          // Until recording starts no samples arrive that could show the flag is wrong.
+          if (!recording || muteTimeout !== undefined) return;
+          mutedAt = performance.now();
+          muteTimeout = setTimeout(onTrackSilenced, MUTE_GRACE_MS);
+        };
+        onRecord = () => {
+          recording = true;
+          // No event fires for a state the track already had.
+          if (captured.getTracks().some((track) => track.muted)) onTrackMuted();
         };
         for (const track of captured.getTracks()) {
           track.addEventListener("ended", onTrackSilenced, { once: true });
-          // A muted track stays live but delivers only silence.
+          // A muted track stays live and usually delivers only silence, but Windows can flag a
+          // microphone that still delivers sound.
           track.addEventListener("mute", onTrackMuted);
           track.addEventListener("unmute", () => {
             clearTimeout(muteTimeout);
             muteTimeout = undefined;
           });
-          // No event fires for a state the track already had when the stream arrived.
           if (track.readyState === "ended") onTrackSilenced();
-          else if (track.muted) onTrackMuted();
         }
         const context = new AudioContext();
         audioContext = context;
@@ -149,6 +162,14 @@ export function createBrowserPcmCapture(
           if (typeof data === "number") {
             input.onLevel(data);
             return;
+          }
+          if (
+            muteTimeout !== undefined &&
+            performance.now() - mutedAt >= MUTE_SETTLE_MS &&
+            data.some((sample) => sample !== 0)
+          ) {
+            clearTimeout(muteTimeout);
+            muteTimeout = undefined;
           }
           if (feed) feed(data);
           else chunks.push(data);
@@ -179,6 +200,7 @@ export function createBrowserPcmCapture(
     record: () => {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       worklet?.port.postMessage("start");
+      onRecord?.();
       recordingStarted?.();
       recordingStarted = undefined;
     },

@@ -141,6 +141,8 @@ async function recordingMicrophone(
 it("reports a failure when the microphone track mutes mid-recording", async () => {
   using microphone = await recordingMicrophone();
   microphone.track.dispatchEvent(new Event("mute"));
+  // The worklet's last chunk still holds sound from before the mute.
+  microphone.speak(1_600, 0.1);
   expect(microphone.onError).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1_000);
   expect(microphone.onError).toHaveBeenCalledExactlyOnceWith(
