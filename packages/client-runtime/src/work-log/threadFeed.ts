@@ -810,13 +810,6 @@ function itemSummary(
         const [path] = collectToolFilePaths({ input: item.input });
         return formatReadToolLabel(path ?? "", 0, resolve);
       }
-      if (classified === "search") {
-        return (
-          formatSearchToolLabel({ input: item.input }, resolve) ??
-          item.toolName ??
-          resolve(msg("Tool call"))
-        );
-      }
       return toolPresentation?.displayName ?? item.toolName ?? resolve(msg("Tool call"));
     }
     case "proposed_plan":

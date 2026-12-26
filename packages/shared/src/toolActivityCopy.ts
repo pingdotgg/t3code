@@ -2,6 +2,7 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
+  classifyToolActivity,
   describeDynamicToolTitle,
   dynamicToolTargetTitle,
   searchToolLabelParts,
@@ -18,12 +19,15 @@ export function dynamicToolTitle(
   switch (title?.kind) {
     case undefined: {
       if (!toolName) return undefined;
+      const untitled = !retainedTitle?.trim() || retainedTitle === toolName;
+      if (untitled && classifyToolActivity({ data: { toolName } }) === "search") {
+        const search = formatSearchToolLabel({ input }, resolve);
+        if (search) return search;
+      }
       // Keep identifiers verbatim even before the first arguments arrive.
       return (
         dynamicToolTargetTitle(toolName, input, retainedTitle) ??
-        ((!retainedTitle || retainedTitle === toolName) && toolName.includes("_")
-          ? toolName
-          : undefined)
+        (untitled && toolName.includes("_") ? toolName : undefined)
       );
     }
     case "title":
