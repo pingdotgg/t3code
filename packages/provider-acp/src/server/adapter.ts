@@ -1929,7 +1929,7 @@ export function acpUnnamedTextEndsInsideCode(text: string): boolean {
   let fenceLength = 0;
   let inlineCodeTicks = 0;
 
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.split(/\r\n?|\n/)) {
     if (fenceChar !== null) {
       const closeMatch = ACP_FENCE_CLOSE_RE.exec(line);
       if (
