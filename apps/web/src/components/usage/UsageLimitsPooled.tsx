@@ -667,19 +667,26 @@ function PoolBar({
               index={position + 1}
               showAccountName={pool.columns.length > 1}
             />
-          ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
+          ) : (
+            // Columns stay aligned across limits, so an account without this limit says so.
             <div
               key={member.account.key}
               style={{ gridColumn: position + 1, gridRow: 1 }}
               className="flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground @2xl/pool:h-8 @2xl/pool:justify-start @2xl/pool:px-2 @2xl/pool:text-xs"
             >
-              <AccountName
-                account={member.account}
-                className="hidden min-w-0 truncate @2xl/pool:inline-flex"
-              />
-              {gt`$0 cap`}
+              <span
+                dir="auto"
+                className="sr-only @2xl/pool:not-sr-only @2xl/pool:flex @2xl/pool:min-w-0"
+              >
+                <AccountName account={member.account} className="min-w-0 truncate" />
+              </span>
+              <span className="min-w-0 truncate @2xl/pool:shrink-0">
+                {pool.kind === "monthly" && member.account.limits.zeroSpendCap
+                  ? gt`$0 cap`
+                  : gt`Not reported`}
+              </span>
             </div>
-          ) : null,
+          ),
         )}
       </div>
     </div>
