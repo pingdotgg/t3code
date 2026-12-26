@@ -3348,8 +3348,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const isPlainRefComponent = (component: string) =>
     /^[\w-][\w+-]*(?:\.[\w+-]+)*$/.test(component) && !component.endsWith(".lock");
   // Reads `ref: refs/heads/<name>` from this checkout's HEAD without starting Git, and only
-  // when the branch is a loose ref holding an object ID, which `symbolic-ref HEAD` would
-  // print unchanged. Undefined defers every other layout or state to Git.
+  // when `symbolic-ref HEAD` would print it unchanged: the branch is a loose ref holding an
+  // object ID, or has no loose file because it is packed or unborn (a packed ref is never
+  // symbolic). Undefined defers every other layout or state to Git.
   type CheckoutLayout = Pick<
     GitRepositoryPaths,
     "gitDir" | "gitCommonDir" | "physicalCwd" | "worktreeRoot"
@@ -3382,7 +3383,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const loose = yield* readBoundedMetadataFile(
         path.join(gitCommonDir, "refs", "heads", ...components),
         256,
-      );
+      ).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+      if (loose === undefined) return branch;
       return loose !== null && /^(?:[\da-f]{40}|[\da-f]{64})\n?$/.test(loose) ? branch : undefined;
     },
     Effect.orElseSucceed(() => undefined),
