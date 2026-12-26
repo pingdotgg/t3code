@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   gitHubApiHostForRemote,
+  headRepositoryApartFrom,
   resolveGitHubRepository,
   parseGitHubRepositorySelector,
   selectGitHubBaseRepository,
@@ -152,5 +153,29 @@ describe("parseGitHubRepositorySelector", () => {
     ]) {
       assert.strictEqual(parseGitHubRepositorySelector(selector, "github.com"), null, selector);
     }
+  });
+});
+
+describe("headRepositoryApartFrom", () => {
+  const remotes = [
+    "origin\tgit@github.com:me/web.git (fetch)",
+    "upstream\tgit@github.com:acme/template.git (fetch)",
+  ].join("\n");
+  const pick = { host: "github.com", owner: "acme", name: "template" };
+  const apart = (headRemote: string, resolved = "") =>
+    headRepositoryApartFrom({ remotes, resolved, headRemote, pick });
+  const record = "remote.origin.t3-separate-network-from acme/template";
+
+  it("names the head's repository only once it is recorded apart from gh's pick", () => {
+    const origin = { host: "github.com", owner: "me", name: "web" };
+    assert.deepStrictEqual(apart("origin"), { locator: origin, recorded: false });
+    assert.deepStrictEqual(apart("origin", record), { locator: origin, recorded: true });
+    // The record was made against a repository that is no longer the pick.
+    assert.deepStrictEqual(apart("origin", record.replace("template", "other")), {
+      locator: origin,
+      recorded: false,
+    });
+    assert.strictEqual(apart("upstream", record), null);
+    assert.strictEqual(apart("origin", `${record}\nremote.upstream.gh-resolved base`), null);
   });
 });

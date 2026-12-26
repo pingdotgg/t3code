@@ -146,6 +146,22 @@ interface SourceControlTextGenerationSettings {
   readonly style: SourceControlWritingStyleSettings;
 }
 
+type OpenPrArguments<E> = [
+  cwd: string,
+  fallbackBranch: string | null,
+  emit: GitActionProgressEmitter,
+  pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
+  requestedBase: string | undefined,
+  draft: boolean,
+  content: (input: {
+    readonly provider: SourceControlProvider.SourceControlProvider["Service"];
+    readonly baseBranch: string;
+    readonly baseRef: string;
+    readonly headBranch: string;
+  }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
+  expectedBranch?: string,
+];
+
 /** A push would run hooks nobody approved as they are now. Nothing was pushed. */
 export class GitPushHooksUnapprovedError extends Schema.TaggedError<GitPushHooksUnapprovedError>()(
   "GitPushHooksUnapprovedError",
@@ -2652,6 +2668,7 @@ export const make = Effect.gen(function* () {
       const pullRequests = yield* provider.listChangeRequests({
         cwd,
         headSelector,
+        headRemoteName: headContext.remoteName ?? undefined,
         state: "open",
         // Filtering by base happens after the host's limit, so one result can hide the match.
         limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
@@ -2732,6 +2749,7 @@ export const make = Effect.gen(function* () {
       const read = provider.listChangeRequests({
         cwd,
         headSelector,
+        headRemoteName: headContext.remoteName ?? undefined,
         state: "all",
         limit: probe.limit,
       });
@@ -2908,7 +2926,9 @@ export const make = Effect.gen(function* () {
     }
 
     const defaultFromProvider = yield* sourceControlProvider(cwd).pipe(
-      Effect.flatMap((provider) => provider.getDefaultBranch({ cwd })),
+      Effect.flatMap((provider) =>
+        provider.getDefaultBranch({ cwd, headRemoteName: headContext.remoteName ?? undefined }),
+      ),
       Effect.orElseSucceed(() => null),
     );
     if (defaultFromProvider) {
@@ -3218,20 +3238,18 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const openPrFromBranch = Effect.fn("openPrFromBranch")(function* <E>(
-    cwd: string,
-    fallbackBranch: string | null,
-    emit: GitActionProgressEmitter,
-    pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
-    requestedBase: string | undefined,
-    draft: boolean,
-    content: (input: {
-      readonly provider: SourceControlProvider.SourceControlProvider["Service"];
-      readonly baseBranch: string;
-      readonly baseRef: string;
-      readonly headBranch: string;
-    }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
-    expectedBranch?: string,
+  const openPrFromBranchOnce = Effect.fn("openPrFromBranch")(function* <E>(
+    mayRetarget: boolean,
+    ...[
+      cwd,
+      fallbackBranch,
+      emit,
+      pushRemoteRef,
+      requestedBase,
+      draft,
+      content,
+      expectedBranch,
+    ]: OpenPrArguments<E>
   ) {
     // The caller pushed or refreshed the upstream just before this, so the local refs are current.
     const [provider, details] = yield* Effect.all(
@@ -3349,6 +3367,7 @@ export const make = Effect.gen(function* () {
         cwd,
         baseRefName: baseBranch,
         headSelector: headContext.preferredHeadSelector,
+        headRemoteName: headContext.remoteName ?? undefined,
         ...(provider.kind === "gitlab" &&
         headContext.isCrossRepository &&
         headContext.headRepositoryNameWithOwner
@@ -3364,21 +3383,31 @@ export const make = Effect.gen(function* () {
         ...(draft ? { draft: true } : {}),
       })
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
-    const { answered, found } = yield* creating.pipe(
-      Effect.map((answered) => ({ answered, found: null })),
+    const { answered, found, retargeted } = yield* creating.pipe(
+      Effect.map((answered) => ({ answered, found: null, retargeted: null })),
       Effect.catch((refusal) =>
-        hostRefusesDuplicate
-          ? findExisting.pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.filterOrFail(
-                (found) => found !== null,
-                () => refusal,
-              ),
-              Effect.map((found) => ({ answered: undefined, found })),
-            )
-          : Effect.fail(refusal),
+        Effect.gen(function* () {
+          if (
+            mayRetarget &&
+            headContext.isCrossRepository &&
+            headContext.remoteName !== null &&
+            (yield* (
+              provider.retargetChangeRequests?.({
+                cwd,
+                headRemoteName: headContext.remoteName,
+              }) ?? Effect.succeed(false)
+            ))
+          ) {
+            return { answered: undefined, found: null, retargeted: refusal };
+          }
+          const found = hostRefusesDuplicate
+            ? yield* findExisting.pipe(Effect.orElseSucceed(() => null))
+            : null;
+          return found === null ? yield* refusal : { answered: undefined, found, retargeted: null };
+        }),
       ),
     );
+    if (retargeted) return { status: "retargeted" as const, refusal: retargeted };
     if (found) return found;
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
@@ -3415,6 +3444,15 @@ export const make = Effect.gen(function* () {
         : { intoDefaultBranch: answered.intoDefaultBranch }),
     };
   }, Effect.scoped);
+
+  // The first refusal can teach the host that the head opens pull requests in another
+  // repository, which changes the base branch and where an open one is looked for.
+  const openPrFromBranch = Effect.fnUntraced(function* <E>(...args: OpenPrArguments<E>) {
+    const first = yield* openPrFromBranchOnce(true, ...args);
+    if (first.status !== "retargeted") return first;
+    const second = yield* openPrFromBranchOnce(false, ...args);
+    return second.status === "retargeted" ? yield* second.refusal : second;
+  });
 
   const runPrStep = (
     settings: SourceControlTextGenerationSettings,

@@ -187,6 +187,16 @@ export class SourceControlProvider extends Context.Service<
       readonly repository: string | null;
     }) => Effect.Effect<boolean>;
     /**
+     * Asked after `createChangeRequest` refused a head on `headRemoteName`. True when the host
+     * found it could never open that head where it tried and now targets the remote's own
+     * repository, for calls that pass `headRemoteName`. The caller then starts over.
+     */
+    readonly retargetChangeRequests?: (input: {
+      readonly cwd: string;
+      readonly context?: SourceControlProviderContext;
+      readonly headRemoteName: string;
+    }) => Effect.Effect<boolean>;
+    /**
      * Told when T3 records `baseBranch`, a branch name on the host, as the base `branch` was cut
      * from, for a host whose own tools keep that in git config of their own.
      */
@@ -226,6 +236,11 @@ export class SourceControlProvider extends Context.Service<
        * host with `createsChangeRequestsIn` can target another repository, so others ignore it.
        */
       readonly repository?: string;
+      /**
+       * The remote the head branch is on. A host with `retargetChangeRequests` uses that remote's
+       * repository once it has learned the head cannot open a change request anywhere else.
+       */
+      readonly headRemoteName?: string | undefined;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
     readonly getChangeRequest: (input: {
       readonly cwd: string;
@@ -240,6 +255,8 @@ export class SourceControlProvider extends Context.Service<
       readonly target?: SourceControlRefSelector;
       readonly baseRefName: string;
       readonly headSelector: string;
+      /** As on `listChangeRequests`. */
+      readonly headRemoteName?: string | undefined;
       readonly title: string;
       readonly bodyFile: string;
       /** Honored only by a provider with `createsDraftChangeRequests`. */
@@ -265,6 +282,8 @@ export class SourceControlProvider extends Context.Service<
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;
+      /** As on `listChangeRequests`. */
+      readonly headRemoteName?: string | undefined;
     }) => Effect.Effect<string | null, SourceControlProviderError>;
     readonly checkoutChangeRequest: (input: {
       readonly cwd: string;

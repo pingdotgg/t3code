@@ -1106,3 +1106,99 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
     );
   },
 );
+
+describe("an upstream outside origin's fork network", () => {
+  const separate = "remote.origin.t3-separate-network-from acme/template";
+  const setup = (input: {
+    readonly resolved?: string;
+    readonly upstream?: string;
+    readonly source?: Record<string, number>;
+  }) => {
+    const targets: string[] = [];
+    const { layer, git } = harness({
+      remotes: remotesOutput(
+        ["origin", "git@github.com:me/web.git"],
+        ["upstream", input.upstream ?? "git@github.com:acme/template.git"],
+      ),
+      ...(input.resolved === undefined ? {} : { resolved: input.resolved }),
+      api: {
+        rest: (request) =>
+          Effect.sync(() => {
+            targets.push(request.path);
+            const name = request.path.split("/").slice(1, 3).join("/");
+            const source = input.source?.[name];
+            return restResponse({
+              id: name === "me/web" ? 1 : 2,
+              ...(source === undefined ? {} : { source: { id: source } }),
+              full_name: name,
+              html_url: `https://github.com/${name}`,
+              ssh_url: `git@github.com:${name}.git`,
+              default_branch: "main",
+            });
+          }),
+      },
+    });
+    return { targets, git, layer };
+  };
+  const input = { cwd: "/repo", context: { ...githubContext("github.com"), remoteName: "origin" } };
+  const written = (git: ReadonlyArray<readonly [string, unknown]>) =>
+    git.filter(([name]) => name === "writeConfigValue").map(([, args]) => args);
+
+  it.effect("sends a head on origin to origin once the two are recorded apart", () => {
+    const { targets, layer } = setup({ resolved: separate });
+    return Effect.gen(function* () {
+      const provider = yield* GitHubSourceControlProvider.make;
+      const fs = yield* FileSystem.FileSystem;
+      const bodyFile = yield* fs.makeTempFileScoped();
+      yield* fs.writeFileString(bodyFile, "Body");
+      const create = { ...input, baseRefName: "main", headSelector: "feature", title: "PR" };
+      yield* provider.getDefaultBranch({ ...input, headRemoteName: "origin" });
+      yield* provider.createChangeRequest({ ...create, bodyFile, headRemoteName: "origin" });
+      // A bare head pushed to upstream, as GitManager sends when it cannot read the owner.
+      yield* provider.createChangeRequest({ ...create, bodyFile, headRemoteName: "upstream" });
+      yield* provider.getDefaultBranch(input);
+      assert.deepStrictEqual(targets, [
+        "repos/me/web",
+        "repos/me/web/pulls",
+        "repos/acme/template/pulls",
+        "repos/acme/template",
+      ]);
+      assert.isTrue(yield* provider.createsChangeRequestsIn!({ ...input, repository: "me/web" }));
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
+  });
+
+  it.effect.each([
+    { name: "another project", expected: true },
+    { name: "the fork's parent", source: { "me/web": 2 }, expected: false },
+    { name: "gh's marked default", resolved: "remote.upstream.gh-resolved base", expected: false },
+    { name: "already recorded", resolved: separate, expected: false },
+  ])("records origin apart from upstream when it is $name: $expected", (row) => {
+    const { targets, git, layer } = setup(row);
+    return Effect.gen(function* () {
+      const provider = yield* GitHubSourceControlProvider.make;
+      const retargeted = yield* provider.retargetChangeRequests!({
+        ...input,
+        headRemoteName: "origin",
+      });
+      assert.strictEqual(retargeted, row.expected);
+      assert.deepStrictEqual(
+        written(git),
+        row.expected
+          ? [
+              {
+                cwd: "/repo",
+                key: "remote.origin.t3-separate-network-from",
+                value: "acme/template",
+              },
+            ]
+          : [],
+      );
+      // Only an unsettled pair asks GitHub, and no lookup before this does.
+      assert.strictEqual(targets.length, row.resolved === undefined ? 2 : 0);
+      assert.strictEqual(
+        yield* provider.createsChangeRequestsIn!({ ...input, repository: "me/web" }),
+        row.resolved === separate,
+      );
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
+  });
+});

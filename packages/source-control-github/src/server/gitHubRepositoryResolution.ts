@@ -21,6 +21,51 @@ export function parseFetchRemotes(
     .map((match) => ({ name: match[1]!, url: match[2]! }));
 }
 
+function repositoryOfRemote(url: string): GitHubRepositoryLocator | null {
+  const [normalizedHost, owner, name, ...rest] = normalizeGitRemoteUrl(url).split("/");
+  const host =
+    normalizedHost && isSshRemoteUrl(url)
+      ? (apiHostForSshAlias(normalizedHost) ?? normalizedHost)
+      : normalizedHost;
+  return host && owner && name && rest.length === 0 ? { host, owner, name } : null;
+}
+
+/** Git config of a remote whose repository GitHub placed outside the named one's fork network. */
+export const SEPARATE_NETWORK_KEY = "t3-separate-network-from";
+
+/**
+ * The repository of `headRemote` when it is another one than `pick`, which gh chose by remote
+ * name alone. `recorded` says GitHub has already placed the two in separate fork networks, where
+ * a head in one can never open a pull request in the other. Null when `gh repo set-default`
+ * chose, which stands.
+ */
+export function headRepositoryApartFrom(input: {
+  readonly remotes: string;
+  readonly resolved: string;
+  readonly headRemote: string;
+  readonly pick: GitHubRepositoryLocator;
+}): { readonly locator: GitHubRepositoryLocator; readonly recorded: boolean } | null {
+  const config = input.resolved.split("\n").map((line) => line.trim().split(/\s+/u));
+  if (config.some(([key]) => key?.endsWith(".gh-resolved"))) return null;
+  const url = parseFetchRemotes(input.remotes).find(({ name }) => name === input.headRemote)?.url;
+  const head = url === undefined ? null : repositoryOfRemote(url);
+  const picked = `${input.pick.owner}/${input.pick.name}`.toLowerCase();
+  if (
+    head === null ||
+    head.host !== input.pick.host ||
+    `${head.owner}/${head.name}`.toLowerCase() === picked
+  ) {
+    return null;
+  }
+  return {
+    locator: head,
+    recorded: config.some(
+      ([key, value]) =>
+        key === `remote.${input.headRemote}.${SEPARATE_NETWORK_KEY}` && value === picked,
+    ),
+  };
+}
+
 /** gh priority: marked default, upstream/github/origin, sole remote. Null if ambiguous. */
 export function selectGitHubBaseRepository(input: {
   readonly remotes: string;
@@ -30,13 +75,9 @@ export function selectGitHubBaseRepository(input: {
   const host = input.host.toLowerCase();
   const repositories = new Map<string, { readonly owner: string; readonly name: string }>();
   for (const remote of parseFetchRemotes(input.remotes)) {
-    const [normalizedHost, owner, name, ...rest] = normalizeGitRemoteUrl(remote.url).split("/");
-    const remoteHost =
-      normalizedHost && isSshRemoteUrl(remote.url)
-        ? (apiHostForSshAlias(normalizedHost) ?? normalizedHost)
-        : normalizedHost;
-    if (remoteHost !== host || !owner || !name || rest.length > 0) return null;
-    repositories.set(remote.name, { owner, name });
+    const repository = repositoryOfRemote(remote.url);
+    if (repository === null || repository.host !== host) return null;
+    repositories.set(remote.name, { owner: repository.owner, name: repository.name });
   }
   const marks = input.resolved
     .split("\n")

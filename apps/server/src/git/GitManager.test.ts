@@ -4973,6 +4973,62 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("opens the PR in origin once the host learns upstream is another project", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["remote", "add", "upstream", "git@github.com:acme/template.git"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/own"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "own.txt"), "own\n");
+      yield* runGit(repoDir, ["add", "own.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Own commit"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/own"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "git@github.com:octocat/web.git",
+        originDir,
+      );
+
+      const { service } = createFakeSourceControlProvider({ prListSequence: [[], [], [], []] });
+      let target = "acme/template";
+      const attempts: Array<string> = [];
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...service,
+          createsChangeRequestsIn: ({ repository }) => Effect.succeed(repository === target),
+          retargetChangeRequests: ({ headRemoteName }) =>
+            Effect.sync(() => {
+              target = "octocat/web";
+              return headRemoteName === "origin";
+            }),
+          createChangeRequest: (input) => {
+            attempts.push(`${input.headRemoteName} ${input.headSelector} in ${target}`);
+            return target === "octocat/web"
+              ? service.createChangeRequest(input)
+              : Effect.fail(
+                  new SourceControlProviderFailure({
+                    provider: service.kind,
+                    operation: "createChangeRequest",
+                    cwd: input.cwd,
+                    detail: "Validation Failed; head invalid",
+                  }),
+                );
+          },
+        },
+      });
+      const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+
+      expect(result.pr.status).toBe("created");
+      expect(attempts).toEqual([
+        "origin octocat:feature/own in acme/template",
+        "origin feature/own in octocat/web",
+      ]);
+    }),
+  );
+
   it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
