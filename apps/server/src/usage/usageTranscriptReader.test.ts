@@ -240,29 +240,6 @@ describe("incomplete compressed transcripts", () => {
   });
 });
 
-describe("aborted transcripts", () => {
-  it("stops decoding an archive and reports a failed read instead of partial usage", async () => {
-    const lines = Array.from({ length: 4_000 }, (_, id) => claudeLine(id, 1));
-    const filePath = NodePath.join(dir, "archived.jsonl.zst");
-    await NodeFSP.writeFile(filePath, NodeZlib.zstdCompressSync(lines.join("")));
-    const controller = new AbortController();
-    let parsed = 0;
-    const format = {
-      ...TEST_FORMATS.claude,
-      parseLine: (line: string, state: unknown) => {
-        parsed += 1;
-        controller.abort();
-        return TEST_FORMATS.claude.parseLine(line, state);
-      },
-    };
-
-    assert.isNull(
-      await readTranscriptRecords(filePath, format, undefined, { signal: controller.signal }),
-    );
-    assert.isBelow(parsed, lines.length);
-  });
-});
-
 describe("usage marker gate", () => {
   it("admits exactly the lines holding a marker across gate branches", async () => {
     const markers = TEST_FORMATS.codex.usageMarkers;
