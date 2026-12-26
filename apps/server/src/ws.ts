@@ -3269,6 +3269,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
         | DocumentText.DocumentText
+        | PullRequestService.PullRequestService
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -3521,6 +3522,21 @@ const layerWsRpc = (
                 ),
                 Effect.orElseSucceed(() => null),
               );
+        // Pull request list rows and older thread links name a GitHub proxy, newer links github.com.
+        const threadLinkKeys = Effect.fn("ws.threadLinkKeys")(function* (
+          reference: PullRequestRef,
+        ) {
+          const key = yield* resolvePullRequestSyncKey(reference);
+          if (key === null) return [];
+          const host =
+            (yield* pullRequests.publicHost(reference.projectId, key)) ??
+            (yield* pullRequests.proxyHost(reference.projectId, key));
+          return host === null ? [key] : [key, { ...key, host }];
+        });
+        const requestPullRequestSync = (reference: PullRequestRef) =>
+          threadLinkKeys(reference).pipe(
+            Effect.flatMap(Effect.forEach(pullRequestSync.requestSync, { discard: true })),
+          );
         const usage = yield* UsageService.UsageService;
         const wrapped = yield* WrappedService.WrappedService;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -4528,11 +4544,11 @@ const layerWsRpc = (
           [WS_METHODS.pullRequestsStack]: (input) =>
             withPullRequestViewer(input, pullRequests.stack(input)),
           [WS_METHODS.pullRequestsLinkedThreads]: (input) =>
-            resolvePullRequestSyncKey(input).pipe(
-              Effect.flatMap((key) =>
-                key === null
+            threadLinkKeys(input).pipe(
+              Effect.flatMap(([key, ...aliases]) =>
+                key === undefined
                   ? Effect.succeed({ threads: [] })
-                  : listLinkedPullRequestThreads(key).pipe(
+                  : listLinkedPullRequestThreads(key, ...aliases).pipe(
                       Effect.provideService(SqlClient.SqlClient, sql),
                     ),
               ),
@@ -4587,13 +4603,7 @@ const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.setFilesViewed(input)),
           [WS_METHODS.pullRequestsRunAction]: (input) =>
             withPullRequestViewer(input, pullRequests.runAction(input)).pipe(
-              Effect.tap(() =>
-                resolvePullRequestSyncKey(input).pipe(
-                  Effect.flatMap((key) =>
-                    key === null ? Effect.void : pullRequestSync.requestSync(key),
-                  ),
-                ),
-              ),
+              Effect.tap(() => requestPullRequestSync(input)),
             ),
           [WS_METHODS.pullRequestsUpdate]: (input) =>
             withPullRequestViewer(input, pullRequests.update(input)),
@@ -4617,11 +4627,7 @@ const layerWsRpc = (
                 Effect.andThen(
                   input.reference === undefined || input.filesViewedOnly === true
                     ? Effect.void
-                    : resolvePullRequestSyncKey(input.reference).pipe(
-                        Effect.flatMap((key) =>
-                          key === null ? Effect.void : pullRequestSync.requestSync(key),
-                        ),
-                      ),
+                    : requestPullRequestSync(input.reference),
                 ),
               ),
           [WS_METHODS.pullRequestsSubscribeRefreshes]: (input) =>

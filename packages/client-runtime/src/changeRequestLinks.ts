@@ -3,7 +3,11 @@ import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
-import type { ChangeRequestLink } from "@t3tools/source-control-core/shared/definition";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import {
+  isChangeRequestInProjectRepository,
+  type ChangeRequestLink,
+} from "@t3tools/source-control-core/shared/definition";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
@@ -27,6 +31,27 @@ export function findProjectForChangeRequest<Project extends ChangeRequestProject
   });
 }
 
+/**
+ * Whether the project may reach the link's repository through a proxy. Only the server can tell a
+ * proxy from an Enterprise server with a same-named repository, and it reads the link for either.
+ */
+function mayProxyChangeRequest(project: ChangeRequestProject, link: ChangeRequestLink): boolean {
+  const identity = project.repositoryIdentity;
+  if (identity?.provider === undefined || isSshRemoteUrl(identity.locator.remoteUrl)) return false;
+  const definition = sourceControlClients.get(identity.provider);
+  const { host, repository, number } = link;
+  return (
+    definition.readsPublicHostWithoutCheckout === true &&
+    definition.publicHost === (link.authority ?? host).toLowerCase() &&
+    // Without the link's authority, which can't match a remote that names the proxy.
+    isChangeRequestInProjectRepository(definition.publicHost, identity, {
+      host,
+      repository,
+      number,
+    })
+  );
+}
+
 /** Prefers the project checked out from the link's repository, else lends any project on its host. */
 export function findProjectOnChangeRequestHost<Project extends ChangeRequestProject>(
   projects: ReadonlyArray<Project>,
@@ -34,6 +59,7 @@ export function findProjectOnChangeRequestHost<Project extends ChangeRequestProj
 ): Project | undefined {
   return (
     findProjectForChangeRequest(projects, link) ??
+    projects.find((project) => mayProxyChangeRequest(project, link)) ??
     projects.find((project) => {
       const identity = project.repositoryIdentity;
       return (
@@ -88,6 +114,7 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
   );
   const project =
     findProjectForChangeRequest(candidates, link) ??
+    candidates.find((candidate) => mayProxyChangeRequest(candidate, link)) ??
     (lendHostProject
       ? (findProjectOnChangeRequestHost(candidates, link) ??
         // A folder of several repositories has no remote of its own; the server reads its
@@ -127,6 +154,7 @@ export function resolvePullRequestPreviewTarget({
   const ownProject = findProjectForChangeRequest(candidates, parsed);
   const project =
     ownProject ??
+    candidates.find((candidate) => mayProxyChangeRequest(candidate, parsed)) ??
     (lendHostProject ? findProjectOnChangeRequestHost(candidates, parsed) : undefined) ??
     candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity);
   if (project === undefined) return null;

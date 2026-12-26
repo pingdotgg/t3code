@@ -315,6 +315,8 @@ export interface SourceControlDefinition {
   readonly changeRequest: ChangeRequestTerminology;
   readonly repositoryPathHint: string;
   readonly publicHost: string | null;
+  /** Set where the server adapter's `readsPublicHostWithoutCheckout` is, and a proxy may be used. */
+  readonly readsPublicHostWithoutCheckout?: boolean;
   readonly publishDescription: string;
   readonly publishHost: (signedInHost: string | null) => string | null;
   readonly newRepositoryOwner: (account: string | null) => { readonly owner: string | null } | null;

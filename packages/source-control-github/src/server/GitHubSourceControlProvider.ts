@@ -803,12 +803,71 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const readRepository = Effect.fn("GitHubSourceControlProvider.readRepository")(function* (
+    locator: GitHubRepositoryLocator,
+  ) {
+    const response = yield* asAccountOf(
+      locator,
+      api
+        .rest({
+          host: locator.host,
+          operation: "getRepository",
+          path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}`,
+          allowReserve: true,
+        })
+        .pipe(
+          Effect.mapError((error) => {
+            const failed = fromGitHubApiError(error, REPOSITORY_NOT_FOUND);
+            // Server errors are temporary. Taken as an answer, one would rule out a GitHub proxy.
+            return error._tag === "GitHubApiResponseError" && error.status >= 500
+              ? failure(failed.detail, error, "unreachable")
+              : failed;
+          }),
+        ),
+    );
+    const decoded = decodeRawRepository(response.body);
+    if (Result.isFailure(decoded)) {
+      return yield* failure("GitHub returned an invalid repository.", decoded.failure);
+    }
+    return decoded.success;
+  });
+
+  /** The repository a reference names, on the host the checkout reaches it through. */
+  const repositoryOf = Effect.fn("GitHubSourceControlProvider.repositoryOf")(function* (
+    input: Parameters<typeof resolveRepository>[0],
+    reference: ReturnType<typeof parsePullRequestReference>,
+  ) {
+    if (reference.kind !== "url") return yield* resolveRepository(input);
+    const named = reference.locator;
+    const host = input.host ?? contextHost(input.context);
+    if (host === undefined || host === named.host) return named;
+    // As in `PullRequestService`, only an HTTP(S) remote can be a proxy.
+    if (isSshRemoteUrl(input.context?.remoteUrl ?? "")) return named;
+    const own = yield* resolveRepository(input).pipe(Effect.orElseSucceed(() => named));
+    if (
+      own.host === named.host ||
+      `${own.owner}/${own.name}`.toLowerCase() !== `${named.owner}/${named.name}`.toLowerCase()
+    ) {
+      return named;
+    }
+    // A GitHub proxy answers with GitHub's address, and an Enterprise server with its own.
+    return yield* readRepository(own).pipe(
+      Effect.map(({ html_url }) => (URL.parse(html_url)?.host === named.host ? own : named)),
+      // Trying `named` during a proxy's outage would report a missing credential instead.
+      Effect.catchIf(
+        ({ reason }) => reason !== "unreachable" && reason !== "rate-limited",
+        () => Effect.succeed(named),
+      ),
+    );
+  });
+
   const readPullRequest = Effect.fn("GitHubSourceControlProvider.readPullRequest")(
     function* (input: {
       readonly cwd: string;
       readonly reference: string;
       readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
       readonly host?: string | undefined;
+      readonly repository?: GitHubRepositoryLocator;
     }) {
       const parsed = parsePullRequestReference(input.reference);
       if (parsed.kind === "branch") {
@@ -828,7 +887,7 @@ export const make = Effect.gen(function* () {
         if (found === undefined) return yield* notFound("No pull request has this head branch.");
         return found;
       }
-      const locator = parsed.kind === "url" ? parsed.locator : yield* resolveRepository(input);
+      const locator = input.repository ?? (yield* repositoryOf(input, parsed));
       const decodeDetail = "GitHub returned an invalid pull request.";
       const result = yield* asAccountOf(
         locator,
@@ -850,28 +909,6 @@ export const make = Effect.gen(function* () {
       return record;
     },
   );
-
-  const readRepository = Effect.fn("GitHubSourceControlProvider.readRepository")(function* (
-    locator: GitHubRepositoryLocator,
-  ) {
-    const response = yield* asAccountOf(
-      locator,
-      rest(
-        {
-          host: locator.host,
-          operation: "getRepository",
-          path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}`,
-          allowReserve: true,
-        },
-        REPOSITORY_NOT_FOUND,
-      ),
-    );
-    const decoded = decodeRawRepository(response.body);
-    if (Result.isFailure(decoded)) {
-      return yield* failure("GitHub returned an invalid repository.", decoded.failure);
-    }
-    return decoded.success;
-  });
 
   // GitHub serves a renamed repository under its old name too, with the same id.
   const repositoryIds = yield* Cache.makeWith(
@@ -940,8 +977,8 @@ export const make = Effect.gen(function* () {
       readonly context?: SourceControlProvider.SourceControlProviderContext;
     }) {
       const reference = parsePullRequestReference(input.reference);
-      const pullRequest = yield* readPullRequest(input);
-      const base = reference.kind === "url" ? reference.locator : yield* resolveRepository(input);
+      const base = yield* repositoryOf(input, reference);
+      const pullRequest = yield* readPullRequest({ ...input, repository: base });
       const baseNameWithOwner = `${base.owner}/${base.name}`.toLowerCase();
       const headNameWithOwner = pullRequest.headRepositoryNameWithOwner ?? null;
       const isCrossRepository =

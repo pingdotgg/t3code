@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -83,6 +84,8 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import {
   type SourceControlProviderInfo,
+  type SourceControlFailureReason,
+  SourceControlProviderError,
   SourceControlProviderKind,
 } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
@@ -161,7 +164,14 @@ const DIFF_SWEEP_INTERVAL = Duration.minutes(1);
 const VIEWER_CACHE_TTL = Duration.minutes(10);
 const STALE_DETAIL_WINDOW = Duration.minutes(10);
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
+const PUBLIC_HOST_FAILURE_TTL = Duration.seconds(10);
+const PUBLIC_HOST_WAIT = Duration.seconds(3);
 const LIST_CACHE_CAPACITY = 64;
+const PUBLIC_HOST_CACHE_CAPACITY = 512;
+const TRANSIENT_LOOKUP_FAILURES = new Set<SourceControlFailureReason>([
+  "unreachable",
+  "rate-limited",
+]);
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
 const DIFF_CACHE_CAPACITY = 128;
@@ -312,6 +322,16 @@ export class PullRequestService extends Context.Service<
     readonly addressedProject: (
       projectId: ProjectId,
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
+    /** The host a project's repository is public on, when `named` has the host of a proxy to it. */
+    readonly publicHost: (
+      projectId: ProjectId,
+      named: Pick<ThreadPullRequestKey, "host" | "repository">,
+    ) => Effect.Effect<string | null>;
+    /** The reverse of `publicHost`: the project's proxy to a repository on a public host. */
+    readonly proxyHost: (
+      projectId: ProjectId,
+      named: Pick<ThreadPullRequestKey, "host" | "repository">,
+    ) => Effect.Effect<string | null>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
       mode?: "conversation",
@@ -1434,6 +1454,115 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const scope = yield* Effect.scope;
+  /**
+   * The public host a repository's own pages are on, when it is not the one serving the API: a
+   * GitHub proxy says github.com, while an Enterprise server names itself. Null for the latter.
+   */
+  const publicHosts = yield* Cache.makeWith(
+    (key: string) => {
+      const [kind, host, repository, cwd] = JSON.parse(key) as [
+        SourceControlProviderKind,
+        string,
+        string,
+        string,
+      ];
+      return sourceControlProviders.get(kind).pipe(
+        Effect.flatMap((provider) => provider.getRepositoryCloneUrls({ cwd, repository, host })),
+        Effect.map(({ url }) => {
+          const named = URL.parse(url)?.host.toLowerCase();
+          return named !== undefined &&
+            named !== host &&
+            sourceControlDefinitions.findByPublicHost(named)?.kind === kind
+            ? named
+            : null;
+        }),
+        Effect.tapError(({ reason }) =>
+          Effect.logWarning("could not read a repository's public address", {
+            host,
+            repository,
+            reason,
+          }),
+        ),
+      );
+    },
+    {
+      capacity: PUBLIC_HOST_CACHE_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : PUBLIC_HOST_FAILURE_TTL),
+    },
+  );
+  // Asked on the first pull request call that needs it, never while projects are only listed.
+  const askPublicHost = (project: SupportedProject) =>
+    project.api.readsPublicHostWithoutCheckout !== true ||
+    sourceControlDefinitions.findByPublicHost(project.host) !== undefined ||
+    isSshRemoteUrl(project.project.repositoryIdentity?.locator.remoteUrl ?? "")
+      ? Effect.succeed(null)
+      : Cache.get(
+          publicHosts,
+          JSON.stringify([
+            project.kind,
+            project.host,
+            project.repository,
+            project.project.workspaceRoot,
+          ]),
+        );
+  /** `askPublicHost` for a caller someone waits on. */
+  const readPublicHost = (project: SupportedProject) =>
+    askPublicHost(project).pipe(
+      // The cache drops a lookup nobody awaits, and a slow proxy would then never be known.
+      Effect.forkIn(scope),
+      Effect.flatMap(Fiber.join),
+      Effect.timeoutOrElse({
+        duration: PUBLIC_HOST_WAIT,
+        orElse: () =>
+          Effect.fail(
+            new SourceControlProviderError({
+              provider: project.kind,
+              operation: "getRepositoryCloneUrls",
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              reason: "unreachable",
+              detail: `${project.host} did not answer in time.`,
+            }),
+          ),
+      }),
+    );
+  const publicHostOf = (project: SupportedProject): Effect.Effect<string | null> =>
+    readPublicHost(project).pipe(Effect.orElseSucceed(() => null));
+
+  /** The project among `candidates` that is a proxy to `host`, if any. */
+  const proxyTo = Effect.fn("PullRequestService.proxyTo")(function* (
+    host: string,
+    candidates: ReadonlyArray<SupportedProject>,
+  ) {
+    let unanswered: PullRequestOperationError | undefined;
+    for (const candidate of candidates) {
+      const named = yield* readPublicHost(candidate).pipe(
+        Effect.catch((error) => {
+          // Reading `host` during a proxy's outage could report a missing credential, which callers
+          // take as lasting. Any other failure must not keep an Enterprise project from `host`.
+          if (error.reason !== undefined && TRANSIENT_LOOKUP_FAILURES.has(error.reason)) {
+            unanswered ??= new PullRequestOperationError({
+              operation: "resolveRepository",
+              detail: `Could not ask ${candidate.host} whether it is a proxy to ${host}. Try again shortly.`,
+              // Watches end after repeated failures unless this names one that passes.
+              cause: new PullRequestProviderError({
+                provider: candidate.kind,
+                operation: "resolveRepository",
+                reason: error.reason === "rate-limited" ? "rate-limited" : "failed",
+                detail: error.detail,
+                cause: error,
+              }),
+            });
+          }
+          return Effect.succeed(null);
+        }),
+      );
+      if (named === host) return candidate;
+    }
+    return unanswered === undefined ? undefined : yield* unanswered;
+  });
+
   // Azure derives organization from the checkout; require the matching repository.
   const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
@@ -1458,12 +1587,18 @@ const make = Effect.gen(function* () {
             }),
           );
         }
+        const publicKind = sourceControlDefinitions.findByPublicHost(host)?.kind;
+        const sameNamed = supported.filter(
+          (candidate) =>
+            candidate.kind === publicKind &&
+            candidate.repository.toLowerCase() === repository.toLowerCase(),
+        );
         const referenceKey = `${host}/${repository}`.toLowerCase();
         const repositoryKey = sourceControlDefinitions.canonicalRepositoryKey(referenceKey);
         // A host that spells one repository several ways (Azure's SSH and legacy clone hosts)
         // can differ from the browser URL's host. Compare the complete repository identity
         // before narrowing those checkouts by host.
-        return listWorkspaceProjects(
+        const elsewhere = listWorkspaceProjects(
           sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host },
         ).pipe(
           Effect.flatMap(({ supported }) => {
@@ -1539,6 +1674,9 @@ const make = Effect.gen(function* () {
                 });
           }),
         );
+        return Effect.gen(function* () {
+          return (yield* proxyTo(host, sameNamed)) ?? (yield* elsewhere);
+        });
       }),
     );
 
@@ -1580,6 +1718,39 @@ const make = Effect.gen(function* () {
           : { ...own.project, repositoryIdentity: { ...identity, provider: own.kind } };
       }),
     );
+
+  const publicHostBy =
+    (ask: typeof askPublicHost): PullRequestService["Service"]["publicHost"] =>
+    (projectId, named) =>
+      sourceControlDefinitions.findByPublicHost(named.host) !== undefined
+        ? Effect.succeed(null)
+        : listWorkspaceProjects({ projectId }).pipe(
+            Effect.flatMap(({ supported }) => {
+              const own = supported.find(
+                (candidate) =>
+                  candidate.host === named.host &&
+                  candidate.repository.toLowerCase() === named.repository.toLowerCase(),
+              );
+              return own === undefined ? Effect.succeed(null) : ask(own);
+            }),
+            Effect.orElseSucceed(() => null),
+          );
+  const publicHost = publicHostBy(readPublicHost);
+  const proxyHost: PullRequestService["Service"]["proxyHost"] = (projectId, named) =>
+    sourceControlDefinitions.findByPublicHost(named.host) === undefined
+      ? Effect.succeed(null)
+      : listWorkspaceProjects({ projectId }).pipe(
+          Effect.flatMap(({ supported }) =>
+            proxyTo(
+              named.host,
+              supported.filter(
+                ({ repository }) => repository.toLowerCase() === named.repository.toLowerCase(),
+              ),
+            ),
+          ),
+          Effect.map((proxy) => proxy?.host ?? null),
+          Effect.orElseSucceed(() => null),
+        );
 
   const changes: PullRequestService["Service"]["changes"] = (input) =>
     requireProject(input).pipe(
@@ -2730,7 +2901,6 @@ const make = Effect.gen(function* () {
     );
 
   const context = yield* Effect.context<never>();
-  const scope = yield* Effect.scope;
   const runFork = Effect.runForkWith(context);
 
   // Refuse failed viewer lookups; unnamed fallbacks hide marks and orphan subsequent writes.
@@ -4251,6 +4421,22 @@ const make = Effect.gen(function* () {
   });
   const shouldReplaceHeldSummary = (key: string, next: PullRequestSummary) =>
     supersedesReading(lastGoodSummary.peek(key), next);
+  const publishStateChange = Effect.fn("PullRequestService.publishStateChange")(function* (
+    ref: PullRequestRef & { readonly host: string },
+  ) {
+    const { repository, number } = ref;
+    yield* PubSub.publish(stateChanges, { host: ref.host, repository, number });
+    // Links name a proxied pull request by its public host. A read does not wait to learn it.
+    runFork(
+      publicHostBy(askPublicHost)(ref.projectId, ref).pipe(
+        Effect.flatMap((host) =>
+          host === null
+            ? Effect.void
+            : PubSub.publish(stateChanges, { host, repository, number }).pipe(Effect.asVoid),
+        ),
+      ),
+    );
+  });
   // Keep newest detail states across epochs/credentials; summary reads would mask subsequent detail changes.
   const detailStates = new Map<string, PullRequestReading>();
   const noteDetailReading = (ref: PullRequestRef, next: PullRequestSummary) =>
@@ -4271,11 +4457,7 @@ const make = Effect.gen(function* () {
       });
       return (current?.state !== next.state || current?.isDraft !== next.isDraft) &&
         ref.host !== undefined
-        ? PubSub.publish(stateChanges, {
-            host: ref.host,
-            repository: ref.repository,
-            number: ref.number,
-          })
+        ? publishStateChange({ ...ref, host: ref.host })
         : Effect.void;
     });
   // Keep routed reports separate; unverified reports must not outrank this environment's reads.
@@ -4311,11 +4493,7 @@ const make = Effect.gen(function* () {
           reportedStates.set(scope, { state, isDraft, atMs: nowMs });
           return ref.host === undefined
             ? Effect.void
-            : PubSub.publish(stateChanges, {
-                host: ref.host,
-                repository: ref.repository,
-                number: ref.number,
-              });
+            : publishStateChange({ ...ref, host: ref.host });
         }),
       ),
     );
@@ -4788,6 +4966,9 @@ const make = Effect.gen(function* () {
     if (primaryRepoRefScope !== null) {
       invalidatedRepoRefScopes.add(primaryRepoRefScope);
     }
+    // Links and direct checkouts name a proxied repository by its public host.
+    const linkedHost = project === undefined ? null : yield* publicHostOf(project);
+    if (linkedHost !== null) addRepository(linkedHost, ref.repository);
     for (const repo of repositories) {
       const aliasRef = { host: repo.host, repository: repo.repository, number: ref.number };
       const aliasScope = repoRefScope(aliasRef);
@@ -5400,6 +5581,8 @@ const make = Effect.gen(function* () {
     changes,
     servesProject,
     addressedProject,
+    publicHost,
+    proxyHost,
     preview: credentialCached(preview),
     threadComments,
     diff: credentialCached(diff),
