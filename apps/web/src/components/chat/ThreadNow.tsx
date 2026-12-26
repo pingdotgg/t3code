@@ -1,4 +1,4 @@
-import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
+import { CircleAlertIcon } from "lucide-react";
 import {
   createContext,
   use,
@@ -130,7 +130,16 @@ export function ThreadSyncStatus({
       role={phase === "failed" ? "alert" : "status"}
       data-composer-sync-status={phase}
     >
-      {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
+      {phase === "failed" ? (
+        <CircleAlertIcon aria-hidden />
+      ) : (
+        <span aria-hidden className="h-1 w-12 shrink-0 overflow-hidden rounded-full bg-primary/15">
+          <span
+            className="preview-loading-progress block h-full origin-left rounded-full bg-primary"
+            data-loading="true"
+          />
+        </span>
+      )}
       {loadError === null ? (
         <span className="truncate">{threadSyncLabel(phase, m)}</span>
       ) : (

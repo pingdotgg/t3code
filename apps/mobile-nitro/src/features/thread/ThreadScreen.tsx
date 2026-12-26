@@ -90,12 +90,14 @@ import {
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
+  AnimationCurve,
   ListDataSource,
   List,
   type ListItem,
   type ListRenderers,
   Text,
   View,
+  type ViewRef,
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
@@ -299,7 +301,6 @@ const sameEntryRow = (
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
-  left.data.dimmed === right.data.dimmed &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
 const sameHistoryRow = (
@@ -1443,7 +1444,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
-          syncingMessages={syncingMessages}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
@@ -1454,6 +1454,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           contentSidesLeft={contentSides.left}
           contentSidesRight={contentSides.right}
         />
+        {focused && syncingMessages ? (
+          <ThreadSyncProgress left={contentSides.left} width={contentSides.contentWidth} />
+        ) : null}
         {inspectorPreview === undefined && serverBrowserEnabled ? (
           <ThreadBrowserFloat
             environmentId={environmentId}
@@ -1534,12 +1537,39 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   );
 }
 
+function ThreadSyncProgress({ left, width }: { readonly left: number; readonly width: number }) {
+  const theme = useTheme();
+  const { top } = useSafeArea("top");
+  const ref = useRef<ViewRef | null>(null);
+
+  useEffect(() => {
+    const bar = ref.current;
+    if (!bar || width <= 0) return;
+    bar.setTranslation(0, 0, 0);
+    bar.animate(1.2, AnimationCurve.EaseOut, () => {
+      bar.setTranslation(width / 3, 0, 0);
+    });
+  }, [width]);
+
+  return (
+    <View
+      layout={{ position: "absolute", top, left, width, height: 3 }}
+      style={{ background: theme.borderSubtle }}
+    >
+      <View
+        ref={ref}
+        layout={{ width: width / 3, height: 3 }}
+        style={{ background: theme.primary }}
+      />
+    </View>
+  );
+}
+
 interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
-  readonly syncingMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
@@ -1563,7 +1593,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     guestShare,
     shellPreparing,
     hasWorktree,
-    syncingMessages,
     latestRun,
     runlessWorkStartedAt,
     activeWorkStartedAt,
@@ -1832,7 +1861,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           ...(continuesSteer ? { continuesSteer } : {}),
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
-          dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -2112,7 +2140,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
-    syncingMessages,
     theme,
     threadId,
     threadKey,

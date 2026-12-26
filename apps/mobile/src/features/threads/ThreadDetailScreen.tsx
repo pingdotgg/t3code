@@ -153,6 +153,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 import { useBarOverlap } from "../../components/ui/useBarInset";
+import { Progress } from "../../components/ui/Progress";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -298,8 +299,7 @@ export interface ThreadDetailScreenProps {
   readonly onCloseBackground?: (() => void) | undefined;
   readonly onOpenAgentsInspector?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
-  /** The thread's cached messages are checking in; see `ThreadFeedProps.syncing`. */
-  readonly syncing?: boolean;
+  readonly syncProgressLabel?: string | null;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
   readonly environmentLabel: string | null;
@@ -1871,7 +1871,6 @@ function ThreadDetailBody(
     onEditPendingMessage:
       isProviderSubagent || pendingMessageEditBlocked ? null : handleEditPendingMessage,
     contentPresentation: props.contentPresentation,
-    syncing: props.syncing,
     threadTitle: props.selectedThread.title,
     latestRun: props.activityRun,
     activeWorkStartedAt: props.activeWorkStartedAt,
@@ -1968,6 +1967,15 @@ function ThreadDetailBody(
         <View className="flex-1" />
       )}
 
+      {props.syncProgressLabel ? (
+        <View
+          pointerEvents="none"
+          className="absolute inset-x-0"
+          style={{ top: navigationHeaderHeight }}
+        >
+          <Progress label={props.syncProgressLabel} />
+        </View>
+      ) : null}
       {showContent ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}

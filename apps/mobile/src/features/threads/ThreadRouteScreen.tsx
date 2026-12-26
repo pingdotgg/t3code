@@ -1693,7 +1693,7 @@ function ThreadRouteContent(
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
-        syncing={syncingMessages}
+        syncProgressLabel={delayedConnectionLabel === null && !syncError ? delayedSyncLabel : null}
         screenTone={connectionTone(
           routeConnectionState,
           routeEnvironmentRuntime?.connectionAwaitingApproval === true,
