@@ -27,9 +27,17 @@ const PULL_REQUEST_NUMBER = /\(#(\d+)\)$/;
 const PULL_REQUEST_BODY_LIMIT = 300;
 const PULL_REQUEST_BATCH_SIZE = 40;
 const PULL_REQUEST_BATCH_CONCURRENCY = 3;
-const GITHUB_RETRIES = 3;
+const COMMAND_TIMEOUT = "30 seconds";
+const MULTI_PR_BATCH_RETRIES = 1;
+const SINGLE_PR_RETRIES = 2;
+const GITHUB_RETRIES = 2;
 const STDERR_SNIPPET_LIMIT = 500;
 const SUMMARY_MODEL = "gpt-6.1-terra";
+
+const AUTH_ERROR_PATTERN =
+  /\b(?:HTTP\s+40[13]|Bad credentials|FORBIDDEN|UNAUTHORIZED|Resource not accessible)\b/i;
+const RATE_LIMIT_PATTERN = /\b(?:HTTP\s+429|RATE_LIMITED|rate limit)\b/i;
+const GLOBAL_GRAPHQL_ERROR_TYPES = new Set(["FORBIDDEN", "UNAUTHORIZED", "RATE_LIMITED"]);
 
 const SUMMARY_INSTRUCTIONS = `Write up to 7 bullet points for the T3 Code update popover. Cover web, desktop, and server. Mobile has its own release notes.
 
@@ -78,10 +86,23 @@ const PullRequest = Schema.Struct({
 });
 export type PullRequest = typeof PullRequest.Type;
 
+const PullRequestQueryError = Schema.Struct({
+  type: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  path: Schema.optional(Schema.Array(Schema.Union([Schema.String, Schema.Number]))),
+});
+
 const PullRequestQueryResponse = Schema.Struct({
-  data: Schema.Struct({
-    repository: Schema.Record(Schema.String, Schema.NullOr(PullRequest)),
-  }),
+  data: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        repository: Schema.optional(
+          Schema.NullOr(Schema.Record(Schema.String, Schema.NullOr(PullRequest))),
+        ),
+      }),
+    ),
+  ),
+  errors: Schema.optional(Schema.Array(PullRequestQueryError)),
 });
 
 const GeneratedNotes = Schema.Struct({ body: Schema.String });
@@ -249,7 +270,7 @@ const runProcess = Effect.fn("generateReleaseNotes.runProcess")(function* (
       );
       return { stdout, stderr, exitCode };
     }),
-  );
+  ).pipe(Effect.timeout(COMMAND_TIMEOUT));
 });
 
 const runChecked = Effect.fn("generateReleaseNotes.runChecked")(function* (
@@ -290,20 +311,100 @@ const readCommits = Effect.fn("generateReleaseNotes.readCommits")(function* (
     });
 });
 
-const readPullRequestBatch = Effect.fn("generateReleaseNotes.readPullRequestBatch")(function* (
-  owner: string,
-  name: string,
+type BatchOutcome =
+  | { readonly _tag: "done" }
+  | { readonly _tag: "global"; readonly rateLimited: boolean; readonly reason: string }
+  | {
+      readonly _tag: "retry";
+      readonly remaining: ReadonlyArray<number>;
+      readonly reason: string;
+    };
+
+function aliasNumberFromPath(path: ReadonlyArray<string | number> | undefined): number | undefined {
+  for (const segment of path ?? []) {
+    if (typeof segment !== "string") continue;
+    const match = /^pr(\d+)$/.exec(segment);
+    if (match) return Number(match[1]);
+  }
+  return undefined;
+}
+
+function classifyPullRequestBatchResponse(
   batch: ReadonlyArray<number>,
-) {
-  const fields = batch
-    .map(
-      (number) =>
-        `pr${number}: pullRequest(number: ${number}) { body additions deletions changedFiles author { __typename login ... on User { name } } }`,
-    )
-    .join("\n");
-  const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`;
-  return yield* Effect.gen(function* () {
-    const { stdout, stderr, exitCode } = yield* runProcess("gh", [
+  result: { readonly stdout: string; readonly stderr: string; readonly exitCode: number },
+  pullRequests: Map<number, PullRequest>,
+): BatchOutcome {
+  // gh exits 1 on partial GraphQL errors (such as a deleted PR number) while still emitting JSON on stdout.
+  const decoded = decodePullRequestQueryResponse(result.stdout);
+  if (Option.isSome(decoded)) {
+    const repository = decoded.value.data?.repository ?? undefined;
+    if (repository) {
+      for (const [alias, pullRequest] of Object.entries(repository)) {
+        if (pullRequest) pullRequests.set(Number(alias.slice(2)), pullRequest);
+      }
+    }
+    const errors = decoded.value.errors ?? [];
+    for (const error of errors) {
+      const type = error.type ?? "";
+      const message = error.message ?? "";
+      if (type === "RATE_LIMITED" || RATE_LIMIT_PATTERN.test(message)) {
+        return { _tag: "global", rateLimited: true, reason: message || type };
+      }
+      if (GLOBAL_GRAPHQL_ERROR_TYPES.has(type) || AUTH_ERROR_PATTERN.test(message)) {
+        return { _tag: "global", rateLimited: false, reason: message || type };
+      }
+    }
+
+    const notFoundIds = new Set<number>();
+    const transientErrors: Array<string> = [];
+    for (const error of errors) {
+      if (error.type === "NOT_FOUND") {
+        const id = aliasNumberFromPath(error.path);
+        if (id !== undefined) notFoundIds.add(id);
+        continue;
+      }
+      transientErrors.push(error.message ?? error.type ?? "GraphQL error");
+    }
+
+    if (transientErrors.length === 0 && repository !== undefined) {
+      return { _tag: "done" };
+    }
+    const remaining = batch.filter((id) => !pullRequests.has(id) && !notFoundIds.has(id));
+    if (remaining.length === 0) return { _tag: "done" };
+    return {
+      _tag: "retry",
+      remaining,
+      reason: transientErrors.join("; ") || "missing GraphQL repository data",
+    };
+  }
+
+  const combined = `${result.stderr}\n${result.stdout.slice(0, STDERR_SNIPPET_LIMIT)}`;
+  const detail = result.stderr.trim() || result.stdout.slice(0, STDERR_SNIPPET_LIMIT).trim();
+  const reason = `gh api graphql exited with code ${String(result.exitCode)}${detail ? `: ${detail}` : ""}`;
+  if (RATE_LIMIT_PATTERN.test(combined)) {
+    return { _tag: "global", rateLimited: true, reason };
+  }
+  if (AUTH_ERROR_PATTERN.test(combined)) {
+    return { _tag: "global", rateLimited: false, reason };
+  }
+  return { _tag: "retry", remaining: batch, reason };
+}
+
+const executePullRequestBatch = Effect.fn("generateReleaseNotes.executePullRequestBatch")(
+  function* (
+    owner: string,
+    name: string,
+    batch: ReadonlyArray<number>,
+    pullRequests: Map<number, PullRequest>,
+  ): Effect.fn.Return<BatchOutcome, never, ChildProcessSpawner.ChildProcessSpawner> {
+    const fields = batch
+      .map(
+        (number) =>
+          `pr${number}: pullRequest(number: ${number}) { body additions deletions changedFiles author { __typename login ... on User { name } } }`,
+      )
+      .join("\n");
+    const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`;
+    return yield* runProcess("gh", [
       "api",
       "graphql",
       "-f",
@@ -312,56 +413,83 @@ const readPullRequestBatch = Effect.fn("generateReleaseNotes.readPullRequestBatc
       `owner=${owner}`,
       "-f",
       `name=${name}`,
-    ]);
-    // gh exits 1 when a single PR number in the batch does not exist, while still returning valid partial JSON.
-    const decoded = decodePullRequestQueryResponse(stdout);
-    if (Option.isSome(decoded)) return decoded.value.data.repository;
-    return yield* new CommandFailedError({
-      command: "gh api graphql",
-      exitCode,
-      stderr: stderr.slice(0, STDERR_SNIPPET_LIMIT),
-      stdoutSnippet: stdout.slice(0, STDERR_SNIPPET_LIMIT),
-    });
-  }).pipe(
-    Effect.retry({
-      schedule: Schedule.exponential("2 seconds"),
-      times: GITHUB_RETRIES,
-    }),
-  );
-});
-
-/** Retries heavy batches in smaller halves so a single GitHub GraphQL 502 never aborts the whole run. */
-function collectPullRequestBatch(
-  owner: string,
-  name: string,
-  batch: ReadonlyArray<number>,
-  pullRequests: Map<number, PullRequest>,
-): Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner> {
-  return readPullRequestBatch(owner, name, batch).pipe(
-    Effect.tap((repository) =>
-      Effect.sync(() => {
-        for (const [alias, pullRequest] of Object.entries(repository)) {
-          if (pullRequest) pullRequests.set(Number(alias.slice(2)), pullRequest);
+    ]).pipe(
+      Effect.map((result) => classifyPullRequestBatchResponse(batch, result, pullRequests)),
+      Effect.catch((error): Effect.Effect<BatchOutcome> => {
+        if (error._tag === "TimeoutError") {
+          return Effect.succeed({
+            _tag: "retry",
+            remaining: batch,
+            reason: `gh api graphql timed out after ${COMMAND_TIMEOUT}`,
+          });
         }
+        return Effect.succeed({ _tag: "global", rateLimited: false, reason: error.message });
       }),
-    ),
-    Effect.asVoid,
-    Effect.catch((error) => {
-      if (batch.length > 1) {
-        const mid = Math.ceil(batch.length / 2);
-        return Effect.logWarning(
-          `pull request batch (${batch.length} PRs) failed, splitting in half: ${error.message}`,
-        ).pipe(
-          Effect.andThen(collectPullRequestBatch(owner, name, batch.slice(0, mid), pullRequests)),
-          Effect.andThen(collectPullRequestBatch(owner, name, batch.slice(mid), pullRequests)),
-        );
+    );
+  },
+);
+
+/** Retries transient batch failures, narrows partial failures, and aborts on global auth or rate-limit errors. */
+const collectPullRequestBatch = Effect.fn("generateReleaseNotes.collectPullRequestBatch")(
+  function* (
+    owner: string,
+    name: string,
+    batch: ReadonlyArray<number>,
+    pullRequests: Map<number, PullRequest>,
+    state: { aborted: boolean },
+  ): Effect.fn.Return<void, never, ChildProcessSpawner.ChildProcessSpawner> {
+    if (state.aborted || batch.length === 0) return;
+
+    const maxRetries = batch.length > 1 ? MULTI_PR_BATCH_RETRIES : SINGLE_PR_RETRIES;
+    let lastReason = "";
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (state.aborted) return;
+      if (attempt > 0) {
+        yield* Effect.sleep(`${2 ** attempt} seconds`);
+        if (state.aborted) return;
       }
-      return Effect.logWarning(
-        `skipping PR #${String(batch[0])} after retries failed: ${error.message}`,
+      const outcome = yield* executePullRequestBatch(owner, name, batch, pullRequests);
+      if (outcome._tag === "done") return;
+
+      if (outcome._tag === "global") {
+        if (outcome.rateLimited && attempt === 0) {
+          lastReason = outcome.reason;
+          continue;
+        }
+        if (!state.aborted) {
+          state.aborted = true;
+          yield* Effect.logWarning(
+            `stopping pull request metadata fetches and falling back to commit subjects: ${outcome.reason}`,
+          );
+        }
+        return;
+      }
+
+      // Partial progress narrows the next attempt immediately instead of re-fetching solved PRs.
+      if (outcome.remaining.length < batch.length) {
+        yield* collectPullRequestBatch(owner, name, outcome.remaining, pullRequests, state);
+        return;
+      }
+      lastReason = outcome.reason;
+    }
+
+    if (state.aborted) return;
+    if (batch.length > 1) {
+      const mid = Math.ceil(batch.length / 2);
+      yield* Effect.logWarning(
+        `pull request batch (${batch.length} PRs) failed, splitting in half: ${lastReason}`,
       );
-    }),
-  );
-}
+      yield* collectPullRequestBatch(owner, name, batch.slice(0, mid), pullRequests, state);
+      yield* collectPullRequestBatch(owner, name, batch.slice(mid), pullRequests, state);
+      return;
+    }
+
+    yield* Effect.logWarning(
+      `skipping PR #${String(batch[0])} after retries failed: ${lastReason}`,
+    );
+  },
+);
 
 export const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests")(function* (
   repository: string,
@@ -373,9 +501,10 @@ export const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests
   for (let start = 0; start < numbers.length; start += PULL_REQUEST_BATCH_SIZE) {
     batches.push(numbers.slice(start, start + PULL_REQUEST_BATCH_SIZE));
   }
+  const state = { aborted: false };
   yield* Effect.forEach(
     batches,
-    (batch) => collectPullRequestBatch(owner, name, batch, pullRequests),
+    (batch) => collectPullRequestBatch(owner, name, batch, pullRequests, state),
     { concurrency: PULL_REQUEST_BATCH_CONCURRENCY, discard: true },
   );
   return pullRequests;
@@ -403,6 +532,12 @@ const readFullChangelog = Effect.fn("generateReleaseNotes.readFullChangelog")(fu
     Effect.retry({
       schedule: Schedule.exponential("2 seconds"),
       times: GITHUB_RETRIES,
+      while: (error) => {
+        if (error._tag === "TimeoutError") return true;
+        if (error._tag !== "CommandFailedError") return false;
+        const text = `${error.stderr}\n${error.stdoutSnippet}`;
+        return RATE_LIMIT_PATTERN.test(text) || !AUTH_ERROR_PATTERN.test(text);
+      },
     }),
   );
 });
@@ -434,10 +569,10 @@ const summarize = Effect.fn("generateReleaseNotes.summarize")(function* (input: 
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap((response) => response.json),
     Effect.flatMap(Schema.decodeUnknownEffect(SummaryResponse)),
-    Effect.timeout("2 minutes"),
+    Effect.timeout("3 minutes"),
     Effect.retry({
       schedule: Schedule.exponential("2 seconds"),
-      times: 2,
+      times: 1,
       while: (error) => {
         if (error._tag === "TimeoutError") return true;
         if (error._tag !== "HttpClientError") return false;
@@ -469,7 +604,6 @@ const command = Command.make(
   ({ repository, tag, ref, previousTag, version, output }) =>
     Effect.gen(function* () {
       const allCommits = yield* readCommits(previousTag, ref);
-      // The spawner ignores exit codes, so a failed git log shows up as an empty range.
       if (allCommits.length === 0) {
         return yield* new EmptyReleaseRangeError({ range: `${previousTag}..${ref}` });
       }

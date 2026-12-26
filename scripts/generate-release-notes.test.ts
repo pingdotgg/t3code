@@ -64,11 +64,12 @@ it("leaves mobile-only fixes out of the remaining count", () => {
 });
 
 it.effect(
-  "retries transient GraphQL failures, splits persistent batch timeouts, and keeps partial responses",
+  "retries transient 502s, splits persistent batch timeouts, and retries partial INTERNAL errors",
   () =>
     Effect.gen(function* () {
       const requestedBatches: Array<Array<number>> = [];
-      let singlePrFailures = 0;
+      let transientHalfFailures = 0;
+      let internalPr4Failures = 0;
 
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.sync(() => {
@@ -77,14 +78,14 @@ it.effect(
           const ids = [...queryArg.matchAll(/pr(\d+):/g)].map((match) => Number(match[1]));
           requestedBatches.push(ids);
 
-          // Simulate a batch that always 502s until split into smaller queries.
+          // Batch of 4 always 502s so it must retry once, then split into [1, 2] and [3, 4].
           if (ids.length > 2) {
             return makeHandle({ exitCode: 1, stderr: "gh: 502 Bad Gateway", stdout: "" });
           }
 
-          // Simulate one transient 502 on the first half before succeeding.
-          if (ids.includes(1) && singlePrFailures === 0) {
-            singlePrFailures++;
+          // First half fails once with HTML 502, then succeeds on retry without splitting.
+          if (ids.length === 2 && ids.includes(1) && transientHalfFailures === 0) {
+            transientHalfFailures++;
             return makeHandle({
               exitCode: 1,
               stderr: "gh: 502 Bad Gateway",
@@ -92,17 +93,28 @@ it.effect(
             });
           }
 
-          // Simulate a partial GraphQL response (exit code 1 because #3 does not exist).
-          const repository = Object.fromEntries(
-            ids.map((id) => [`pr${id}`, id === 3 ? null : samplePr(`PR ${id}`)]),
-          );
-          return makeHandle({
-            exitCode: ids.includes(3) ? 1 : 0,
-            stdout: JSON.stringify({ data: { repository } }),
-            stderr: ids.includes(3)
-              ? "gh: Could not resolve to a PullRequest with the number of 3."
-              : "",
-          });
+          // Second half returns NOT_FOUND for #3 and a transient INTERNAL error for #4 once.
+          if (ids.length === 2 && ids.includes(3)) {
+            internalPr4Failures++;
+            return makeHandle({
+              exitCode: 1,
+              stdout: JSON.stringify({
+                data: { repository: { pr3: null, pr4: null } },
+                errors: [
+                  {
+                    type: "NOT_FOUND",
+                    path: ["repository", "pr3"],
+                    message: "Could not resolve #3",
+                  },
+                  { type: "INTERNAL", path: ["repository", "pr4"], message: "Temporary failure" },
+                ],
+              }),
+              stderr: "gh: Temporary failure",
+            });
+          }
+
+          const repository = Object.fromEntries(ids.map((id) => [`pr${id}`, samplePr(`PR ${id}`)]));
+          return makeHandle({ exitCode: 0, stdout: JSON.stringify({ data: { repository } }) });
         }),
       );
 
@@ -121,7 +133,49 @@ it.effect(
       );
       assert.strictEqual(pullRequests.get(1)?.body, "PR 1");
       assert.strictEqual(pullRequests.get(4)?.body, "PR 4");
-      assert.isTrue(requestedBatches.some((batch) => batch.length === 4));
-      assert.isTrue(requestedBatches.some((batch) => batch.length === 2));
+      assert.strictEqual(internalPr4Failures, 1);
+      assert.deepStrictEqual(requestedBatches, [
+        [1, 2, 3, 4],
+        [1, 2, 3, 4],
+        [1, 2],
+        [1, 2],
+        [3, 4],
+        [4],
+      ]);
     }),
+);
+
+it.effect("stops immediately without splitting on global FORBIDDEN responses", () =>
+  Effect.gen(function* () {
+    const requestedBatches: Array<Array<number>> = [];
+
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.sync(() => {
+        const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+        const queryArg = args.find((arg) => arg.startsWith("query=")) ?? "";
+        const ids = [...queryArg.matchAll(/pr(\d+):/g)].map((match) => Number(match[1]));
+        requestedBatches.push(ids);
+        return makeHandle({
+          exitCode: 1,
+          stdout: JSON.stringify({
+            data: null,
+            errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }],
+          }),
+          stderr: "gh: Resource not accessible by integration",
+        });
+      }),
+    );
+
+    const clock = yield* Clock.Clock;
+    const pullRequests = yield* readPullRequests("pingdotgg/t3code", [1, 2, 3, 4]).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        sleep: () => Effect.void,
+      }),
+    );
+
+    assert.strictEqual(pullRequests.size, 0);
+    assert.deepStrictEqual(requestedBatches, [[1, 2, 3, 4]]);
+  }),
 );
