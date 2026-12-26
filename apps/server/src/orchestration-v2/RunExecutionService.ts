@@ -1235,6 +1235,8 @@ export const layer: Layer.Layer<
           ],
         } satisfies Parameters<typeof eventSink.writeWithEffects>[0];
         if (input.writeIfRunCurrent !== undefined) {
+          const interruptResultEventId =
+            persistedStatus === "failed" ? yield* allocateEventId() : undefined;
           const result = yield* eventSink.writeIfRunCurrent({
             threadId: input.run.threadId,
             runId: input.run.id,
@@ -1254,6 +1256,38 @@ export const layer: Layer.Layer<
                   },
                 }
               : {}),
+            // A failed terminal ends the run before the provider answers a pending Stop.
+            ...(interruptResultEventId === undefined
+              ? {}
+              : {
+                  answerInterruptRequest: {
+                    requestId: idAllocator.derive.runSignalTurnItem({
+                      runId: input.run.id,
+                      signal: "interrupt-request",
+                    }),
+                    resultId: idAllocator.derive.runSignalTurnItem({
+                      runId: input.run.id,
+                      signal: "interrupt-result",
+                    }),
+                    event: (reason) => ({
+                      id: interruptResultEventId,
+                      type: "turn-item.updated",
+                      threadId: input.run.threadId,
+                      runId: input.run.id,
+                      nodeId: input.rootNode.id,
+                      providerInstanceId: input.run.providerInstanceId,
+                      occurredAt: completedAt,
+                      payload: makeInterruptResultTurnItem({
+                        idAllocator,
+                        run: input.run,
+                        rootNode: input.rootNode,
+                        providerThread: input.providerThread,
+                        reason,
+                        completedAt,
+                      }),
+                    }),
+                  },
+                }),
             events: finalization.events,
             effects: finalization.effects,
             // A failed attempt can leave a steer waiting forever ahead of its checkpoint.

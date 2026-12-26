@@ -369,9 +369,6 @@ export const layerExecutor: Layer.Layer<
                           ...(request.keepDelegatedTasks === undefined
                             ? {}
                             : { keepDelegatedTasks: request.keepDelegatedTasks }),
-                          ...(request.stopReachedLiveRun === undefined
-                            ? {}
-                            : { stopReachedLiveRun: request.stopReachedLiveRun }),
                         }),
                 ),
                 Effect.mapError(

@@ -628,26 +628,32 @@ describe("Spec: Thread Stop & Held Queues", () => {
   });
 
   it.effect(
-    "[#66245] a provider's own failure while Stop is pending records the Stop's result",
+    "[#66245] a run that fails after its provider ignored Stop records the Stop's result",
     () => {
-      const t1 = Thread.ref("stop-then-provider-reports-failure");
-      const stopSignals = (p: { readonly turnItems: ReadonlyArray<{ readonly type: string }> }) =>
-        p.turnItems.flatMap((item) =>
-          item.type === "run_interrupt_request" || item.type === "run_interrupt_result"
-            ? [item.type]
-            : [],
-        );
+      const t1 = Thread.ref("stop-unresponsive-then-provider-fails");
       return story(
-        Story.runningTurn(t1, "work"),
+        Story.runningTurn(t1, "stuck work"),
         Story.when(Thread.stop(t1)),
         Story.call(Provider.interruptTurn, { threadId: t1 }),
-        Story.emit(Provider.turnFailed(t1, { message: "provider exited" })),
-        Story.projection(t1, (p) => assert.deepEqual(stopSignals(p), ["run_interrupt_request"])),
-        Story.succeed(Provider.interruptTurn),
-        Story.runs(t1, ["failed"]),
-        Story.projection(t1, (p) =>
-          assert.deepEqual(stopSignals(p), ["run_interrupt_request", "run_interrupt_result"]),
+        Story.fail(
+          Provider.interruptTurn,
+          (call) =>
+            new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+              driver: call.driver,
+              providerThreadId: call.providerThreadId,
+              providerTurnId: call.providerTurnId,
+              timeoutMs: 10_000,
+            }),
         ),
+        Story.runs(t1, ["running"]),
+        Story.emit(Provider.turnFailed(t1, { message: "provider exited" })),
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, (p) => {
+          const result = p.turnItems.find((item) => item.type === "run_interrupt_result");
+          assert.strictEqual(result?.message, "Stopped by user");
+          // The result is part of the failure, so it cannot extend the turn past its end.
+          assert.deepEqual(result?.startedAt, p.runs[0]?.completedAt);
+        }),
       );
     },
   );

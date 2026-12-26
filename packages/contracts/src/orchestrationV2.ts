@@ -4464,8 +4464,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     reason: Schema.optional(Schema.String),
     /** Set when only the turn was interrupted: its delegated tasks still work, unlike after Stop. */
     keepDelegatedTasks: Schema.optional(Schema.Literal(true)),
-    /** Set when Stop reached the run while it was live, not only work left behind by an ended run. */
-    stopReachedLiveRun: Schema.optional(Schema.Literal(true)),
     subagent: Schema.optional(
       Schema.Struct({
         id: NodeId,

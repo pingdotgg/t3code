@@ -170,6 +170,12 @@ export interface EventSinkV2Shape {
       readonly requestId: OrchestrationV2TurnItem["id"];
       readonly resultId: OrchestrationV2TurnItem["id"];
     };
+    /** Also commit `event` when this run interrupt request is stored without its result. */
+    readonly answerInterruptRequest?: {
+      readonly requestId: OrchestrationV2TurnItem["id"];
+      readonly resultId: OrchestrationV2TurnItem["id"];
+      readonly event: (reason: string) => OrchestrationV2DomainEvent;
+    };
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly cancelUnsettledEffects?: EffectCancellation;
@@ -1016,13 +1022,31 @@ const layerBase: Layer.Layer<
         return yield* commitThenPublish(
           [input.threadId, ...projectedThreadIds(input.events)],
           Effect.gen(function* () {
+            const answer = input.answerInterruptRequest;
+            // Read with the run check: a Stop commits in its own transaction, before or after this one.
+            const pendingStopReason =
+              answer === undefined
+                ? sql`NULL`
+                : sql`(
+                    SELECT json_extract(payload_json, '$.message')
+                    FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${input.threadId} AND turn_item_id = ${answer.requestId}
+                      AND status <> 'cancelled'
+                      AND NOT EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_turn_items
+                        WHERE thread_id = ${input.threadId} AND turn_item_id = ${answer.resultId}
+                          AND status <> 'cancelled'
+                      )
+                  )`;
             const rows = yield* sql<{
               readonly status: string;
               readonly active_attempt_id: string | null;
+              readonly pending_stop_reason: string | null;
             }>`
             SELECT
               status,
-              json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id
+              json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id,
+              ${pendingStopReason} AS pending_stop_reason
             FROM orchestration_v2_projection_runs
             WHERE run_id = ${input.runId}
               AND thread_id = ${input.threadId}
@@ -1058,12 +1082,16 @@ const layerBase: Layer.Layer<
               }
             }
 
+            const answered =
+              answer === undefined || current.pending_stop_reason === null
+                ? input.events
+                : [...input.events, answer.event(current.pending_stop_reason)];
             const events =
               input.expectedStatus === "starting"
-                ? yield* Effect.forEach(input.events, (event) =>
+                ? yield* Effect.forEach(answered, (event) =>
                     keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
                   )
-                : input.events;
+                : answered;
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
                 ? yield* guardRequestCancellations(events)
