@@ -1,4 +1,4 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2DomainEvent,
@@ -7,12 +7,14 @@ import type {
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -132,8 +134,11 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const rateLimits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
+  const lastHostKeys = new Map<ProjectId, string>();
+  let hostSlots = new Map<string, number>();
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
@@ -302,13 +307,75 @@ export const make = Effect.gen(function* () {
       JSON.stringify([thread.projectId, lookupCwds.get(thread.id), thread.branch]),
     );
 
-    // A thread's own events and a backfill read at once; only scheduled sweeps wait.
+    // Startup backfill shares the sweep schedule. A thread's own events still read at once.
+    const periodic = request.threadId === null;
+    // A sweep's branch lookups do not check the host's background pause themselves, and a host
+    // that reads each branch separately spreads lookups that cannot find a new pull request.
+    const hosts = new Map<
+      ProjectId,
+      {
+        readonly resolved: Effect.Success<ReturnType<typeof resolveProjectForPullRequestDiscovery>>;
+        readonly pausedAtStart: boolean;
+        readonly isPaused: Effect.Effect<boolean>;
+        readonly spread: number;
+        readonly slot: number;
+      }
+    >();
+    if (periodic) {
+      const projectIds = new Set(threads.map((thread) => thread.projectId));
+      const nextSlots = new Map<string, number>();
+      yield* Effect.forEach(
+        projectIds,
+        (projectId) =>
+          Effect.gen(function* () {
+            const project = projects.get(projectId);
+            if (project === undefined) return;
+            const resolved = yield* resolveProjectForPullRequestDiscovery(
+              project,
+              repositoryIdentities,
+            );
+            const identity = resolved.project.repositoryIdentity;
+            const provider = identity?.provider;
+            if (identity == null || provider === undefined) return;
+            const host = sourceControlDefinitions.changeRequestHost(identity, provider);
+            const key = `${provider}\0${host.trim().toLowerCase()}`;
+            lastHostKeys.set(projectId, key);
+            const spread = sourceControlDefinitions.get(provider).linkedBranchRecheckSweeps ?? 1;
+            const previous = hostSlots.get(key) ?? 0;
+            const slot = (previous + 1) % spread;
+            if (!nextSlots.has(key)) nextSlots.set(key, slot);
+            const check = Effect.isFailure(rateLimits.check({ provider, host }));
+            const isPaused = Effect.gen(function* () {
+              const paused = yield* check;
+              // A pause before or during discovery must not consume this host's slot.
+              if (paused) nextSlots.set(key, previous);
+              return paused;
+            });
+            hosts.set(projectId, {
+              resolved,
+              pausedAtStart: yield* isPaused,
+              isPaused,
+              spread,
+              slot,
+            });
+          }),
+        { concurrency: REPOSITORY_LOOKUP_CONCURRENCY, discard: true },
+      );
+      // A missing identity preserves only the rotation, never permission to read from a stale host.
+      for (const [projectId, key] of lastHostKeys) {
+        if (!projectIds.has(projectId)) lastHostKeys.delete(projectId);
+        else if (!nextSlots.has(key)) nextSlots.set(key, hostSlots.get(key) ?? 0);
+      }
+      hostSlots = nextSlots;
+    }
+    // Exclude paused and unresolved hosts before selection stamps their branches as read.
     const scheduled = new Map(
       request.threadId !== null
         ? []
         : [...groups].filter(
             ([, group]) =>
               group[0]!.branch !== null &&
+              hosts.get(group[0]!.projectId)?.pausedAtStart === false &&
               group.every(
                 (thread) => thread.branchPullRequest == null && !pendingBackfill.has(thread.id),
               ),
@@ -329,13 +396,29 @@ export const make = Effect.gen(function* () {
           const first = group[0]!;
           const project = projects.get(first.projectId);
           if (project === undefined) return finishBackfill(group);
+          const host = hosts.get(first.projectId);
+          if (periodic && first.branch !== null) {
+            // A sweep that cannot attempt a lookup must not spend a backfill retry.
+            if (host === undefined || host.pausedAtStart) return;
+            // Branches that already have a pull request or are being backfilled take a share
+            // of the sweeps; scheduled ones are paced by `noPullRequestRechecks`.
+            if (!scheduled.has(key) && Math.abs(Hash.string(key)) % host.spread !== host.slot) {
+              return;
+            }
+          }
           if (scheduled.has(key) && !scheduledLookups.has(key)) return;
           const { project: resolvedProject, repository } =
-            yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
+            host?.resolved ??
+            (yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
               refresh: request.refresh,
-            });
+            }));
           if (first.branch !== null && repository === null) return finishBackfill(group);
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
+          // Another read can pause the host while this group waits for a lookup slot.
+          if (first.branch !== null && host !== undefined && (yield* host.isPaused)) {
+            if (scheduledLookups.has(key)) noPullRequestRechecks.skip(key);
+            return;
+          }
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =
             first.branch === null
@@ -418,13 +501,14 @@ export const make = Effect.gen(function* () {
               Effect.catchCauseIf(
                 (cause) => !Cause.hasInterruptsOnly(cause),
                 (cause) =>
-                  Effect.logWarning("thread pull request discovery failed", {
-                    threadId: thread.id,
-                    cause: Cause.pretty(cause),
-                  }).pipe(
-                    Effect.tap(() => Effect.sync(() => failBackfill([thread]))),
-                    Effect.as(null),
-                  ),
+                  Effect.gen(function* () {
+                    yield* Effect.logWarning("thread pull request discovery failed", {
+                      threadId: thread.id,
+                      cause: Cause.pretty(cause),
+                    });
+                    if (host === undefined || !(yield* host.isPaused)) failBackfill([thread]);
+                    return null;
+                  }),
               ),
             ),
           );
@@ -432,6 +516,7 @@ export const make = Effect.gen(function* () {
           if (updates.length === 0) return;
 
           if (detected !== null && first.branch !== null) {
+            if (host !== undefined && (yield* host.isPaused)) return;
             const current = yield* git.branchPullRequest(
               { cwd, branch: first.branch },
               { freshGitState: true },
@@ -497,10 +582,18 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("thread branch pull request lookup failed", {
-                threadIds: group.map((thread) => thread.id),
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
+              Effect.gen(function* () {
+                yield* Effect.logWarning("thread branch pull request lookup failed", {
+                  threadIds: group.map((thread) => thread.id),
+                  cause: Cause.pretty(cause),
+                });
+                const host = hosts.get(group[0]!.projectId);
+                if (host !== undefined && (yield* host.isPaused)) {
+                  if (scheduledLookups.has(key)) noPullRequestRechecks.skip(key);
+                  return;
+                }
+                failBackfill(group);
+              }),
           ),
         ),
       // Batch concurrent branch lookups into one GitHub GraphQL document.

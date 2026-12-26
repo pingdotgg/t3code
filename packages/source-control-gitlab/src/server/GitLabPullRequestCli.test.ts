@@ -1,9 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, assert, describe, expect, it, vi } from "@effect/vitest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
@@ -18,6 +21,7 @@ const layer = it.layer(
       }),
     ),
     Layer.provide(NodeCrypto.layerDigest),
+    Layer.provideMerge(SourceControlRateLimit.layer),
   ),
 );
 
@@ -155,6 +159,40 @@ afterEach(() => {
 });
 
 layer("GitLabPullRequestCli.layer", (it) => {
+  it.effect("keeps the MR and reserves the last 10% of the host quota until GitLab's reset", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
+      const key = {
+        provider: SourceControlProviderKind.make("gitlab"),
+        host: "gitlab.example.test",
+      };
+      const ref = { cwd: "/w", host: key.host, repository: "acme/web", number: 7 };
+      yield* TestClock.setTime(1_800_000_000_000);
+      const body = mergeRequestJson({ description: "RateLimit-Remaining: 0" });
+      const read = (remaining: number, reset: number) => {
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              `HTTP/2 200 OK\r\nRateLimit-Limit: 100\r\nratelimit-remaining: ${remaining}\r\nRateLimit-Reset: ${reset}\r\n\r\n${body}`,
+            ),
+          ),
+        );
+        return cli.getMergeRequestBase(ref);
+      };
+      yield* read(11, 1_800_000_060);
+      yield* limits.check(key);
+      expect((yield* read(10, 1_800_000_060)).number).toBe(7);
+      expect(yield* Effect.flip(limits.check(key))).toMatchObject({ retryAt: 1_800_000_060_000 });
+      yield* TestClock.adjust("30 seconds");
+      yield* read(9, 1_800_000_090);
+      yield* read(8, 1_800_000_060);
+      expect(yield* Effect.flip(limits.check(key))).toMatchObject({ retryAt: 1_800_000_090_000 });
+      yield* TestClock.adjust("1 minute");
+      yield* limits.check(key);
+    }),
+  );
+
   it.effect("keeps reading approvers after the last page of notes", () =>
     Effect.gen(function* () {
       const first = Array.from({ length: 100 }, (_, i) => ({ username: `user${i}` }));

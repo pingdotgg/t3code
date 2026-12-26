@@ -22,8 +22,10 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -312,6 +314,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       backgroundPolicyTestLayer(options.backgroundPolicy),
       Layer.succeed(ServerActivation.ServerActivation, options.activation ?? Effect.void),
       Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+      SourceControlRateLimit.layer,
       FileSystem.layerNoop(options.fileSystem ?? {}),
       Path.layer,
     );
@@ -364,6 +367,144 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         expect(lookups.slice(lookupsBeforeIdle)).toEqual([]);
       }).pipe(Effect.provide(dependencies));
     }),
+  );
+
+  it.effect.each([{ settled: false }, { settled: true }])(
+    "spreads known GitLab branches (settled: $settled) across sweeps, waits out a pause, refreshes when a run finishes",
+    ({ settled }) =>
+      Effect.gen(function* () {
+        const project = defaultProject();
+        const refs = new Map(
+          Array.from({ length: 19 }, (_, i) => [
+            `feature/${i}`,
+            {
+              projectId: project.id,
+              repository: "acme/project",
+              number: i + 1,
+              url: `https://code.example.test/acme/project/-/merge_requests/${i + 1}`,
+            },
+          ]),
+        );
+        // Backfill reads settled threads that have no saved pull request yet.
+        const threads = Array.from(refs, ([branch, ref], i) =>
+          makeThread(`gitlab-${i}`, {
+            branch,
+            ...(settled
+              ? { settledOverride: "settled" as const, settledAt: NOW }
+              : { branchPullRequest: ref }),
+          }),
+        );
+        // No saved pull request: `noPullRequestRechecks` schedules it, not the spread.
+        const unlinked = makeThread("gitlab-unlinked", { branch: "feature/unlinked" });
+        let missNextIdentity = false;
+        const sweeps = yield* Queue.unbounded<void>();
+        const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+        const refreshed = yield* Deferred.make<void>();
+        const reads: string[] = [];
+        const dependencies = makeHarnessLayer({
+          projects: [project],
+          threads: [...threads, unlinked],
+          domainEvents: Stream.fromQueue(events),
+          onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
+          backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
+          resolveRepositoryIdentity: () =>
+            Effect.sync(() => {
+              if (missNextIdentity) {
+                missNextIdentity = false;
+                return null;
+              }
+              return {
+                ...acmeIdentity,
+                canonicalKey: "code.example.test/acme/project",
+                locator: {
+                  ...acmeIdentity.locator,
+                  remoteUrl: "git@code.example.test:acme/project.git",
+                },
+                provider: SourceControlProviderKind.make("gitlab"),
+              };
+            }),
+          gitManager: {
+            branchPullRequest: ({ branch }, options) =>
+              Effect.gen(function* () {
+                if (options?.refresh) yield* Deferred.succeed(refreshed, undefined);
+                reads.push(branch);
+                const ref = refs.get(branch);
+                if (ref === undefined) return null;
+                return {
+                  ...ref,
+                  title: branch,
+                  baseRef: "main",
+                  headRef: branch,
+                  state: "open" as const,
+                  repositoryKey: "code.example.test/acme/project",
+                  updatedAt: "2026-09-19T00:00:00Z",
+                  closedAt: null,
+                  mergedAt: null,
+                };
+              }),
+          },
+        });
+        yield* Effect.gen(function* () {
+          // Background branch lookups wait out a host's quota pause, then resume at its reset.
+          const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
+          const key = {
+            provider: SourceControlProviderKind.make("gitlab"),
+            host: "code.example.test",
+          };
+          const pause = Effect.gen(function* () {
+            yield* limits.recordRateLimit({
+              ...key,
+              lease: yield* limits.check(key),
+              retryAt: (yield* Clock.currentTimeMillis) + 90_000,
+            });
+          });
+          const advanceSweep = Effect.gen(function* () {
+            yield* TestClock.adjust("1 minute");
+            yield* Queue.take(sweeps);
+            yield* service.drain;
+          });
+          // The first check admits the sweep, then another read pauses the host before branch discovery.
+          const pauseAfterFirstCheck = yield* Effect.cached(pause);
+          const service = yield* ThreadPullRequestService.make.pipe(
+            Effect.provideService(SourceControlRateLimit.SourceControlRateLimit, {
+              ...limits,
+              check: (...args) =>
+                limits.check(...args).pipe(Effect.tap(() => pauseAfterFirstCheck)),
+            }),
+          );
+          yield* service.start();
+          yield* Queue.take(sweeps);
+          yield* service.drain;
+          yield* advanceSweep;
+          // Missing the host for the entire retry budget must leave startup backfill pending.
+          for (let i = 0; i < 5; i++) {
+            missNextIdentity = true;
+            yield* advanceSweep;
+          }
+          expect(reads).toEqual([]);
+          for (let i = 0; i < 5; i++) {
+            const before = reads.length;
+            if (i === 3) {
+              missNextIdentity = true;
+              yield* advanceSweep;
+              expect(reads).toHaveLength(before);
+            }
+            if (i === 2) {
+              yield* pause;
+              yield* advanceSweep;
+              expect(reads).toHaveLength(before);
+            }
+            yield* advanceSweep;
+            if (i === 0) expect(reads).toContain(unlinked.branch);
+            expect(reads.length - before).toBeLessThan(threads.length);
+          }
+          expect(new Set(reads)).toEqual(new Set([unlinked, ...threads].map((t) => t.branch)));
+          yield* Queue.offer(events, runCompletedEvent(threads[0]!));
+          yield* Deferred.await(refreshed);
+          yield* service.drain;
+          expect(reads.at(-1)).toBe(threads[0]!.branch);
+        }).pipe(Effect.provide(dependencies));
+      }),
   );
 
   it.effect.each([

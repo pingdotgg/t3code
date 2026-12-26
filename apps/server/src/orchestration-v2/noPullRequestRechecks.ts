@@ -45,6 +45,10 @@ export function makeNoPullRequestRechecks() {
       }
       return selected;
     },
+    skip: (key: string): void => {
+      // Only branches without a pull request were stamped by select.
+      if (reads.get(key)?.found === false) reads.delete(key);
+    },
     record: (key: string, nowMs: number, found: boolean): void => {
       reads.set(key, { readAtMs: nowMs, found });
     },

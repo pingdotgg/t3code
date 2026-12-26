@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
@@ -16,6 +17,7 @@ it.effect("reports activity as rate limited when only the reactions endpoint is"
       Effect.provide(
         GitLabPullRequestCli.layer.pipe(
           Layer.provide(GitLabCli.layer),
+          Layer.provide(SourceControlRateLimit.layer),
           Layer.provide(
             TestSourceControlHost.layer({
               process: {
@@ -78,6 +80,7 @@ it.effect("tells a refused search from a host-wide limit during one", () =>
         Effect.provide(
           GitLabPullRequestCli.layer.pipe(
             Layer.provide(GitLabCli.layer),
+            Layer.provide(SourceControlRateLimit.layer),
             Layer.provide(
               TestSourceControlHost.layer({
                 process: {

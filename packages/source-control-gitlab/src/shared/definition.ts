@@ -79,6 +79,8 @@ export const definition = defineSourceControl({
   publishHost: () => null,
   newRepositoryOwner: (account) => ({ owner: account }),
   defaultCloneTransport: "ssh",
+  // glab lists each branch separately.
+  linkedBranchRecheckSweeps: 5,
   changeRequestUrl: ({ host, repository, number, remoteUrl, webUrl }) =>
     webUrl
       ? changeRequestUrlBelow(webUrl, `-/merge_requests/${number}`)
