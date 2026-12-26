@@ -495,14 +495,15 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     }
   };
   const [sharing, setSharing] = useState(false);
+  const isCurrentFile = () => mounted.current && navigation.isFocused();
   const saveOrShare = async () => {
     setSharing(true);
     const mimeType = props.kind === "svg" ? "image/svg+xml" : textFileShareMimeType(props.title);
     let shared = false;
     try {
       const url = await downloadUrl();
-      if (url !== null) {
-        await shareFileFromUrl(url, props.title, mimeType);
+      if (url !== null && isCurrentFile()) {
+        await shareFileFromUrl(url, props.title, mimeType, isCurrentFile);
         shared = true;
       }
     } catch {
@@ -510,7 +511,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     }
     if (!mounted.current) return;
     setSharing(false);
-    if (!shared) alert(m(msg("Could not share file")), m(msg("Try again.")));
+    if (!shared && isCurrentFile()) alert(m(msg("Could not share file")), m(msg("Try again.")));
   };
   const copyContents = async (current: NonNullable<typeof file>) => {
     let text: string | null = current.contents;
@@ -523,10 +524,10 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       });
       text = await downloadText(current.byteLength);
       unsubscribe();
-      if (superseded || !mounted.current) return;
+      if (superseded || !isCurrentFile()) return;
     }
     if (text !== null && (await copyFileText(text))) return;
-    if (!mounted.current) return;
+    if (!isCurrentFile()) return;
     if (text === null) {
       alert(
         m(msg("Could not copy")),
@@ -539,7 +540,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       message: m(msg("The clipboard could not take this file. Save or share it instead.")),
       confirmTitle: m(msg("Save or share")),
     });
-    if (share && mounted.current) await saveOrShare();
+    if (share && isCurrentFile()) await saveOrShare();
   };
   const selectText = async (current: NonNullable<typeof file>) => {
     const preview = { text: current.contents, partial: current.truncated };

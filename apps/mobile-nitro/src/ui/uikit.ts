@@ -381,9 +381,14 @@ export function shareBase64File(base64: string, fileName: string): Promise<boole
 }
 
 /** See T3UIKit.shareFileFromURL: {@link shareFile} for a file of any size, downloaded natively. */
-export function shareFileFromUrl(url: string, fileName: string, mimeType: string): Promise<void> {
+export function shareFileFromUrl(
+  url: string,
+  fileName: string,
+  mimeType: string,
+  shouldShare: () => boolean,
+): Promise<void> {
   native ??= new T3UIKit();
-  return native.shareFileFromURL(url, fileName, mimeType);
+  return native.shareFileFromURL(url, fileName, mimeType, shouldShare);
 }
 
 /** The system viewer over one cache file: Quick Look on iOS, an app the user picks on Android. */

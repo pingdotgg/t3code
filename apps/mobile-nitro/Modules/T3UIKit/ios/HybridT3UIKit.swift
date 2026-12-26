@@ -217,8 +217,9 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func shareFileFromURL(url: String, fileName: String, mimeType: String) throws
-    -> any Promise<Void>
+  func shareFileFromURL(
+    url: String, fileName: String, mimeType: String, shouldShare: any Callback<(), Bool>
+  ) throws -> any Promise<Void>
   {
     // Share targets read the type from the file's extension.
     let _ = mimeType
@@ -231,6 +232,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       if let http = response as? HTTPURLResponse, http.statusCode != 200 {
         throw RuntimeError("Could not download the file (\(http.statusCode)).")
       }
+      guard try await shouldShare.callAsync() else { return }
       let file = try Self.stagedShareFile(named: fileName)
       try FileManager.default.moveItem(at: downloaded, to: file)
       guard await Self.presentShareSheet(for: file) != nil else {

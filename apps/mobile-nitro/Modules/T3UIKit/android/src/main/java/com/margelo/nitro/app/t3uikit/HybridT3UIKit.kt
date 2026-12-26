@@ -69,6 +69,7 @@ import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.core.callAsync
 import com.margelo.nitro.navigation.AndroidNavigationChrome
 import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
@@ -642,7 +643,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       shareCachedFile(file, MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "*/*")
     }
 
-  override fun shareFileFromURL(url: String, fileName: String, mimeType: String): Promise<Unit> =
+  override fun shareFileFromURL(
+    url: String,
+    fileName: String,
+    mimeType: String,
+    shouldShare: Callback<() -> Boolean>,
+  ): Promise<Unit> =
     Promise.async {
       val file = withContext(Dispatchers.IO) {
         sharedCacheFile(fileName).also { file ->
@@ -653,6 +659,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             throw it
           }
         }
+      }
+      if (!shouldShare.callAsync().await()) {
+        withContext(Dispatchers.IO) { file.parentFile?.deleteRecursively() }
+        return@async
       }
       if (!shareCachedFile(file, mimeType)) error("Could not open the share sheet.")
     }

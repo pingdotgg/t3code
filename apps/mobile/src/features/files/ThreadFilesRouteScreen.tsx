@@ -926,7 +926,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           resource: downloadResource,
         }
       : undefined;
-  const mediaActions = useMediaActions(mediaSource ?? textShareSource);
+  const targetKey = JSON.stringify([environmentId, threadId, cwd, relativePath]);
+  const mediaActions = useMediaActions(mediaSource ?? textShareSource, undefined, {
+    shareTargetKey: targetKey,
+  });
   const shareTextAction =
     textShareSource === undefined
       ? undefined
@@ -971,7 +974,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     }
   });
   const handleCopyContents = useCopyFileContents({
-    targetKey: JSON.stringify([environmentId, threadId, cwd, relativePath]),
+    targetKey,
     fileContents,
     shareTextAction,
   });

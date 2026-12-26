@@ -182,7 +182,12 @@ export declare class T3UIKit extends HybridObject {
    * so a file of any size is shared without passing through JS. Android offers it as `mimeType`.
    * Rejects when the download fails or no sheet can open; dismissing the sheet resolves.
    */
-  shareFileFromURL(url: string, fileName: string, mimeType: string): Promise<void>;
+  shareFileFromURL(
+    url: string,
+    fileName: string,
+    mimeType: string,
+    shouldShare: () => boolean,
+  ): Promise<void>;
 
   /**
    * Saves an image or video URL (remote HTTP(S) or local file) to Photos on iOS, or to
