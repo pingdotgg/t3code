@@ -62,6 +62,7 @@ If you haven't added the Extras bucket, run `scoop bucket add extras` before ins
 - **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./T3-Code-*.AppImage && ./T3-Code-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
 - **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
 - **NixOS / Home Manager**: Add `pkgs.t3code` to `environment.systemPackages` or `home.packages` (`t3code-desktop` launches the app; `t3` is included). Update via Nix rather than the in-app updater.
+- **Saved connections**: The Linux desktop app needs an unlocked GNOME Keyring or KWallet to save connections to other machines.
 
 ### The `t3` command
 

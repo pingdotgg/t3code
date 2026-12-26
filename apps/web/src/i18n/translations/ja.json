@@ -4096,7 +4096,7 @@
   "3a703b6967707a9a": "不明な IndexedDB 書き込みエラー",
   "95f022c48452dc26": "不明な IndexedDB 削除エラー",
   "209af684ae725118": "不明な IndexedDB カーソルエラー",
-  "3d972ff4e82a7a4a": "このシステムのコンテキストではデスクトップのセキュアストレージを利用できません。",
+  "f198c8df3002d687": "キーリング（Linux では GNOME Keyring または KWallet）のロックを解除してから、T3 Code を再起動してください。",
   "fc37d0dc21caa8aa": [["count", "plural", { "other": [["count"], " 件のスレッド"] }], "を対応済みにしました"],
   "7863022caf672849": [["count", "plural", { "other": [["count"], " 件のスレッド"] }], "をスヌーズしました"],
   "f7fe3cc2801edda5": [["count", "plural", { "other": [["count"], " 件のスレッド"] }], "のピン留めを解除しました"],

@@ -3780,7 +3780,7 @@
   "3a703b6967707a9a": "Okänt skrivfel i IndexedDB",
   "95f022c48452dc26": "Okänt borttagningsfel i IndexedDB",
   "209af684ae725118": "Okänt markörfel i IndexedDB",
-  "3d972ff4e82a7a4a": "Skrivbordsappens säkra lagring är inte tillgänglig i den här systemkontexten.",
+  "f198c8df3002d687": "Lås upp din nyckelring (GNOME Keyring eller KWallet på Linux) och starta sedan om T3 Code.",
   "fc37d0dc21caa8aa": ["Markerade ", ["count", "plural", { "one": [["count"], " tråd som klar"], "other": [["count"], " trådar som klara"] }]],
   "7863022caf672849": ["Snoozade ", ["count", "plural", { "one": [["count"], " tråd"], "other": [["count"], " trådar"] }]],
   "f7fe3cc2801edda5": ["Lossade ", ["count", "plural", { "one": [["count"], " tråd"], "other": [["count"], " trådar"] }]],
