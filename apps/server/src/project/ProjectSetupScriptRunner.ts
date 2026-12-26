@@ -240,6 +240,38 @@ function wrapPosixCommand(command: string, sentinel: string): string {
   return lines.join("\r ");
 }
 
+// Parse inside eval: a parse error would leave the input and the marker in fish's line editor.
+// The block ends local exports. Command substitution and bracketed paste are out: both drop
+// scripts over fish_read_limit. The script is typed inside open quotes, so its own newlines and
+// a backslash between two quoted parts keep every line within the canonical TTY limit.
+function wrapFishCommand(body: string, sentinel: string): string {
+  const continuation = "'\\\r'";
+  const suffix = `'; end; printf '\\n${sentinel}%s\\n' $status`;
+  const maxBytes = POSIX_MAX_LINE_BYTES - utf8.encode(`${suffix}\r`).byteLength;
+  let typed = `printf '\\n${sentinel}\\n'; begin; eval '`;
+  let lineBytes = utf8.encode(` ${typed}`).byteLength;
+  for (const character of body) {
+    if (character === "\r") {
+      typed += character;
+      lineBytes = 0;
+      continue;
+    }
+    const encoded = character.replace(/['\\\x00-\x1f\x7f]/, (char) =>
+      char === "'" || char === "\\"
+        ? `\\${char}`
+        : `'\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}'`,
+    );
+    const bytes = utf8.encode(encoded).byteLength;
+    if (lineBytes + bytes > maxBytes) {
+      typed += continuation;
+      lineBytes = 1;
+    }
+    typed += encoded;
+    lineBytes += bytes;
+  }
+  return `${typed}${suffix}`;
+}
+
 function wrapCommandForCompletion(
   command: string,
   shell: CompletionShell,
@@ -264,7 +296,7 @@ function wrapCommandForCompletion(
       ].join("; ");
     }
     case "fish":
-      return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
+      return wrapFishCommand(body, sentinel);
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
@@ -315,6 +347,8 @@ export const make = Effect.gen(function* () {
       let lineBuffer = "";
       let settled = false;
       let lineEditor = false;
+      let waitingForFishStart = false;
+      let scriptStarted = false;
       let reading = false;
       let carry = "";
 
@@ -336,19 +370,27 @@ export const make = Effect.gen(function* () {
 
       const handleLine = (rawLine: string) =>
         Effect.suspend(() => {
+          // The prompt redrawn after completion would push the script's last lines out of the card.
+          if (settled) return Effect.void;
           const sentinel = input.sentinelPattern.exec(rawLine);
           if (sentinel) {
             const parsed = Number(sentinel[1]);
             return settle(Number.isFinite(parsed) ? parsed : null);
           }
           const cleaned = stripTerminalControl(rawLine).trimEnd();
+          // Fish redraws typed input a word at a time. The marker without an exit code
+          // separates those fragments from the script's actual output.
+          if (cleaned === input.sentinel) scriptStarted = true;
+          if (waitingForFishStart && !scriptStarted) return Effect.void;
           if (
             cleaned.length === 0 ||
             cleaned.includes(input.sentinel) ||
-            input.echoedWrapperLines.some(
-              (echoed) =>
-                cleaned.endsWith(echoed) && /(?:^|\s)$/.test(cleaned.slice(0, -echoed.length)),
-            ) ||
+            // A fish error quotes the script line it rejects; after the marker that is not an echo.
+            (!scriptStarted &&
+              input.echoedWrapperLines.some(
+                (echoed) =>
+                  cleaned.endsWith(echoed) && /(?:^|\s)$/.test(cleaned.slice(0, -echoed.length)),
+              )) ||
             input.onOutputLine === undefined
           ) {
             return Effect.void;
@@ -405,9 +447,11 @@ export const make = Effect.gen(function* () {
       const abandon = (skipped?: true) =>
         settle(null, skipped).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
       // Programs the script runs can toggle bracketed paste too, so only the startup prompt decides.
-      const expectLineEditor = Effect.sync(() => {
-        lineEditor = true;
-      });
+      const expectLineEditor = (shell: CompletionShell | null) =>
+        Effect.sync(() => {
+          lineEditor = true;
+          waitingForFishStart = shell === "fish";
+        });
       return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
     },
   );
@@ -656,7 +700,9 @@ export const make = Effect.gen(function* () {
         ? Effect.succeed("ready" as const)
         : readiness.wait.pipe(
             Effect.tap((shell) =>
-              shell === "ready" ? (observed?.expectLineEditor ?? Effect.void) : Effect.void,
+              shell === "ready"
+                ? (observed?.expectLineEditor(completionShell) ?? Effect.void)
+                : Effect.void,
             ),
           )
     ).pipe(
