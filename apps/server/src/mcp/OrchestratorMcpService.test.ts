@@ -3977,11 +3977,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       defaults: {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
+        readonly hiddenModels?: ReadonlyArray<string>;
+        readonly providers?: McpServiceOverrides["providers"];
       } = { project: existing.modelSelection },
     ) =>
       layerOrchestratorMcp({
         settings:
-          defaults.environment === undefined ? {} : { defaultModelSelection: defaults.environment },
+          defaults.environment === undefined
+            ? {}
+            : {
+                defaultModelSelection: defaults.environment,
+                providerModelPreferences: {
+                  [defaults.environment.instanceId]: {
+                    hiddenModels: defaults.hiddenModels ?? [],
+                    modelOrder: [],
+                  },
+                },
+              },
+        ...(defaults.providers === undefined ? {} : { providers: defaults.providers }),
         wrapGit: (real) => GitVcsDriver.GitVcsDriver.of({ ...real, ...git }),
         wrapThreads: (real) =>
           ThreadManagementService.ThreadManagementService.of({
@@ -4079,6 +4092,52 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.deepEqual(
           (yield* Ref.get(inputs)).map((input) => input.modelSelection),
           [environmentDefault],
+        );
+      }),
+    );
+
+    it.effect("passes over a hidden environment default", () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service(
+              masterRepository,
+              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              inputs,
+              {
+                project: null,
+                environment: { instanceId, model: "claude-opus" },
+                hiddenModels: ["claude-opus"],
+                providers: [
+                  {
+                    instanceId,
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    enabled: true,
+                    installed: true,
+                    status: "ready",
+                    version: null,
+                    auth: { status: "authenticated" },
+                    checkedAt: "2026-01-01T00:00:00Z",
+                    models: ["claude-opus", "claude-sonnet"].map((slug) => ({
+                      slug,
+                      name: slug,
+                      isCustom: false,
+                      capabilities: null,
+                    })),
+                    slashCommands: [],
+                    skills: [],
+                  },
+                ],
+              },
+            ),
+          ),
+        );
+        yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+        assert.deepEqual(
+          (yield* Ref.get(inputs)).map((input) => input.modelSelection),
+          [{ instanceId, model: "claude-sonnet" }],
         );
       }),
     );
