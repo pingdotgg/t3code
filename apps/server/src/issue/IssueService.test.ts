@@ -438,6 +438,110 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "resolves a self-hosted GitLab issue URL whose web host differs from the SSH host",
+    () =>
+      Effect.gen(function* () {
+        const requests: string[] = [];
+        const service = yield* makeService({
+          projects: [
+            project({
+              id: "public",
+              repository: "acme/web",
+              provider: "gitlab",
+              host: "gitlab.com",
+            }),
+            // A project its login can no longer read does not hide the next one on its host.
+            {
+              ...project({ id: "revoked" }),
+              repositoryIdentity: {
+                canonicalKey: "ssh.gitlab.example.com/group/revoked",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: "ssh://git@ssh.gitlab.example.com:2222/group/revoked.git",
+                },
+                provider: SourceControlProviderKind.make("gitlab"),
+                displayName: "group/revoked",
+              },
+            },
+            {
+              ...project({ id: "gitlab" }),
+              repositoryIdentity: {
+                canonicalKey: "ssh.gitlab.example.com/group/subgroup/project",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: "ssh://git@ssh.gitlab.example.com:2222/group/subgroup/project.git",
+                },
+                provider: SourceControlProviderKind.make("gitlab"),
+                displayName: "group/subgroup/project",
+                owner: "group",
+                name: "project",
+              },
+            },
+          ],
+          trackers: [
+            fakeTracker({
+              kind: IssueTrackerKind.make("gitlab"),
+              // The login is the remote's host; the server names its pages on its web host.
+              getScopeUrl: (input) => {
+                requests.push(`${input.host} ${input.scope}`);
+                if (input.scope === "group/revoked") {
+                  return Effect.fail(
+                    new IssueTrackerError({
+                      tracker: IssueTrackerKind.make("gitlab"),
+                      operation: "getScopeUrl",
+                      reason: "not-found",
+                      detail: "GitLab could not find the project.",
+                    }),
+                  );
+                }
+                const web = input.host === "gitlab.com" ? input.host : "gitlab.example.com";
+                return Effect.succeed(`https://${web}/${input.scope}`);
+              },
+              getIssue: (input) => Effect.die(new Error(`Unexpected read of ${input.scope}`)),
+            }),
+          ],
+        });
+        for (const url of [
+          "https://gitlab.example.com/group/subgroup/project/-/work_items/320",
+          "https://gitlab.example.com/group/subgroup/project/-/issues/320",
+        ]) {
+          expect(yield* service.resolveUrl(url, "gitlab" as ProjectId)).toMatchObject({
+            projectId: "gitlab",
+            host: "ssh.gitlab.example.com",
+            scope: "group/subgroup/project",
+            key: "320",
+            writable: true,
+          });
+        }
+        // Another repository on that server is read through the project, read-only.
+        expect(
+          yield* service.resolveUrl(
+            "https://gitlab.example.com/group/other/-/issues/4",
+            "gitlab" as ProjectId,
+          ),
+        ).toMatchObject({ projectId: "gitlab", scope: "group/other", key: "4", writable: false });
+
+        // A server no project is on is refused, and no login hears of the link's repository.
+        const unknown = yield* service
+          .resolveUrl("https://gitlab.internal.test/confidential/acquisition/-/issues/320")
+          .pipe(Effect.result);
+        expect(unknown).toMatchObject({
+          _tag: "Failure",
+          failure: { detail: expect.stringContaining("No project in T3 Code is on") },
+        });
+        expect(new Set(requests)).toEqual(
+          new Set([
+            "gitlab.com acme/web",
+            "ssh.gitlab.example.com group/revoked",
+            "ssh.gitlab.example.com group/subgroup/project",
+          ]),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;

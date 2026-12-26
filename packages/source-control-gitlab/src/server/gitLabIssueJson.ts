@@ -112,6 +112,7 @@ const RawTemplateEntrySchema = Schema.Struct({
 
 const RawTemplateSchema = Schema.Struct({ content: Schema.optional(Schema.NullOr(Schema.String)) });
 
+const decodeProject = decodeJsonResult(Schema.Struct({ web_url: Schema.String }));
 const decodeUnknownList = decodeJsonResult(Schema.Array(Schema.Unknown));
 const decodeIssue = decodeJsonResult(RawIssueSchema);
 const decodeIssueList = decodeJsonResult(Schema.Array(RawIssueSchema));
@@ -218,6 +219,10 @@ export function decodeUserIdsJson(
       return Exit.isSuccess(user) && user.value.id !== undefined ? [user.value.id] : [];
     }),
   );
+}
+
+export function decodeProjectUrlJson(raw: string): Result.Result<string, DecodeFailure> {
+  return Result.map(decodeProject(raw), (project) => project.web_url);
 }
 
 export function decodeCreatedIssueJson(

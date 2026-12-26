@@ -1043,13 +1043,35 @@ const make = Effect.gen(function* () {
       };
       if (standalone === null) {
         const found = serve(onTracker);
-        if (found === null) {
-          return yield* new IssueOperationError({
-            operation: "resolveUrl",
-            detail: `No project in T3 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
-          });
+        if (found !== null) return found.resolved;
+        // A binding's host is the one its remote names, which a server may use for git alone and
+        // which stays the login its reads are made with. Each such host is asked only where its
+        // own project's pages are, so the link's repository and key reach no server but its own.
+        const elsewhere = (yield* listProjects({})).supported.filter(
+          (project) => project.tracker === tracker,
+        );
+        for (const host of new Set(elsewhere.map((project) => project.host))) {
+          const onBinding = elsewhere.filter((project) => project.host === host);
+          // A project the login cannot read says nothing of the host, so the next one is asked.
+          let scopeUrl: string | null = null;
+          for (const own of new Set([preferFirst(onBinding), ...onBinding])) {
+            const read = own?.api.getScopeUrl;
+            if (own === undefined || read === undefined) continue;
+            scopeUrl = yield* read({
+              cwd: own.project.workspaceRoot,
+              host,
+              scope: own.scope,
+            }).pipe(Effect.orElseSucceed(() => null));
+            if (scopeUrl !== null) break;
+          }
+          if (scopeUrl === null || parseUrl(scopeUrl)?.host.toLowerCase() !== authority) continue;
+          const served = serve(onBinding);
+          if (served !== null) return served.resolved;
         }
-        return found.resolved;
+        return yield* new IssueOperationError({
+          operation: "resolveUrl",
+          detail: `No project in T3 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
+        });
       }
       // Team keys repeat across workspaces, and each account reaches one: try the accounts in
       // preference order, and keep the one whose canonical issue URL names the link's workspace.
