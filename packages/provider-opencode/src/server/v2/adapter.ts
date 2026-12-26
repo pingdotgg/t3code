@@ -3207,6 +3207,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         (candidate) => candidate.subagent === undefined && candidate.active !== undefined,
       );
       yield* setSessionStatus(pending.size > 0 ? "waiting" : anyActive ? "running" : "ready", null);
+      const childTurnsContinue =
+        terminal.status !== "completed" &&
+        !endsBackground &&
+        ((terminal.status === "failed" && runningCalls(state).some((call) => call.background)) ||
+          [...shells.values()].some(
+            (shell) =>
+              shell.running &&
+              shell.turn !== undefined &&
+              (shell.turn === turn || callsAbove(shell.state.sessionId).at(-1)?.turn === turn),
+          ));
       const base = {
         type: "turn.terminal" as const,
         driver,
@@ -3217,6 +3227,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         threadDisposition,
         ...(promptDropped ? { promptDropped: true as const } : {}),
         ...retainedRequestsOf(turn),
+        ...(childTurnsContinue ? { childTurnsContinue: true as const } : {}),
       };
       yield* emit(
         terminal.status === "failed"
@@ -3225,9 +3236,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               status: "failed",
               failure: terminal.failure,
               failureItemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
-              ...(!endsBackground && runningCalls(state).some((call) => call.background)
-                ? { childTurnsContinue: true as const }
-                : {}),
               ...(turn.retry === undefined
                 ? {}
                 : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),

@@ -1063,7 +1063,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each([false, "failed", "burst", "thread", "poll", "stream"] as const)(
+  it.effect.each([false, "failed", "burst", "thread", "poll", "stream", "remove failed"] as const)(
     "tracks native background shells after turn settlement (stop=%s)",
     (stop) =>
       Effect.gen(function* () {
@@ -1124,7 +1124,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   ...openRequests(),
                 ]
               : []),
-            execOk(),
+            ...(stop === "remove failed"
+              ? [
+                  ...shellOut("", 9),
+                  ...req("shell.remove", { id: shellID }, { status: 500, body: {} }),
+                  ...interruptSeq(),
+                  execInt(),
+                ]
+              : [execOk()]),
             ...(stop === "stream"
               ? shellOut("polled\n", 28, 28, { id: shellID, cursor: "21" })
               : []),
@@ -1167,7 +1174,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           );
           yield* TestClock.adjust("2 seconds");
         }
-        yield* turn.awaitTerminal();
+        if (stop === "remove failed") {
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) =>
+              e.providerThread.pendingBackgroundTasks?.some((task) => task.taskId === shellID) ===
+              true,
+          );
+          yield* turn.interrupt({ requestRuntimeRestart: true });
+        }
+        const terminal = yield* turn.awaitTerminal();
+        if (stop === "remove failed") {
+          assert.equal(terminal.status, "interrupted");
+          assert.isTrue(terminal.childTurnsContinue);
+        }
         const commandItemsOf = () =>
           harness
             .eventsOf("turn_item.updated")

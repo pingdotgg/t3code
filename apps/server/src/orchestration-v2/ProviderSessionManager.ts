@@ -14,6 +14,7 @@ import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
   OrchestrationV2RuntimeRequest,
@@ -3767,6 +3768,55 @@ export const layerWithOptions = (
         return { persist, cancel };
       };
 
+      const canIngestSessionArtifact = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+        threadId: ThreadId,
+        event: ProviderAdapter.ProviderAdapterEvent,
+      ) {
+        const key = sessionKey(runtime.providerSessionId);
+        const current = (yield* Ref.get(sessions)).get(key);
+        if (current?.runtime !== runtime) return false;
+        if (
+          !("sessionScoped" in event) ||
+          !event.sessionScoped ||
+          current.attachedThreadIds.has(threadId)
+        )
+          return true;
+
+        const command =
+          event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+            ? event.turnItem
+            : event.type === "node.updated" && event.node.kind === "tool_call"
+              ? event.node
+              : null;
+        if (
+          !command ||
+          command.providerThreadId === null ||
+          isOrchestrationV2WorkActive(command.status)
+        )
+          return false;
+
+        const seen = new Set<ThreadId>();
+        let id = threadId;
+        while (!seen.has(id)) {
+          seen.add(id);
+          const child = yield* projectionStore.findThread(id);
+          if (
+            !child ||
+            !isProviderNativeSubagentThread(child) ||
+            child.providerInstanceId !== runtime.instanceId ||
+            (id === threadId && child.activeProviderThreadId !== command.providerThreadId) ||
+            child.lineage.parentThreadId === null
+          )
+            return false;
+          id = child.lineage.parentThreadId;
+          const latest = (yield* Ref.get(sessions)).get(key);
+          if (latest?.runtime !== runtime) return false;
+          if (latest.attachedThreadIds.has(id)) return true;
+        }
+        return false;
+      });
+
       const startEventPump = (
         entry: LiveSessionEntry,
         sessionClosed: Deferred.Deferred<void>,
@@ -3874,37 +3924,26 @@ export const layerWithOptions = (
                   const threadId = sessionScopedArtifactThreadId(event);
                   if (threadId !== undefined) {
                     yield* Effect.gen(function* () {
-                      const current = (yield* Ref.get(sessions)).get(
-                        sessionKey(entry.runtime.providerSessionId),
-                      );
-                      if (
-                        current?.runtime !== entry.runtime ||
-                        ((event.type === "provider_thread.updated" ||
-                          event.type === "subagent.updated" ||
-                          ((event.type === "turn_item.updated" || event.type === "node.updated") &&
-                            event.sessionScoped === true)) &&
-                          !current.attachedThreadIds.has(threadId))
-                      )
+                      if (!(yield* canIngestSessionArtifact(entry.runtime, threadId, event)))
                         return;
-                      yield* providerEventIngestor
-                        .ingestNormalized({
-                          providerSessionId: entry.runtime.providerSessionId,
-                          providerInstanceId: entry.runtime.instanceId,
-                          threadId,
-                          event,
-                        })
-                        .pipe(
-                          Effect.mapError(
-                            (cause) =>
-                              new ProviderAdapter.ProviderAdapterEventStreamError({
-                                driver: entry.runtime.driver,
-                                providerSessionId: entry.runtime.providerSessionId,
-                                raisedByT3: true,
-                                cause,
-                              }),
-                          ),
-                        );
-                    }).pipe(entry.requestEventPermit.withPermits(1));
+                      yield* providerEventIngestor.ingestNormalized({
+                        providerSessionId: entry.runtime.providerSessionId,
+                        providerInstanceId: entry.runtime.instanceId,
+                        threadId,
+                        event,
+                      });
+                    }).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderAdapter.ProviderAdapterEventStreamError({
+                            driver: entry.runtime.driver,
+                            providerSessionId: entry.runtime.providerSessionId,
+                            raisedByT3: true,
+                            cause,
+                          }),
+                      ),
+                      entry.requestEventPermit.withPermits(1),
+                    );
                   } else {
                     yield* publishToSubscribers(entry.eventSubscribers, event);
                   }
