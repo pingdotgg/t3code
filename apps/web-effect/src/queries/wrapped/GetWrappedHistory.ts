@@ -1,3 +1,4 @@
+import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
   EnvironmentQueryStore,
   persistQuery,
@@ -6,6 +7,7 @@ import { queryPersistenceKey } from "@t3tools/client-runtime/state/runtime";
 import { isUnknownRequestTag } from "@t3tools/client-runtime/state/server";
 import {
   isFinalWrappedHistory,
+  readWrappedThreadHistory,
   WRAPPED_HISTORY_QUERY_LABEL,
 } from "@t3tools/client-runtime/state/wrapped-thread-history";
 import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
@@ -14,6 +16,7 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { WrappedHistory } from "@t3tools/contracts/wrapped";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Query from "effect/ui/Query";
 
@@ -38,7 +41,8 @@ const saved = persistQuery(WrappedHistory);
 
 /**
  * One machine's year, as apps/web's `serverEnvironment.wrappedHistory` reads it: a year saved on
- * this device answers while the machine is offline.
+ * this device answers while the machine is offline, and a server from before Wrapped is read from
+ * its threads.
  */
 export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
   "wrapped/GetWrappedHistory",
@@ -54,6 +58,7 @@ export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const environments = yield* Environments.Environments;
+      const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
       const route = yield* environmentRouter<T3Rpc>();
       // apps/web's per-query cache; a host that provides none (tests) gets this app's database.
       const store = (yield* EnvironmentQueryStore) ?? (yield* makeQueryStore);
@@ -61,6 +66,16 @@ export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
         Effect.provideService(effect, EnvironmentQueryStore, store);
       const failed = new WrappedHistoryError({ reason: "failed" });
       const outdated = new WrappedHistoryError({ reason: "outdated" });
+
+      /** A server from before `server.getWrappedHistory`: its year from its threads. */
+      const fromThreads = (environmentId: EnvironmentId) =>
+        Option.isNone(registry)
+          ? Effect.fail(outdated)
+          : registry.value.run(environmentId, readWrappedThreadHistory()).pipe(
+              Effect.mapError(() => failed),
+              Effect.filterOrFail(Predicate.isNotNull, () => outdated),
+              Effect.timeoutOrElse({ duration: "2 minutes", orElse: () => Effect.fail(failed) }),
+            );
 
       /** The machine's year; null from a server from before `server.getWrappedHistory`. */
       const read = (environmentId: EnvironmentId) =>
@@ -102,13 +117,11 @@ export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
             return previous.value;
           }
           const history = yield* read(environmentId);
-          if (history === null) {
-            // A year read from threads before stays until the server can send its own.
-            if (Option.isSome(previous)) return previous.value;
-            return yield* outdated;
-          }
-          yield* persisted(saved.save(environmentId, SAVED_KEY, history));
-          return history;
+          // A year read from threads before stays until the server can send its own.
+          if (history === null && Option.isSome(previous)) return previous.value;
+          const year = history ?? (yield* fromThreads(environmentId));
+          yield* persisted(saved.save(environmentId, SAVED_KEY, year));
+          return year;
         });
     }),
   );

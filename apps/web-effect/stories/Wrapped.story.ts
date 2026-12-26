@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
@@ -18,7 +19,14 @@ import { MountPromptEditor } from "../src/components/composer/promptEditor/Promp
 import { AppRoute } from "../src/routes.ts";
 import { edited } from "../testkit/ComposerHost.ts";
 import type { WrappedOptions } from "../testkit/server/Wrapped.ts";
-import { SHORT_WRAPPED_HISTORY, WRAPPED_HISTORY } from "../testkit/fixtures/Wrapped.ts";
+import {
+  OLD_SERVER_MESSAGES,
+  OLD_SERVER_RUNS,
+  OLD_SERVER_THREAD,
+  SHORT_WRAPPED_HISTORY,
+  TOO_OLD_TIMELINES,
+  WRAPPED_HISTORY,
+} from "../testkit/fixtures/Wrapped.ts";
 import { type PageStorage, storedLocally } from "../testkit/FakeBrowser.ts";
 import { makePlayApp, type PlayHost } from "../testkit/PlayApp.ts";
 
@@ -105,7 +113,7 @@ it.effect("a year with too few prompts says so instead of starting", () =>
 );
 
 it.effect(
-  "a machine on an older T3 Code asks for an update, and the story starts with the rest",
+  "a machine too old to tell its year asks for an update, and the story starts with the rest",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -121,6 +129,7 @@ it.effect(
             environmentId: EnvironmentId.make("build-box"),
             label: "Build box",
             wrapped: { history: "outdated" },
+            threads: { timelines: TOO_OLD_TIMELINES },
           },
         ]),
       ),
@@ -236,6 +245,10 @@ const queryCache = (records: Map<string, string>) =>
     ),
   });
 
+const decodeSavedYear = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ fromThreads: Schema.optional(Schema.Number) })),
+);
+
 /** apps/web's key for a machine's year: its wrapped-history query's label and empty input. */
 const SAVED_YEAR_KEY = JSON.stringify(["environment-data:server:wrapped-history", {}]);
 
@@ -261,6 +274,40 @@ it.effect("a machine that is offline now counts with the year this device saved 
               },
             },
           ],
+        }).pipe(Layer.provide(queryCache(records))),
+        queryCache(records),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+it.effect("a server from before Wrapped tells its year from its threads, and it is saved", () => {
+  const records = new Map<string, string>();
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Local", { exact: true })).toExist();
+    yield* play.click(button("Start"));
+    yield* play.expect(heading(/^24 prompts since /)).toExist();
+    // Saved as apps/web saves it, marked as read from threads so a newer server reads it again.
+    const stored = yield* decodeSavedYear(records.get(`local ${SAVED_YEAR_KEY}`));
+    assert.strictEqual(stored.fromThreads, 1);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/wrapped",
+          primary: {
+            wrapped: { history: "outdated" },
+            shell: { threads: [OLD_SERVER_THREAD] },
+            threads: {
+              timelines: {
+                [OLD_SERVER_THREAD.id]: {
+                  projection: { runs: OLD_SERVER_RUNS, messages: OLD_SERVER_MESSAGES },
+                },
+              },
+            },
+          },
         }).pipe(Layer.provide(queryCache(records))),
         queryCache(records),
         TestGlobalEvents.layer,

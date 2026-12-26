@@ -1,4 +1,8 @@
 import type { WrappedHistory } from "@t3tools/contracts/wrapped";
+import * as DateTime from "effect/DateTime";
+
+import { thread } from "./ServerData.ts";
+import { item, run, userMessage } from "./Timeline.ts";
 
 const DAY_MS = 86_400_000;
 const FIRST_DAY = Date.parse("2026-12-01T00:00:00.000Z");
@@ -23,4 +27,62 @@ export const WRAPPED_HISTORY: WrappedHistory = {
 export const SHORT_WRAPPED_HISTORY: WrappedHistory = {
   ...WRAPPED_HISTORY,
   prompts: WRAPPED_HISTORY.prompts.slice(0, 4),
+};
+
+/** A thread on a server from before Wrapped, written in during December. */
+export const OLD_SERVER_THREAD = thread({
+  id: "thread-old",
+  projectId: "proj-1",
+  title: "Port the importer",
+  createdAt: DateTime.makeUnsafe("2026-12-01T09:00:00.000Z"),
+  latestUserAuthoredMessageAt: DateTime.makeUnsafe("2026-12-12T15:00:00.000Z"),
+});
+
+/** Its runs: two prompts a day from December 1st, each from a client's own message id. */
+export const OLD_SERVER_RUNS = Array.from({ length: 24 }, (_, day) => {
+  const requestedAt = FIRST_DAY + day * (DAY_MS / 2) + 10 * 3_600_000;
+  return run(
+    OLD_SERVER_THREAD.id,
+    `run-old-${day}`,
+    day + 1,
+    "completed",
+    `${day.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`,
+    {
+      modelSelection: { instanceId: "codex", model: "gpt-5" },
+      providerInstanceId: "codex",
+      requestedAt: DateTime.makeUnsafe(requestedAt),
+      startedAt: DateTime.makeUnsafe(requestedAt),
+      completedAt: DateTime.makeUnsafe(requestedAt + 60_000),
+    },
+  );
+});
+
+/** What the user wrote in it, so its row says the user wrote this year. */
+export const OLD_SERVER_MESSAGES = [
+  userMessage(OLD_SERVER_THREAD.id, "message-old", "run-old-23", "Port the importer"),
+];
+
+/**
+ * thread-1 on a server too old to send parts of a thread: asked for its runs, it sends the thread
+ * itself, so its year cannot be told from its threads either.
+ */
+export const TOO_OLD_TIMELINES = {
+  "thread-1": {
+    projection: {
+      runs: [run("thread-1", "run-1", 1, "completed", "msg-1")],
+      messages: [userMessage("thread-1", "msg-1", "run-1", "Add a usage view")],
+      visibleTurnItems: [
+        item("thread-1", 1, {
+          id: "user-1",
+          type: "user_message",
+          messageId: "msg-1",
+          inputIntent: "turn_start",
+          text: "Add a usage view",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        }),
+      ],
+    },
+  },
 };
