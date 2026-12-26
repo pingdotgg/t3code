@@ -2431,7 +2431,7 @@ it.effect("lists only current working tree roots of the requested repository", (
 );
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(36))(
-  "validates linked worktrees with newlines in their paths",
+  "validates linked worktrees with newlines, links or other letter case in their paths",
   () =>
     Effect.gen(function* () {
       const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -2449,6 +2449,15 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(
       assert.strictEqual(yield* driver.findWorktreePath(cwd, alias), linked);
       assert.isNull(yield* driver.findWorktreePath(cwd, outside));
       assert.isNull(yield* driver.findWorktreePath(cwd, path.join(outside, "missing")));
+      const recase = (target: string) =>
+        path.join(path.dirname(target), path.basename(target).toUpperCase());
+      // Only a case-insensitive disk opens the same folder in another letter case.
+      if (!(yield* fileSystem.exists(recase(cwd)))) return;
+      const recased = path.join(recase(outside), "recased");
+      yield* git(cwd, ["worktree", "add", "--detach", recased]);
+      assert.strictEqual(yield* driver.findWorktreePath(cwd, recased), recased);
+      assert.strictEqual(yield* driver.findWorktreePath(recase(cwd), recase(linked)), linked);
+      assert.isNull(yield* driver.findWorktreePath(recase(cwd), recase(outside)));
     }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
