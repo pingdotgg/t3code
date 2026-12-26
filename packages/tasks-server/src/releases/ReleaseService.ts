@@ -1793,8 +1793,6 @@ export const ReleaseServiceLive = Layer.effect(
         Effect.orElseSucceed(() => false),
       );
 
-    // Lands headSha on the repo's default branch: a direct push when the thread is already on
-    // that branch, otherwise a squash-merged PR. The caller finishes the job.
     const mergeToBase = Effect.fn("ReleaseService.mergeToBase")(function* (input: {
       readonly jobId: string;
       readonly threadId: ThreadId;
@@ -1806,7 +1804,6 @@ export const ReleaseServiceLive = Layer.effect(
       const shortSha = headSha.slice(0, 8);
       const shortThread = threadId.slice(0, 8);
       const slug = slugify(projectTitle);
-      const releaseBranch = `release/${slug}-${shortSha}`;
       const shippedRef = `refs/cue/shipped/${shortThread}`;
       const tmpDir = NodePath.join(
         tmpReleaseBaseDir(),
@@ -1819,7 +1816,6 @@ export const ReleaseServiceLive = Layer.effect(
           if (createdWorktree) {
             await removeReleaseWorktree(tmpDir, cwd);
           }
-          await runCommand("git", ["branch", "-D", releaseBranch], cwd, 15_000);
         });
 
       const run = Effect.gen(function* () {
@@ -1901,11 +1897,8 @@ export const ReleaseServiceLive = Layer.effect(
           step: TrimmedNonEmptyString.make(`Merging into ${baseBranch}…`),
         });
         NodeFS.mkdirSync(tmpReleaseBaseDir(), { recursive: true });
-        yield* Effect.promise(() =>
-          runCommand("git", ["branch", "-D", releaseBranch], cwd, 15_000),
-        );
         const added = yield* Effect.promise(() =>
-          runCommand("git", ["worktree", "add", "-b", releaseBranch, tmpDir, baseRef], cwd),
+          runCommand("git", ["worktree", "add", "--detach", tmpDir, baseRef], cwd),
         );
         if (!added.ok) {
           return yield* Effect.fail(conciseError(added, "Could not create temp release folder."));

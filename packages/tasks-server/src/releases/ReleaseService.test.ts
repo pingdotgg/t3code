@@ -1964,6 +1964,33 @@ it.effect("reports a deploy that ran but could not push as not pushed and keeps 
   }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
 });
 
+it.live("merging preserves an unrelated release branch with unpublished work", () => {
+  const fixture = createReleaseFixture("cue-release-collision");
+  const { git, root, origin } = fixture;
+  const worktree = fixture.addThreadWorktree("feature", "main");
+  const head = fixture.commit(worktree, "feature.txt", "feature");
+  const branch = `release/fixture-app-${head.slice(0, 8)}`;
+  git(root, "switch", "-c", branch);
+  const unpublished = fixture.commit(root, "private.txt", "unpublished");
+  git(root, "switch", "main");
+  const threadId = ThreadId.make("thread-collision");
+  const layer = releaseFixtureLayer({
+    fixture,
+    projectId: ProjectId.make("project-collision"),
+    threads: { [threadId]: { branch: "feature", worktreePath: worktree } },
+  });
+
+  return Effect.gen(function* () {
+    const releases = yield* ReleaseService;
+    const started = yield* releases.start({ kind: "merge", threadId });
+    expect((yield* awaitJob(releases, started.id))?.status).toBe("succeeded");
+    expect(git(origin, "rev-parse", "main")).toBe(head);
+    expect(git(root, "branch", "--points-at", unpublished, "--format=%(refname:short)")).toBe(
+      branch,
+    );
+  }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
+});
+
 it.effect("does not push again when the work landed on main while it built", () => {
   const fixture = createReleaseFixture("cue-release-landed");
   const worktree = fixture.addThreadWorktree("thread-landed", "main");
