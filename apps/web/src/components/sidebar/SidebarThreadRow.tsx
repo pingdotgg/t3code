@@ -1909,7 +1909,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
-    const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    const controlsTakeRoom =
+      outline &&
+      "group-any-hover/sidebar-row:static group-has-[:focus-visible]/sidebar-status-slot:static";
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
       variantAction === "unsnooze"
@@ -2039,7 +2041,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "relative flex h-6 shrink-0 items-center justify-end",
-                  outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
+                  outline
+                    ? "group/sidebar-status-slot -ml-2.5 *:not-empty:ml-2.5"
+                    : "ml-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2047,6 +2051,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+                    outline && "group-has-[:focus-visible]/sidebar-status-slot:hidden",
                     hoverControlRenders && "group-any-hover/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
@@ -2076,7 +2081,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       )}
                     >
                       <TopStatusIcon icon={topStatus.icon} />
-                      <span className="@max-[16rem]/thread-row:hidden">{topStatus.label}</span>
+                      {outline ? (
+                        <span className="max-w-[40cqi] truncate @max-[16rem]/thread-row:hidden">
+                          {topStatus.label}
+                        </span>
+                      ) : (
+                        topStatus.label
+                      )}
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">
