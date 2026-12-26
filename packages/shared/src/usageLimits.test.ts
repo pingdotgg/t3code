@@ -23,6 +23,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { limitsNotice } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -166,6 +167,48 @@ describe("new thread model fallback", () => {
         now,
       ),
     ).toBeDefined();
+  });
+
+  // regression: #60456
+  it("treats usageBlocked accounts as exhausted with no inferred reset time", () => {
+    const blocked = provider({
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [
+          { ...window, id: "primary", usedPercent: 0 },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 100,
+            windowDurationMins: 10_080,
+            resetsAt: "2026-09-03T13:00:00.000Z",
+          },
+        ],
+        usageBlocked: true,
+      },
+    });
+    const afterReset = Date.parse("2026-09-04T00:00:00.000Z");
+    expect(exhaustedUsageWindow(blocked, afterReset, "gpt-6.1-sol")).toMatchObject({
+      usedPercent: 100,
+      resetsAt: undefined,
+    });
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        providers: [blocked, available],
+        now: afterReset,
+      }),
+    ).toEqual({
+      selection: fallback,
+      fallback: { provider: blocked, resetsAt: null },
+    });
+    const emptyBlocked = exhaustedUsageWindow(
+      provider({ usageLimits: { checkedAt: limited.checkedAt, windows: [], usageBlocked: true } }),
+      afterReset,
+    );
+    expect(emptyBlocked?.usedPercent).toBe(100);
+    expect(emptyBlocked?.resetsAt).toBeUndefined();
   });
   it.each([
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
@@ -1068,6 +1111,90 @@ describe("pooled account columns", () => {
     expect.soft(claude?.windows.map((row) => row.remainingPercent)).toEqual([40, 1, 70]);
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
+  });
+
+  it("renders usageBlocked accounts as 0% left with no inferred resets across pools and reports", () => {
+    const blockedCodex: LimitAccount = {
+      ...account("blocked-codex", [
+        { ...window, id: "primary", usedPercent: 0 },
+        { ...weekly, id: "secondary", usedPercent: 100 },
+      ]),
+      driver: ProviderDriverKind.make("codex"),
+      limits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [
+          { ...window, id: "primary", usedPercent: 0 },
+          { ...weekly, id: "secondary", usedPercent: 100 },
+        ],
+        usageBlocked: true,
+      },
+    };
+    const [pool] = collectLimitPools([blockedCodex], now);
+    expect(pool?.windows.map((row) => [row.kind, row.remainingPercent, row.resets.length])).toEqual(
+      [
+        ["session", 0, 0],
+        ["weekly", 0, 0],
+      ],
+    );
+
+    const blockedInstance = provider({ usageLimits: blockedCodex.limits });
+    const report = collectProviderUsageLimits(
+      blockedInstance.instanceId,
+      [blockedInstance],
+      [],
+      now,
+    );
+    expect(
+      report?.accounts[0]?.limits.windows.map((row) => ({
+        id: row.id,
+        usedPercent: row.usedPercent,
+        resetsAt: row.resetsAt,
+      })),
+    ).toEqual([
+      { id: "primary", usedPercent: 100, resetsAt: undefined },
+      { id: "secondary", usedPercent: 100, resetsAt: undefined },
+    ]);
+
+    const emptyBlockedLimits = {
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [],
+      usageBlocked: true,
+    };
+    const emptyBlockedInstance = provider({ usageLimits: emptyBlockedLimits });
+    expect(
+      collectProviderUsageLimits(emptyBlockedInstance.instanceId, [emptyBlockedInstance], [], now)
+        ?.accounts[0]?.limits.windows,
+    ).toEqual([{ id: "blocked", kind: "other", label: "Usage", usedPercent: 100 }]);
+    const [emptyPool] = collectLimitPools([{ ...blockedCodex, limits: emptyBlockedLimits }], now);
+    expect(
+      emptyPool?.windows.map((row) => [row.id, row.remainingPercent, row.resets.length]),
+    ).toEqual([["other", 0, 0]]);
+
+    const blockedAfterFailedProbe = {
+      ...emptyBlockedLimits,
+      unavailable: { reason: "probeFailed" as const },
+    };
+    expect(limitsNotice(blockedAfterFailedProbe)).toBeNull();
+    expect(
+      limitsNotice({
+        checkedAt: emptyBlockedLimits.checkedAt,
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      }),
+    ).toBe("Could not read limits.");
+    expect(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              entry: { target: { label: "Laptop" } },
+              serverConfig: { providers: [provider({ usageLimits: blockedAfterFailedProbe })] },
+            },
+          ],
+        ]),
+      ),
+    ).toHaveLength(1);
   });
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {

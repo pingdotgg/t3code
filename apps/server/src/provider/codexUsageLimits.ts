@@ -21,12 +21,33 @@ export interface CodexRateLimitSnapshot {
   readonly limitId?: string | null;
   readonly planType?: string | null;
   readonly rateLimitReachedType?: string | null;
+  readonly ordinaryUsageAllowed?: boolean | null;
   readonly primary?: CodexRateLimitWindow | null;
   readonly secondary?: CodexRateLimitWindow | null;
   readonly individualLimit?: {
     readonly remainingPercent: number;
     readonly resetsAt: number;
   } | null;
+}
+
+const BLOCKING_CODEX_RATE_LIMIT_REACHED_TYPES = new Set([
+  "workspace_owner_credits_depleted",
+  "workspace_member_credits_depleted",
+  "workspace_owner_usage_limit_reached",
+  "workspace_member_usage_limit_reached",
+]);
+
+function isMainCodexSnapshot(snapshot: CodexRateLimitSnapshot): boolean {
+  return !snapshot.limitId || snapshot.limitId === "codex";
+}
+
+function isCodexWorkspaceBlocked(snapshot: CodexRateLimitSnapshot | undefined): boolean {
+  return (
+    snapshot !== undefined &&
+    isMainCodexSnapshot(snapshot) &&
+    typeof snapshot.rateLimitReachedType === "string" &&
+    BLOCKING_CODEX_RATE_LIMIT_REACHED_TYPES.has(snapshot.rateLimitReachedType)
+  );
 }
 
 export interface CodexResetCreditsSummary {
@@ -121,15 +142,33 @@ export function codexRateLimitsToLimits(input: {
     | null
     | undefined;
   readonly resetCredits?: CodexResetCreditsSummary | null | undefined;
+  readonly ordinaryUsageAllowed?: boolean | null | undefined;
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const mainSnapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
+  const windows = codexRateLimitsToWindows(mainSnapshot);
+  const checkedAtMs = Date.parse(input.checkedAt);
+  const hasActiveExhaustedPlanWindow = planUsageWindows("codex", windows).some(
+    (window) =>
+      window.usedPercent >= 100 &&
+      (!window.resetsAt ||
+        !Number.isFinite(checkedAtMs) ||
+        !Number.isFinite(Date.parse(window.resetsAt)) ||
+        Date.parse(window.resetsAt) > checkedAtMs),
+  );
+  // A denial an active plan window already explains keeps that window's percentage and reset.
+  // Null means unknown, so it leaves the field out and the last known answer stands.
+  const allowed = input.ordinaryUsageAllowed;
+  const ordinaryUsageDenied =
+    typeof allowed === "boolean" ? !allowed && !hasActiveExhaustedPlanWindow : undefined;
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
       windows,
+      usageBlocked: isCodexWorkspaceBlocked(mainSnapshot),
     }),
+    ...(ordinaryUsageDenied !== undefined ? { ordinaryUsageDenied } : {}),
     ...(resetCredits ? { resetCredits } : {}),
   };
 }
@@ -150,7 +189,19 @@ export function codexRateLimitsToUpdate(
       existing.windowDurationMins !== window.windowDurationMins
     );
   });
-  return windows.length > 0 ? { windows } : undefined;
+  const nextBlocked =
+    isMainCodexSnapshot(snapshot) && snapshot.rateLimitReachedType !== undefined
+      ? isCodexWorkspaceBlocked(snapshot)
+      : undefined;
+  const usageBlockedChanged =
+    nextBlocked !== undefined &&
+    (previous?.rateLimitReachedType === undefined ||
+      nextBlocked !== isCodexWorkspaceBlocked(previous));
+  if (windows.length === 0 && !usageBlockedChanged) return undefined;
+  return {
+    windows,
+    ...(usageBlockedChanged ? { usageBlocked: nextBlocked } : {}),
+  };
 }
 
 export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerError): string {
@@ -181,10 +232,18 @@ export function mergeCodexRateLimits(
     ...(update.rateLimitReachedType !== undefined
       ? { rateLimitReachedType: update.rateLimitReachedType }
       : {}),
+    ...(update.ordinaryUsageAllowed != null
+      ? { ordinaryUsageAllowed: update.ordinaryUsageAllowed }
+      : {}),
     ...(update.primary !== undefined ? { primary: update.primary } : {}),
     ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
     ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
   };
+}
+
+/** Codex refused ordinary usage for a reason no window reset lifts. */
+export function isCodexUsageBlocked(snapshot: CodexRateLimitSnapshot | undefined): boolean {
+  return isCodexWorkspaceBlocked(snapshot) || snapshot?.ordinaryUsageAllowed === false;
 }
 
 export function activeCodexUsageLimit(
@@ -192,6 +251,7 @@ export function activeCodexUsageLimit(
   now?: DateTime.Utc,
 ) {
   if (!snapshot) return undefined;
+  if (isCodexWorkspaceBlocked(snapshot)) return { resetAt: null };
   const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
   let resetAt: string | undefined;
   for (const window of planUsageWindows("codex", codexRateLimitsToWindows(snapshot))) {
@@ -203,7 +263,8 @@ export function activeCodexUsageLimit(
       resetAt = window.resetsAt;
     }
   }
-  return resetAt === undefined ? undefined : { resetAt };
+  if (resetAt !== undefined) return { resetAt };
+  return snapshot.ordinaryUsageAllowed === false ? { resetAt: null } : undefined;
 }
 
 export function codexUsageLimitResetAt(

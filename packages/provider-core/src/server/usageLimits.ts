@@ -32,8 +32,13 @@ function sortWindows(
 export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
+  readonly usageBlocked?: boolean | undefined;
 }): ServerProviderUsageLimits {
-  return { checkedAt: input.checkedAt, windows: sortWindows(input.windows) };
+  return {
+    checkedAt: input.checkedAt,
+    windows: sortWindows(input.windows),
+    ...(input.usageBlocked ? { usageBlocked: true } : {}),
+  };
 }
 
 export function makeUnavailableUsageLimits(input: {
@@ -58,6 +63,7 @@ const probes = new WeakMap<
   ServerProviderUsageLimits | null
 >();
 const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+const usageBlockedUpdateTimes = new WeakMap<ServerProviderUsageLimits["windows"], string>();
 // A usage or health check can omit the workspace id. Its windows are fresh, but
 // the retained id still dates from the last probe that supplied it.
 const retainedWorkspaceTime = new WeakMap<ServerProviderUsageLimits["windows"], string>();
@@ -83,13 +89,41 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   if (!limits) return [provider];
   const probe = probes.get(limits.windows);
   if (probe === undefined) return [provider];
-  const reports: UsageReport[] = probe ? [{ ...provider, usageLimits: probe }] : [];
+  const blockedAt = usageBlockedUpdateTimes.get(limits.windows);
+  const probeLimits =
+    probe && blockedAt && blockedAt > probe.checkedAt && !limits.usageBlocked && probe.usageBlocked
+      ? (({ usageBlocked: _cleared, ...rest }) => rest)(probe)
+      : probe;
+  const reports: UsageReport[] = probeLimits ? [{ ...provider, usageLimits: probeLimits }] : [];
   for (const [checkedAt, windows] of Map.groupBy(
     planUsageWindows(provider.driver, limits.windows),
     (w) => updateTimes.get(w),
   )) {
     if (checkedAt && (!probe || checkedAt > probe.checkedAt))
-      reports.push({ ...provider, partial: true, usageLimits: { checkedAt, windows } });
+      reports.push({
+        ...provider,
+        partial: true,
+        usageLimits: {
+          checkedAt,
+          windows,
+          ...(blockedAt === checkedAt && limits.usageBlocked ? { usageBlocked: true } : {}),
+        },
+      });
+  }
+  if (
+    blockedAt &&
+    (!probe || blockedAt > probe.checkedAt) &&
+    !reports.some((report) => report.usageLimits?.checkedAt === blockedAt)
+  ) {
+    reports.push({
+      ...provider,
+      partial: true,
+      usageLimits: {
+        checkedAt: blockedAt,
+        windows: [],
+        ...(limits.usageBlocked ? { usageBlocked: true } : {}),
+      },
+    });
   }
   return reports;
 }
@@ -100,7 +134,15 @@ export function applyUsageLimitsUpdate(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  if (previous?.unavailable?.reason === "unsupported") {
+    return previous;
+  }
+  const previousBlocked = previous?.usageBlocked === true;
+  const nextUsageBlocked =
+    update.usageBlocked === undefined ? previousBlocked : update.usageBlocked === true;
+  const usageBlockedChanged =
+    update.usageBlocked !== undefined && nextUsageBlocked !== previousBlocked;
+  if (update.windows.length === 0 && !usageBlockedChanged) {
     return previous;
   }
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
@@ -124,18 +166,31 @@ export function applyUsageLimitsUpdate(input: {
       changed = true;
     }
   }
-  if (!changed && previous !== undefined) {
+  if (!changed && !usageBlockedChanged && previous !== undefined) {
     return previous;
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
-  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
+  const limits = makeUsageLimits({
+    checkedAt: input.checkedAt,
+    windows: merged.values(),
+    usageBlocked: nextUsageBlocked,
+  });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
+  const previousBlockedTime = previous ? usageBlockedUpdateTimes.get(previous.windows) : undefined;
+  if (usageBlockedChanged) {
+    usageBlockedUpdateTimes.set(limits.windows, input.checkedAt);
+  } else if (previousBlockedTime !== undefined) {
+    usageBlockedUpdateTimes.set(limits.windows, previousBlockedTime);
+  }
   return {
     ...limits,
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...(previous?.ordinaryUsageDenied !== undefined
+      ? { ordinaryUsageDenied: previous.ordinaryUsageDenied }
+      : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }
@@ -163,6 +218,24 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
 }
 
 export function resolveUsageLimitsAfterProbe(input: {
+  readonly published: ServerProviderUsageLimits | undefined;
+  readonly probed: ServerProviderUsageLimits | undefined;
+  readonly retainedWorkspace?: ServerProvider | undefined;
+}): ServerProviderUsageLimits | undefined {
+  const { published, probed } = input;
+  // Callers pass the same account only, and a read that cannot tell does not restore usage.
+  // Applied before resolving so the cached probe that usageReports returns keeps it too.
+  const carriesDenial =
+    probed &&
+    !probed.unavailable &&
+    probed.ordinaryUsageDenied === undefined &&
+    published?.ordinaryUsageDenied === true;
+  return resolveProbe(
+    carriesDenial ? { ...input, probed: { ...probed, ordinaryUsageDenied: true } } : input,
+  );
+}
+
+function resolveProbe(input: {
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
   readonly retainedWorkspace?: ServerProvider | undefined;
@@ -199,9 +272,32 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      const publishedBlockedAt = usageBlockedUpdateTimes.get(published.windows);
+      const usePublishedBlocked =
+        publishedBlockedAt !== undefined && publishedBlockedAt > probed.checkedAt;
+      if (usePublishedBlocked) usageBlockedUpdateTimes.set(windows, publishedBlockedAt);
+      const usageBlocked = usePublishedBlocked ? published.usageBlocked : probed.usageBlocked;
+      const { usageBlocked: _probedBlocked, ...probedBase } = probed;
+      return {
+        ...probedBase,
+        checkedAt: published.checkedAt,
+        windows,
+        ...(usageBlocked ? { usageBlocked: true } : {}),
+      };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    const {
+      usageBlocked: _probedBlocked,
+      ordinaryUsageDenied: _probedDenied,
+      ...probedBase
+    } = probed;
+    const ordinaryUsageDenied = published.ordinaryUsageDenied ?? probed.ordinaryUsageDenied;
+    return {
+      ...probedBase,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(published.usageBlocked ? { usageBlocked: true } : {}),
+      ...(ordinaryUsageDenied !== undefined ? { ordinaryUsageDenied } : {}),
+    };
   }
   return probed;
 }

@@ -10,6 +10,7 @@ import {
   collectLimitPools,
   collectProviderUsageLimits,
   displayLimitWindows,
+  effectiveUsageWindows,
   hubRoutes,
   instanceHubs,
   sortUsageWindows,
@@ -38,7 +39,7 @@ export function resolveThreadDetailsLimits(
   // a different login or workspace, so fall back to the instance's own snapshot.
   const fallbackOwn = provider.usageLimits;
   const fallbackWindows = fallbackOwn
-    ? sortUsageWindows(provider.driver, fallbackOwn.windows)
+    ? sortUsageWindows(provider.driver, effectiveUsageWindows(fallbackOwn))
     : undefined;
   const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
