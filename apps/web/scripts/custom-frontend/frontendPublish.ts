@@ -143,11 +143,10 @@ function upload(out: string, repository: string) {
     tagName: string;
   }>;
   if (!tags.some((entry) => entry.tagName === tag)) {
-    gh(
-      ...["release", "create", tag, "--target", release.commit, "--latest=false"],
-      ...["--title", `Better T3 for ${release.appVersion}`],
-      ...["--notes", "Unofficial build, installed by Better T3's own updater. See the README."],
-    );
+    const title = `Better T3 for ${release.appVersion}`;
+    const notes = "Unofficial build, installed by Better T3's own updater. See the README.";
+    const target = ["--target", release.commit, "--latest=false"];
+    gh("release", "create", tag, ...target, "--title", title, "--notes", notes);
   }
   // The description goes last, so it never names an archive that isn't there yet.
   gh("release", "upload", tag, NodePath.join(out, release.archive.name), "--clobber");

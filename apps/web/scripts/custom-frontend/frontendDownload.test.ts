@@ -6,7 +6,7 @@ import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { after, beforeEach, test } from "node:test";
+import * as NodeTest from "node:test";
 
 const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "better-t3-test-"));
 const state = NodePath.join(root, "state dir");
@@ -31,7 +31,7 @@ await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const releases = `http://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}`;
 keygen(NodePath.join(root, "release-key.pub"));
 
-after(() => {
+NodeTest.after(() => {
   server.close();
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
@@ -96,7 +96,7 @@ let version = "";
 /** A version of its own per test, since the module remembers which one it checked last. */
 const nextVersion = () => (version = `0.0.${++versions}`);
 
-beforeEach(() => {
+NodeTest.beforeEach(() => {
   for (const directory of [state, published]) {
     NodeFS.rmSync(directory, { recursive: true, force: true });
   }
@@ -113,7 +113,7 @@ beforeEach(() => {
   requests = [];
 });
 
-test("installs a complete build, without the publisher's private files", async () => {
+NodeTest.test("installs a complete build, without the publisher's private files", async () => {
   const { release } = publish(version, "one");
   NodeAssert.equal(await update(busy), "Installed the latest Better T3.");
   const files = NodeFS.readdirSync(NodePath.join(state, "frontend"), { recursive: true }).sort();
@@ -126,19 +126,22 @@ test("installs a complete build, without the publisher's private files", async (
   NodeAssert.ok(!NodeFS.readdirSync(state).some((name) => /^(download\.|update\.lock)/.test(name)));
 });
 
-test("the standard frontend stands in until the matching build is out, then it returns", async () => {
-  publish(version, "one");
-  await update(away);
-  installApp(nextVersion());
-  await update(away);
-  NodeAssert.match(shown(), new RegExp(`standard ${version}`));
-  publish(version, "two");
-  await update({ force: true });
-  NodeAssert.match(shown(), /custom two/);
-  NodeAssert.equal(frontend.readMode(), "custom");
-});
+NodeTest.test(
+  "the standard frontend stands in until the matching build is out, then it returns",
+  async () => {
+    publish(version, "one");
+    await update(away);
+    installApp(nextVersion());
+    await update(away);
+    NodeAssert.match(shown(), new RegExp(`standard ${version}`));
+    publish(version, "two");
+    await update({ force: true });
+    NodeAssert.match(shown(), /custom two/);
+    NodeAssert.equal(frontend.readMode(), "custom");
+  },
+);
 
-test("someone who chose the standard frontend keeps it", async () => {
+NodeTest.test("someone who chose the standard frontend keeps it", async () => {
   publish(version, "one");
   await update(away);
   frontend.use("standard");
@@ -150,7 +153,7 @@ test("someone who chose the standard frontend keeps it", async () => {
   NodeAssert.match(shown(), /custom two/);
 });
 
-test("going back to the old build by hand is not undone", async () => {
+NodeTest.test("going back to the old build by hand is not undone", async () => {
   publish(version, "one");
   await update(away);
   installApp(nextVersion());
@@ -160,7 +163,7 @@ test("going back to the old build by hand is not undone", async () => {
   NodeAssert.match(shown(), /custom one/);
 });
 
-test("switching before the first build exists still lets it arrive", async () => {
+NodeTest.test("switching before the first build exists still lets it arrive", async () => {
   await update(away);
   NodeAssert.throws(() => frontend.use("custom"), /isn't ready yet/);
   publish(version, "one");
@@ -168,7 +171,7 @@ test("switching before the first build exists still lets it arrive", async () =>
   NodeAssert.match(shown(), /custom one/);
 });
 
-test("a new build for the same app waits until the person is away", async () => {
+NodeTest.test("a new build for the same app waits until the person is away", async () => {
   publish(version, "one");
   await update(away);
   const { restart } = await restarted();
@@ -182,35 +185,38 @@ test("a new build for the same app waits until the person is away", async () => 
   NodeAssert.match(shown(), /custom two/);
 });
 
-test("rejects tampered, foreign, replayed and damaged builds, and keeps the one in place", async () => {
-  const first = publish(version, "one");
-  const oldDescriptor = NodeFS.readFileSync(NodePath.join(first.out, "latest.json"), "utf8");
-  const { out, release } = publish(version, "two");
-  await update({ force: true });
-  const descriptor = NodePath.join(out, "latest.json");
-  const signed = NodeFS.readFileSync(descriptor, "utf8");
+NodeTest.test(
+  "rejects tampered, foreign, replayed and damaged builds, and keeps the one in place",
+  async () => {
+    const first = publish(version, "one");
+    const oldDescriptor = NodeFS.readFileSync(NodePath.join(first.out, "latest.json"), "utf8");
+    const { out, release } = publish(version, "two");
+    await update({ force: true });
+    const descriptor = NodePath.join(out, "latest.json");
+    const signed = NodeFS.readFileSync(descriptor, "utf8");
 
-  NodeFS.writeFileSync(descriptor, oldDescriptor);
-  NodeAssert.match(await update({ force: true }), /up to date/);
+    NodeFS.writeFileSync(descriptor, oldDescriptor);
+    NodeAssert.match(await update({ force: true }), /up to date/);
 
-  NodeFS.writeFileSync(descriptor, signed.replace(release.commit, "f".repeat(40)));
-  NodeAssert.match(await update({ force: true }), /signature is not valid/);
+    NodeFS.writeFileSync(descriptor, signed.replace(release.commit, "f".repeat(40)));
+    NodeAssert.match(await update({ force: true }), /signature is not valid/);
 
-  installApp(nextVersion());
-  write(NodePath.join(published, releaseTag(version), "latest.json"), signed);
-  NodeAssert.match(await update({ force: true }), /The build is for/);
-  NodeAssert.match(shown(), /standard/);
+    installApp(nextVersion());
+    write(NodePath.join(published, releaseTag(version), "latest.json"), signed);
+    NodeAssert.match(await update({ force: true }), /The build is for/);
+    NodeAssert.match(shown(), /standard/);
 
-  const damaged = publish(version, "three");
-  const archive = NodePath.join(damaged.out, damaged.release.archive.name);
-  const bytes = NodeFS.readFileSync(archive);
-  bytes[100] = (bytes[100] ?? 0) ^ 1;
-  NodeFS.writeFileSync(archive, bytes);
-  NodeAssert.match(await update({ force: true }), /damaged/);
-  NodeAssert.match(shown(), /standard/);
-});
+    const damaged = publish(version, "three");
+    const archive = NodePath.join(damaged.out, damaged.release.archive.name);
+    const bytes = NodeFS.readFileSync(archive);
+    bytes[100] = (bytes[100] ?? 0) ^ 1;
+    NodeFS.writeFileSync(archive, bytes);
+    NodeAssert.match(await update({ force: true }), /damaged/);
+    NodeAssert.match(shown(), /standard/);
+  },
+);
 
-test("offline, the standard frontend still matches the app", async () => {
+NodeTest.test("offline, the standard frontend still matches the app", async () => {
   publish(version, "one");
   await update(away);
   installApp(nextVersion());
@@ -223,7 +229,7 @@ test("offline, the standard frontend still matches the app", async () => {
   NodeAssert.match(shown(), new RegExp(`standard ${version}`));
 });
 
-test("with automatic updates off, only the person's own command downloads", async () => {
+NodeTest.test("with automatic updates off, only the person's own command downloads", async () => {
   setAutoUpdate(false);
   publish(version, "one");
   requests = [];
@@ -234,7 +240,7 @@ test("with automatic updates off, only the person's own command downloads", asyn
   NodeAssert.match(shown(), /custom one/);
 });
 
-test("a live update holds the lock, a crashed one doesn't", async () => {
+NodeTest.test("a live update holds the lock, a crashed one doesn't", async () => {
   publish(version, "one");
   const pid = NodePath.join(state, "update.lock/pid");
   write(pid, `${process.pid}`);
@@ -244,7 +250,7 @@ test("a live update holds the lock, a crashed one doesn't", async () => {
   NodeAssert.match(shown(), /custom one/);
 });
 
-test("refuses to pack a file that names this Mac's home folder", () => {
+NodeTest.test("refuses to pack a file that names this Mac's home folder", () => {
   const build = NodePath.join(root, "leaky");
   write(NodePath.join(build, "index.html"), `<head></head>${NodeOS.homedir()}/secret`);
   frontend.refreshStandard();

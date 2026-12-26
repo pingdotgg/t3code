@@ -61,7 +61,10 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 publish_packed() {
   [ -n "$PUBLISH" ] && [ -f "$STATE/publish/latest.json" ] || return 0
   local url slug commit
-  url=$(git -C "$REPO" remote get-url "$PUBLISH") || return 1
+  url=$(git -C "$REPO" config --get "remote.$PUBLISH.url") || {
+    log "Couldn't publish: $REPO has no remote named $PUBLISH"
+    return 1
+  }
   slug=$(sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##' <<<"$url")
   commit=$(cut -d' ' -f2 "$STATE/built")
   if git -C "$REPO" push "$PUBLISH" "$commit:refs/heads/$BRANCH" &&
