@@ -22,6 +22,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
@@ -200,7 +201,11 @@ export function PullRequestDiscussionScreen() {
               tone="secondary"
               enabled
               onPress={() =>
-                navigation.push("PullRequestDiff", { ...params, path: thread.path ?? "" })
+                navigation.push("PullRequestDiff", {
+                  ...params,
+                  path: thread.path ?? "",
+                  focus: reviewThreadDiffFocus(thread),
+                })
               }
             />
           )}
