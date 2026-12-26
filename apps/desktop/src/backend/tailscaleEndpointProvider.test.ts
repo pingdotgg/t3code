@@ -137,25 +137,37 @@ describe("tailscale endpoint provider", () => {
       );
     }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
   );
-  it.effect("keeps the Tailscale IP while Serve is not seen answering on the backend port", () =>
-    Effect.gen(function* () {
-      const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
-        port: 3773,
-        serveEnabled: true,
-        servePort: 3773,
-        networkInterfaces: {
-          Tailscale: [{ address: "100.74.126.34", family: "IPv4", internal: false }],
-        },
-        statusJson: `{"Self":{"DNSName":"desktop.example.ts.net.","TailscaleIPs":["100.74.126.34"]}}`,
-        probe: () => Effect.succeed(false),
-      });
-
-      assert.deepEqual(
+  // On Linux the host's own HTTPS check reaches the backend's wildcard listener, not Serve.
+  const resolveWithFailedHttpsCheck = (servePublishesPort: boolean) =>
+    resolveTailscaleAdvertisedEndpoints({
+      port: 3773,
+      serveEnabled: true,
+      servePort: 3773,
+      networkInterfaces: {
+        tailscale0: [{ address: "100.74.126.34", family: "IPv4", internal: false }],
+      },
+      statusJson: `{"Self":{"DNSName":"desktop.example.ts.net.","TailscaleIPs":["100.74.126.34"]}}`,
+      probe: () => Effect.succeed(false),
+      readServePublishesPort: Effect.succeed(servePublishesPort),
+    }).pipe(
+      Effect.map((endpoints) =>
         endpoints
           .filter((endpoint) => endpoint.status === "available")
           .map((endpoint) => endpoint.httpBaseUrl),
-        ["http://100.74.126.34:3773/"],
-      );
+      ),
+    );
+
+  it.effect(
+    "drops the Tailscale IP when Serve holds the backend port but HTTPS does not answer",
+    () =>
+      Effect.gen(function* () {
+        assert.deepEqual(yield* resolveWithFailedHttpsCheck(true), []);
+      }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
+  );
+
+  it.effect("keeps the Tailscale IP while Serve does not hold the backend port", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* resolveWithFailedHttpsCheck(false), ["http://100.74.126.34:3773/"]);
     }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
   );
 });

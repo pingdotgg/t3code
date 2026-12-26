@@ -325,14 +325,16 @@ describe("DirectEndpoints Tailscale Serve", () => {
   );
 
   effectIt.effect(
-    "drops the plain-HTTP tailnet address only while Serve answers on the server's own port",
+    "drops the plain-HTTP tailnet address only while Serve holds the server's own port",
     () =>
       Effect.gen(function* () {
         const status = yield* Ref.make(502);
+        const published = yield* Ref.make(false);
         const service = yield* DirectEndpoints.make.pipe(
           Effect.provide(
             Layer.mergeAll(
               layerServeConfig("0.0.0.0", 3773),
+              Layer.succeed(DirectEndpoints.ServePublished, Ref.get(published)),
               layerConnect(),
               NodeFileSystem.layer,
               Layer.succeed(HostProcess.Platform, "darwin"),
@@ -352,6 +354,10 @@ describe("DirectEndpoints Tailscale Serve", () => {
           lan,
           { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
         ]);
+        // On Linux the HTTPS check reaches the wildcard listener and fails while Serve holds the port.
+        yield* Ref.set(published, true);
+        expect(yield* service.resolve()).toEqual([lan]);
+        yield* Ref.set(published, false);
         yield* Ref.set(status, 200);
         expect(yield* service.resolve()).toEqual([
           lan,

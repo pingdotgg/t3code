@@ -10,6 +10,7 @@ import {
   isTailscaleIpv4Address,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
+  readTailscaleServeRoutesTo,
   readTailscaleStatus,
   type TailscaleStatus,
 } from "@t3tools/tailscale";
@@ -159,6 +160,21 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
   );
 });
 
+// Whether this node's own Serve config has an HTTPS route on `port` to the backend. A Tailscale
+// Service answers on its own address, and an unreadable config leaves the question open.
+const readServePublishesPort = (port: number) =>
+  readTailscaleServeRoutesTo({ host: "127.0.0.1", port }).pipe(
+    Effect.map((routes) =>
+      routes.some(
+        (route) =>
+          route.servePort === port &&
+          route.mount !== undefined &&
+          (route.owner === undefined || route.owner === "foreground"),
+      ),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+
 export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAdvertisedEndpoints")(
   function* (input: {
     readonly port: number;
@@ -172,6 +188,7 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
       ChildProcessSpawner.ChildProcessSpawner
     >;
     readonly probe?: (baseUrl: string) => Effect.Effect<boolean, never, HttpClient.HttpClient>;
+    readonly readServePublishesPort?: Effect.Effect<boolean>;
   }): Effect.fn.Return<
     readonly AdvertisedEndpoint[],
     never,
@@ -194,12 +211,15 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
       ...(input.probe === undefined ? {} : { probe: input.probe }),
     });
 
-    // Serve answers the tailnet address on its port with TLS only, so once it is seen serving this
-    // backend on the backend's own port, plain HTTP to the Tailscale IP cannot work.
+    // Serve answers peers on the tailnet address with TLS only, so plain HTTP there cannot work
+    // once Serve holds the backend's own port. A failed HTTPS check does not show the port is
+    // free: on Linux a request from this machine reaches the backend's wildcard listener directly
+    // and never meets Serve, so the Serve config decides then.
     const serveHoldsBackendPort =
+      input.serveEnabled === true &&
       (input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT) === input.port &&
-      Option.isSome(magicDnsEndpoint) &&
-      magicDnsEndpoint.value.status === "available";
+      ((Option.isSome(magicDnsEndpoint) && magicDnsEndpoint.value.status === "available") ||
+        (yield* input.readServePublishesPort ?? readServePublishesPort(input.port)));
     const reachableIpEndpoints = serveHoldsBackendPort
       ? ipEndpoints.filter((endpoint) => !endpoint.id.startsWith("tailscale-ip:"))
       : ipEndpoints;

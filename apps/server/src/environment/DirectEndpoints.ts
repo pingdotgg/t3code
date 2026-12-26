@@ -52,6 +52,12 @@ export class DirectEndpoints extends Context.Service<
   }
 >()("t3/environment/DirectEndpoints") {}
 
+/** Whether startup is known to have published this server on Tailscale Serve; false until it ends. */
+export const ServePublished = Context.Reference<Effect.Effect<boolean>>(
+  "t3/environment/DirectEndpoints/ServePublished",
+  { defaultValue: () => Effect.succeed(false) },
+);
+
 // Credentials travel over HTTP; public IPs leak them and hostnames can resolve differently per client.
 // Wildcard binds stay IPv4: the private-network listener check accepts only IPv4 peers.
 const isAdvertisableAddress = (address: string): boolean =>
@@ -214,6 +220,7 @@ export const make = Effect.gen(function* () {
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
   const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
+  const servePublished = yield* ServePublished;
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -271,14 +278,18 @@ export const make = Effect.gen(function* () {
       ? resolveConnectOnly
       : resolveBound(config.host);
     const servedUrl = yield* Ref.get(servedEndpoint);
-    if (Option.isNone(servedUrl)) return endpoints;
-    // Serve answers the tailnet address on its port with TLS only, so once it is seen serving this
-    // server on the server's own port, plain HTTP to the tailnet address cannot work.
+    // Serve answers peers on the tailnet address with TLS only, so plain HTTP there cannot work
+    // once Serve holds the server's own port. The HTTPS check cannot tell on its own: on Linux a
+    // request from this machine reaches a wildcard listener directly and never meets Serve.
     const reachable =
-      config.tailscaleServePort === config.port
+      config.tailscaleServeEnabled &&
+      config.tailscaleServePort === config.port &&
+      (Option.isSome(servedUrl) || (yield* servePublished))
         ? endpoints.filter((endpoint) => endpoint.kind !== "tailnet")
         : endpoints;
-    return [...reachable, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }];
+    return Option.isSome(servedUrl)
+      ? [...reachable, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
+      : reachable;
   });
 
   const resolve = Effect.gen(function* () {
