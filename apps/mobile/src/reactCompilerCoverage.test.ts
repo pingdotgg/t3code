@@ -34,10 +34,18 @@ const sourceFiles = NodeFS.readdirSync(NodePath.join(mobileRoot, "src"), { recur
   .sort();
 
 const MAX_WORKERS = 8;
-// Loading Babel in a thread costs more than compiling a few files here.
-const MIN_POOL_FILES = 8;
+// Each worker loads its own copy of Babel. Amortize that cost across a batch.
+const FILES_PER_WORKER = 8;
 
 function startCompilerPool(files: readonly string[]) {
+  if (files.length < FILES_PER_WORKER) return;
+  let running = Math.min(
+    MAX_WORKERS,
+    NodeOS.availableParallelism(),
+    Math.max(2, Math.ceil(files.length / FILES_PER_WORKER)),
+  );
+  if (running < 2) return;
+
   const results = new Map(
     files.map((file) => [file, Promise.withResolvers<readonly string[]>()] as const),
   );
@@ -52,7 +60,6 @@ function startCompilerPool(files: readonly string[]) {
     files,
     nextIndex: new Int32Array(new SharedArrayBuffer(4)),
   };
-  let running = Math.min(MAX_WORKERS, NodeOS.availableParallelism());
   const workers = Array.from({ length: running }, () => {
     const worker = new NodeWorkerThreads.Worker(
       NodePath.join(import.meta.dirname, "reactCompilerCoverage.worker.mts"),
@@ -151,7 +158,7 @@ describe("React Compiler coverage", () => {
   });
 
   describe("source files", () => {
-    let pool: ReturnType<typeof startCompilerPool> | undefined;
+    let pool: ReturnType<typeof startCompilerPool>;
 
     // `vp run check:changed` filters to the changed files, so pool only the selected ones.
     // oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring the first argument.
@@ -159,7 +166,7 @@ describe("React Compiler coverage", () => {
       const files = suite.tasks
         .filter((task) => task.mode === "run")
         .map((task) => task.name.slice("compiles ".length));
-      if (files.length >= MIN_POOL_FILES) pool = startCompilerPool(files);
+      pool = startCompilerPool(files);
     });
 
     afterAll(async () => {
