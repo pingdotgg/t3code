@@ -101,7 +101,24 @@ import {
   ThreadPoint,
   workdaySlide,
 } from "./wrapped/wrappedArt.ts";
-import { slideHeadline, titleSlide } from "./wrapped/wrappedCopy.ts";
+import { slideHeadline } from "./wrapped/wrappedCopy.ts";
+import {
+  agentsSlide,
+  CityPoint,
+  handoffsSlide,
+  launchesSlide,
+  machinesSlide,
+  spendSlide,
+  titleCitySlide,
+} from "./wrapped/wrappedPointedArt.ts";
+import {
+  familiesSlide,
+  hoursSlide,
+  mainModelSlide,
+  promptsPerDaySlide,
+  rankingSlide,
+  startSlide,
+} from "./wrapped/wrappedSlideArt.ts";
 import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
 // Port of apps/web/src/components/wrapped/WrappedPage.tsx and WrappedStory.tsx: a start page that
@@ -177,6 +194,9 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   PointedArt: { point: ArtPoint },
   PointedThread: { point: ThreadPoint },
   PointedLap: { point: LapPoint },
+  PointedRow: { point: Schema.NullOr(Schema.String) },
+  PointedCity: { point: CityPoint },
+  MeasuredRoom: { room: Schema.Number },
   ReadTitles: { titles: Schema.Record(Schema.String, Schema.String) },
 });
 
@@ -238,6 +258,14 @@ const WrappedModel = Schema.Struct({
   threadPoint: ThreadPoint,
   /** The workday's thread under a pointer. */
   lapPoint: LapPoint,
+  /** The row or band of the launches, handoffs or agents slide under a pointer. */
+  rowPoint: Schema.NullOr(Schema.String),
+  /** The handoffs' total has counted up, and stays put once a band was pointed at. */
+  handoffCounted: Schema.Boolean,
+  /** The title's tower under a pointer, or its record day. */
+  cityPoint: CityPoint,
+  /** The machines slide's room below its sentence, which only the browser knows. */
+  machinesRoom: Schema.Number,
   /** Titles by thread id, for the slides that show one while a pointer is on it. */
   titles: Schema.Record(Schema.String, Schema.String),
 });
@@ -522,6 +550,9 @@ const stepTo = ($: { readonly model: WrappedModel }, index: number) => {
         pointed: null,
         threadPoint: null,
         lapPoint: null,
+        rowPoint: null,
+        handoffCounted: false,
+        cityPoint: null,
         curtain: $.model.reducedMotion
           ? null
           : {
@@ -618,6 +649,10 @@ const WrappedViewBase = Html.component({
     pointed: null,
     threadPoint: null,
     lapPoint: null,
+    rowPoint: null,
+    handoffCounted: false,
+    cityPoint: null,
+    machinesRoom: 0,
     titles: {},
   }),
   update: {
@@ -772,6 +807,9 @@ const WrappedViewBase = Html.component({
     PointedArt: ($, { point }) => $.evolve({ pointed: point }),
     PointedThread: ($, { point }) => $.evolve({ threadPoint: point }),
     PointedLap: ($, { point }) => $.evolve({ lapPoint: point }),
+    PointedRow: ($, { point }) => $.evolve({ rowPoint: point, handoffCounted: true }),
+    PointedCity: ($, { point }) => $.evolve({ cityPoint: point }),
+    MeasuredRoom: ($, { room }) => $.evolve({ machinesRoom: room }),
     ReadTitles: ($, { titles }) => $.evolve({ titles: (known) => ({ ...known, ...titles }) }),
     ClosedAccess: ($) => {
       const { openPrompts } = startState($.props, $.model, $.queries);
@@ -1307,68 +1345,76 @@ const storyView = (
   const size = model.size ?? DEFAULT_SIZE;
   const vp = metrics(size.w, size.h, isElectron);
   const frame = model.frame ?? props.appearance ?? "dark";
-  const body =
-    id === "finale"
-      ? [cardView(h, model, report, vp, frame, m, locale)]
-      : id === "away"
-        ? [
-            awaySlide(h, {
-              report,
-              vp,
-              m,
-              locale,
-              title: slideHeadline(m, id, report, locale),
-              point: model.pointed,
-              threadTitle: (threadId) => model.titles[threadId],
-              onPoint: (point) => WrappedMessage.PointedArt({ point }),
-            }),
-          ]
-        : id === "workday"
-          ? [
-              workdaySlide(h, {
-                report,
-                vp,
-                m,
-                locale,
-                title: slideHeadline(m, id, report, locale),
-                point: model.lapPoint,
-                threadTitle: (threadId) => model.titles[threadId],
-                onPoint: (point) => WrappedMessage.PointedLap({ point }),
-              }),
-            ]
-          : id === "longestThread"
-            ? [
-                longestThreadSlide(h, {
-                  report,
-                  vp,
-                  m,
-                  locale,
-                  title: slideHeadline(m, id, report, locale),
-                  point: model.threadPoint,
-                  threadTitle: (threadId) => model.titles[threadId],
-                  onPoint: (point) => WrappedMessage.PointedThread({ point }),
-                }),
-              ]
-            : id === "title"
-              ? (() => {
-                  const title = titleSlide(m, report, locale);
-                  return [
-                    h.h2
-                      .class(
-                        "text-[clamp(40px,8vw,140px)] leading-none font-bold tracking-[-0.05em]",
-                      )
-                      .style({ color: look.accent })
-                      .children(title.name),
-                    h.p.class("mt-6 max-w-[32em] text-[clamp(18px,2vw,28px)]").children(title.line),
-                  ];
-                })()
-              : [
-                  h.h2
-                    .class(
-                      "max-w-[14em] text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em] text-balance",
-                    )
-                    .children(slideHeadline(m, id, report, locale)),
-                ];
+  const options = { report, vp, m, locale };
+  const threadTitle = (threadId: string) => model.titles[threadId];
+  const onRow = (point: string | null) => WrappedMessage.PointedRow({ point });
+  const body = (() => {
+    switch (id) {
+      case "finale":
+        return cardView(h, model, report, vp, frame, m, locale);
+      case "title":
+        return titleCitySlide(h, {
+          ...options,
+          point: model.cityPoint,
+          onPoint: (point) => WrappedMessage.PointedCity({ point }),
+        });
+      case "start":
+        return startSlide(h, options);
+      case "families":
+        return familiesSlide(h, options);
+      case "mainModel":
+        return mainModelSlide(h, options);
+      case "spend":
+        return spendSlide(h, options);
+      case "machines":
+        return machinesSlide(h, {
+          ...options,
+          room: model.machinesRoom,
+          onRoom: (room) => WrappedMessage.MeasuredRoom({ room }),
+        });
+      case "launches":
+        return launchesSlide(h, { ...options, point: model.rowPoint, onPoint: onRow });
+      case "handoffs":
+        return handoffsSlide(h, {
+          ...options,
+          point: model.rowPoint,
+          counted: model.handoffCounted,
+          onPoint: onRow,
+        });
+      case "hours":
+        return hoursSlide(h, options);
+      case "promptsPerDay":
+        return promptsPerDaySlide(h, options);
+      case "ranking":
+        return rankingSlide(h, options);
+      case "agents":
+        return agentsSlide(h, { ...options, point: model.rowPoint, onPoint: onRow });
+      case "away":
+        return awaySlide(h, {
+          ...options,
+          title: slideHeadline(m, id, report, locale),
+          point: model.pointed,
+          threadTitle,
+          onPoint: (point) => WrappedMessage.PointedArt({ point }),
+        });
+      case "workday":
+        return workdaySlide(h, {
+          ...options,
+          title: slideHeadline(m, id, report, locale),
+          point: model.lapPoint,
+          threadTitle,
+          onPoint: (point) => WrappedMessage.PointedLap({ point }),
+        });
+      case "longestThread":
+        return longestThreadSlide(h, {
+          ...options,
+          title: slideHeadline(m, id, report, locale),
+          point: model.threadPoint,
+          threadTitle,
+          onPoint: (point) => WrappedMessage.PointedThread({ point }),
+        });
+    }
+  })();
   const hideTransport = id === "finale" && !finaleLayout(vp).bar;
   const curtain = model.curtain;
   return h.div
@@ -1391,17 +1437,7 @@ const storyView = (
         .on("pointerup", ({ x, y }) => WrappedMessage.ReleasedCanvas({ x, y }))
         .on("pointercancel", WrappedMessage.CancelledSwipe())
         .children(
-          h.div
-            .key(`slide:${model.run}`)
-            .class("hz-beat")
-            .children(
-              id === "finale" || id === "away" || id === "longestThread" || id === "workday"
-                ? body
-                : h.div
-                    .class("absolute inset-x-[var(--hz-m)]")
-                    .style({ top: `${vp.top}px` })
-                    .children(...body),
-            ),
+          h.div.key(`slide:${model.run}`).class("hz-beat").children(body),
           h.div.class("hg-chrome").children(
             hideTransport
               ? null

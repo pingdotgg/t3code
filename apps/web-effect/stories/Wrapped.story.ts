@@ -79,13 +79,13 @@ it.effect(
       yield* play.expect(firstSlide).toExist();
       // Each slide plays for its time, then the next one shows.
       yield* TestClock.adjust("7 seconds");
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
       yield* play.expect(Locator.text("28 prompts this year.", { exact: true })).toExist();
 
       // Paused, the slide stays.
       yield* play.click(button("Pause"));
       yield* TestClock.adjust("1 minute");
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
       yield* play.click(button("Play"));
       yield* play.click(button("Next"));
       yield* play.expect(heading("See you next year.")).toExist();
@@ -94,7 +94,7 @@ it.effect(
       yield* play.click(button("Replay"));
       yield* play.expect(firstSlide).toExist();
       yield* play.press("ArrowRight");
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
       yield* play.press("ArrowLeft");
       yield* play.expect(firstSlide).toExist();
       yield* play.press("Escape");
@@ -219,7 +219,7 @@ it.effect("Pause keeps the slide's place, and Play plays only what was left of i
     yield* play.click(button("Play"));
     // The first slide plays for 7 seconds, and 5 of them had played.
     yield* TestClock.adjust("2 seconds");
-    yield* play.expect(heading("Regular")).toExist();
+    yield* play.expect(heading("You’re the Regular")).toExist();
   }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
 );
 
@@ -446,7 +446,7 @@ it.effect(
       yield* play.expect(button("Previous")).toExist();
       yield* play.expect(button("Next")).toBeAbsent();
       yield* play.click(button("Previous"));
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
     }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
 );
 
@@ -471,14 +471,14 @@ it.effect("a swipe moves between slides behind a curtain that wipes off", () =>
     yield* play.expect(firstSlide).toExist();
     yield* play.fire(canvas, "pointerdown", touch(600));
     yield* play.fire(canvas, "pointerup", touch(400));
-    yield* play.expect(heading("Regular")).toExist();
+    yield* play.expect(heading("You’re the Regular")).toExist();
     yield* play.expect(Locator.attr("data-wrapped-curtain", "next")).toExist();
     yield* TestClock.adjust("500 millis");
     yield* play.expect(curtain).toBeAbsent();
     // A short move is a tap, not a swipe.
     yield* play.fire(canvas, "pointerdown", touch(400));
     yield* play.fire(canvas, "pointerup", touch(380));
-    yield* play.expect(heading("Regular")).toExist();
+    yield* play.expect(heading("You’re the Regular")).toExist();
     yield* play.fire(canvas, "pointerdown", touch(400));
     yield* play.fire(canvas, "pointerup", touch(600));
     yield* play.expect(firstSlide).toExist();
@@ -497,7 +497,7 @@ it.effect(
       yield* TestClock.adjust("1 minute");
       yield* play.expect(firstSlide).toExist();
       yield* play.click(button("Next"));
-      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(heading("You’re the Regular")).toExist();
       yield* play.expect(curtain).toBeAbsent();
     }).pipe(
       Effect.provide(
@@ -619,7 +619,7 @@ it.effect("Start waits up to 8 seconds for a first scan of every agent's usage, 
     yield* play.expect(heading(/^You ran at least \$30 worth/)).toExist();
     // Half a scan would make T3 Code's share look too large, so there is no Machines slide.
     yield* play.press("ArrowRight");
-    yield* play.expect(heading("Regular")).toExist();
+    yield* play.expect(heading("You’re the Regular")).toExist();
   }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SCANNING, "allowed"))),
 );
 
