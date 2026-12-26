@@ -1310,8 +1310,14 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       Story.succeed(codex.startTurn),
       Story.emit(Provider.turnRunning(dropped)),
       Story.emit(Provider.turnCompleted(dropped)),
+      Story.projection(dropped, () => {
+        commands = [];
+      }),
       ...switchToClaude(dropped, "continue"),
       ...claudeTurn(dropped, ["recording.wav"]),
+      Story.projection(dropped, () => {
+        commands = ["git/hello"];
+      }),
 
       ...limitedRecording(command),
       ...switchToClaude(command, "/git/hello WORLD"),
