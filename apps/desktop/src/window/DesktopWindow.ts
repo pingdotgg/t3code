@@ -802,6 +802,20 @@ export const make = Effect.gen(function* () {
             menuTemplate.push({ label: m(msg("No suggestions")), enabled: false });
           }
           menuTemplate.push({ type: "separator" });
+          // Electron can't save words for in-memory sessions (incognito browser tabs).
+          if (contents.session.isPersistent()) {
+            menuTemplate.push(
+              {
+                label: m(msg("Add to dictionary")),
+                click: () => {
+                  if (!contents.isDestroyed()) {
+                    contents.session.addWordToSpellCheckerDictionary(params.misspelledWord);
+                  }
+                },
+              },
+              { type: "separator" },
+            );
+          }
         }
 
         if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
