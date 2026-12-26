@@ -72,6 +72,8 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 
 Open **Settings → Providers → Usage sources → Add source → CLIProxyAPI hub** (**Add usage source** on mobile), choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
 
+Claude accounts that use a `claude setup-token` token show the limits from their last request through the hub, so they show none until one is sent.
+
 If Claude threads run through the hub, also [set it up to keep Claude's prompt cache](./providers-claude.md#openrouter-and-local-routers).
 
 ## Connect an HTTP quota source

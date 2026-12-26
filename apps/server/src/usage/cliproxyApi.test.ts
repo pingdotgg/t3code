@@ -59,6 +59,7 @@ function fixture(
       disabled?: boolean;
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
+      quota?: unknown;
     }>;
     upstream?: (request: RequestBody) => { status: number; body: unknown; delayMs?: number };
     cooldownStatus?: number;
@@ -318,6 +319,61 @@ describe("CLIProxyAPI built-in management API", () => {
         ["five_hour", 10],
         ["seven_day", 50],
         ["seven_day_fable", 80],
+      ]);
+    }),
+  );
+
+  it.effect("shows the limits the hub last saw for a Claude token that cannot read its usage", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1798200000000);
+      const claude = (id: string, sessionReset?: string) => ({
+        id,
+        auth_index: id,
+        provider: "claude",
+        quota: {
+          signals: sessionReset
+            ? {
+                "Anthropic-Ratelimit-Unified-5h-Reset": sessionReset,
+                "Anthropic-Ratelimit-Unified-5h-Utilization": "0.25",
+                "Anthropic-Ratelimit-Unified-7d-Reset": "1798423200",
+                "Anthropic-Ratelimit-Unified-7d-Utilization": "1.02",
+              }
+            : {},
+        },
+      });
+      const missingScope = { status: 403, body: "requires scope user:profile" };
+      const upstream: Record<string, { status: number; body: string }> = {
+        blocked: { status: 403, body: "" },
+        limited: { status: 429, body: "" },
+        "limited-known": { status: 429, body: "" },
+      };
+      const test = fixture({
+        accounts: [
+          claude("used", "1798203000"),
+          claude("session-over", "1798199999"),
+          claude("limited", "1798203000"),
+          claude("never-used"),
+          claude("blocked", "1798203000"),
+          { ...claude("limited-known", "1798203000"), email: "known@example.com" },
+        ],
+        upstream: ({ auth_index }) => upstream[auth_index] ?? missingScope,
+      });
+      const { accounts: result } = yield* (yield* test.api).readAccounts(config);
+      const session = ["five_hour", 25, "2026-12-25T12:50:00.000Z"];
+      const weekly = ["seven_day", 100, "2026-12-28T02:00:00.000Z"];
+      expect(
+        result.map(
+          ({ usageLimits: { unavailable, windows } }) =>
+            unavailable?.message ??
+            windows.map((window) => [window.id, window.usedPercent, window.resetsAt]),
+        ),
+      ).toEqual([
+        [session, weekly],
+        [["five_hour", 0, undefined], weekly],
+        [session, weekly],
+        "The provider refused the hub request (HTTP 403).",
+        "The provider refused the hub request (HTTP 403).",
+        expect.stringContaining("rate-limiting usage checks"),
       ]);
     }),
   );

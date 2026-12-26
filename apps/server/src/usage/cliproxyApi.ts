@@ -49,6 +49,8 @@ const AuthFile = Schema.Struct({
       plan_type: Schema.optional(Schema.String),
     }),
   ),
+  // Decoded apart, so one account's malformed quota cannot fail the whole list.
+  quota: Schema.optional(Schema.Unknown),
 });
 const AuthFiles = Schema.Struct({ files: Schema.Array(AuthFile) });
 const AuthFileModels = Schema.Struct({
@@ -108,6 +110,7 @@ const ClaudeUsage = Schema.Struct({
     ),
   ),
 });
+const HubQuota = Schema.Struct({ signals: Schema.Record(Schema.String, Schema.String) });
 const CreditList = Schema.Struct({
   credits: Schema.Array(
     Schema.Struct({
@@ -125,6 +128,7 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
 const decodeCreditList = Schema.decodeUnknownEffect(Schema.fromJsonString(CreditList));
 const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeUsage));
+const decodeHubQuota = Schema.decodeUnknownOption(HubQuota);
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
 const GROK_USAGE_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 const GrokUsageResponse = Schema.Struct({
@@ -193,6 +197,24 @@ function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, chec
 const decodeGrokUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(GrokUsageResponse));
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
 
+class ProviderMissingScopeError extends Schema.TaggedError<ProviderMissingScopeError>()(
+  "ProviderMissingScopeError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+class ProviderRateLimitedError extends Schema.TaggedError<ProviderRateLimitedError>()(
+  "ProviderRateLimitedError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 // Hub responses can contain credentials; expose only failure kind, HTTP status or Node code.
 const describeManagementFailure = (error: unknown) => {
   if (Cause.isTimeoutError(error)) return "The hub did not answer within 15 seconds.";
@@ -243,10 +265,12 @@ const creditRedeemRequestId = Effect.fn("CliproxyApi.creditRedeemRequestId")(fun
 
 type AuthFile = typeof AuthFile.Type;
 /** Sends one upstream request with the account's token, as GET or as a JSON POST of `data`. */
-type HubCall = (
-  url: string,
-  data?: unknown,
-) => Effect.Effect<string, UsageLimitSourceError | Schema.SchemaError>;
+type HubCall = (url: string, data?: unknown) => Effect.Effect<string, HubCallError>;
+type HubCallError =
+  | UsageLimitSourceError
+  | ProviderMissingScopeError
+  | ProviderRateLimitedError
+  | Schema.SchemaError;
 type HubReading = Omit<UsageLimitSourceAccount, "id" | "driver">;
 interface HubProvider {
   readonly driver: ProviderDriverKind;
@@ -255,7 +279,7 @@ interface HubProvider {
     readonly account: AuthFile;
     readonly call: HubCall;
     readonly checkedAt: string;
-  }) => Effect.Effect<HubReading, UsageLimitSourceError | Schema.SchemaError>;
+  }) => Effect.Effect<HubReading, HubCallError>;
 }
 
 const listedIdentity = (account: AuthFile) => ({
@@ -351,6 +375,26 @@ const CODEX_HUB: HubProvider = {
   }),
 };
 
+/** The limits Anthropic sent with the account's last response through the hub. */
+function claudeUsageFromQuota(quota: unknown, now: string): Option.Option<typeof ClaudeUsage.Type> {
+  const decoded = decodeHubQuota(quota);
+  if (Option.isNone(decoded)) return Option.none();
+  const { signals } = decoded.value;
+  const toWindow = (name: "5h" | "7d") => {
+    const prefix = `Anthropic-Ratelimit-Unified-${name}`;
+    const utilization = Number(signals[`${prefix}-Utilization`]);
+    const reset = DateTime.make(Number(signals[`${prefix}-Reset`]) * 1000);
+    if (!Number.isFinite(utilization) || Option.isNone(reset)) return null;
+    // The hub has sent nothing since a past reset, so the window is unused.
+    return DateTime.toEpochMillis(reset.value) > Date.parse(now)
+      ? { utilization: utilization * 100, resets_at: DateTime.formatIso(reset.value) }
+      : { utilization: 0, resets_at: null };
+  };
+  const five_hour = toWindow("5h");
+  const seven_day = toWindow("7d");
+  return five_hour || seven_day ? Option.some({ five_hour, seven_day }) : Option.none();
+}
+
 const GROK_CLI_VERSION = "1.0.77";
 
 // Keyed by the auth-files `provider`; accounts of any other provider are skipped.
@@ -367,8 +411,19 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         "User-Agent": "claude-code/2.1.273",
       }),
       read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
-        const usage = yield* decodeClaudeUsage(
-          yield* call("https://api.anthropic.com/api/oauth/usage"),
+        const usageFromQuota = (error: ProviderMissingScopeError | ProviderRateLimitedError) =>
+          Effect.fromOption(claudeUsageFromQuota(account.quota, checkedAt)).pipe(
+            Effect.mapError(() => error),
+          );
+        const usage = yield* call("https://api.anthropic.com/api/oauth/usage").pipe(
+          Effect.flatMap(decodeClaudeUsage),
+          Effect.catchTags({
+            // Tokens from `claude setup-token` cannot read their usage, and repeated tries get rate-limited.
+            ProviderMissingScopeError: usageFromQuota,
+            // An account with an email keeps its last full reading instead.
+            ProviderRateLimitedError: (error) =>
+              account.email ? Effect.fail(error) : usageFromQuota(error),
+          }),
         );
         const model_scoped = (usage.limits ?? []).flatMap((limit) =>
           limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
@@ -492,12 +547,13 @@ export const makeCliproxyApi = Effect.gen(function* () {
     });
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
-      return yield* new UsageLimitSourceError({
-        detail:
-          response.status_code === 429
-            ? rateLimitDetail
-            : `The provider refused the hub request (HTTP ${response.status_code}).`,
-      });
+      if (response.status_code === 429) {
+        return yield* new ProviderRateLimitedError({ detail: rateLimitDetail });
+      }
+      const detail = `The provider refused the hub request (HTTP ${response.status_code}).`;
+      return yield* response.status_code === 403 && response.body.includes("user:profile")
+        ? new ProviderMissingScopeError({ detail })
+        : new UsageLimitSourceError({ detail });
     }
     return response.body;
   });
@@ -525,9 +581,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
             checkedAt,
             reason: "probeFailed",
             // Source-error details are already credential-free (status codes only).
-            message: isUsageLimitSourceError(error)
-              ? error.detail
-              : "The hub could not read this account's usage.",
+            message:
+              error._tag === "SchemaError"
+                ? "The hub could not read this account's usage."
+                : error.detail,
           }),
         }),
       ),
@@ -646,7 +703,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
         isUsageLimitSourceError(error)
           ? error
           : new UsageLimitSourceError({
-              detail: "The hub returned an unexpected reset-credit response.",
+              detail:
+                error._tag === "SchemaError"
+                  ? "The hub returned an unexpected reset-credit response."
+                  : error.detail,
             }),
       ),
     );
