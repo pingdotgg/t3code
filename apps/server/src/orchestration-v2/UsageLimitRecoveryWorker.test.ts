@@ -3,6 +3,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  NodeId,
   ProjectId,
   RunId,
   ThreadId,
@@ -39,6 +40,7 @@ import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import {
   makeRun,
   makeThread,
+  makeTurnItem,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
@@ -360,6 +362,24 @@ describe("limitRecoveryCommand arming", () => {
             return result.status;
           });
           const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              turnItemUpdatedEvent(
+                "event:prior-review",
+                makeTurnItem(childThreadId, TurnItemId.make("item:prior-review"), now, {
+                  type: "subagent",
+                  runId: child.turn.runId,
+                  subagentId: NodeId.make("node:prior-review"),
+                  origin: "provider_native",
+                  driver,
+                  providerInstanceId: instanceId,
+                  childThreadId: null,
+                  prompt: "Check the export",
+                  result: "Found a race",
+                }),
+              ),
+            ],
+          });
           const childFailed = yield* watch(
             (event) =>
               event.type === "run.updated" &&
@@ -436,6 +456,11 @@ describe("limitRecoveryCommand arming", () => {
           assert.equal(cancelled, cancelStatus);
           if (cancel !== "never") yield* TestClock.adjust("1 minute");
           yield* sweep;
+          if (resumed) {
+            const resumedTurn = turns.findLast((entry) => entry.turn.threadId === childThreadId)!;
+            assert.include(resumedTurn.turn.message.text, "item:prior-review");
+            assert.include(resumedTurn.turn.message.text, "Continue where you left off.");
+          }
           const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
           assert.deepEqual(
             childAfter.messages.flatMap((message) =>

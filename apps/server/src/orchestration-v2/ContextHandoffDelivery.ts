@@ -3,6 +3,7 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
@@ -29,6 +30,30 @@ export const isSlashCommandMessage = (message: {
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
+
+type ResumedSubagent = Pick<
+  Extract<OrchestrationV2TurnItem, { type: "subagent" }>,
+  "origin" | "status" | "subagentId" | "threadId" | "id"
+>;
+
+export function usageLimitSubagentContext(tasks: ReadonlyArray<ResumedSubagent>): string {
+  if (tasks.length === 0) return "";
+  const seen = new Set<string>();
+  const lines = [
+    "A usage limit paused this turn. Continue previously requested subagent work within its original scope without asking for confirmation solely because of the pause.",
+    "Honor stops, refusals and all required approvals. Avoid duplicating running tasks. Reuse completed results. For missing results of finished tasks, use task_status for delegates or t3_thread_read for native subagent activity.",
+  ];
+  for (const task of tasks) {
+    if (seen.has(task.subagentId)) continue;
+    seen.add(task.subagentId);
+    const reference =
+      task.origin === "app_owned"
+        ? `Delegate taskId ${JSON.stringify(task.subagentId)}`
+        : `Native subagent activity ${JSON.stringify({ threadId: task.threadId, itemId: task.id, view: "activity" })}`;
+    lines.push(`- ${reference} (${task.status})`);
+  }
+  return lines.join("\n");
+}
 
 export const scheduledResponseContext = (response: string): string => {
   const text = response.trim();

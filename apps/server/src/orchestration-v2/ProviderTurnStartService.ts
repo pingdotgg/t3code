@@ -99,6 +99,7 @@ import {
   deliverContextHandoffs,
   isSlashCommandMessage,
   scheduledResponseContext,
+  usageLimitSubagentContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
@@ -109,6 +110,10 @@ import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  latestRootProviderFailure,
+  usageLimitContinuationChain,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -2213,7 +2218,35 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      let resumedSubagents = "";
+      const continuedRunId = run.usageLimitContinuationOfRunId ?? run.manualContinuationOfRunId;
+      if (
+        continuedRunId !== undefined &&
+        !run.freshContext &&
+        !slashCommand &&
+        attempt.reason !== "steering_restart"
+      ) {
+        const source = projection.runs.find((candidate) => candidate.id === continuedRunId);
+        if (
+          source?.status === "failed" &&
+          (run.usageLimitContinuationOfRunId !== undefined ||
+            latestRootProviderFailure(
+              source,
+              yield* projectionStore.getNodeErrorItems(threadId, source.id, source.rootNodeId),
+            )?.class === "usage_limit")
+        ) {
+          const recent = yield* projectionStore.getTurnItemTail(threadId, {
+            runIds: usageLimitContinuationChain(source, projection.runs).map((entry) => entry.id),
+            types: ["subagent"],
+            limit: 10,
+          });
+          resumedSubagents = usageLimitSubagentContext(
+            recent.filter((item) => item.type === "subagent"),
+          );
+        }
+      }
       const turnContext = [
+        resumedSubagents,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

@@ -13,13 +13,14 @@ import * as NodeZlib from "node:zlib";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as SecretRequest from "@t3tools/contracts/secretRequest";
 import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { DeviceOperationError, DeviceSummary } from "@t3tools/contracts/device";
 import {
   OrchestrationV2AppThreadLineage,
   OrchestrationV2CreationSource,
+  OrchestrationV2TurnItemStatus,
   OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -73,6 +74,7 @@ import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import {
   scheduledResponseContext,
+  usageLimitSubagentContext,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
@@ -425,6 +427,17 @@ export const McpToolUseCase = Schema.Struct({
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
     precedingScheduledResponse: Schema.optional(Schema.String),
+    usageLimitSubagents: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          origin: Schema.Literals(["app_owned", "provider_native"]),
+          id: TurnItemId,
+          threadId: ThreadId,
+          subagentId: NodeId,
+          status: OrchestrationV2TurnItemStatus,
+        }),
+      ),
+    ),
     remoteQuestion: Schema.optional(
       Schema.Struct({
         taskId: Schema.String,
@@ -1456,7 +1469,10 @@ export const buildMessages = (sample: Sample) => {
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
-    sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
+    sideChatContext ??
+      (scheduled === undefined
+        ? usageLimitSubagentContext(testCase.setup.usageLimitSubagents ?? [])
+        : scheduledResponseContext(scheduled)),
     userText,
   );
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
