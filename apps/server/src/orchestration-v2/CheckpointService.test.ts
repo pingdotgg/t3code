@@ -267,7 +267,8 @@ it.effect(
 
 it.effect.each([
   { label: "a reused checkpoint", source: 2, copy: true, calls: ["copy"] },
-  { label: "a declined copy", source: 2, copy: false, calls: ["copy", "snapshot"] },
+  // The second copy looks for a snapshot from before refs named their folder.
+  { label: "a declined copy", source: 2, copy: false, calls: ["copy", "copy", "snapshot"] },
 ])("baselines a turn after steered queued messages with $label", (row) =>
   Effect.gen(function* () {
     const scope = scopeFor("queue-gap", "/repo/queue-gap");

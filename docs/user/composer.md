@@ -96,7 +96,7 @@ After a turn completes, the empty composer shows a predicted next message (tab c
 On web and desktop, select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
 
 - **Revert and keep changes**: Rewinds the conversation only.
-- **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory. Checkpoints from before a thread moved to another worktree keep their conversation rewind, but their files are not restored into the new worktree.
+- **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory. A checkpoint's files go back only into the worktree they were captured in: after a thread moves to another worktree, earlier messages keep their conversation rewind, and their files can be restored again once the thread is back in the original worktree.
 
 Rewinding removes later messages from the active thread and provider history (requires provider rewind support), but cannot undo external actions or separate provider memory.
 

@@ -19,6 +19,8 @@ import * as Schema from "effect/Schema";
 import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
   checkpointRefForScopeOrdinal,
+  isFolderCheckpointRef,
+  precedingCheckpointRef,
   nestedScopePaths,
 } from "../orchestration-v2/CheckpointService.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
@@ -438,12 +440,20 @@ export const make = Effect.gen(function* () {
               checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
           )
         : undefined;
+      // After a move the preceding checkpoint is another folder's; the turn started from the
+      // snapshot taken beside its own.
+      const turnStartRef = precedingCheckpointRef(
+        toCheckpoint.ref,
+        toCheckpoint.ordinalWithinScope,
+      );
       const parentCheckpointRef =
         parentCheckpoint === undefined
           ? undefined
-          : parentCheckpoint.status === "ready" || (yield* hasRef(parentCheckpoint.ref))
-            ? parentCheckpoint.ref
-            : undefined;
+          : parentCheckpoint.ref !== turnStartRef && (yield* hasRef(turnStartRef))
+            ? turnStartRef
+            : parentCheckpoint.status === "ready" || (yield* hasRef(parentCheckpoint.ref))
+              ? parentCheckpoint.ref
+              : undefined;
 
       const firstScope =
         input.fromTurnCount === 0
@@ -453,10 +463,18 @@ export const make = Effect.gen(function* () {
         input.fromTurnCount === 0
           ? firstScope === undefined
             ? undefined
-            : yield* checkpointRefForScopeOrdinal({
+            : // The thread's start is in the folder it started in, which its record names.
+              (projection.checkpoints.find(
+                (checkpoint) =>
+                  checkpoint.scopeId === firstScope.id &&
+                  checkpoint.ordinalWithinScope === 0 &&
+                  checkpoint.status !== "stale" &&
+                  isFolderCheckpointRef(checkpoint.ref),
+              )?.ref ??
+              (yield* checkpointRefForScopeOrdinal({
                 scopeId: firstScope.id,
                 ordinalWithinScope: 0,
-              }).pipe(Effect.provideService(Digest.Digest, digest))
+              }).pipe(Effect.provideService(Digest.Digest, digest))))
           : (parentCheckpointRef ??
             readyCheckpoints.find((checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount)
               ?.ref);

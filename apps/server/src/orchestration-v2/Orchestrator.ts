@@ -175,7 +175,6 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import {
-  isCheckpointFromScopeFolder,
   isCheckpointRestoreIsolated,
   MOVED_WORKSPACE_RESTORE_MESSAGE,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
@@ -17782,10 +17781,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (command.restoreFiles !== false) {
+        // Worktrees of a repository share refs, so this snapshot would resolve here all the same.
         if (
-          !(yield* mapDispatchError(command)(
-            isCheckpointFromScopeFolder(targetCheckpoint, projectionStore),
-          ))
+          targetCheckpoint.status === "ready" &&
+          (yield* checkpointService.captureFolder(targetScope, targetCheckpoint)) === "elsewhere"
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,

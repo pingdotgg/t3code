@@ -1293,13 +1293,6 @@ export interface ProjectionStoreV2Shape {
     ProjectionStoreV2Error
   >;
   /**
-   * When a later run last gave the scope another folder, or null if it has had one folder
-   * throughout. Scopes written before this was recorded read as null.
-   */
-  readonly getCheckpointScopeCwdChangedAt: (
-    scopeId: CheckpointScopeId,
-  ) => Effect.Effect<DateTime.Utc | null, ProjectionStoreV2Error>;
-  /**
    * Every nondeleted thread for restore checks, active first in shell order, plus full shells
    * of the other threads whose stored worktree path equals `worktreePath` exactly.
    */
@@ -4417,12 +4410,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ordinal_within_parent = excluded.ordinal_within_parent,
                 advances_app_run_count = excluded.advances_app_run_count,
                 created_at = excluded.created_at,
-                payload_json = excluded.payload_json,
-                cwd_changed_at = CASE
-                  WHEN json_extract(orchestration_v2_projection_checkpoint_scopes.payload_json, '$.cwd') = ${event.payload.cwd}
-                  THEN orchestration_v2_projection_checkpoint_scopes.cwd_changed_at
-                  ELSE excluded.created_at
-                END
+                payload_json = excluded.payload_json
             `);
               break;
             }
@@ -15101,20 +15089,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(shellSnapshotReadError),
       );
 
-    const getCheckpointScopeCwdChangedAt: ProjectionStoreV2Shape["getCheckpointScopeCwdChangedAt"] =
-      (scopeId) =>
-        sql<{ readonly cwd_changed_at: string | null }>`
-          SELECT cwd_changed_at FROM orchestration_v2_projection_checkpoint_scopes
-          WHERE scope_id = ${scopeId}
-        `.pipe(
-          Effect.map(([row]) =>
-            row === undefined || row.cwd_changed_at === null
-              ? null
-              : DateTime.makeUnsafe(row.cwd_changed_at),
-          ),
-          Effect.mapError(shellSnapshotReadError),
-        );
-
     const getRestoreIsolationThreads = Effect.fn("ProjectionStore.getRestoreIsolationThreads")(
       function* (threadId: ThreadId, worktreePath: string) {
         const { rows, peerRows } = yield* sql.withTransaction(
@@ -15215,7 +15189,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),
       getCheckpointContext: readOnReader(getCheckpointContext),
       getCheckpointScopeCwds: readOnReader(getCheckpointScopeCwds),
-      getCheckpointScopeCwdChangedAt: readOnReader(getCheckpointScopeCwdChangedAt),
       getRestoreIsolationThreads: readOnReader(getRestoreIsolationThreads),
       getCheckpointRefresh: readOnReader(getCheckpointRefresh),
       getCheckpointCaptureContext: readOnReader(getCheckpointCaptureContext),

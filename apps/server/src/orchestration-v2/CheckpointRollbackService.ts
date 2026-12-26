@@ -31,7 +31,6 @@ import {
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
 import {
-  isCheckpointFromScopeFolder,
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
@@ -250,7 +249,11 @@ export const layer: Layer.Layer<
       }
 
       // Admission checks this too; the thread can have run in another folder since.
-      if (restoreFiles && !(yield* isCheckpointFromScopeFolder(checkpoint, projections))) {
+      if (
+        restoreFiles &&
+        checkpoint.status === "ready" &&
+        (yield* checkpoints.captureFolder(scope, checkpoint)) === "elsewhere"
+      ) {
         return yield* invalidTarget();
       }
 

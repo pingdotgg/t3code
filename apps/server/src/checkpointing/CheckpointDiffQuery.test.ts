@@ -820,6 +820,54 @@ it.effect(
   },
 );
 
+it.effect("opens the first turn after a move from the snapshot taken in the new folder", () => {
+  // The preceding checkpoint is the worktree the thread left; refs name their folder.
+  const leftRef = CheckpointRef.make("refs/t3/test/ordinal/1-in-aaaa");
+  const turnStartRef = CheckpointRef.make("refs/t3/test/ordinal/1-in-bbbb");
+  const turnEndRef = CheckpointRef.make("refs/t3/test/ordinal/2-in-bbbb");
+  const calls: Array<CheckpointStore.DiffCheckpointsInput> = [];
+
+  return Effect.gen(function* () {
+    yield* seedCheckpointThread({
+      runs: [
+        makeRun(threadId, firstRunId, NOW, { ordinal: 1, status: "completed" }),
+        makeRun(threadId, secondRunId, NOW, { ordinal: 2, status: "completed" }),
+      ],
+      scopes: [makeCheckpointScope(threadId, firstScopeId, NOW, { runId: secondRunId })],
+      checkpoints: [
+        makeCheckpoint(threadId, firstScopeId, 1, NOW, {
+          runId: firstRunId,
+          appRunOrdinal: 1,
+          ref: leftRef,
+        }),
+        makeCheckpoint(threadId, firstScopeId, 2, NOW, {
+          runId: secondRunId,
+          appRunOrdinal: 2,
+          ref: turnEndRef,
+        }),
+      ],
+    });
+
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+    yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+    assert.deepEqual(
+      calls.map((input) => ({ from: input.fromCheckpointRef, to: input.toCheckpointRef })),
+      [{ from: turnStartRef, to: turnEndRef }],
+    );
+  }).pipe(
+    Effect.provide(
+      queryLayer({
+        hasCheckpointRef: () => Effect.succeed(true),
+        diffCheckpoints: (input) =>
+          Effect.sync(() => {
+            calls.push(input);
+            return "";
+          }),
+      }),
+    ),
+  );
+});
+
 it.effect("resolves full-thread and multi-turn diffs after initializing Git mid-thread", () => {
   const thirdRunId = RunId.make("run:checkpoint-diff-v2:3");
   const firstRef = CheckpointRef.make("refs/t3/test/ordinal/1");
