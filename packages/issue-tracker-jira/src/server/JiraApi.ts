@@ -432,6 +432,7 @@ export const make = Effect.gen(function* () {
 
     const seen = new Set(recent.map((entry) => entry.id));
     const older: JiraHistory[] = [];
+    const complete = () => [...recent, ...older.toReversed()];
     while (total === undefined || seen.size < total) {
       const startAt = older.length;
       const page = yield* send("getIssue", Schema.Struct({ values: Schema.Array(History) }), {
@@ -443,16 +444,17 @@ export const make = Effect.gen(function* () {
         },
       });
       for (const entry of page.values) {
+        // Without a count, stop at the first shared change. The rest of the page may
+        // include edits made after we read the issue.
+        if (total === undefined && entry.id === recent.at(-1)?.id) return complete();
         if (seen.has(entry.id)) continue;
         seen.add(entry.id);
         older.push(entry);
       }
-      // Without a count, a full expansion could be truncated. Stop where the two lists meet.
-      if (total === undefined && page.values.some((entry) => entry.id === recent.at(-1)?.id)) break;
       if (older.length === startAt)
         return yield* fail("getIssue", "failed", "Jira returned an incomplete changelog.");
     }
-    return [...recent, ...older.reverse()];
+    return complete();
   });
 
   const getComments: JiraApi["Service"]["getComments"] = (input) =>
