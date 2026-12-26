@@ -21,7 +21,6 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -35,7 +34,6 @@ import {
 } from "../../testkit/PullRequestFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -505,40 +503,6 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
         store.getThread(id).pipe(Effect.map((thread) => thread.settledAt !== null)),
       );
       assert.deepEqual(settled, [owner, missingTime, stack]);
-    }).pipe(Effect.provide(dependencies));
-  }),
-);
-
-it.effect("a settle script that starts leaves its worktree to be set up again", () =>
-  Effect.gen(function* () {
-    const calls = yield* Queue.unbounded<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput>();
-    const dependencies = Layer.mergeAll(
-      pullRequestServiceTestLayer(),
-      gitManagerTestLayer(),
-      Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
-        runForThread: (input) => Effect.andThen(Queue.offer(calls, input), Effect.never),
-      }),
-    ).pipe(Layer.provideMerge(makeMcpTestBaseLayer()));
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const fs = yield* FileSystem.FileSystem;
-      const worktreePath = yield* fs.makeTempDirectoryScoped();
-      yield* fs.writeFileString(`${worktreePath}/.git`, "gitdir: .");
-      yield* fs.makeDirectory(`${worktreePath}/t3-setup`);
-      const threadId = yield* createThread("script", {
-        worktreePath,
-        settledOverride: "settled",
-        settledAt: old,
-      });
-      yield* sql`INSERT OR REPLACE INTO pending_settle_scripts (thread_id, settled_at)
-        VALUES (${threadId}, ${DateTime.formatIso(old)})`;
-      // Built after the insert, because the layer loads the queued rows.
-      yield* Effect.gen(function* () {
-        yield* (yield* ThreadSettlementService.make).start();
-        const call = yield* Queue.take(calls);
-        assert.isTrue(yield* call.canWriteCommand!);
-        assert.isFalse(yield* fs.exists(`${worktreePath}/t3-setup`));
-      }).pipe(Effect.provide(PendingSettleScripts.layer));
     }).pipe(Effect.provide(dependencies));
   }),
 );

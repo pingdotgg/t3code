@@ -17,14 +17,17 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectService from "./ProjectService.ts";
+import { parseGitfileTarget } from "./worktreeContainer.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 export interface ProjectSetupScriptRunnerResultNoScript {
@@ -64,7 +67,12 @@ export interface ProjectSetupScriptRunnerResultSkippedForLink {
   readonly status: "skipped-for-link";
 }
 
+export interface ProjectSetupScriptRunnerResultAlreadySetUp {
+  readonly status: "already-set-up";
+}
+
 export type ProjectSetupScriptRunnerResult =
+  | ProjectSetupScriptRunnerResultAlreadySetUp
   | ProjectSetupScriptRunnerResultNoScript
   | ProjectSetupScriptRunnerResultSkippedForLink
   | ProjectSetupScriptRunnerResultStarted;
@@ -81,10 +89,13 @@ export interface ProjectSetupScriptRunnerInput {
     readonly workspaceRoot: string;
     readonly scripts: ReadonlyArray<ProjectScript>;
   };
+  /**
+   * For a worktree that may be set up already: `skip` leaves a setup that succeeded or still runs
+   * alone, `replace` runs it again and drops the old record. Omit for a checkout just made.
+   */
+  readonly existingSetup?: "skip" | "replace";
   readonly observeCompletion?: {
     readonly onOutputLine?: (line: string) => Effect.Effect<void>;
-    /** Still runs the script in cmd.exe, which cannot report how it ended. */
-    readonly optional?: boolean;
   };
 }
 
@@ -140,6 +151,8 @@ export class ProjectSetupScriptRunner extends Context.Service<
     readonly runForThread: (
       input: ProjectSetupScriptRunnerInput,
     ) => Effect.Effect<ProjectSetupScriptRunnerResult, ProjectSetupScriptRunnerError>;
+    /** Makes every project's next thread in the worktree run setup again. */
+    readonly forgetSetup: (worktreePath: string) => Effect.Effect<void>;
   }
 >()("t3/project/ProjectSetupScriptRunner") {}
 
@@ -151,10 +164,6 @@ const PARTIAL_LINE_MAX_LENGTH = 4_096;
 
 function completionSentinel(token: string): string {
   return `${COMPLETION_SENTINEL_PREFIX}_${token}:`;
-}
-
-function completionSentinelPattern(token: string): RegExp {
-  return new RegExp(`${COMPLETION_SENTINEL_PREFIX}_${token}:(-?\\d+)`);
 }
 
 // ECMA-48: CSI, OSC, then any other escape as intermediates (0x20-0x2F) and one final byte.
@@ -286,6 +295,23 @@ function wrapCommandForCompletion(
   }
 }
 
+/**
+ * One line, so a program that reads its input cannot take the sentinel. Null when the last line
+ * is a comment, which would swallow it. cmd.exe keeps an old error level through some successful
+ * built-ins, so this can miss a success; it is not exact enough to hold an agent on.
+ */
+function wrapCmdCommand(command: string, sentinel: string): string | null {
+  const body = command.trimEnd().replace(/\r?\n/g, "\r");
+  const lastLine = body.slice(body.lastIndexOf("\r") + 1);
+  if (/(?:^|&)[\s@(]*(?:rem\b|:)/i.test(lastLine)) return null;
+  // The caret delays the expansion until `call` runs, after the command.
+  return `${body} & call echo ${sentinel}%^errorlevel%`;
+}
+
+interface RunningSetup {
+  readonly worktreePath: string;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
@@ -294,6 +320,85 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const serviceScope = yield* Effect.scope;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  /** The attempt that may record a success, by project and worktree. */
+  const runningSetups = new Map<string, RunningSetup>();
+
+  /**
+   * Successful setups are recorded in a linked worktree's Git admin folder, which outlasts a
+   * restart and leaves with the worktree. Null for a main checkout or a folder without Git.
+   */
+  const setupRecords = (worktreePath: string) =>
+    fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
+      Effect.map((gitfile) => {
+        const target = parseGitfileTarget(gitfile);
+        return target === undefined ? null : path.resolve(worktreePath, target, "t3-setup");
+      }),
+      Effect.orElseSucceed(() => null),
+    );
+  const setupRecord = (records: string, projectId: string) =>
+    path.join(records, `${encodeURIComponent(projectId)}.done`);
+
+  const forgetSetup = Effect.fn("ProjectSetupScriptRunner.forgetSetup")(
+    function* (worktreePath: string) {
+      const cwd = path.resolve(worktreePath);
+      for (const [key, running] of runningSetups) {
+        if (running.worktreePath === cwd) runningSetups.delete(key);
+      }
+      const records = yield* setupRecords(cwd);
+      if (records !== null) yield* fileSystem.remove(records, { recursive: true, force: true });
+    },
+    Effect.ignore({ log: true }),
+  );
+
+  /** Null when `existingSetup` is `skip` and the setup succeeded before or still runs. */
+  const claimSetup = Effect.fn("ProjectSetupScriptRunner.claimSetup")(function* (
+    projectId: string,
+    worktreePath: string,
+    existingSetup: ProjectSetupScriptRunnerInput["existingSetup"],
+  ) {
+    const cwd = path.resolve(worktreePath);
+    const key = `${projectId}\0${cwd}`;
+    if (existingSetup !== undefined) {
+      const records = yield* setupRecords(cwd);
+      if (records !== null) {
+        const record = setupRecord(records, projectId);
+        if (existingSetup === "replace") {
+          yield* fileSystem.remove(record, { force: true }).pipe(Effect.ignore({ log: true }));
+        } else if (
+          runningSetups.has(key) ||
+          (yield* fileSystem.exists(record).pipe(Effect.orElseSucceed(() => false))) ||
+          runningSetups.has(key)
+        ) {
+          return null;
+        }
+      }
+    }
+    // Nothing may wait between the last look and this, or two threads could both start a setup.
+    const running: RunningSetup = { worktreePath: cwd };
+    runningSetups.set(key, running);
+    const isCurrent = () => runningSetups.get(key) === running;
+    const release = Effect.sync(() => {
+      if (isCurrent()) runningSetups.delete(key);
+    });
+    const finish = Effect.fn("ProjectSetupScriptRunner.finishSetup")(
+      function* (exitCode: number | null) {
+        if (exitCode !== 0 || !isCurrent()) return;
+        const records = yield* setupRecords(cwd);
+        if (records === null) return;
+        const record = setupRecord(records, projectId);
+        yield* fileSystem.makeDirectory(records).pipe(Effect.ignore); // Another project's record made it.
+        yield* fileSystem.writeFileString(record, "");
+        // Forgotten during the write, which the removal can have missed.
+        if (!isCurrent()) yield* fileSystem.remove(record, { force: true });
+      },
+      Effect.ignore({ log: true }),
+      Effect.ensuring(release),
+    );
+    return { release, finish };
+  });
 
   const observeTerminalCompletion = Effect.fn("ProjectSetupScriptRunner.observeTerminalCompletion")(
     function* (input: {
@@ -410,7 +515,14 @@ export const make = Effect.gen(function* () {
       const expectLineEditor = Effect.sync(() => {
         lineEditor = true;
       });
-      return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
+      return {
+        exit: Deferred.await(done),
+        completion,
+        unsubscribe,
+        flushPartialLine,
+        abandon,
+        expectLineEditor,
+      };
     },
   );
 
@@ -468,6 +580,16 @@ export const make = Effect.gen(function* () {
   const runForThread: ProjectSetupScriptRunner["Service"]["runForThread"] = Effect.fn(
     "ProjectSetupScriptRunner.runForThread",
   )(function* (input) {
+    let releaseSetup: Effect.Effect<void> = Effect.void;
+    return yield* runScript(input, (release) => {
+      releaseSetup = release;
+    }).pipe(Effect.onError(() => releaseSetup));
+  });
+
+  const runScript = Effect.fnUntraced(function* (
+    input: ProjectSetupScriptRunnerInput,
+    onClaimed: (release: Effect.Effect<void>) => void,
+  ) {
     const errorContext = {
       threadId: input.threadId,
       worktreePath: input.worktreePath,
@@ -544,6 +666,13 @@ export const make = Effect.gen(function* () {
       } as const;
     }
 
+    const setup =
+      trigger === "setup"
+        ? yield* claimSetup(project.id, input.worktreePath, input.existingSetup)
+        : undefined;
+    if (setup === null) return { status: "already-set-up" } as const;
+    if (setup) onClaimed(setup.release);
+
     // Earlier settle shells may still run foreground programs; do not type resumed settles into them.
     const terminalId =
       trigger === "settle"
@@ -574,24 +703,21 @@ export const make = Effect.gen(function* () {
       T3CODE_TERMINAL_SHELL: "",
     };
     const observe = input.observeCompletion;
-    const completionToken = observe ? (yield* random.uuidV4()).replaceAll("-", "") : null;
+    const sentinel = completionSentinel((yield* random.uuidV4()).replaceAll("-", ""));
     const echoedWrapperLines: string[] = [];
     // Subscribe before opening so neither startup activity nor the sentinel can race the listeners.
-    const observed =
-      observe && completionToken
-        ? yield* observeTerminalCompletion({
-            threadId: input.threadId,
-            terminalId,
-            sentinel: completionSentinel(completionToken),
-            sentinelPattern: completionSentinelPattern(completionToken),
-            echoedWrapperLines,
-            onOutputLine: observe.onOutputLine,
-          })
-        : undefined;
+    const observed = yield* observeTerminalCompletion({
+      threadId: input.threadId,
+      terminalId,
+      sentinel,
+      sentinelPattern: new RegExp(`${sentinel}(-?\\d+)`),
+      echoedWrapperLines,
+      onOutputLine: observe?.onOutputLine,
+    });
     const readiness = yield* watchShellReadiness({
       threadId: input.threadId,
       terminalId,
-      onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
+      onStartupPrompt: observed.flushPartialLine,
     });
     const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
       const opened = yield* terminalManager
@@ -624,34 +750,45 @@ export const make = Effect.gen(function* () {
         );
       const { shell } = opened;
       if (shell === null) {
-        yield* observed?.abandon() ?? Effect.void;
+        yield* observed.abandon();
         return { completionShell: null, commandLine: null, shellPid: null };
       }
       const completionShell = resolveCompletionShell(shell);
       let commandLine = script.command;
-      if (completionShell === null && observe?.optional) {
-        yield* observed?.abandon() ?? Effect.void;
-      } else if (observe && completionToken) {
-        if (completionShell === null) {
-          yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
-          return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
-        }
-        commandLine = wrapCommandForCompletion(
-          script.command,
-          completionShell,
-          completionSentinel(completionToken),
-        );
+      if (completionShell !== null) {
+        commandLine = wrapCommandForCompletion(script.command, completionShell, sentinel);
+      } else if (observe) {
+        yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
+        return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
+      } else {
+        const wrapped = wrapCmdCommand(script.command, sentinel);
+        if (wrapped === null) yield* observed.abandon();
+        else commandLine = wrapped;
       }
       echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
       return { completionShell, commandLine, shellPid: opened.pid };
     }).pipe(
       Effect.onError(() =>
         Effect.sync(() => {
-          observed?.unsubscribe();
+          observed.unsubscribe();
           readiness.unsubscribe();
         }),
       ),
     );
+
+    const mayWrite = input.canWriteCommand;
+    // The settle script can undo the setup. Ask again after the wait: a newer settlement can
+    // have taken over.
+    const canWriteCommand =
+      trigger === "settle"
+        ? (mayWrite ?? Effect.succeed(true)).pipe(
+            Effect.flatMap((may) =>
+              may
+                ? Effect.andThen(forgetSetup(cwd), mayWrite ?? Effect.succeed(true))
+                : Effect.succeed(false),
+            ),
+          )
+        : mayWrite;
 
     // Return once the terminal exists so callers can show it while a startup prompt waits.
     // PowerShell and cmd have no line-editor signal.
@@ -659,9 +796,7 @@ export const make = Effect.gen(function* () {
       completionShell === "powershell" || completionShell === null
         ? Effect.succeed("ready" as const)
         : readiness.wait.pipe(
-            Effect.tap((shell) =>
-              shell === "ready" ? (observed?.expectLineEditor ?? Effect.void) : Effect.void,
-            ),
+            Effect.tap((shell) => (shell === "ready" ? observed.expectLineEditor : Effect.void)),
           )
     ).pipe(
       Effect.flatMap(
@@ -679,12 +814,12 @@ export const make = Effect.gen(function* () {
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
                 : projectScriptTerminalInput(commandLine),
           };
-          if (input.canWriteCommand === undefined) {
+          if (canWriteCommand === undefined) {
             yield* terminalManager.write(writeInput);
             return true;
           }
-          const written = yield* terminalManager.writeAuthorized(writeInput, input.canWriteCommand);
-          if (!written) yield* observed?.abandon(true) ?? Effect.void;
+          const written = yield* terminalManager.writeAuthorized(writeInput, canWriteCommand);
+          if (!written) yield* observed.abandon(true);
           return written;
         }),
       ),
@@ -693,15 +828,34 @@ export const make = Effect.gen(function* () {
           ...errorContext,
           terminalId,
           cause,
-        }).pipe(Effect.andThen(observed?.abandon() ?? Effect.void), Effect.as(false)),
+        }).pipe(Effect.andThen(observed.abandon()), Effect.as(false)),
       ),
       Effect.ensuring(Effect.sync(() => readiness.unsubscribe())),
       Effect.forkIn(serviceScope),
     );
 
-    const completion = observed?.completion.pipe(
+    const commandWritten = Fiber.await(commandWriter).pipe(
+      Effect.map((exit) => Exit.isSuccess(exit) && exit.value),
+    );
+    yield* observed.exit.pipe(
+      Effect.flatMap(({ exitCode }) =>
+        setup
+          ? setup.finish(exitCode)
+          : // Again for a setup that ran beside the settle script.
+            Effect.flatMap(commandWritten, (written) => (written ? forgetSetup(cwd) : Effect.void)),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (observe === undefined) observed.unsubscribe();
+        }),
+      ),
+      Effect.forkIn(serviceScope, { startImmediately: true }),
+    );
+
+    const completion = observed.completion.pipe(
       Effect.onInterrupt(() =>
-        Fiber.interrupt(commandWriter).pipe(
+        observed.abandon().pipe(
+          Effect.andThen(Fiber.interrupt(commandWriter)),
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
           Effect.andThen(
             shellPid === null
@@ -748,14 +902,12 @@ export const make = Effect.gen(function* () {
       terminalId,
       cwd,
       async: script.async !== false,
-      ...(completion ? { completion } : {}),
-      commandWritten: Fiber.await(commandWriter).pipe(
-        Effect.map((exit) => Exit.isSuccess(exit) && exit.value),
-      ),
+      ...(observe ? { completion } : {}),
+      commandWritten,
     } as const;
   });
 
-  return ProjectSetupScriptRunner.of({ runForThread });
+  return ProjectSetupScriptRunner.of({ runForThread, forgetSetup });
 });
 
 export const layer = Layer.effect(ProjectSetupScriptRunner, make);

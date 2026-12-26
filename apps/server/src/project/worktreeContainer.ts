@@ -13,35 +13,6 @@ export const parseGitfileTarget = (contents: string): string | undefined => {
   return target === "" ? undefined : target;
 };
 
-/**
- * Records a project's successful setup of a linked worktree: each attempt's own file in `folder`
- * becomes `done`. Kept in the worktree's Git admin folder: it outlasts a restart and leaves
- * with the worktree. Null for any other folder.
- */
-export const setupMarks = Effect.fn("worktreeContainer.setupMarks")(function* (
-  fileSystem: FileSystem.FileSystem,
-  path: Path.Path,
-  worktreePath: string,
-  projectId: string,
-) {
-  const dir = yield* fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
-    Effect.map(parseGitfileTarget),
-    Effect.orElseSucceed(() => undefined),
-  );
-  if (dir === undefined) return null;
-  const folder = path.resolve(worktreePath, dir, "t3-setup");
-  return { folder, done: path.join(folder, `${encodeURIComponent(projectId)}.done`) };
-});
-
-/** Makes every project's next thread run setup again. A setup still running records no success. */
-export const clearSetupMarks = Effect.fn("worktreeContainer.clearSetupMarks")(
-  function* (fileSystem: FileSystem.FileSystem, path: Path.Path, worktreePath: string) {
-    const marks = yield* setupMarks(fileSystem, path, worktreePath, "");
-    if (marks !== null) yield* fileSystem.remove(marks.folder, { recursive: true, force: true });
-  },
-  Effect.ignore({ log: true }),
-);
-
 const splitNul = (stdout: string) => stdout.split("\0").filter((entry) => entry !== "");
 
 /**

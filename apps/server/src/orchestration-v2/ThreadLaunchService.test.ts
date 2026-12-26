@@ -20,7 +20,6 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import { clearSetupMarks } from "../project/worktreeContainer.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -39,7 +38,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
 const projectId = ProjectId.make("project:launch-test");
-const otherProjectId = ProjectId.make("project:launch-test:other");
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
   model: "gpt-5.1-codex",
@@ -70,15 +68,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     faviconPath: null,
     defaultModelSelection: modelSelection,
     defaultThreadEnvMode: null,
-    scripts: [
-      {
-        id: "install",
-        name: "Install",
-        command: "npm install",
-        icon: "configure" as const,
-        runOnWorktreeCreate: true,
-      },
-    ],
+    scripts: [],
     trackedFolders: [],
     pinnedAt: null,
     archivedAt: null,
@@ -101,12 +91,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       Effect.map(ProjectService.ProjectService, (service) =>
         ProjectService.ProjectService.of({
           ...service,
-          getById: (id) =>
-            Effect.succeed(
-              id === projectId || id === otherProjectId
-                ? Option.some({ ...project, id })
-                : Option.none(),
-            ),
+          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
           getByWorkspaceRoot: () => Effect.succeedSome(project),
         }),
       ),
@@ -114,6 +99,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     Layer.succeed(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
       ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+        forgetSetup: () => Effect.void,
         runForThread: (input) => {
           setupCalls.push(input);
           return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
@@ -641,99 +627,6 @@ it.live("a plain worktree checkout skips project setup scripts for links below f
   }),
 );
 
-it.live("a worktree's setup script runs once per checkout, and again until it succeeded", () =>
-  withGitRepo("launch-setup-once-", ({ repo, git }) =>
-    Effect.gen(function* () {
-      const firstExit = yield* Deferred.make<number>();
-      const held = new Map([
-        ["first", Deferred.await(firstExit)],
-        ["older", Effect.never],
-      ]);
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const refresh = (worktreePath: string) => clearSetupMarks(fs, path, worktreePath);
-      const fixture = makeLaunchFixture({
-        workspaceRoot: repo,
-        runSetup: ({ threadId, worktreePath }) =>
-          Effect.succeed({
-            status: "started" as const,
-            scriptId: "install",
-            scriptName: "Install",
-            scriptCommand: "npm install",
-            terminalId: "setup-install",
-            cwd: worktreePath,
-            async: true,
-            completion: Effect.map(held.get(threadId) ?? Effect.succeed(0), (exitCode) => ({
-              exitCode,
-              durationMs: 0,
-            })),
-          }),
-      });
-      const start = Effect.fnUntraced(function* (
-        name: string,
-        workspace: ThreadLaunch.ThreadLaunchInput["workspaceStrategy"],
-        project = projectId,
-      ) {
-        const { threadId } = yield* (yield* ThreadLaunch.ThreadLaunchService).launch({
-          ...launchInput({ command: name, thread: name, message: "Start", workspace }),
-          projectId: project,
-        });
-        const { runs, thread } = yield* preparationSettled(threadId);
-        assert.equal(runs[0]?.status, "starting");
-        return { threadId, worktreePath: thread.worktreePath! };
-      });
-      const startIn = (name: string, worktreePath: string, project = projectId) =>
-        start(name, { type: "existing_worktree", worktreePath }, project);
-      const setupFinished = (threadId: ThreadId) =>
-        Effect.flatMap(WorktreeSetupTracker.WorktreeSetupTracker, (tracker) =>
-          tracker.stream({ threadId }).pipe(
-            Stream.filter((snapshot) => snapshot !== null && snapshot.phase !== "running"),
-            Stream.runHead,
-          ),
-        );
-      const worktree = (...args: ReadonlyArray<string>) =>
-        git.execute({ operation: "launch-test", cwd: repo, args: ["worktree", ...args] });
-      const newSetups = () => fixture.setupCalls.splice(1).map((call) => call.worktreePath);
-      // A new service stands for a restarted server.
-      const restarted = Effect.provide(Layer.fresh(ThreadLaunch.layer));
-
-      yield* Effect.gen(function* () {
-        const first = yield* start("first", { type: "worktree", baseRef: "main" });
-        yield* startIn("while-it-runs", first.worktreePath);
-        // Another project in the repository has its own setup script.
-        yield* startIn("other-project", first.worktreePath, otherProjectId);
-        yield* startIn("other-project-again", first.worktreePath, otherProjectId);
-        assert.deepEqual(newSetups(), [first.worktreePath]);
-        yield* Deferred.succeed(firstExit, 1);
-        yield* setupFinished(first.threadId);
-
-        yield* Effect.gen(function* () {
-          yield* startIn("after-it-failed", first.worktreePath);
-          yield* startIn("after-it-succeeded", first.worktreePath);
-          assert.deepEqual(newSetups(), [first.worktreePath]);
-
-          const removed = yield* start("removed", { type: "worktree", baseRef: "main" });
-          yield* setupFinished(removed.threadId);
-          yield* worktree("remove", "--force", removed.worktreePath);
-          yield* worktree("add", "-b", "made-again", removed.worktreePath);
-          yield* startIn("made-again", removed.worktreePath);
-          assert.deepEqual(newSetups(), [removed.worktreePath, removed.worktreePath]);
-          // The project's main checkout keeps no record.
-          yield* startIn("main-1", repo);
-          yield* startIn("main-2", repo);
-          assert.deepEqual(newSetups(), [repo, repo]);
-
-          // New commits arrive while the setup of the old ones still runs.
-          const older = yield* start("older", { type: "worktree", baseRef: "main" });
-          yield* refresh(older.worktreePath);
-          yield* startIn("newer", older.worktreePath);
-          assert.deepEqual(newSetups(), [older.worktreePath, older.worktreePath]);
-        }).pipe(restarted);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
-  ),
-);
-
 it.live(
   "cancels tracked worktree setup before provider work is released and cleans up the worktree",
   () =>
@@ -898,6 +791,7 @@ const launchInExistingTaskFolder = <E>(
           branch,
           current,
         });
+        assert.equal(fixture.setupCalls.at(-1)?.existingSetup, "skip");
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

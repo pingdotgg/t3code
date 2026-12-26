@@ -706,7 +706,7 @@ function makeManager(input?: {
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
-  setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
+  setupScriptRunner?: Partial<ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]>;
   defaultBranchRead?: Deferred.Deferred<void>;
   gitCommands?: string[];
   gitSpawnGate?: {
@@ -832,12 +832,11 @@ function makeManager(input?: {
     Layer.succeed(TextGeneration.TextGeneration, textGeneration),
     pullRequestServiceTestLayer(input?.pullRequests),
     layerProviderRegistry,
-    Layer.succeed(
-      ProjectSetupScriptRunner.ProjectSetupScriptRunner,
-      input?.setupScriptRunner ?? {
-        runForThread: () => Effect.succeed({ status: "no-script" as const }),
-      },
-    ),
+    Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
+      runForThread: () => Effect.succeed({ status: "no-script" as const }),
+      forgetSetup: () => Effect.void,
+      ...input?.setupScriptRunner,
+    }),
     layerServerSettings,
   ).pipe(
     Layer.provideMerge(layerSourceControlRegistry),
@@ -6106,8 +6105,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         reached: yield* Deferred.make<void>(),
         release: yield* Deferred.make<void>(),
       };
+      const forgotten: string[] = [];
       const { manager } = yield* makeManager({
         gitSpawnGate: gate,
+        setupScriptRunner: {
+          forgetSetup: (path) => Effect.sync(() => void forgotten.push(path)),
+        },
         providerScenario: {
           pullRequest: {
             number: 90,
@@ -6129,15 +6132,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(
         (yield* runGit(worktreePath, ["rev-parse", "--abbrev-ref", "@{upstream}"], true)).exitCode,
       ).not.toBe(0);
-      const setupDone = NodePath.join(
-        (yield* runGit(worktreePath, ["rev-parse", "--absolute-git-dir"])).stdout.trim(),
-        "t3-setup",
-        "project.done",
-      );
-      NodeFS.mkdirSync(NodePath.dirname(setupDone));
-      NodeFS.writeFileSync(setupDone, "");
       yield* preparePullRequestThread(manager, { cwd: repoDir, reference: "90", mode: "worktree" });
-      expect(NodeFS.existsSync(setupDone)).toBe(true);
+      expect(forgotten).toEqual([]);
 
       yield* runGit(repoDir, ["fetch", "origin", "refs/pull/90/head"]);
       yield* runGit(repoDir, ["checkout", "-b", "ref-only-author", "FETCH_HEAD"]);
@@ -6167,7 +6163,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(NodeFS.readFileSync(NodePath.join(worktreePath, "ref-only.txt"), "utf8")).toBe(
         "ref only again\n",
       );
-      expect(NodeFS.existsSync(setupDone)).toBe(false);
+      expect(forgotten.map((path) => NodeFS.realpathSync.native(path))).toEqual([
+        NodeFS.realpathSync.native(worktreePath),
+      ]);
       expect((yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(updatedHead);
     }),
   );

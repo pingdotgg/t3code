@@ -60,7 +60,6 @@ import {
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
 } from "@t3tools/shared/git";
-import { resolveProjectScripts, setupProjectScript } from "@t3tools/shared/projectScripts";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -69,7 +68,6 @@ import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import { setupMarks } from "../project/worktreeContainer.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -698,9 +696,6 @@ const make = Effect.gen(function* () {
     return false;
   });
 
-  /** Running setups by their own mark, so another thread does not start the same one as well. */
-  const runningSetups = new Map<string, string>();
-
   const prepareInBackground = Effect.fn("ThreadLaunchService.prepareInBackground")(function* (
     input: PreparationInput,
     threadId: ThreadId,
@@ -1234,59 +1229,7 @@ const make = Effect.gen(function* () {
         yield* stopBranchName;
       }
 
-      const permitted = worktreePath !== null && (yield* projectCommandsNow) === "permitted";
-      const hasSetupScript =
-        permitted &&
-        setupProjectScript(
-          resolveProjectScripts(
-            yield* serverSettings.getSettings.pipe(
-              Effect.mapError(mapError(input, "run-setup-script", threadId)),
-            ),
-            project,
-          ),
-        ) !== null;
-      // Null in a project's main checkout or outside Git, where setup runs for every launch that
-      // names the folder.
-      const marks =
-        worktreePath !== null && hasSetupScript
-          ? yield* setupMarks(fileSystem, path, worktreePath, project.id)
-          : null;
-      const exists = (mark: string) =>
-        fileSystem.exists(mark).pipe(Effect.orElseSucceed(() => false));
-      const recorded = !tracked && marks !== null && (yield* exists(marks.done));
-      const runningMark =
-        marks !== null && !recorded ? path.join(marks.folder, yield* randomUuidV4) : null;
-      // Made before the script can start, so whatever undoes this setup also finds its mark.
-      if (runningMark !== null)
-        yield* Effect.acquireRelease(
-          fileSystem.makeDirectory(marks!.folder).pipe(
-            Effect.ignore, // Already there when a setup ran before.
-            Effect.andThen(fileSystem.writeFileString(runningMark, "")),
-            Effect.ignore({ log: true }),
-          ),
-          () => {
-            runningSetups.delete(runningMark);
-            return fileSystem
-              .remove(runningMark, { force: true })
-              .pipe(Effect.ignore({ log: true }));
-          },
-        );
-      // A setup without its mark was undone: by newer commits, a settle script or a new worktree.
-      for (const [mark, done] of runningSetups)
-        if (!tracked && done === marks?.done && !(yield* exists(mark))) runningSetups.delete(mark);
-      const isRunning = () => runningSetups.values().some((done) => done === marks?.done);
-      // A setup that succeeds between the two looks leaves the list only once its record is there.
-      const setupDone =
-        recorded ||
-        (!tracked && marks !== null && (isRunning() || (yield* exists(marks.done)) || isRunning()));
-      // No wait since the last look at the running setups, or two threads could both start one.
-      if (!setupDone && runningMark !== null) {
-        runningSetups.set(runningMark, marks!.done);
-        // A retry can find a record of an earlier success, which says nothing about how it ends.
-        if (tracked)
-          yield* fileSystem.remove(marks!.done, { force: true }).pipe(Effect.ignore({ log: true }));
-      }
-      if (runId !== null && worktreePath !== null && !setupDone) {
+      if (runId !== null && worktreePath !== null) {
         yield* threads
           .dispatch({
             type: "prepared-run.progress",
@@ -1299,7 +1242,7 @@ const make = Effect.gen(function* () {
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
       const setup =
-        worktreePath === null || !permitted || setupDone
+        worktreePath === null || (yield* projectCommandsNow) !== "permitted"
           ? ({ status: "no-script" } as const)
           : yield* setupScripts
               .runForThread({
@@ -1307,13 +1250,17 @@ const make = Effect.gen(function* () {
                 projectId: input.projectId,
                 projectCwd: project.workspaceRoot,
                 worktreePath,
+                ...(reused !== undefined
+                  ? { existingSetup: "replace" as const }
+                  : tracked
+                    ? {}
+                    : { existingSetup: "skip" as const }),
                 canWriteCommand: projectCommandsNow.pipe(
                   Effect.map((policy) => policy === "permitted"),
                 ),
-                ...(tracked || marks !== null
+                ...(tracked
                   ? {
                       observeCompletion: {
-                        optional: !tracked,
                         onOutputLine: (line: string) =>
                           setupTracker.appendTail(threadId, "setup-script", line),
                       },
@@ -1341,10 +1288,6 @@ const make = Effect.gen(function* () {
         if (setup.completion) {
           const awaitCompletion = Effect.gen(function* () {
             const completion = yield* setup.completion!;
-            // Fails when a settle script or newer commits undid the setup meanwhile.
-            if (completion.exitCode === 0 && marks !== null && runningMark !== null)
-              yield* fileSystem.rename(runningMark, marks.done).pipe(Effect.ignore);
-            if (runningMark !== null) runningSetups.delete(runningMark);
             if (completion.skipped) {
               yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
               return;
@@ -1357,15 +1300,14 @@ const make = Effect.gen(function* () {
               completion.exitCode === 0 ? "done" : "failed",
               `exited with ${completion.exitCode ?? "no exit code"}`,
             );
-            if (completion.exitCode !== 0 && !setup.async && tracked)
+            if (completion.exitCode !== 0 && !setup.async)
               return yield* mapError(
                 input,
                 "run-setup-script",
                 threadId,
               )(`Setup script exited with ${completion.exitCode ?? "no exit code"}.`);
           });
-          // Only a new or retried worktree shows a card, so only its script can hold the agent.
-          if (setup.async || !tracked) {
+          if (setup.async) {
             // Record the result when the script ends, not after the agent starts.
             const asyncSetup = yield* awaitCompletion.pipe(
               Effect.catchCause((cause) =>
