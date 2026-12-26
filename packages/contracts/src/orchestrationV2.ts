@@ -1288,6 +1288,12 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
    * `manual`, because clients already released reject a kind they do not know.
    */
   repositoryPath: Schema.optionalKey(NonBlankString),
+  /**
+   * The folder this scope's checkpoints were captured in while their refs named no folder. The
+   * projection keeps it when a later run rewrites the scope with another `cwd`; absent until
+   * then, when it is `cwd`.
+   */
+  unkeyedCheckpointsCwd: Schema.optionalKey(NonBlankString),
   createdAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2CheckpointScope = typeof OrchestrationV2CheckpointScope.Type;

@@ -478,7 +478,8 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     const untouched = yield* Ref.make(true);
     const calls = yield* Ref.make<ReadonlyArray<string>>([]);
     const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
-    const ordinal = (checkpointRef: string) => checkpointRef.slice(checkpointRef.lastIndexOf("/"));
+    const ordinal = (checkpointRef: string) =>
+      checkpointRef.slice(checkpointRef.lastIndexOf("/")).replace(/-in-[0-9a-f]+$/, "");
     const layerTest = CheckpointService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(

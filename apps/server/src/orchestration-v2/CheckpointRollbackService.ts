@@ -421,13 +421,33 @@ export const layer: Layer.Layer<
         repositories.length === 0
           ? []
           : (yield* projections.getCheckpointContext(input.threadId)).checkpoints;
-      const repositoryTargets = repositories.flatMap((repository) => {
-        const target = repositoryRewindCheckpoint(
-          recorded.filter((candidate) => candidate.scopeId === repository.id),
-          targetOrdinal,
-        );
-        return target === null ? [] : [{ scope: repository, checkpoint: target }];
-      });
+      const recordedScopes =
+        repositories.length === 0
+          ? []
+          : (yield* projections.getThreadRecords(input.threadId, ["checkpointScopes"]))
+              .checkpointScopes;
+      const repositoryTargets = yield* Effect.forEach(repositories, (repository) =>
+        Effect.gen(function* () {
+          const target = repositoryRewindCheckpoint(
+            recorded.filter((candidate) => candidate.scopeId === repository.id),
+            targetOrdinal,
+          );
+          if (target === null) return [];
+          // A repository scope follows the thread too: a snapshot of the worktree it left is
+          // not this one's, and the repository is then reported as left unrestored.
+          const row = recordedScopes.find((candidate) => candidate.id === repository.id);
+          const capturedIn = yield* checkpoints.captureFolder(
+            {
+              ...repository,
+              ...(row === undefined
+                ? {}
+                : { unkeyedCheckpointsCwd: row.unkeyedCheckpointsCwd ?? row.cwd }),
+            },
+            target,
+          );
+          return capturedIn === "here" ? [{ scope: repository, checkpoint: target }] : [];
+        }),
+      ).pipe(Effect.map((targets) => targets.flat()));
       // Changed by a discarded run, with no snapshot of how it was before: left as it is.
       const unrestorable = repositories.filter(
         (repository) =>

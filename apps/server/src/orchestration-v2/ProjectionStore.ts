@@ -1800,11 +1800,21 @@ export function applyToProjection(
         ...base,
         plans: upsertById(base.plans, event.payload),
       };
-    case "checkpoint-scope.created":
+    case "checkpoint-scope.created": {
+      const stored = base.checkpointScopes.find((scope) => scope.id === event.payload.id);
       return {
         ...base,
-        checkpointScopes: upsertById(base.checkpointScopes, event.payload),
+        checkpointScopes: upsertById(
+          base.checkpointScopes,
+          stored === undefined
+            ? event.payload
+            : {
+                ...event.payload,
+                unkeyedCheckpointsCwd: stored.unkeyedCheckpointsCwd ?? stored.cwd,
+              },
+        ),
       };
+    }
     case "checkpoint.captured":
       return {
         ...base,
@@ -4410,7 +4420,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ordinal_within_parent = excluded.ordinal_within_parent,
                 advances_app_run_count = excluded.advances_app_run_count,
                 created_at = excluded.created_at,
-                payload_json = excluded.payload_json
+                -- A scope keeps its id across folders; the row is the only record of the folder
+                -- its older checkpoints were captured in.
+                payload_json = json_set(
+                  excluded.payload_json,
+                  '$.unkeyedCheckpointsCwd',
+                  COALESCE(
+                    json_extract(orchestration_v2_projection_checkpoint_scopes.payload_json, '$.unkeyedCheckpointsCwd'),
+                    json_extract(orchestration_v2_projection_checkpoint_scopes.payload_json, '$.cwd')
+                  )
+                )
             `);
               break;
             }

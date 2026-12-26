@@ -189,6 +189,23 @@ export const make = Effect.gen(function* () {
     return diff;
   });
 
+  // The first turn after a move starts from the snapshot taken beside its own checkpoint; the
+  // repository's preceding record is the worktree the thread left.
+  const repositoryTurnStartRef = Effect.fn("CheckpointDiffQuery.repositoryTurnStartRef")(function* (
+    cwd: string,
+    range: NonNullable<ReturnType<typeof repositoryDiffRange>>,
+    turns: { readonly fromTurnCount: number; readonly toTurnCount: number },
+  ) {
+    if (turns.toTurnCount !== turns.fromTurnCount + 1) return range.from.ref;
+    const turnStartRef = precedingCheckpointRef(range.to.ref, range.to.ordinalWithinScope);
+    return turnStartRef !== range.from.ref &&
+      (yield* checkpointStore
+        .hasCheckpointRef({ cwd, checkpointRef: turnStartRef })
+        .pipe(Effect.orElseSucceed(() => false)))
+      ? turnStartRef
+      : range.from.ref;
+  });
+
   // A numstat finds the few repositories a turn changed before any patch is built; their patches
   // share what the thread's own patch left. Once only the truncation marker would fit, none is
   // read: a marker-only section cannot be parsed and makes clients show the whole turn as raw
@@ -223,22 +240,26 @@ export const make = Effect.gen(function* () {
         );
         if (range === undefined) return Effect.succeed([]);
         const excludePaths = input.nested.get(scope.id);
-        const comparison: Comparison = {
-          cwd: scope.cwd,
-          fromCheckpointRef: range.from.ref,
-          toCheckpointRef: range.to.ref,
-          fallbackFromToHead: false,
-          ignoreWhitespace: input.ignoreWhitespace,
-          ...(excludePaths === undefined ? {} : { excludePaths }),
-        };
-        return checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
-          Effect.map((numstat) => (numstat === "" ? [] : [{ scope, comparison }])),
-          Effect.catch((cause) =>
-            Effect.logWarning("checkpoint repository diff unavailable", {
-              scopeId: scope.id,
-              cause: String(cause),
-            }).pipe(Effect.as([])),
-          ),
+        return repositoryTurnStartRef(scope.cwd, range, input).pipe(
+          Effect.flatMap((fromCheckpointRef) => {
+            const comparison: Comparison = {
+              cwd: scope.cwd,
+              fromCheckpointRef,
+              toCheckpointRef: range.to.ref,
+              fallbackFromToHead: false,
+              ignoreWhitespace: input.ignoreWhitespace,
+              ...(excludePaths === undefined ? {} : { excludePaths }),
+            };
+            return checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
+              Effect.map((numstat) => (numstat === "" ? [] : [{ scope, comparison }])),
+              Effect.catch((cause) =>
+                Effect.logWarning("checkpoint repository diff unavailable", {
+                  scopeId: scope.id,
+                  cause: String(cause),
+                }).pipe(Effect.as([])),
+              ),
+            );
+          }),
         );
       },
       { concurrency: REPOSITORY_DIFF_CONCURRENCY },

@@ -276,9 +276,9 @@ export interface CheckpointServiceV2Shape {
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   /** Where a checkpoint's snapshot was captured, relative to the folder its scope has now. */
   readonly captureFolder: (
-    scope: Pick<OrchestrationV2CheckpointScope, "id" | "kind" | "cwd">,
+    scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd" | "unkeyedCheckpointsCwd">,
     checkpoint: Pick<OrchestrationV2Checkpoint, "ref" | "ordinalWithinScope">,
-  ) => Effect.Effect<"here" | "elsewhere" | "unrecorded">;
+  ) => Effect.Effect<"here" | "elsewhere">;
   readonly deleteStaleRefs: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
@@ -339,24 +339,35 @@ const FOLDER_REF_PATTERN = /\/ordinal\/\d+-in-[0-9a-f]+$/;
 
 export const isFolderCheckpointRef = (ref: string) => FOLDER_REF_PATTERN.test(ref);
 
-/** The folder a root scope's snapshots are keyed by; repository scopes keep unkeyed refs. */
+/**
+ * The folder a scope's snapshots are keyed by. A thread's root scope and its repository scopes
+ * keep their ids when the thread moves; the other kinds never change folder.
+ */
 const checkpointRefFolder = (
-  scope: Pick<OrchestrationV2CheckpointScope, "kind" | "cwd">,
-): string | undefined => (scope.kind === "root_run" ? scope.cwd : undefined);
+  scope: Pick<OrchestrationV2CheckpointScope, "kind" | "cwd" | "repositoryPath">,
+): string | undefined =>
+  scope.kind === "root_run" || scope.repositoryPath !== undefined ? scope.cwd : undefined;
+
+/** Whether the scope's checkpoints from before refs named their folder were captured where it is now. */
+const unkeyedCheckpointsAreHere = (
+  scope: Pick<OrchestrationV2CheckpointScope, "cwd" | "unkeyedCheckpointsCwd">,
+) => (scope.unkeyedCheckpointsCwd ?? scope.cwd) === scope.cwd;
 
 /** The ref of the ordinal before this one, captured in the same folder. */
 export const precedingCheckpointRef = (ref: CheckpointRef, ordinalWithinScope: number) =>
   CheckpointRef.make(ref.replace(/\/\d+(-in-[0-9a-f]+)?$/, `/${ordinalWithinScope - 1}$1`));
 
 /**
- * Whether a checkpoint's snapshot was captured in the folder its scope has now. `unrecorded` is a
- * checkpoint from before refs named their folder: nothing durable says where it was taken.
+ * Whether a checkpoint's snapshot was captured in the folder its scope has now. A ref from before
+ * refs named their folder belongs to the folder the scope's row had then.
  */
 const checkpointCaptureFolder = Effect.fn("checkpointCaptureFolder")(function* (
-  scope: Pick<OrchestrationV2CheckpointScope, "id" | "kind" | "cwd">,
+  scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd" | "unkeyedCheckpointsCwd">,
   checkpoint: Pick<OrchestrationV2Checkpoint, "ref" | "ordinalWithinScope">,
 ) {
-  if (!isFolderCheckpointRef(checkpoint.ref)) return "unrecorded" as const;
+  if (!isFolderCheckpointRef(checkpoint.ref)) {
+    return unkeyedCheckpointsAreHere(scope) ? ("here" as const) : ("elsewhere" as const);
+  }
   const here = yield* checkpointRefForScopeOrdinal({
     scopeId: scope.id,
     ordinalWithinScope: checkpoint.ordinalWithinScope,
@@ -575,13 +586,15 @@ export const layer: Layer.Layer<
       {
         readonly ordinal: number;
         readonly cleanHead: string | null;
+        /** The folder that was seen: a scope keeps its id when the thread moves. */
+        readonly cwd: string;
         /** Epoch seconds. */
         readonly seenAt: number;
       }
     >();
     const noteRepositoryState = Effect.fnUntraced(function* (
       scopeId: CheckpointScopeId,
-      state: { readonly ordinal: number; readonly cleanHead: string | null },
+      state: { readonly ordinal: number; readonly cleanHead: string | null; readonly cwd: string },
     ) {
       const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       repositoryStates.set(scopeId, { ...state, seenAt });
@@ -648,9 +661,11 @@ export const layer: Layer.Layer<
             return;
           }
           // A thread from before refs named their folder: its last turn's snapshot is this
-          // turn's start, as it always was. A thread that moved has none, and is captured here.
+          // turn's start, as it always was. Not once it has moved: worktrees share that ref, and
+          // it holds the folder the thread left.
           if (
-            folder !== undefined &&
+            input.scope.kind === "root_run" &&
+            unkeyedCheckpointsAreHere(input.scope) &&
             input.ordinalWithinScope > 0 &&
             (yield* copyFrom({ ordinalWithinScope: input.ordinalWithinScope }))
           ) {
@@ -709,12 +724,14 @@ export const layer: Layer.Layer<
         Effect.gen(function* () {
           const { cwd, id } = input.scope;
           // Usually the state its last run ended with, so most turns start without asking Git.
-          if (repositoryStates.get(id)?.ordinal === input.ordinalWithinScope) return;
+          const stored = repositoryStates.get(id);
+          if (stored?.cwd === cwd && stored.ordinal === input.ordinalWithinScope) return;
           const cleanHead = yield* checkpointStore.resolveCleanHead(cwd);
           if (cleanHead === null) {
             const checkpointRef = yield* checkpointRefFor({
               scopeId: id,
               ordinalWithinScope: input.ordinalWithinScope,
+              cwd,
             });
             if (yield* FiberMap.has(preparations, cwd)) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
@@ -726,7 +743,7 @@ export const layer: Layer.Layer<
               yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }
-          yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
+          yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead, cwd });
         }),
       );
 
@@ -1297,13 +1314,15 @@ export const layer: Layer.Layer<
             .resolveCleanHead(cwd)
             .pipe(Effect.orElseSucceed(() => null));
           const stored = repositoryStates.get(id);
-          const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
+          const known =
+            stored?.cwd === cwd && stored.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
           const unchanged = { changed: false as const, cleanHead };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
           const baselineRef = yield* checkpointRefFor({
             scopeId: id,
             ordinalWithinScope: baselineOrdinal,
+            cwd,
           });
           // Uncommitted work the turn left alone is the baseline's snapshot again, so its ref is
           // copied instead of every file being staged: most repositories of a turn are untouched.
@@ -1317,6 +1336,7 @@ export const layer: Layer.Layer<
                 toCheckpointRef: yield* checkpointRefFor({
                   scopeId: id,
                   ordinalWithinScope: input.ordinalWithinScope,
+                  cwd,
                 }),
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               })
@@ -1346,7 +1366,7 @@ export const layer: Layer.Layer<
           return { changed: true as const, cleanHead };
         }),
       );
-      const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
+      const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead, cwd };
       if (!start.changed) {
         yield* noteRepositoryState(id, settled);
         return Option.none();
@@ -1399,9 +1419,13 @@ export const layer: Layer.Layer<
                 repositoryStates.delete(scope.id);
                 yield* checkpointStore.deleteCheckpointRefs({
                   cwd: scope.cwd,
-                  checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
-                    checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
-                  ),
+                  // Also the names snapshots had before refs named their folder.
+                  checkpointRefs: (yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
+                    Effect.all([
+                      checkpointRefFor({ scopeId: scope.id, ordinalWithinScope, cwd: scope.cwd }),
+                      checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
+                    ]),
+                  )).flat(),
                 });
               }),
             ).pipe(

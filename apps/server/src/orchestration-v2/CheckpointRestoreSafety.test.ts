@@ -24,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -272,6 +273,8 @@ const seedRealGitRollbackThread = (input: {
   readonly checkpointId: CheckpointId;
   readonly worktreePath: string;
   readonly branch: string | null;
+  /** Stores the baseline under the name refs had before they named their folder. */
+  readonly unkeyedRef?: boolean;
 }) =>
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
@@ -285,11 +288,34 @@ const seedRealGitRollbackThread = (input: {
       cwd: input.worktreePath,
     });
     yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
-    const baselineRef = yield* CheckpointService.checkpointRefForScopeOrdinal({
+    const keyedRef = yield* CheckpointService.checkpointRefForScopeOrdinal({
       scopeId: input.scopeId,
       ordinalWithinScope: 0,
       cwd: input.worktreePath,
     });
+    const baselineRef =
+      input.unkeyedRef === true
+        ? yield* CheckpointService.checkpointRefForScopeOrdinal({
+            scopeId: input.scopeId,
+            ordinalWithinScope: 0,
+          })
+        : keyedRef;
+    if (baselineRef !== keyedRef) {
+      const vcsProcess = yield* VcsProcess.VcsProcess;
+      for (const args of [
+        ["update-ref", baselineRef, keyedRef],
+        ["update-ref", "-d", keyedRef],
+      ]) {
+        yield* vcsProcess
+          .run({
+            operation: "CheckpointRestoreSafety.test.git",
+            command: "git",
+            cwd: input.worktreePath,
+            args,
+          })
+          .pipe(Effect.orDie);
+      }
+    }
     yield* projects.apply({
       sequence: 0,
       eventId: EventId.make(`seed:project:${input.projectId}`),
@@ -1003,7 +1029,11 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("keeps a moved thread's snapshots with the worktree they were captured in", () =>
+it.effect.each([
+  { refs: "that name their folder", unkeyed: false },
+  // As every checkpoint was written before refs named their folder.
+  { refs: "from before refs named their folder", unkeyed: true },
+])("keeps a moved thread's snapshots $refs with the worktree they were captured in", (row) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1026,6 +1056,9 @@ it.effect("keeps a moved thread's snapshots with the worktree they were captured
       yield* fs.makeDirectory(path.dirname(left), { recursive: true });
       yield* git("worktree", "add", "-b", "left", left);
       yield* git("worktree", "add", "-b", "moved-to", movedTo);
+      yield* fs.writeFileString(path.join(movedTo, "b-only.txt"), "branch work\n");
+      yield* git("-C", movedTo, "add", ".");
+      yield* git("-C", movedTo, "commit", "-m", "only on this branch");
       yield* seedRealGitRollbackThread({
         prefix: "moved",
         threadId,
@@ -1038,21 +1071,26 @@ it.effect("keeps a moved thread's snapshots with the worktree they were captured
         checkpointId,
         worktreePath: left,
         branch: "left",
+        unkeyedRef: row.unkeyed,
       });
       const checkpoints = yield* CheckpointService.CheckpointServiceV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const scopeIn = (cwd: string) =>
-        makeCheckpointScope(threadId, scopeId, NOW, { nodeId, providerThreadId, cwd });
-      const turnEnd = (cwd: string, ordinal: number) =>
-        checkpoints.capture({
-          scope: scopeIn(cwd),
+      // As turn start and capture read it: the row keeps the folder older checkpoints belong to.
+      const storedScope = Effect.map(
+        projections.getThreadRecords(threadId, ["checkpointScopes"]),
+        ({ checkpointScopes }) => checkpointScopes[0]!,
+      );
+      const turnEnd = Effect.fnUntraced(function* (ordinal: number) {
+        return yield* checkpoints.capture({
+          scope: yield* storedScope,
           runId: RunId.make(`moved-run-${ordinal}`),
           nodeId,
           ordinalWithinScope: ordinal,
           appRunOrdinal: ordinal,
           capturedAt: NOW,
         });
+      });
       // The thread's one scope follows it: each run rewrites the scope with its folder.
       const moveTo = Effect.fnUntraced(function* (cwd: string, branch: string) {
         const thread = yield* projections.getThread(threadId);
@@ -1066,41 +1104,106 @@ it.effect("keeps a moved thread's snapshots with the worktree they were captured
               occurredAt: NOW,
               payload: { ...thread, worktreePath: cwd, branch },
             },
-            checkpointScopeCreatedEvent(`seed:moved:scope:${branch}`, scopeIn(cwd)),
+            checkpointScopeCreatedEvent(
+              `seed:moved:scope:${branch}`,
+              makeCheckpointScope(threadId, scopeId, NOW, { nodeId, providerThreadId, cwd }),
+            ),
           ],
         });
       });
       const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
-      const revertFiles = service.execute({
-        threadId,
-        providerThreadId,
-        checkpointId,
-        scopeId,
-        restoreFiles: true,
-      });
+      const revert = (restoreFiles: boolean) =>
+        service.execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles });
 
       // Turn 1 leaves an uncommitted edit in the worktree the thread then leaves.
       yield* fs.writeFileString(path.join(left, "a.txt"), "turn 1\n");
-      yield* turnEnd(left, 1);
+      const firstTurn = yield* turnEnd(1);
+      if (row.unkeyed) {
+        yield* git(
+          "update-ref",
+          yield* CheckpointService.checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 1 }),
+          firstTurn.ref,
+        );
+        yield* git("update-ref", "-d", firstTurn.ref);
+      }
 
       yield* moveTo(movedTo, "moved-to");
-      yield* checkpoints.captureBaseline({ scope: scopeIn(movedTo), ordinalWithinScope: 1 });
+      yield* checkpoints.captureBaseline({ scope: yield* storedScope, ordinalWithinScope: 1 });
       yield* fs.writeFileString(path.join(movedTo, "b.txt"), "turn 2\n");
-      const secondTurn = yield* turnEnd(movedTo, 2);
+      const secondTurn = yield* turnEnd(2);
       assert.deepEqual(
         secondTurn.files.map((file) => file.path),
         ["b.txt"],
       );
 
-      const refused = yield* revertFiles.pipe(Effect.flip);
+      const refused = yield* revert(true).pipe(Effect.flip);
       assert.equal(refused.reason, "rollback-target-invalid");
       assert.equal(yield* fs.readFileString(path.join(movedTo, "b.txt")), "turn 2\n");
+      assert.isTrue(yield* fs.exists(path.join(movedTo, "b-only.txt")));
 
+      if (row.unkeyed) {
+        yield* revert(false);
+        assert.equal(yield* fs.readFileString(path.join(movedTo, "b.txt")), "turn 2\n");
+        return;
+      }
       // Back in the worktree the snapshot was captured in, it restores as it always did.
       yield* moveTo(left, "left");
-      yield* revertFiles;
+      yield* revert(true);
       assert.equal(yield* fs.readFileString(path.join(left, "a.txt")), "start\n");
       assert.equal(yield* fs.readFileString(path.join(movedTo, "b.txt")), "turn 2\n");
     }).pipe(Effect.provide(makeRealGitRollbackLayer({ worktreesDir, instanceId })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps a tracked repository's turn changes apart from the worktree its thread left", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-repository-moved-" }),
+    );
+    const repoDir = path.join(parent, "repo");
+    const left = path.join(parent, "left");
+    const movedTo = path.join(parent, "moved-to");
+    const instanceId = ProviderInstanceId.make("restore-instance");
+
+    yield* Effect.gen(function* () {
+      const git = yield* initGitRepo(repoDir, { "a.txt": "start\n", "b.txt": "start\n" });
+      yield* git("worktree", "add", "-b", "left", left);
+      yield* git("worktree", "add", "-b", "moved-to", movedTo);
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      // A repository scope's id comes from the tracked path, so it is the same in both folders.
+      const turnEnd = (cwd: string, ordinal: number) =>
+        checkpoints
+          .captureRepository({
+            scope: makeCheckpointScope(
+              ThreadId.make("repository-moved"),
+              CheckpointScopeId.make("repository-scope"),
+              NOW,
+              { kind: "manual", cwd, repositoryPath: repoDir },
+            ),
+            runId: RunId.make(`repository-run-${ordinal}`),
+            nodeId: NodeId.make("repository-node"),
+            ordinalWithinScope: ordinal,
+            capturedAt: NOW,
+            baselineCapturedAt: NOW,
+            baselineRecorded: false,
+          })
+          .pipe(
+            Effect.map(
+              Option.match({
+                onNone: () => [],
+                onSome: ({ checkpoint }) => checkpoint.files.map((file) => file.path),
+              }),
+            ),
+          );
+
+      yield* fs.writeFileString(path.join(left, "a.txt"), "turn 1\n");
+      yield* turnEnd(left, 1);
+      // No start snapshot was taken in the new folder here, so the turn has nothing to compare
+      // with: the other worktree's snapshot is not its start.
+      yield* fs.writeFileString(path.join(movedTo, "b.txt"), "turn 2\n");
+      assert.deepEqual(yield* turnEnd(movedTo, 2), []);
+    }).pipe(Effect.provide(makeRealGitRollbackLayer({ worktreesDir: parent, instanceId })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
