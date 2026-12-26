@@ -2339,6 +2339,44 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     }),
   );
 
+  it.effect.each([{ listed: true }, { listed: false }])(
+    "[#65641] holds pending context back only from a grouped command that runs: $listed",
+    ({ listed }) =>
+      Effect.gen(function* () {
+        const sent: Array<unknown> = [];
+        const steps: Array<string> = [];
+        const receive = async (i: { messageID: string }) => {
+          sent.push(i);
+          steps.push("sent");
+          return ok(true);
+        };
+        const { thread, harness } = yield* openHarness({
+          suffix: `grouped-${listed}`,
+          sdk: { command: { list: async () => ok(listed ? [{ name: "git/hello" }] : []) } },
+          session: { command: receive, promptAsync: receive },
+        });
+        const text = "Earlier history\n\nUser message:\n/git/hello WORLD";
+        yield* thread.startTurn(text, {
+          onPromptOffer: Effect.sync(() => void steps.push("context")),
+          bareCommand: {
+            text: "/git/hello WORLD",
+            onSend: Effect.sync(() => void steps.push("bare")),
+          },
+        });
+        assert.deepEqual(steps, [listed ? "bare" : "context", "sent"]);
+        assert.deepInclude(
+          sent[0],
+          listed
+            ? { command: "git/hello", arguments: "WORLD", parts: [] }
+            : { parts: [{ type: "text", text }] },
+        );
+        assert.equal(
+          harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.contextDeferred,
+          listed ? true : undefined,
+        );
+      }),
+  );
+
   it.effect(
     "admits native commands on receipt, survives HTTP timeouts, and compacts via summarize",
     () =>
