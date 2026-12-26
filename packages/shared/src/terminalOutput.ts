@@ -370,6 +370,8 @@ function penSgr(pen: Pen): string {
   return `${ESC}[${codes.filter(Boolean).join(";")}m`;
 }
 
+const DIM_OPACITY = 0.65;
+
 function spanStyle(pen: Pen, palette: ReadonlyArray<string>): TerminalSpanStyle | null {
   let color = pen.color && cssColor(pen.color, palette);
   let backgroundColor = pen.backgroundColor && cssColor(pen.backgroundColor, palette);
@@ -385,6 +387,14 @@ function spanStyle(pen: Pen, palette: ReadonlyArray<string>): TerminalSpanStyle 
       color = luminance(background) > 0.3 ? "#1f2328" : "#ffffff";
     }
   }
+  // Span opacity would fade the background too; terminals dim only the text.
+  const dimmedForeground =
+    pen.dim && backgroundColor !== undefined && color !== undefined
+      ? parseCssColor(color)
+      : undefined;
+  if (dimmedForeground !== undefined) {
+    color = `rgba(${dimmedForeground.join(",")},${DIM_OPACITY})`;
+  }
   const textDecorationLine = pen.underline
     ? pen.strike
       ? "underline line-through"
@@ -396,7 +406,7 @@ function spanStyle(pen: Pen, palette: ReadonlyArray<string>): TerminalSpanStyle 
     ...(color === undefined ? {} : { color }),
     ...(backgroundColor === undefined ? {} : { backgroundColor }),
     ...(pen.bold ? { fontWeight: "600" } : {}),
-    ...(pen.dim ? { opacity: 0.65 } : {}),
+    ...(pen.dim && dimmedForeground === undefined ? { opacity: DIM_OPACITY } : {}),
     ...(pen.italic ? { fontStyle: "italic" } : {}),
     ...(textDecorationLine === undefined ? {} : { textDecorationLine }),
   };

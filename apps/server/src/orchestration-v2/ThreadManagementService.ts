@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  type OrchestrationV2ShellThreadStatus,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2ProjectedTurnItem,
@@ -56,7 +57,10 @@ import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
 } from "@t3tools/provider-core/server/subagentProjection";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  derivePendingBackgroundWork,
+  turnItemUpdateCanEndBackgroundWork,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -581,13 +585,15 @@ export interface ThreadManagementServiceShape {
     readonly liveCandidatesOnly?: boolean;
     /** Lists archived threads instead of active ones. */
     readonly archived?: boolean;
+    /** Reads `knownStatus` and leaves out threads known to have another status. */
+    readonly statuses?: ReadonlyArray<OrchestrationV2ShellThreadStatus> | undefined;
   }) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ThreadManagementError>;
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
   /**
-   * Send now for a scheduled task's queued run: moves its message into the running turn only
-   * when it steers that turn as is. False, or a refused dispatch, leaves the message queued.
+   * Send now for a scheduled task's or an agent's queued run: moves its message into the running
+   * turn only when it steers that turn as is. False, or a refused dispatch, leaves the message queued.
    */
   readonly steerQueuedRun: (input: {
     readonly threadId: ThreadId;
@@ -1035,7 +1041,13 @@ const make = Effect.gen(function* () {
 
   const listProjectThreads: ThreadManagementServiceShape["listProjectThreads"] = (input) =>
     orchestrator
-      .listActiveThreads(input.projectId, input.liveCandidatesOnly, input.threadId, input.archived)
+      .listActiveThreads(
+        input.projectId,
+        input.liveCandidatesOnly,
+        input.threadId,
+        input.archived,
+        input.statuses,
+      )
       .pipe(
         Effect.mapError(
           (cause) =>
@@ -1966,12 +1978,15 @@ const make = Effect.gen(function* () {
           }),
         );
     });
+    // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
+    // Stop drops those, so only after it does an ended item leave nothing to wait for.
+    let stopRequested = false;
     yield* Stream.fromEffect(tryAction).pipe(
       Stream.concat(
         Stream.mergeAll(
           // Background work can end without another run, and nothing else archives the thread later.
           (input.action === "archive"
-            ? (["run.updated", "provider-thread.updated"] as const)
+            ? (["run.updated", "provider-thread.updated", "turn-item.updated"] as const)
             : (["run.updated"] as const)
           ).map((eventType) =>
             orchestrator.streamStoredEventsFrom({
@@ -1981,7 +1996,14 @@ const make = Effect.gen(function* () {
             }),
           ),
           { concurrency: "unbounded" },
-        ).pipe(Stream.mapEffect(() => tryAction)),
+        ).pipe(
+          Stream.filter(({ event }) => {
+            if (event.type !== "turn-item.updated") return true;
+            if (event.payload.type === "run_interrupt_request") stopRequested = true;
+            return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
+          }),
+          Stream.mapEffect(() => tryAction),
+        ),
       ),
       Stream.filter((done) => done),
       Stream.runHead,
@@ -2406,8 +2428,14 @@ const make = Effect.gen(function* () {
         reason: "unavailable",
         ...(cause === undefined ? {} : { cause }),
       });
+    const {
+      thread: { activeProviderThreadId },
+    } = yield* orchestrator.getThreadRecords(input.threadId, []).pipe(Effect.mapError(unavailable));
+    // Without the filter this also reads the provider thread of every subagent the thread ever had.
     const records = yield* orchestrator
-      .getThreadRecords(input.threadId, ["providerThreads"])
+      .getThreadRecords(input.threadId, ["providerThreads"], {
+        providerThreadIds: activeProviderThreadId === null ? [] : [activeProviderThreadId],
+      })
       .pipe(Effect.mapError(unavailable));
     const providerThread = records.providerThreads.find(
       (candidate) =>

@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent, useId } from "react";
 
+import { isPageInView, subscribePageInView } from "../lib/documentActivity";
+
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
 const LIVE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -102,7 +104,7 @@ export function useLiveRefresh(
   useEffect(() => {
     if (!enabled) return;
     const read = (now: number) => runRefresh(viewId, now);
-    const visible = () => document.visibilityState === "visible";
+    const visible = () => isPageInView(window);
     const onArrival = () => {
       const now = Date.now();
       if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
@@ -147,11 +149,11 @@ export function useLiveRefresh(
     } else onArrival();
     syncTimer();
     window.addEventListener("focus", onArrival);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    const stopWatchingView = subscribePageInView(onVisibilityChange, window);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", onArrival);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopWatchingView();
       stopWatchingInteraction();
     };
   }, [enabled, viewId, intervalMs, refreshOnShow]);
