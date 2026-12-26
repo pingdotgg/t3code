@@ -414,4 +414,134 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(userRetryThread, ["failed", "completed"]),
     );
   });
+
+  it.effect(
+    "[#66166] resets the pool cooldown streak across a same-provider recovery even after another provider completes",
+    () => {
+      const story = Story.make({
+        name: "pool-cooldown-cross-provider-recovery",
+        defaultModel: claudeModel,
+        providers: {
+          claude: { driver: "claudeAgent" },
+          codex: { driver: "codex" },
+        },
+      });
+      const t1 = Thread.ref("cross-provider-recovery");
+      const backgroundWake = {
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+        notification: {
+          source: { kind: "background_task" as const },
+          outcome: "updated" as const,
+          summary: "Background activity updated",
+        },
+      };
+      const poolCooldown503 = {
+        message:
+          'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available: all routes cooling down (quota / rate_limit)"}}',
+        class: "provider_error" as const,
+        code: "api_error_503",
+      };
+      return story(
+        // 1. Claude fails with an explicit 503 pool cooldown.
+        Story.runningTurn(t1, "claude-fail-1"),
+        Story.emit(Provider.turnFailed(t1, poolCooldown503)),
+
+        // 2. Claude recovers and completes.
+        Story.when(Thread.send(t1, "claude-ok")),
+        Story.turnStarts(t1, "claude-ok"),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // 3. Switch to Codex and complete so Claude's recovery is no longer the thread's latest completed run.
+        Story.when(Thread.setModel(t1, codexModel)),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+        Story.when(Thread.send(t1, "codex-ok")),
+        Story.turnStarts(t1, /codex-ok/),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // 4. Switch back to Claude and hit a single 503 cooldown.
+        Story.when(Thread.setModel(t1, claudeModel)),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+        Story.when(Thread.send(t1, "claude-fail-2")),
+        Story.turnStarts(t1, /claude-fail-2/),
+        Story.emit(Provider.turnFailed(t1, poolCooldown503)),
+
+        // Automatic wake should back off 15 s (one failure since recovery), not 30 s.
+        Story.when(Thread.queue(t1, "wake-after-recovery", backgroundWake)),
+        Story.runs(t1, ["failed", "completed", "completed", "failed", "starting"]),
+        Story.advance("14 seconds"),
+        Story.runs(t1, ["failed", "completed", "completed", "failed", "starting"]),
+        Story.advance("1 second"),
+        Story.turnStarts(t1, "wake-after-recovery"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["failed", "completed", "completed", "failed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66166] explicit user send, steer, and queue resume release a delayed automatic notification start",
+    () => {
+      const story = Story.make({
+        name: "pool-cooldown-user-release",
+        defaultModel: claudeModel,
+        providers: { claude: { driver: "claudeAgent" } },
+      });
+      const sendThread = Thread.ref("release-on-send");
+      const steerThread = Thread.ref("release-on-steer");
+      const resumeThread = Thread.ref("release-on-resume");
+      const backgroundWake = {
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+        notification: {
+          source: { kind: "background_task" as const },
+          outcome: "updated" as const,
+          summary: "Background activity updated",
+        },
+      };
+      const poolCooldown503 = {
+        message:
+          'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available: all routes cooling down (quota / rate_limit)"}}',
+        class: "provider_error" as const,
+        code: "api_error_503",
+      };
+      return story(
+        // Send during cooldown wakes the pending automatic start immediately, then runs the user message.
+        Story.runningTurn(sendThread, "active"),
+        Story.when(Thread.queue(sendThread, "delayed-wake", backgroundWake)),
+        Story.emit(Provider.turnFailed(sendThread, poolCooldown503)),
+        Story.runs(sendThread, ["failed", "starting"]),
+        Story.when(Thread.send(sendThread, "user follow-up")),
+        Story.turnStarts(sendThread, "delayed-wake"),
+        Story.emit(Provider.turnCompleted(sendThread)),
+        Story.turnStarts(sendThread, "user follow-up"),
+        Story.emit(Provider.turnCompleted(sendThread)),
+        Story.runs(sendThread, ["failed", "completed", "completed"]),
+
+        // Steer during cooldown releases the delayed automatic start immediately.
+        Story.runningTurn(steerThread, "active"),
+        Story.when(Thread.queue(steerThread, "delayed-wake", backgroundWake)),
+        Story.emit(Provider.turnFailed(steerThread, poolCooldown503)),
+        Story.runs(steerThread, ["failed", "starting"]),
+        Story.when(Thread.steer(steerThread, "user steer")),
+        Story.turnStarts(steerThread, "delayed-wake"),
+        Story.call(Provider.steerTurn, { threadId: steerThread, text: "user steer" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(steerThread)),
+        Story.runs(steerThread, ["failed", "completed", "cancelled"]),
+
+        // Manual queue resume during cooldown releases the delayed automatic start immediately.
+        Story.runningTurn(resumeThread, "active"),
+        Story.when(Thread.queue(resumeThread, "delayed-wake", backgroundWake)),
+        Story.emit(Provider.turnFailed(resumeThread, poolCooldown503)),
+        Story.runs(resumeThread, ["failed", "starting"]),
+        Story.when(Thread.resumeQueue(resumeThread)),
+        Story.turnStarts(resumeThread, "delayed-wake"),
+        Story.emit(Provider.turnCompleted(resumeThread)),
+        Story.runs(resumeThread, ["failed", "completed"]),
+      );
+    },
+  );
 });

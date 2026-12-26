@@ -4072,7 +4072,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const startAvailableAt =
         options?.userStarted === true || !isAutomaticNotificationPrompt(queuedMessage)
           ? undefined
-          : poolCooldownBackoffUntil(projection, queuedRun.providerInstanceId, now);
+          : yield* resolvePoolCooldownBackoffUntil(
+              threadId,
+              projection,
+              queuedRun.providerInstanceId,
+              now,
+            );
       yield* writeSystemEvents(
         [
           ...(thread === projection.thread
@@ -4260,6 +4265,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effect.pipe(
         Effect.catch((cause) => failQueuedRunStart(threadId, cause, options?.queuedRunId)),
       ),
+  );
+
+  const resolvePoolCooldownBackoffUntil = Effect.fn("Orchestrator.poolCooldownBackoffUntil")(
+    function* (
+      threadId: ThreadId,
+      projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+      providerInstanceId: ModelSelection["instanceId"],
+      now: DateTime.Utc,
+    ) {
+      const initial = poolCooldownBackoffUntil(projection, providerInstanceId, now);
+      if (initial === undefined) return undefined;
+      // Dispatch projections can omit an earlier completed run on this provider when another
+      // provider completed more recently. Read the newest completed run for this provider so
+      // a recovery breaks the streak without widening normal dispatch reads.
+      const latestCompleted = yield* projectionStore.getLatestCompletedRunForProvider(
+        threadId,
+        providerInstanceId,
+      );
+      if (
+        latestCompleted === undefined ||
+        projection.runs.some((run) => run.id === latestCompleted.id)
+      ) {
+        return initial;
+      }
+      return poolCooldownBackoffUntil(
+        { ...projection, runs: [...projection.runs, latestCompleted] },
+        providerInstanceId,
+        now,
+      );
+    },
   );
 
   // A second pass starts the first run exempt from the provider failure hold.
@@ -10986,7 +11021,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ]);
       }
       const startAvailableAt = isAutomaticNotificationPrompt(incomingMessage)
-        ? poolCooldownBackoffUntil(projection, modelSelection.instanceId, now)
+        ? yield* resolvePoolCooldownBackoffUntil(
+            command.threadId,
+            projection,
+            modelSelection.instanceId,
+            now,
+          ).pipe(mapDispatchError(command))
         : undefined;
       const pendingEffect = {
         id: `effect:${command.commandId}:provider-turn.start:${runId}`,
@@ -12110,7 +12150,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     }
     const startAvailableAt = isAutomaticNotificationPrompt(incomingMessage)
-      ? poolCooldownBackoffUntil(projection, modelSelection.instanceId, now)
+      ? yield* resolvePoolCooldownBackoffUntil(
+          command.threadId,
+          projection,
+          modelSelection.instanceId,
+          now,
+        ).pipe(mapDispatchError(command))
       : undefined;
     const pendingEffect = {
       id: `effect:${command.commandId}:provider-turn.start:${runId}`,
@@ -20477,6 +20522,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           parentUpdates.run(command.threadId, updateDelegatedParentTask(command.threadId)),
         );
       }
+    }
+    if (
+      (command.type === "message.dispatch" && command.createdBy === "user") ||
+      command.type === "queue.resume" ||
+      command.type === "queued-run.start" ||
+      command.type === "queued-message.promote-to-steer"
+    ) {
+      yield* effectOutbox
+        .releaseDelayedStarts({ threadId: command.threadId })
+        .pipe(mapDispatchError(command));
     }
     if (
       command.type === "queue.resume" ||
