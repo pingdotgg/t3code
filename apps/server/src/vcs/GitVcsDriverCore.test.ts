@@ -6369,6 +6369,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const gitFile = NodePath.join(cwd, ".git");
         const pointer = yield* fileSystem.readFileString(gitFile);
+        // Git hides this file on Windows, where a hidden file cannot be overwritten.
+        yield* fileSystem.remove(gitFile);
         yield* fileSystem.writeFileString(gitFile, pointer.replace(/\n$/, "\r\n"));
         const linked = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
         assert.deepStrictEqual(
