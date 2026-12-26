@@ -7914,6 +7914,51 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(process.getuid === undefined ? [] : ["CLAUDE_CODE_TMPDIR", "TMPDIR"])(
+    "streams a running command's output from the temp folder Claude's user settings name in %s",
+    (variable) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-tmpdir-" });
+        const tasks = path.join(
+          home,
+          "tmp",
+          `claude-${process.getuid?.()}`,
+          "project",
+          "session-live",
+          "tasks",
+        );
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(tasks, "task-live.output"), "step 1\n");
+        yield* fileSystem.writeFileString(
+          path.join(home, "settings.json"),
+          encodeJsonString({ env: { [variable]: path.join(home, "tmp") } }),
+        );
+        const h = yield* makeClaudeHarness({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home },
+          environment: { [variable]: path.join(home, "inherited") },
+        });
+        yield* h.startTurn("Build it.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({ id: "toolu_live", name: "Bash", input: { command: "make" } }),
+          F.taskStarted({
+            taskId: "task-live",
+            toolUseId: "toolu_live",
+            description: "Build",
+            isBackgrounded: false,
+            taskType: "local_bash",
+            sessionId: "session-live",
+          }),
+        ]);
+        const output = yield* h.harness.awaitEventOf("command_output.delta");
+        assert.equal(output.chunk, "step 1\n");
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(layerAdapterTest),
+      ),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>

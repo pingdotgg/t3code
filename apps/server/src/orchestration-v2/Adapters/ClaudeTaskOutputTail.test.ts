@@ -29,6 +29,7 @@ describe("tailClaudeTaskOutput", () => {
         const chunks = yield* Queue.unbounded<string>();
         yield* tailClaudeTaskOutput({
           root,
+          fallbackRoots: Effect.succeed([]),
           sessionId: SESSION_ID,
           taskId: TASK_ID,
           stop: yield* Deferred.make<void>(),
@@ -57,6 +58,7 @@ describe("tailClaudeTaskOutput", () => {
         const chunks = yield* Queue.unbounded<string>();
         yield* tailClaudeTaskOutput({
           root,
+          fallbackRoots: Effect.die("settings are read only when the file is missing"),
           sessionId: SESSION_ID,
           taskId: TASK_ID,
           stop: yield* Deferred.make<void>(),
@@ -70,6 +72,31 @@ describe("tailClaudeTaskOutput", () => {
         assert.isAtMost(flooded.length, 256 * 1024 + 1);
         assert.equal(flooded.slice(0, 3), "\n\né");
         assert.isTrue(flooded.endsWith("é\nend.\n"));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("reads the output once more when the command ends while the settings are read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { root, tasks, file } = yield* makeTaskFile;
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(file, "done\n");
+        const stop = yield* Deferred.make<void>();
+        const chunks: Array<string> = [];
+        yield* tailClaudeTaskOutput({
+          root: `${root}-missing`,
+          fallbackRoots: Deferred.succeed(stop, undefined).pipe(
+            Effect.andThen(Effect.orDie(fileSystem.exists(file))),
+            Effect.as([root]),
+          ),
+          sessionId: SESSION_ID,
+          taskId: TASK_ID,
+          stop,
+          onChunk: (chunk) => Effect.sync(() => chunks.push(chunk)),
+        });
+        assert.deepEqual(chunks, ["done\n"]);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
