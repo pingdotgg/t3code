@@ -39,8 +39,8 @@ export function createDeferredNavigation() {
 }
 
 /**
- * The app's one thread-selection gate: a new-task branch checkout holds split-view thread
- * selection until the draft route can be left, and native Back holds it until UIKit finishes
+ * The app's one gate for selecting a thread or a Settings page: a new-task branch checkout holds
+ * the selection until the draft route can be left, and native Back holds it until UIKit finishes
  * or cancels the card pop.
  */
 export const threadSelectionDeferral = createDeferredNavigation();
