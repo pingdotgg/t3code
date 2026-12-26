@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-list";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
+import { addChangesToUnreadPreferences } from "@t3tools/client-runtime/unread-preferences";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -439,13 +440,20 @@ function decodeUniqueKeys(value: unknown, fallback: ReadonlyArray<string>): Read
   ];
 }
 
-/** Reads a saved preferences file, keeping each valid field and defaulting the rest. */
-export function decodePreferences(raw: string | undefined): Preferences {
+/**
+ * Reads a saved preferences file, keeping each valid field and defaulting the rest. `unread` holds
+ * changes saved before the file could be read.
+ */
+export function decodePreferences(
+  raw: string | undefined,
+  unread: Partial<Preferences> = {},
+): Preferences {
   const parsed = raw === undefined ? Option.none() : decodeJson(raw);
-  const record =
+  const saved =
     Option.isSome(parsed) && typeof parsed.value === "object" && parsed.value !== null
       ? (parsed.value as Record<string, unknown>)
       : {};
+  const record = addChangesToUnreadPreferences(saved, unread);
   const rawTerminalSize = record.terminalFontSize;
   const terminalFontSize =
     typeof rawTerminalSize === "number" && Number.isFinite(rawTerminalSize)

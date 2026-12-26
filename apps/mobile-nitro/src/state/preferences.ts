@@ -44,6 +44,9 @@ function systemLocales(): ReadonlyArray<string> {
 
 let loaded = false;
 let writes: Promise<void> = Promise.resolve();
+// Saves made since the launch read found no file. That read cannot tell a missing file from one it
+// could not read, so the first write reads again before it replaces anything.
+let unread: Partial<Preferences> | null = null;
 
 /**
  * Reads the saved preferences and applies the theme, once, before the app module loads. The
@@ -59,29 +62,42 @@ export function loadPreferences(): void {
   } catch {
     raw = undefined;
   }
-  const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
+  if (raw === undefined) unread = {};
+  applyLoaded(raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw));
+  appAtomRegistry.set(preferencesLoadedAtom, true);
+}
+
+function applyLoaded(preferences: Preferences): void {
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
   void applyLanguage(preferences.language, systemLocales());
-  appAtomRegistry.set(preferencesLoadedAtom, true);
+}
+
+async function writePreferences(): Promise<void> {
+  if (unread !== null) {
+    // Unlike the launch read, this one rejects when the file is there but unreadable. The save
+    // then fails, and the next one tries again with every change so far.
+    const raw = await t3Platform().readCacheFile(PREFERENCES_FILE);
+    if (raw !== undefined) applyLoaded(decodePreferences(raw, unread));
+    unread = null;
+  }
+  await t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(readPreferences()));
 }
 
 export function readPreferences(): Preferences {
   return appAtomRegistry.get(preferencesAtom);
 }
 
-/** Applies `patch` now and writes the file after any earlier save. */
+/** Applies `patch` now and writes it after any earlier save. */
 export function savePreferences(patch: Partial<Preferences>): Promise<void> {
-  const next = { ...readPreferences(), ...patch };
-  appAtomRegistry.set(preferencesAtom, next);
+  if (unread !== null) unread = { ...unread, ...patch };
+  appAtomRegistry.set(preferencesAtom, { ...readPreferences(), ...patch });
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
   if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }
-  writes = writes
-    .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+  writes = writes.catch(() => undefined).then(writePreferences);
   return writes;
 }
