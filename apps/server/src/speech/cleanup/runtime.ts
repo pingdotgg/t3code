@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- the ONNX worker thread and its deadlines live outside the Effect runtime, like native.ts.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
 
@@ -67,11 +69,43 @@ const isFiniteHead = (head: Head, length: number, width: number) =>
   head.data.length === length * width &&
   head.data.every(Number.isFinite);
 
+const preloadedWindowsOrt = new Map<string, unknown>();
+
+// Some Windows 11 builds ship System32\onnxruntime.dll (1.17.x), which wins static DLL resolution
+// over onnxruntime_binding.node's sibling DLL and aborts on ORT API version mismatch.
+function preloadWindowsOrt(
+  baseUrl: string,
+  platform: NodeJS.Platform | undefined,
+  arch: NodeJS.Architecture | undefined,
+): void {
+  if (platform !== "win32" || arch === undefined) return;
+  const ortPackage = NodeModule.findPackageJSON("onnxruntime-node", baseUrl);
+  if (ortPackage === undefined) return;
+  const bundledDll = NodePath.join(
+    NodePath.dirname(ortPackage),
+    "bin",
+    "napi-v6",
+    "win32",
+    arch,
+    "onnxruntime.dll",
+  );
+  const unpacked = bundledDll.replace(/\.asar([\\/])/g, ".asar.unpacked$1");
+  const dllPath = unpacked !== bundledDll && NodeFS.existsSync(unpacked) ? unpacked : bundledDll;
+  if (!NodeFS.existsSync(dllPath) || preloadedWindowsOrt.has(dllPath)) return;
+  const koffi = NodeModule.createRequire(baseUrl)("koffi") as typeof import("koffi");
+  preloadedWindowsOrt.set(dllPath, koffi.load(dllPath));
+}
+
 /** Loads tokenizer, runtime config and the ONNX model from an installed bundle folder. */
 export async function loadCleanupTagger(
   folder: string,
   baseUrl: string,
-  lifetime: { readonly signal?: AbortSignal; readonly onExit?: () => void } = {},
+  lifetime: {
+    readonly platform?: NodeJS.Platform;
+    readonly arch?: NodeJS.Architecture;
+    readonly signal?: AbortSignal;
+    readonly onExit?: () => void;
+  } = {},
 ): Promise<CleanupTagger> {
   const [tokenizerJson, runtimeJson] = await Promise.all([
     NodeFSP.readFile(NodePath.join(folder, TOKENIZER), "utf8"),
@@ -87,6 +121,7 @@ export async function loadCleanupTagger(
       prefixIds.set(token, id);
     }
   lifetime.signal?.throwIfAborted();
+  preloadWindowsOrt(baseUrl, lifetime.platform, lifetime.arch);
 
   const worker = new NodeWorkerThreads.Worker(workerEntry, {
     eval: true,
