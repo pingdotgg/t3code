@@ -1,5 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
+import { AuthAccessWriteScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   managedCapabilityDenial,
@@ -7,11 +8,12 @@ import {
 } from "@t3tools/contracts/managedPolicy";
 import type * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { render } from "../../../test/render";
+import { AccessClientsSettings } from "./AccessClientsSettings";
 import { CreatePairingLink, PairingLinkListRow } from "./AuthorizedClientsSettings";
 
 const localId = EnvironmentId.make("local");
@@ -48,6 +50,24 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => state.createPairingCredential) as never,
 }));
+vi.mock(import("./accessEnvironments"), async (original) => {
+  const [actual, { Atom }] = await Promise.all([original(), import("effect/reactivity")]);
+  const withoutViewAccess: AccessEnvironment = {
+    environmentId: "local" as EnvironmentId,
+    label: "Mac",
+    machine: "laptop",
+    online: true,
+    read: "denied",
+    failure: null,
+    retrying: false,
+    canWrite: true,
+    canCreateLink: true,
+    lists: null,
+    approvalRequired: undefined,
+    scopes: [AuthAccessWriteScope],
+  };
+  return { ...actual, accessEnvironmentsAtom: Atom.make([withoutViewAccess]) };
+});
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: (() => true) as never,
@@ -111,6 +131,32 @@ describe("CreatePairingLink", () => {
     expect(state.createPairingCredential).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
+  });
+});
+
+describe("AccessClientsSettings", () => {
+  it("shows a new link's code to a client that can't list links", async () => {
+    await using _screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <AccessClientsSettings
+          environmentId={localId}
+          onOpenRequest={() => {}}
+          onCreateLink={() => {}}
+          sharing={{
+            newestLinkId: "link-1",
+            credentials: new Map([["link-1", "PAIRCODE"]]),
+            servedByEnvironment: false,
+            endpointUrl: "http://192.168.1.5:3773",
+            endpoints: [],
+            defaultEndpointKey: null,
+          }}
+        />
+      </RegistryContext.Provider>,
+    );
+
+    await expect
+      .element(page.getByRole("dialog").getByText("http://192.168.1.5:3773/pair#token=PAIRCODE"))
+      .toBeVisible();
   });
 });
 
