@@ -2412,6 +2412,53 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect(
+  "a cancelled run no longer watches its agent, whose stop is left to the cancellation",
+  () =>
+    Effect.gen(function* () {
+      let online = true;
+      let reads = 0;
+      const delivered: Array<string> = [];
+      const down = new WorkflowAgentError({ reason: "the link is down" });
+      const { boot, agents } = yield* harness(undefined, ({ service }) => ({
+        ...service,
+        result: () => Effect.failSync(() => (reads++, down)),
+        interrupt: (_turn, { reason }) =>
+          Effect.suspend(() => {
+            if (!online) return Effect.fail(down);
+            delivered.push(reason);
+            return Effect.succeed("stopped" as const);
+          }),
+      }));
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start(
+            "fallback",
+            { project: "p1", timeout: "1 minute" },
+            { idempotencyKey: "offline-cancel" },
+          );
+          yield* agents.started(runId, "first/0");
+          yield* workflows.waitFor(runId, (run) => run.detail === "agent first");
+          yield* TestClock.adjust("20 seconds");
+          assert.isAbove(reads, 0);
+          online = false;
+          yield* workflows.cancel(runId);
+          const readsBefore = reads;
+          // Back just before the step's time is up, so its timeout could be first to get through.
+          yield* TestClock.adjust("35 seconds");
+          online = true;
+          yield* TestClock.adjust("2 minutes");
+          yield* workflows.sweep;
+          assert.deepStrictEqual(
+            [reads, delivered],
+            [readsBefore, ["Its workflow run was cancelled"]],
+          );
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("cancelling a run stops its agent, and a turn a person stopped is not tried again", () =>
   Effect.gen(function* () {
     const { boot, agents } = yield* harness();

@@ -248,30 +248,34 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // Agent turns being watched now, by run and wait. The fibers live in the engine's scope, so a
   // reload stops them at once and the next engine picks the turns up from their open waits.
-  const watchingTurns = new Set<string>();
-  const seeTurn = Effect.fn("WorkflowEngine.seeTurn")(function* (wait: WorkflowStore.WaitRow) {
-    const id = `${wait.run_id}/${wait.name}`;
-    // Taken before the first yield: the wait's own step and the sweep can both ask at once.
+  const watchingTurns = new Map<
+    string,
+    { readonly runId: string; readonly cancelled: Deferred.Deferred<void> }
+  >();
+  const watchTurn = Effect.fn("WorkflowEngine.watchTurn")(function* (runId: string, name: string) {
+    const id = `${runId}/${name}`;
+    // Taken before the first yield: the wait's own step and the sweep can both ask at once, and a
+    // cancel either ends this watch or has already deleted the wait it reads.
     if (watchingTurns.has(id)) return;
-    watchingTurns.add(id);
-    const watch = yield* decodeTurnWatch(WorkflowStore.jsonValue(wait.watch_json ?? "null")).pipe(
-      Effect.option,
-    );
-    if (Option.isNone(watch)) {
-      watchingTurns.delete(id);
-      return;
-    }
-    yield* settleTurn(watch.value).pipe(
-      Effect.flatMap(encodeTurnEnd),
-      Effect.catch((error) => encodeTurnEnd({ lost: text(error) })),
-      Effect.flatMap(
-        Effect.fnUntraced(function* (end) {
-          const woke = { expired: false, value: end as Schema.Json };
-          if (yield* store.waitSignalled(wait.run_id, wait.name, woke)) yield* wake(wait, woke);
-        }),
-      ),
+    const cancelled = Deferred.makeUnsafe<void>();
+    watchingTurns.set(id, { runId, cancelled });
+    yield* Effect.gen(function* () {
+      const wait = yield* store.waitAt({ runId, wait: name });
+      if (wait === undefined) return;
+      const watch = yield* decodeTurnWatch(WorkflowStore.jsonValue(wait.watch_json ?? "null")).pipe(
+        Effect.option,
+      );
+      if (Option.isNone(watch)) return;
+      const end = yield* settleTurn(watch.value).pipe(
+        Effect.flatMap(encodeTurnEnd),
+        Effect.catch((error) => encodeTurnEnd({ lost: text(error) })),
+        Effect.provideContext(stepReferences(store, runId, watch.value.agent.step)),
+      );
+      const woke = { expired: false, value: end as Schema.Json };
+      if (yield* store.waitSignalled(runId, name, woke)) yield* wake(wait, woke);
+    }).pipe(
+      Effect.raceFirst(Deferred.await(cancelled)),
       Effect.provideService(WorkflowAgents, agents),
-      Effect.provideContext(stepReferences(store, wait.run_id, watch.value.agent.step)),
       Effect.provideService(SqlClient.SafeIntegers, false),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
@@ -284,9 +288,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       Effect.forkIn(scope),
     );
   });
-  const watchTurn = Effect.fn("WorkflowEngine.watchTurn")(function* (runId: string, name: string) {
-    const wait = yield* store.waitAt({ runId, wait: name });
-    if (wait !== undefined) yield* seeTurn(wait);
+  /** A cancelled run's agents are stopped by the cancellation, not by their steps. */
+  const unwatchTurns = Effect.fn("WorkflowEngine.unwatchTurns")(function* (runId: string) {
+    for (const watching of watchingTurns.values()) {
+      if (watching.runId === runId) yield* Deferred.succeed(watching.cancelled, undefined);
+    }
   });
 
   // A start cut off between its row and the engine left a run nothing executes. Executing one
@@ -698,7 +704,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const watched = WorkflowStore.jsonValue(wait.watch_json ?? "null");
       // An agent's turn is watched by a fiber of its own, started again here after a reload.
       if (typeof watched === "object" && watched !== null && "agent" in watched) {
-        yield* seeTurn(wait);
+        yield* watchTurn(wait.run_id, wait.name);
         continue;
       }
       const id = `watch:${wait.run_id}/${wait.name}`;
@@ -1518,6 +1524,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const endedNow = yield* Effect.uninterruptible(
         Effect.gen(function* () {
           if (!(yield* store.runEnded(runId, "cancelled", reason ?? null, null))) return false;
+          yield* unwatchTurns(runId);
           if (engine !== undefined) yield* withEngine(engine.interrupt(runId));
           yield* ended(runId);
           yield* placesFreed;
