@@ -8,6 +8,7 @@ import { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -27,6 +28,7 @@ import {
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import {
+  latestRunError,
   launchModelSelection,
   readLatestMessages,
   resolveProject,
@@ -752,6 +754,7 @@ const laterRunReads = (
   items: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>,
 ) => [
   {
+    thread: { threadId, itemCount: items.length },
     recentRuns: [
       { runId, ordinal: 1 },
       { runId: laterRun, ordinal: 2 },
@@ -806,6 +809,7 @@ it.effect(
       const ownOnly = { recentRuns: [{ runId, ordinal: 1, status: "completed" }] };
       const withWake = (status: string) => [
         {
+          thread: { threadId, itemCount: 0 },
           recentRuns: [
             { runId, ordinal: 1, status: "completed" },
             { runId: wakeRun, ordinal: 2, status },
@@ -1153,6 +1157,67 @@ it.effect("show reads the end of a long thread, not its whole history", () =>
       served.reduce((sum, count) => sum + count, 0),
       100,
     );
+  }),
+);
+
+/** Serves activity pages the way the server does, one item a minute. */
+const activityTools = (types: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>) => {
+  const at = (position: number) =>
+    DateTime.formatIso(DateTime.makeUnsafe(Date.UTC(2026, 0, 1) + position * 60_000));
+  const items = types.map((item, position) => ({
+    ...item,
+    position,
+    itemId: `item-${position}`,
+    text: item.type,
+    textTruncated: false,
+    updatedAt: at(position),
+  }));
+  const failedRun = { runId, ordinal: 2, status: "failed", requestedAt: at(items.length - 5) };
+  let reads = 0;
+  const call = ((_tool: string, input: unknown) => {
+    reads++;
+    const { afterPosition = items.length - 2, limit } = input as {
+      readonly afterPosition?: number;
+      readonly limit: number;
+    };
+    const page = items.slice(afterPosition + 1, afterPosition + 1 + limit);
+    return Effect.succeed({
+      thread: { threadId, itemCount: items.length },
+      recentRuns: [failedRun],
+      items: page,
+      nextPosition: page.at(-1)?.position ?? null,
+      hasMore: (page.at(-1)?.position ?? items.length) < items.length - 1,
+    });
+  }) as ThreadTools["call"];
+  return { tools: { call } satisfies ThreadTools, reads: () => reads };
+};
+
+it.effect("a failed run's error is read from the end of a long thread", () =>
+  Effect.gen(function* () {
+    const earlier = RunId.make("run-0");
+    const history = Array.from({ length: 20_000 }, () => ({ runId: earlier, type: "tool_call" }));
+    const thread = {
+      threadId,
+      status: "failed",
+      latestRunId: runId,
+    } as const;
+
+    const failed = activityTools([
+      ...history,
+      { runId, type: "tool_call" },
+      { runId, type: "error" },
+      ...Array.from({ length: 3 }, () => ({ runId, type: "tool_call" })),
+    ]);
+    assert.strictEqual(yield* latestRunError(failed.tools, thread), "error");
+    assert.isAtMost(failed.reads(), 2);
+
+    // A run without an error item stops at the run's start, not the thread's.
+    const silent = activityTools([
+      ...history,
+      ...Array.from({ length: 5 }, () => ({ runId, type: "tool_call" })),
+    ]);
+    assert.isNull(yield* latestRunError(silent.tools, thread));
+    assert.isAtMost(silent.reads(), 2);
   }),
 );
 
