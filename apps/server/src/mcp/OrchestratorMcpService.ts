@@ -4005,6 +4005,18 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
+        if (
+          input.threads.some(
+            ({ target }) =>
+              PeerForwarding.remoteTarget(scope, target?.environmentId) !== undefined ||
+              (target?.projectId !== undefined && target.projectId !== parent.thread.projectId),
+          )
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "create_threads uses the current checkout. For another environment or project, use t3_thread_launch with top-level environmentId and projectId.",
+          );
+        }
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||

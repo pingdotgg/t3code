@@ -3216,6 +3216,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             attachments: [],
             dispatchMode: { type: "start_immediately" },
           });
+          if (parentEnabled) {
+            for (const target of [
+              { environmentId: EnvironmentId.make("environment:other") },
+              { projectId: ProjectId.make("project:other") },
+            ]) {
+              const error = yield* service
+                .createThreads(scope, {
+                  threads: [{ prompt: "Local work" }, { prompt: "Other checkout", target }],
+                })
+                .pipe(Effect.flip);
+              assert.equal(error.code, "invalid_request");
+              assert.include(error.message, "t3_thread_launch");
+            }
+            const listed = yield* service.listThreads(scope, { allProjects: true });
+            assert.deepEqual(
+              listed.threads.map((thread) => thread.threadId),
+              [parentThreadId],
+            );
+          }
           const request = {
             threads: [{ target: { driverKind: driver, model } }],
             clientRequestId: "create-retry",
@@ -3241,8 +3260,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.deepEqual(before.runs[0]?.modelSelection, selection);
           assert.deepEqual(before.thread.launchedFrom, { threadId: scope.thread!.threadId });
           assert.equal(before.messages.length, 1);
+          const localTarget = {
+            ...request.threads[0]!.target,
+            environmentId: scope.environmentId,
+            projectId,
+          };
           const empty = yield* service.createThreads(scope, {
-            ...request,
+            threads: [{ target: localTarget }],
             clientRequestId: "empty",
           });
           const raised = yield* service.createThreads(scope, {
