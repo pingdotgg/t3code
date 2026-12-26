@@ -1145,6 +1145,27 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key).attachments).toHaveLength(2);
   });
 
+  it("resumes the saved account on a full disk but retries an unsaved owner change", async () => {
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {},
+      cloudAccountId: "account-a",
+    });
+    composerDraftFileMocks.setWriteError(new Error("No space left on device"));
+
+    await restoreCloudComposerDrafts("account-a");
+    await expect(restoreCloudComposerDrafts("account-b")).rejects.toMatchObject({
+      operation: "write",
+    });
+
+    composerDraftFileMocks.setWriteError(null);
+    await restoreCloudComposerDrafts("account-b");
+    const persisted = decodePersistedComposerState(
+      JSON.parse(composerDraftFileMocks.getDocument()),
+    );
+    expect(persisted.cloudDrafts.accountId).toBe("account-b");
+  });
+
   it.each(["file", "image"] as const)(
     "keeps signed-out %s attachments through cleanup and restart, and restores only the owning account",
     async (type) => {
