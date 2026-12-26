@@ -4719,25 +4719,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         execOk(CHILD),
         ...callAgain(),
         execStart(CHILD),
+        textEnded("msg_child_draft", "Earlier text", CHILD),
         textEnded("msg_child_2", "\n\n", CHILD),
+        subagentReport("msg_nested", "Done", { sid: CHILD, child: DEEP }),
+        ev("session.inbox.delivered", { sessionID: CHILD, inboxID: "msg_nested" }),
         execOk(CHILD),
         execOk(),
         subagentReport("msg_report_2", "\n\n"),
       ]);
       yield* thread.startTurn("hi");
-      yield* harness.awaitEventOf(
+      const first = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Sleep" && e.subagent.status === "completed",
+      );
+      assert.equal(first.subagent.result, "FIRST_OK");
+      const second = yield* harness.awaitEventOf(
         "subagent.updated",
         (e) => e.subagent.title === "Again" && e.subagent.status === "completed",
       );
-      assert.deepEqual(
-        Object.fromEntries(
-          harness.subagents().map((s) => [s.title, { status: s.status, result: s.result }]),
-        ),
-        {
-          Sleep: { status: "completed", result: "FIRST_OK" },
-          Again: { status: "completed", result: "\n\n" },
-        },
-      );
+      assert.equal(second.subagent.result, "\n\n");
     }),
   );
 
