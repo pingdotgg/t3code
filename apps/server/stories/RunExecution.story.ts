@@ -238,6 +238,51 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  it.effect("starts a turn beside background work without reading its subagents' records", () => {
+    const parent = Thread.ref("roster-read-parent");
+    const child = Thread.ref("roster-read-child");
+    const rowsRead: Array<number> = [];
+    return Story.make({
+      name: "roster-read",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          store.getThreadRecords(threadId, fields, filter).pipe(
+            Effect.tap((records) =>
+              Effect.sync(() => {
+                // The turn start's own read of the roster asks for nothing else.
+                if (threadId !== parent || fields.join() !== "providerThreads") return;
+                const { providerThreads } = records as {
+                  readonly providerThreads?: ReadonlyArray<unknown>;
+                };
+                rowsRead.push(providerThreads?.length ?? 0);
+              }),
+            ),
+          ),
+      }),
+    })(
+      Story.runningTurn(parent, "delegate the build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(Provider.assistantMessage(child, "DONE")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /DONE/, delegatedCompletion: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.backgroundTasks(parent, [{ taskId: "watcher", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, () => {
+        rowsRead.length = 0;
+      }),
+
+      Story.when(Thread.send(parent, "also check the migration")),
+      Story.call(Provider.startTurn, { threadId: parent, pendingBackgroundTaskIds: ["watcher"] }),
+      Story.succeed(Provider.startTurn),
+      Story.projection(parent, () => {
+        assert.deepEqual(rowsRead, [1]);
+      }),
+    );
+  });
+
   it.effect.each([true, false] as const)(
     "records lost background work on idle session exit and wakes only when awaited (%s)",
     (awaited) => {
