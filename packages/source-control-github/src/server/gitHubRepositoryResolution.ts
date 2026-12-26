@@ -30,40 +30,47 @@ function repositoryOfRemote(url: string): GitHubRepositoryLocator | null {
   return host && owner && name && rest.length === 0 ? { host, owner, name } : null;
 }
 
-/** Git config of a remote whose repository GitHub placed outside the named one's fork network. */
-export const SEPARATE_NETWORK_KEY = "t3-separate-network-from";
+/** Git config of a remote: how its repository's fork network relates to the one gh picks. */
+export const FORK_NETWORK_KEY = "t3-fork-network";
+
+const repositoryId = ({ host, owner, name }: GitHubRepositoryLocator) =>
+  `${host}/${owner}/${name}`.toLowerCase();
+
+/** Names both repositories, so a remote pointed elsewhere is asked about again. */
+export const forkNetworkRecord = (
+  separate: boolean,
+  head: GitHubRepositoryLocator,
+  pick: GitHubRepositoryLocator,
+) => `${separate ? "separate" : "shared"} ${repositoryId(head)} ${repositoryId(pick)}`;
 
 /**
  * The repository of `headRemote` when it is another one than `pick`, which gh chose by remote
- * name alone. `recorded` says GitHub has already placed the two in separate fork networks, where
- * a head in one can never open a pull request in the other. Null when `gh repo set-default`
- * chose, which stands.
+ * name alone. A head in a `separate` fork network can never open a pull request in `pick`;
+ * undefined until GitHub has been asked. Null when `gh repo set-default` chose, which stands.
  */
 export function headRepositoryApartFrom(input: {
-  readonly remotes: string;
+  readonly remotes: ReadonlyArray<{ readonly name: string; readonly url: string }>;
   readonly resolved: string;
   readonly headRemote: string;
   readonly pick: GitHubRepositoryLocator;
-}): { readonly locator: GitHubRepositoryLocator; readonly recorded: boolean } | null {
-  const config = input.resolved.split("\n").map((line) => line.trim().split(/\s+/u));
-  if (config.some(([key]) => key?.endsWith(".gh-resolved"))) return null;
-  const url = parseFetchRemotes(input.remotes).find(({ name }) => name === input.headRemote)?.url;
+}): { readonly locator: GitHubRepositoryLocator; readonly separate: boolean | undefined } | null {
+  const url = input.remotes.find(({ name }) => name === input.headRemote)?.url;
   const head = url === undefined ? null : repositoryOfRemote(url);
-  const picked = `${input.pick.owner}/${input.pick.name}`.toLowerCase();
   if (
     head === null ||
     head.host !== input.pick.host ||
-    `${head.owner}/${head.name}`.toLowerCase() === picked
+    repositoryId(head) === repositoryId(input.pick)
   ) {
     return null;
   }
-  return {
-    locator: head,
-    recorded: config.some(
-      ([key, value]) =>
-        key === `remote.${input.headRemote}.${SEPARATE_NETWORK_KEY}` && value === picked,
-    ),
-  };
+  // Only a head apart from gh's pick reads the config rows.
+  const rows = input.resolved.split("\n").map((line) => line.trim());
+  if (rows.some((row) => /^remote\..+\.gh-resolved\s/u.test(row))) return null;
+  const key = `remote.${input.headRemote}.${FORK_NETWORK_KEY} `;
+  const separate = [true, false].find((verdict) =>
+    rows.includes(key + forkNetworkRecord(verdict, head, input.pick)),
+  );
+  return { locator: head, separate };
 }
 
 /** gh priority: marked default, upstream/github/origin, sole remote. Null if ambiguous. */
@@ -108,7 +115,11 @@ export function resolveGitHubRepository(input: {
   readonly resolved: string;
   readonly hostHint: string | undefined;
   readonly defaultHost: string;
-}): { readonly host: string; readonly locator: GitHubRepositoryLocator | null } {
+}): {
+  readonly host: string;
+  readonly locator: GitHubRepositoryLocator | null;
+  readonly remotes: ReadonlyArray<{ readonly name: string; readonly url: string }>;
+} {
   const fetchRemotes = parseFetchRemotes(input.remotes).map((remote) => ({
     ...remote,
     host: gitHubApiHostForRemote(remote.url),
@@ -123,7 +134,7 @@ export function resolveGitHubRepository(input: {
     resolved: input.resolved,
     host,
   });
-  if (selected !== null) return { host, locator: { host, ...selected } };
+  if (selected !== null) return { host, locator: { host, ...selected }, remotes: fetchRemotes };
   // Match gh's host-filtered priority: upstream, github, origin, then the first remote.
   const rank = (name: string) => ["upstream", "github", "origin"].indexOf(name.toLowerCase());
   const candidates = fetchRemotes
@@ -139,9 +150,11 @@ export function resolveGitHubRepository(input: {
     });
   for (const remote of candidates) {
     const [owner, name, ...rest] = normalizeGitRemoteUrl(remote.url).split("/").slice(1);
-    if (owner && name && rest.length === 0) return { host, locator: { host, owner, name } };
+    if (owner && name && rest.length === 0) {
+      return { host, locator: { host, owner, name }, remotes: fetchRemotes };
+    }
   }
-  return { host, locator: null };
+  return { host, locator: null, remotes: fetchRemotes };
 }
 
 export function parseGitHubRepositorySelector(

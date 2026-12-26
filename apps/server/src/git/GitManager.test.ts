@@ -4973,7 +4973,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("opens the PR in origin once the host learns upstream is another project", () =>
+  it.effect("takes the base from origin when the host opens the head's PR there", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -4992,40 +4992,33 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         originDir,
       );
 
-      const { service } = createFakeSourceControlProvider({ prListSequence: [[], [], [], []] });
-      let target = "acme/template";
+      const { service } = createFakeSourceControlProvider({ prListSequence: [[], []] });
       const attempts: Array<string> = [];
+      const lookups = new Set<string | undefined>();
       const { manager } = yield* makeManager({
         sourceControlProvider: {
           ...service,
-          createsChangeRequestsIn: ({ repository }) => Effect.succeed(repository === target),
-          retargetChangeRequests: ({ headRemoteName }) =>
-            Effect.sync(() => {
-              target = "octocat/web";
-              return headRemoteName === "origin";
-            }),
+          createsChangeRequestsIn: ({ repository }) => Effect.succeed(repository === "octocat/web"),
+          // The template's default branch does not exist in this checkout.
+          getDefaultBranch: ({ headRemoteName }) =>
+            Effect.succeed(headRemoteName === "origin" ? "main" : "trunk"),
+          listChangeRequests: (input) => {
+            lookups.add(input.headRemoteName);
+            return service.listChangeRequests(input);
+          },
           createChangeRequest: (input) => {
-            attempts.push(`${input.headRemoteName} ${input.headSelector} in ${target}`);
-            return target === "octocat/web"
-              ? service.createChangeRequest(input)
-              : Effect.fail(
-                  new SourceControlProviderFailure({
-                    provider: service.kind,
-                    operation: "createChangeRequest",
-                    cwd: input.cwd,
-                    detail: "Validation Failed; head invalid",
-                  }),
-                );
+            attempts.push(
+              `${input.headRemoteName} ${input.headSelector} into ${input.baseRefName}`,
+            );
+            return service.createChangeRequest(input);
           },
         },
       });
       const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
 
       expect(result.pr.status).toBe("created");
-      expect(attempts).toEqual([
-        "origin octocat:feature/own in acme/template",
-        "origin feature/own in octocat/web",
-      ]);
+      expect(attempts).toEqual(["origin feature/own into main"]);
+      expect([...lookups]).toEqual(["origin"]);
     }),
   );
 

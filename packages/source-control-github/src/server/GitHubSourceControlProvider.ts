@@ -40,12 +40,13 @@ import {
 } from "./gitHubPullRequests.ts";
 import {
   gitHubApiHostForRemote,
+  FORK_NETWORK_KEY,
+  forkNetworkRecord,
   headRepositoryApartFrom,
   parseFetchRemotes,
   parseGitHubRepositorySelector,
   parsePullRequestReference,
   resolveGitHubRepository,
-  SEPARATE_NETWORK_KEY,
   type GitHubRepositoryLocator,
 } from "./gitHubRepositoryResolution.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -556,6 +557,8 @@ const GRAPHQL_STATES: Record<
 };
 const REPOSITORY_ID_TTL = Duration.minutes(10);
 const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
+const FORK_NETWORK_TTL = Duration.minutes(10);
+const FORK_NETWORK_FAILURE_TTL = Duration.minutes(5);
 
 /** 50 lookups keeps responses near 0.5s at the same one-point cost as 100. */
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
@@ -634,11 +637,7 @@ export const make = Effect.gen(function* () {
   const readRemotes = (cwd: string) =>
     Effect.all([
       gitRead(cwd, ["remote", "-v"]),
-      gitRead(cwd, [
-        "config",
-        "--get-regexp",
-        `^remote\\..*\\.(gh-resolved|${SEPARATE_NETWORK_KEY})$`,
-      ]),
+      gitRead(cwd, ["config", "--get-regexp", `^remote\\..*\\.(gh-resolved|${FORK_NETWORK_KEY})$`]),
     ]).pipe(
       Effect.orElseSucceed(() => [null, null] as const),
       Effect.map(([remotes, resolved]) => ({
@@ -646,6 +645,67 @@ export const make = Effect.gen(function* () {
         resolved: resolved?.exitCode === 0 ? resolved.stdout : "",
       })),
     );
+
+  // Every fork names the repository its network started from as `source`.
+  const readForkNetwork = Effect.fn("GitHubSourceControlProvider.readForkNetwork")(function* (
+    repository: string,
+  ) {
+    const [host = "", owner = "", name = ""] = repository.split("/");
+    const response = yield* api.withRepositoryAccount(
+      { host, repository: `${owner}/${name}` },
+      api.rest({
+        host,
+        operation: "getRepository",
+        path: `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+        allowReserve: true,
+      }),
+    );
+    const decoded = decodeForkNetwork(response.body);
+    if (Result.isFailure(decoded)) {
+      return yield* failure("GitHub returned an invalid repository.", decoded.failure);
+    }
+    return decoded.success.source?.id ?? decoded.success.id;
+  });
+
+  // GitHub is asked once per checkout: the answer is kept in git config, which every later
+  // lookup already reads. A failed read leaves gh's pick standing until the entry expires.
+  const forkNetworkVerdicts = yield* Cache.makeWith(
+    (key: string) => {
+      const [cwd = "", headRemote = "", record = ""] = key.split("\n");
+      const [, head = "", pick = ""] = record.split(" ");
+      return Effect.all([readForkNetwork(head), readForkNetwork(pick)], { concurrency: 2 }).pipe(
+        Effect.map(([headNetwork, pickNetwork]) => headNetwork !== pickNetwork),
+        Effect.tap((separate) =>
+          git
+            .writeConfigValue({
+              cwd,
+              key: `remote.${headRemote}.${FORK_NETWORK_KEY}`,
+              value: record.replace(/^\S+/u, separate ? "separate" : "shared"),
+            })
+            .pipe(Effect.ignore),
+        ),
+      );
+    },
+    {
+      capacity: 64,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? FORK_NETWORK_TTL : FORK_NETWORK_FAILURE_TTL),
+    },
+  );
+
+  /** gh's `pick`, or the repository of the head's remote when that is the only one it can target. */
+  const repositoryForHead = Effect.fn("GitHubSourceControlProvider.repositoryForHead")(function* (
+    input: Parameters<typeof headRepositoryApartFrom>[0] & { readonly cwd: string },
+  ) {
+    const head = headRepositoryApartFrom(input);
+    if (head === null) return input.pick;
+    const separate =
+      head.separate ??
+      (yield* Cache.get(
+        forkNetworkVerdicts,
+        [input.cwd, input.headRemote, forkNetworkRecord(true, head.locator, input.pick)].join("\n"),
+      ).pipe(Effect.orElseSucceed(() => false)));
+    return separate ? head.locator : input.pick;
+  });
 
   const resolveRepository = Effect.fn("GitHubSourceControlProvider.resolveRepository")(
     function* (input: {
@@ -661,18 +721,22 @@ export const make = Effect.gen(function* () {
         const locator = parseGitHubRepositorySelector(envRepository, defaultHost);
         if (locator !== null) return locator;
       }
-      const remotes = yield* readRemotes(input.cwd);
-      const { host, locator } = resolveGitHubRepository({ ...remotes, hostHint, defaultHost });
+      const read = yield* readRemotes(input.cwd);
+      const { host, locator, remotes } = resolveGitHubRepository({
+        ...read,
+        hostHint,
+        defaultHost,
+      });
       if (locator !== null) {
-        const head =
-          input.headRemoteName === undefined
-            ? null
-            : headRepositoryApartFrom({
-                ...remotes,
-                headRemote: input.headRemoteName,
-                pick: locator,
-              });
-        return head?.recorded ? head.locator : locator;
+        return input.headRemoteName === undefined
+          ? locator
+          : yield* repositoryForHead({
+              cwd: input.cwd,
+              remotes,
+              resolved: read.resolved,
+              headRemote: input.headRemoteName,
+              pick: locator,
+            });
       }
       if (input.context) {
         const remote = normalizeGitRemoteUrl(input.context.remoteUrl);
@@ -892,26 +956,6 @@ export const make = Effect.gen(function* () {
       return yield* failure("GitHub returned an invalid repository.", decoded.failure);
     }
     return decoded.success;
-  });
-
-  // Every fork names the repository its network started from as `source`.
-  const readForkNetwork = Effect.fn("GitHubSourceControlProvider.readForkNetwork")(function* (
-    locator: GitHubRepositoryLocator,
-  ) {
-    const response = yield* asAccountOf(
-      locator,
-      rest({
-        host: locator.host,
-        operation: "getRepository",
-        path: `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}`,
-        allowReserve: true,
-      }),
-    );
-    const decoded = decodeForkNetwork(response.body);
-    if (Result.isFailure(decoded)) {
-      return yield* failure("GitHub returned an invalid repository.", decoded.failure);
-    }
-    return decoded.success.source?.id ?? decoded.success.id;
   });
 
   // GitHub serves a renamed repository under its old name too, with the same id.
@@ -1227,51 +1271,22 @@ export const make = Effect.gen(function* () {
           const selected = `${owner}/${name}`.toLowerCase();
           return selected === target || (yield* sameRepository(host, selected, target));
         }
-        const remotes = yield* readRemotes(cwd);
-        const { locator } = resolveGitHubRepository({
-          ...remotes,
+        const read = yield* readRemotes(cwd);
+        const { locator, remotes } = resolveGitHubRepository({
+          ...read,
           hostHint: host ?? undefined,
           defaultHost: host ?? "github.com",
         });
         if (locator === null) return true;
-        const head = headRepositoryApartFrom({
-          ...remotes,
+        const { owner, name } = yield* repositoryForHead({
+          cwd,
+          remotes,
+          resolved: read.resolved,
           headRemote: context.remoteName,
           pick: locator,
         });
-        const { owner, name } = head?.recorded ? head.locator : locator;
         return `${owner}/${name}`.toLowerCase() === target;
       },
-    ),
-    // Asking GitHub first would make every fork checkout wait, so this runs only once it has
-    // refused the head. The answer is kept in git config, where status reads it for free.
-    retargetChangeRequests: Effect.fn("GitHubSourceControlProvider.retargetChangeRequests")(
-      function* ({ cwd, context, headRemoteName }) {
-        const hostHint = contextHost(context);
-        const defaultHost = (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase();
-        if (parseGitHubRepositorySelector(environment.GH_REPO ?? "", defaultHost) !== null) {
-          return false;
-        }
-        const remotes = yield* readRemotes(cwd);
-        const { locator: pick } = resolveGitHubRepository({ ...remotes, hostHint, defaultHost });
-        const head =
-          pick === null
-            ? null
-            : headRepositoryApartFrom({ ...remotes, headRemote: headRemoteName, pick });
-        if (pick === null || head === null || head.recorded) return false;
-        const [headNetwork, pickNetwork] = yield* Effect.all(
-          [readForkNetwork(head.locator), readForkNetwork(pick)],
-          { concurrency: 2 },
-        );
-        if (headNetwork === pickNetwork) return false;
-        yield* git.writeConfigValue({
-          cwd,
-          key: `remote.${headRemoteName}.${SEPARATE_NETWORK_KEY}`,
-          value: `${pick.owner}/${pick.name}`.toLowerCase(),
-        });
-        return true;
-      },
-      Effect.orElseSucceed(() => false),
     ),
     // `gh pr create` run in the checkout, as an agent in a T3 worktree often does, takes its base
     // from this key.

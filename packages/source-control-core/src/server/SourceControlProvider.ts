@@ -187,16 +187,6 @@ export class SourceControlProvider extends Context.Service<
       readonly repository: string | null;
     }) => Effect.Effect<boolean>;
     /**
-     * Asked after `createChangeRequest` refused a head on `headRemoteName`. True when the host
-     * found it could never open that head where it tried and now targets the remote's own
-     * repository, for calls that pass `headRemoteName`. The caller then starts over.
-     */
-    readonly retargetChangeRequests?: (input: {
-      readonly cwd: string;
-      readonly context?: SourceControlProviderContext;
-      readonly headRemoteName: string;
-    }) => Effect.Effect<boolean>;
-    /**
      * Told when T3 records `baseBranch`, a branch name on the host, as the base `branch` was cut
      * from, for a host whose own tools keep that in git config of their own.
      */
@@ -237,8 +227,8 @@ export class SourceControlProvider extends Context.Service<
        */
       readonly repository?: string;
       /**
-       * The remote the head branch is on. A host with `retargetChangeRequests` uses that remote's
-       * repository once it has learned the head cannot open a change request anywhere else.
+       * The remote the head branch is on. A host with `createsChangeRequestsIn` uses that remote's
+       * repository when the head can open a change request nowhere else.
        */
       readonly headRemoteName?: string | undefined;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;

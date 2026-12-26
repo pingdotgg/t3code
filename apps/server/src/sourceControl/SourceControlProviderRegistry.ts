@@ -230,12 +230,6 @@ function bindProviderContext(
         context: input.context ?? context,
       });
     }),
-    ...(provider.retargetChangeRequests === undefined
-      ? {}
-      : {
-          retargetChangeRequests: (input) =>
-            provider.retargetChangeRequests!({ ...input, context: input.context ?? context }),
-        }),
     ...(provider.privateChangeRequestRemote === undefined
       ? {}
       : {

@@ -146,22 +146,6 @@ interface SourceControlTextGenerationSettings {
   readonly style: SourceControlWritingStyleSettings;
 }
 
-type OpenPrArguments<E> = [
-  cwd: string,
-  fallbackBranch: string | null,
-  emit: GitActionProgressEmitter,
-  pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
-  requestedBase: string | undefined,
-  draft: boolean,
-  content: (input: {
-    readonly provider: SourceControlProvider.SourceControlProvider["Service"];
-    readonly baseBranch: string;
-    readonly baseRef: string;
-    readonly headBranch: string;
-  }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
-  expectedBranch?: string,
-];
-
 /** A push would run hooks nobody approved as they are now. Nothing was pushed. */
 export class GitPushHooksUnapprovedError extends Schema.TaggedError<GitPushHooksUnapprovedError>()(
   "GitPushHooksUnapprovedError",
@@ -3238,18 +3222,20 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const openPrFromBranchOnce = Effect.fn("openPrFromBranch")(function* <E>(
-    mayRetarget: boolean,
-    ...[
-      cwd,
-      fallbackBranch,
-      emit,
-      pushRemoteRef,
-      requestedBase,
-      draft,
-      content,
-      expectedBranch,
-    ]: OpenPrArguments<E>
+  const openPrFromBranch = Effect.fn("openPrFromBranch")(function* <E>(
+    cwd: string,
+    fallbackBranch: string | null,
+    emit: GitActionProgressEmitter,
+    pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
+    requestedBase: string | undefined,
+    draft: boolean,
+    content: (input: {
+      readonly provider: SourceControlProvider.SourceControlProvider["Service"];
+      readonly baseBranch: string;
+      readonly baseRef: string;
+      readonly headBranch: string;
+    }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
+    expectedBranch?: string,
   ) {
     // The caller pushed or refreshed the upstream just before this, so the local refs are current.
     const [provider, details] = yield* Effect.all(
@@ -3383,31 +3369,21 @@ export const make = Effect.gen(function* () {
         ...(draft ? { draft: true } : {}),
       })
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
-    const { answered, found, retargeted } = yield* creating.pipe(
-      Effect.map((answered) => ({ answered, found: null, retargeted: null })),
+    const { answered, found } = yield* creating.pipe(
+      Effect.map((answered) => ({ answered, found: null })),
       Effect.catch((refusal) =>
-        Effect.gen(function* () {
-          if (
-            mayRetarget &&
-            headContext.isCrossRepository &&
-            headContext.remoteName !== null &&
-            (yield* (
-              provider.retargetChangeRequests?.({
-                cwd,
-                headRemoteName: headContext.remoteName,
-              }) ?? Effect.succeed(false)
-            ))
-          ) {
-            return { answered: undefined, found: null, retargeted: refusal };
-          }
-          const found = hostRefusesDuplicate
-            ? yield* findExisting.pipe(Effect.orElseSucceed(() => null))
-            : null;
-          return found === null ? yield* refusal : { answered: undefined, found, retargeted: null };
-        }),
+        hostRefusesDuplicate
+          ? findExisting.pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.filterOrFail(
+                (found) => found !== null,
+                () => refusal,
+              ),
+              Effect.map((found) => ({ answered: undefined, found })),
+            )
+          : Effect.fail(refusal),
       ),
     );
-    if (retargeted) return { status: "retargeted" as const, refusal: retargeted };
     if (found) return found;
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
@@ -3444,15 +3420,6 @@ export const make = Effect.gen(function* () {
         : { intoDefaultBranch: answered.intoDefaultBranch }),
     };
   }, Effect.scoped);
-
-  // The first refusal can teach the host that the head opens pull requests in another
-  // repository, which changes the base branch and where an open one is looked for.
-  const openPrFromBranch = Effect.fnUntraced(function* <E>(...args: OpenPrArguments<E>) {
-    const first = yield* openPrFromBranchOnce(true, ...args);
-    if (first.status !== "retargeted") return first;
-    const second = yield* openPrFromBranchOnce(false, ...args);
-    return second.status === "retargeted" ? yield* second.refusal : second;
-  });
 
   const runPrStep = (
     settings: SourceControlTextGenerationSettings,

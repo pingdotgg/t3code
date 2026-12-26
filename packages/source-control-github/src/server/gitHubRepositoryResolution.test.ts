@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  forkNetworkRecord,
   gitHubApiHostForRemote,
   headRepositoryApartFrom,
   resolveGitHubRepository,
@@ -129,10 +130,13 @@ describe("github.com-<name> SSH aliases", () => {
       locator: { host: "github.com", owner: "scalable-so", name: "scalablev2" },
     };
     for (const hostHint of ["github.com-scale", undefined]) {
-      assert.deepStrictEqual(
-        resolveGitHubRepository({ remotes, resolved: "", hostHint, defaultHost: "github.com" }),
-        expected,
-      );
+      const { host, locator } = resolveGitHubRepository({
+        remotes,
+        resolved: "",
+        hostHint,
+        defaultHost: "github.com",
+      });
+      assert.deepStrictEqual({ host, locator }, expected);
     }
   });
 });
@@ -157,25 +161,35 @@ describe("parseGitHubRepositorySelector", () => {
 });
 
 describe("headRepositoryApartFrom", () => {
-  const remotes = [
-    "origin\tgit@github.com:me/web.git (fetch)",
-    "upstream\tgit@github.com:acme/template.git (fetch)",
-  ].join("\n");
   const pick = { host: "github.com", owner: "acme", name: "template" };
-  const apart = (headRemote: string, resolved = "") =>
-    headRepositoryApartFrom({ remotes, resolved, headRemote, pick });
-  const record = "remote.origin.t3-separate-network-from acme/template";
-
-  it("names the head's repository only once it is recorded apart from gh's pick", () => {
-    const origin = { host: "github.com", owner: "me", name: "web" };
-    assert.deepStrictEqual(apart("origin"), { locator: origin, recorded: false });
-    assert.deepStrictEqual(apart("origin", record), { locator: origin, recorded: true });
-    // The record was made against a repository that is no longer the pick.
-    assert.deepStrictEqual(apart("origin", record.replace("template", "other")), {
-      locator: origin,
-      recorded: false,
+  const apart = (headRemote: string, resolved = "", origin = "git@github.com:me/web.git") =>
+    headRepositoryApartFrom({
+      remotes: [
+        { name: "origin", url: origin },
+        { name: "upstream", url: "git@github.com:acme/template.git" },
+      ],
+      resolved,
+      headRemote,
+      pick,
     });
-    assert.strictEqual(apart("upstream", record), null);
-    assert.strictEqual(apart("origin", `${record}\nremote.upstream.gh-resolved base`), null);
+  const web = { host: "github.com", owner: "me", name: "web" };
+  const record = (separate: boolean) =>
+    `remote.origin.t3-fork-network ${forkNetworkRecord(separate, web, pick)}`;
+
+  it("reads the verdict recorded for exactly this head and pick", () => {
+    assert.deepStrictEqual(apart("origin"), { locator: web, separate: undefined });
+    assert.deepStrictEqual(apart("origin", record(true)), { locator: web, separate: true });
+    assert.deepStrictEqual(apart("origin", record(false)), { locator: web, separate: false });
+    // regression: origin now points at a real fork of the pick, which the old record says nothing of
+    assert.deepStrictEqual(apart("origin", record(true), "git@github.com:me/template.git"), {
+      locator: { host: "github.com", owner: "me", name: "template" },
+      separate: undefined,
+    });
+    assert.deepStrictEqual(apart("origin", record(true).replace("acme/template", "acme/other")), {
+      locator: web,
+      separate: undefined,
+    });
+    assert.strictEqual(apart("upstream", record(true)), null);
+    assert.strictEqual(apart("origin", `${record(true)}\nremote.upstream.gh-resolved base`), null);
   });
 });
