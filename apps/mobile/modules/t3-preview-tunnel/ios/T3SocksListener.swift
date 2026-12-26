@@ -98,7 +98,7 @@ private func socksReply(_ code: UInt8) -> Data { Data([5, code, 0, 1, 0, 0, 0, 0
 private func isLoopbackName(_ name: String) -> Bool {
   let name = name.lowercased()
   if name == "localhost" || name.hasSuffix(".localhost") { return true }
-  if name == T3Loopback.standInHost { return true }
+  if T3Loopback.hostsByStandIn[name] != nil { return true }
   if let address = IPv4Address(name) { return address.rawValue.first == 127 }
   if let address = IPv6Address(name) { return address.isLoopback }
   return false
@@ -144,9 +144,10 @@ private final class T3SocksConnection {
   private var greeted = false
   private var tunnel: URLSessionWebSocketTask?
   private var closed = false
-  // Plain HTTP only: the page names the stand-in host, the environment's servers expect localhost.
-  private var toServer = T3HostSwap(from: T3Loopback.standInHost, to: "localhost")
-  private var toPage = T3HostSwap(from: "localhost", to: T3Loopback.standInHost)
+  // Plain HTTP only: the page names the stand-in hosts, the environment's servers the real ones.
+  // Both swap on every connection, since a page under one name can load from the other.
+  private var toServer = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) })
+  private var toPage = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.value, to: $0.key) })
 
   init(
     connection: NWConnection,
@@ -327,19 +328,18 @@ private final class T3SocksConnection {
   }
 }
 
-/// Swaps one string for another of the same length within each chunk. Holding back a partial
+/// Swaps strings for others of the same length within each chunk. Holding back a partial
 /// match could stall a reply ending in its first letters, so one split across chunks is missed;
 /// the Host header always arrives whole.
 struct T3HostSwap {
-  private let from: [UInt8]
-  private let to: [UInt8]
+  private let swaps: [(from: [UInt8], to: [UInt8])]
   private(set) var isDecided = false
   private(set) var isEnabled = false
 
-  init(from: String, to: String) {
-    self.from = Array(from.utf8)
-    self.to = Array(to.utf8)
-    precondition(self.from.count == self.to.count, "a swap must keep message lengths")
+  init(_ swaps: [(from: String, to: String)]) {
+    self.swaps = swaps.map { (from: Array($0.from.utf8), to: Array($0.to.utf8)) }
+    precondition(
+      self.swaps.allSatisfy { $0.from.count == $0.to.count }, "a swap must keep message lengths")
   }
 
   mutating func decide(_ enabled: Bool) {
@@ -350,13 +350,15 @@ struct T3HostSwap {
   func apply(_ data: Data) -> Data {
     var bytes = [UInt8](data)
     var index = 0
-    while index + from.count <= bytes.count {
-      if bytes[index..<(index + from.count)].elementsEqual(from) {
-        bytes.replaceSubrange(index..<(index + from.count), with: to)
-        index += from.count
-      } else {
-        index += 1
+    scan: while index < bytes.count {
+      for (from, to) in swaps where bytes[index] == from[0] && index + from.count <= bytes.count {
+        if bytes[index..<(index + from.count)].elementsEqual(from) {
+          bytes.replaceSubrange(index..<(index + from.count), with: to)
+          index += from.count
+          continue scan
+        }
       }
+      index += 1
     }
     return Data(bytes)
   }

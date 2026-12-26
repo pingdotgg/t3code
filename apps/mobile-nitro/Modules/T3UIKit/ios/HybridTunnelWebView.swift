@@ -288,7 +288,7 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
     reportError(error)
   }
 
-  /// Links and redirects to loopback go to the stand-in host, which is the one the proxy carries.
+  /// Links and redirects to loopback go to a stand-in host, which is what the proxy carries.
   func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
@@ -368,8 +368,8 @@ private final class T3EnvironmentProxy {
     var proxy = ProxyConfiguration(
       socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: proxyPort)!)
     )
-    // Only the stand-in host belongs to the environment; everything else loads directly.
-    proxy.matchDomains = [T3Loopback.standInHost]
+    // Only the stand-in hosts belong to the environment; everything else loads directly.
+    proxy.matchDomains = Array(T3Loopback.hostsByStandIn.keys)
     proxy.allowFailover = false
     store.proxyConfigurations = [proxy]
     dataStore = store
@@ -443,11 +443,13 @@ private struct WeakTunnelView {
 }
 
 /// Real iPhones never send loopback addresses to a webview's proxy (the simulator does), so the
-/// view loads them under a stand-in host the proxy does carry, and shows `localhost` instead.
-/// It is as long as `localhost`, so the proxy can swap the two in plain HTTP without
-/// changing a message's length.
+/// view loads them under a stand-in host the proxy does carry, and shows the real one instead.
+/// `127.0.0.1` has its own, since a server can accept one name and refuse the other. Each is as
+/// long as the host it stands for, so the proxy can swap the two in plain HTTP without changing a
+/// message's length.
 enum T3Loopback {
-  static let standInHost = "t3lo.test"
+  private static let standInHost = "t3lo.test"
+  static let hostsByStandIn = [standInHost: "localhost", "t3ip.test": "127.0.0.1"]
 
   static func isLoopbackHost(_ host: String) -> Bool {
     let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
@@ -459,12 +461,15 @@ enum T3Loopback {
 
   static func standIn(_ url: URL) -> URL {
     guard let host = url.host(percentEncoded: false), isLoopbackHost(host) else { return url }
-    return replacingHost(url, with: standInHost)
+    let standIn = hostsByStandIn.first { $0.value == host.lowercased() }?.key
+    return replacingHost(url, with: standIn ?? standInHost)
   }
 
   static func shown(_ url: URL) -> URL {
-    guard url.host(percentEncoded: false)?.lowercased() == standInHost else { return url }
-    return replacingHost(url, with: "localhost")
+    guard let standIn = url.host(percentEncoded: false)?.lowercased(),
+      let host = hostsByStandIn[standIn]
+    else { return url }
+    return replacingHost(url, with: host)
   }
 
   private static func replacingHost(_ url: URL, with host: String) -> URL {
