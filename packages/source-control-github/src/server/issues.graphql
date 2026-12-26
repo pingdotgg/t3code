@@ -16,6 +16,34 @@ fragment IssueRow on Issue {
   }
 }
 
+fragment LinkedIssueFields on Issue {
+  ...IssueRow
+  assignees(first: 100) {
+    nodes {
+      login
+      name
+      avatarUrl
+    }
+  }
+  labels(first: 20) {
+    nodes {
+      name
+      color
+    }
+  }
+  comments {
+    totalCount
+  }
+}
+
+query LinkedIssue($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      ...LinkedIssueFields
+    }
+  }
+}
+
 query IssueSearch($q: String!, $cursor: String, $rows: Int!) {
   search(query: $q, type: ISSUE, first: $rows, after: $cursor) {
     pageInfo {
@@ -490,6 +518,17 @@ fragment PlanningStatusFields on PlanningStatus {
     key
     state
     stateReason
+  }
+}
+
+query LinkedIssueWithStatus($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      ...LinkedIssueFields
+      status {
+        ...PlanningStatusFields
+      }
+    }
   }
 }
 

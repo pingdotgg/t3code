@@ -1,10 +1,13 @@
 import * as Effect from "effect/Effect";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as GraphQLClient from "effect/graphql/GraphQLClient";
 import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
 import * as GraphQLGroup from "effect/graphql/GraphQLGroup";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
 import {
+  ISSUE_SUMMARY_BATCH_LIMIT,
   IssueTrackerKind,
   type IssueCapabilities,
   type IssueActor,
@@ -35,6 +38,7 @@ import {
   toIssueComments,
   toIssueDetail,
   toIssueSearch,
+  toSummary,
 } from "./gitHubIssueJson.ts";
 
 const KIND = IssueTrackerKind.make("github");
@@ -65,6 +69,13 @@ const statusesRefused = (error: IssueTrackerError) =>
   );
 
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/;
+
+function issueNumber(key: string) {
+  const number = Number(key);
+  return /^[1-9]\d*$/.test(key) && Number.isSafeInteger(number) && number <= 2_147_483_647
+    ? number
+    : null;
+}
 
 /** Quoted, so no character in it can start a qualifier of its own. */
 function quotedTerm(value: string): string {
@@ -181,10 +192,8 @@ export const make = Effect.gen(function* () {
     operation: string,
   ) {
     const repo = yield* repository(input.scope, operation);
-    const number = Number(input.key);
-    if (!/^[1-9]\d*$/.test(input.key) || !Number.isSafeInteger(number) || number > 2_147_483_647) {
-      return yield* notFound(operation);
-    }
+    const number = issueNumber(input.key);
+    if (number === null) return yield* notFound(operation);
     return { ...repo, number, path: `repos/${repo.owner}/${repo.name}/issues/${number}` };
   });
 
@@ -264,6 +273,50 @@ export const make = Effect.gen(function* () {
             : legacy;
         }),
       ),
+
+    getIssueSummaries: Effect.fn("GitHubIssueTracker.getIssueSummaries")(function* (input) {
+      const operation = "getIssueSummaries";
+      const repo = yield* repository(input.scope, operation);
+      const numbers = [...new Set(input.keys)].flatMap((key) => issueNumber(key) ?? []);
+      // Keep aliases inside this project's read, even when bindings share a repository.
+      const options = { batchKey: GitHubGraphQlClient.batchKey };
+      const legacy = GraphQLResolver.aliased(client.LinkedIssue, options).pipe(
+        RequestResolver.batchN(ISSUE_SUMMARY_BATCH_LIMIT),
+      );
+      const withStatus = GraphQLResolver.aliased(client.LinkedIssueWithStatus, options).pipe(
+        RequestResolver.batchN(ISSUE_SUMMARY_BATCH_LIMIT),
+      );
+      const results = yield* Effect.forEach(
+        numbers,
+        (number) => {
+          const variables = { ...repo, number };
+          const fallback = GraphQLResolver.request(variables, legacy).pipe(
+            graphql(input.host, operation),
+          );
+          const read = asksStatuses(input.host)
+            ? GraphQLResolver.request(variables, withStatus).pipe(
+                graphql(input.host, operation),
+                Effect.catchIf(statusesRefused, () => fallback),
+              )
+            : fallback;
+          return Effect.result(read);
+        },
+        { concurrency: "unbounded" },
+      );
+      const items = results.flatMap((result, index) => {
+        if (Result.isFailure(result)) return [];
+        const issue = result.success.repository?.issue;
+        return issue != null && issue.number === numbers[index] ? [toSummary(issue)] : [];
+      });
+      // Keep good aliases on partial responses, but surface a failed batch to the query.
+      if (items.length === 0) {
+        for (const result of results) {
+          if (Result.isFailure(result) && result.failure.reason !== "not-found")
+            return yield* result.failure;
+        }
+      }
+      return items;
+    }),
 
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");
