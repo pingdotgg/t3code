@@ -76,6 +76,7 @@ vi.mock("../state/attachments", async () => {
   };
 });
 
+vi.mock("../state/server", () => ({ serverEnvironment: { fileUploadLimitAtom: () => null } }));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: () => mocks.canOperate,
   environmentSession: {

@@ -1,12 +1,13 @@
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
+  fileUploadRefusal,
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import { translatableDetail, translatableError } from "@t3tools/client-runtime/errors";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -22,6 +23,7 @@ import * as Option from "effect/Option";
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
+import { serverEnvironment } from "../state/server";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { resolveOwnedComposerAttachmentFileUri } from "./composerAttachmentFiles";
 import { retainComposerAttachmentFileForPreview } from "./composerAttachmentPreviewRetention";
@@ -430,6 +432,13 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
     try: () => requireUploadAccess(environmentId),
     catch: attachmentUploadError,
   });
+  const refuseOversized = Effect.gen(function* () {
+    const resolve = yield* Effect.promise(() => getMessages());
+    const limit = appAtomRegistry.get(serverEnvironment.fileUploadLimitAtom(environmentId));
+    const refusal = fileUploadRefusal(limit, files, resolve);
+    if (refusal !== null) return yield* attachmentUploadError(refusal);
+  });
+  yield* refuseOversized;
   const upload = (
     attachment: DraftComposerAttachment,
   ): Effect.Effect<ReadonlyArray<UploadedMobileAttachment>, AttachmentUploadError> =>
@@ -441,6 +450,8 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
   const uploadedAttachments = (yield* Effect.forEach(input.attachments, upload, {
     concurrency: "unbounded",
   })).flat();
+  // The route can change while the send waits for its uploads.
+  yield* refuseOversized;
   const pendingAttachmentIds = uploadedAttachments.flatMap((uploaded) =>
     "dataUrl" in uploaded ? [] : [uploaded.id],
   );

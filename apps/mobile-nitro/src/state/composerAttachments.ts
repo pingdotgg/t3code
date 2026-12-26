@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
@@ -19,6 +20,8 @@ import {
   insertInAddedOrder,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
+  awaitFileUploadLimit,
+  fileUploadRefusal,
 } from "@t3tools/client-runtime/state/attachments";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -38,7 +41,7 @@ import {
   type ChatImageAttachment,
   type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
@@ -229,8 +232,7 @@ function canUpload(attachment: DraftAttachment, config: UploadConfig): boolean {
   if (attachment.kind === "image") return true;
   return (
     capabilities.fileAttachments !== undefined &&
-    attachment.sizeBytes <=
-      clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
+    attachment.sizeBytes <= capabilities.fileAttachments.maxUploadBytes
   );
 }
 
@@ -392,7 +394,7 @@ const uploadRequestsAtom = Atom.make((get) => {
         get(environmentSession.sessionStateAtom(environmentId)),
         AuthOrchestrationOperateScope,
       ) &&
-      Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
+      get(serverEnvironment.fileUploadLimitAtom(environmentId)) !== null;
     if (!connected) disconnected.add(environmentId);
     return attachments
       .filter((attachment) => !connected || canUpload(attachment, config))
@@ -588,6 +590,21 @@ export async function uploadAttachmentsForSend(
   | { readonly _tag: "Failed"; readonly message: string; readonly temporary: boolean }
 > {
   if (attachments.length === 0) return { _tag: "Ready", references: [] };
+  const refuseOversized = () => {
+    const refusal = fileUploadRefusal(
+      appAtomRegistry.get(serverEnvironment.fileUploadLimitAtom(environmentId)),
+      attachments.filter(({ kind }) => kind !== "image"),
+      mNow,
+    );
+    if (refusal === null) return null;
+    return {
+      _tag: "Failed" as const,
+      message: errorDisplayMessage(refusal, mNow) ?? refusal.message,
+      temporary: isConnectionTransientError(refusal),
+    };
+  };
+  const refused = refuseOversized();
+  if (refused !== null) return refused;
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
   const unsupported = attachments.find((attachment) => !canUpload(attachment, config));
   if (unsupported !== undefined) {
@@ -600,7 +617,7 @@ export async function uploadAttachmentsForSend(
           : mNow(msg("This server does not support file attachments.")),
     };
   }
-  return Effect.runPromise(
+  const uploaded = await Effect.runPromise(
     Effect.forEach(
       attachments,
       (attachment) =>
@@ -622,6 +639,8 @@ export async function uploadAttachmentsForSend(
     ),
     { signal },
   );
+  // The route can change while the send waits for its uploads.
+  return uploaded._tag === "Ready" ? (refuseOversized() ?? uploaded) : uploaded;
 }
 
 let picker: T3UIKit | undefined;
@@ -833,10 +852,7 @@ async function importPastedImages(
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" ? "image" : "file";
     const name = pastedFileName(picked.name) ?? picked.name;
-    const limit =
-      kind === "image"
-        ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-        : clampFileAttachmentUploadBytes(maxUploadBytes ?? 0);
+    const limit = kind === "image" ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES : (maxUploadBytes ?? 0);
     const problem =
       kind === "file" && maxUploadBytes === undefined
         ? mNow(msg("This server does not support file attachments."))
@@ -1026,10 +1042,7 @@ async function importPickedAttachments(
   picker ??= new T3UIKit();
   // Android truncates document URIs before size validation. Keep the draft's import limit so
   // an oversized file doesn't hide a later valid pick.
-  const options = pickerOptions(
-    source === "files" ? draftSlots : remaining,
-    clampFileAttachmentUploadBytes(maxUploadBytes ?? 0),
-  );
+  const options = pickerOptions(source === "files" ? draftSlots : remaining, maxUploadBytes ?? 0);
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
@@ -1049,16 +1062,28 @@ async function importPickedAttachments(
     );
     return;
   }
-  const target = readTarget();
+  let target = readTarget();
+  while (target !== null) {
+    const waitingFor = target.environmentId;
+    const limit = serverEnvironment.fileUploadLimitAtom(waitingFor);
+    await awaitFileUploadLimit(appAtomRegistry, limit, result.attachments);
+    target = readTarget();
+    if (target?.environmentId === waitingFor) break;
+  }
   if (target === null) return discardAttachmentFiles(result.attachments);
+  const destination = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
+  const files = destination?.environment.capabilities.fileAttachments;
+  const route = serverEnvironment.fileUploadLimitAtom(target.environmentId);
+  const routeLimit = appAtomRegistry.get(route);
+  const fileLimit =
+    routeLimit === null
+      ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
+      : Math.min(routeLimit, files?.maxUploadBytes ?? Infinity);
   const current = readDraftAttachments(target.key);
   const available =
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
     current.length -
     (target.moved ? 0 : input.readExistingCount());
-  const fileLimit = clampFileAttachmentUploadBytes(
-    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  );
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
@@ -1067,8 +1092,8 @@ async function importPickedAttachments(
     const problem =
       accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
-        : kind === "video" && !options.includeVideos
-          ? mNow(msg("Video attachments are unavailable here."))
+        : kind !== "image" && destination !== null && files === undefined
+          ? mNow(msg("This server does not support file attachments."))
           : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
             ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
             : kind !== "image" && picked.sizeBytes > fileLimit
@@ -1108,11 +1133,6 @@ async function importSharedAttachments(
   if (remaining <= 0) {
     return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
-  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const fileLimit = clampFileAttachmentUploadBytes(
-    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  );
   const warnings: string[] = [];
   if (input.fileURLs.length > remaining) {
     warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
@@ -1122,7 +1142,7 @@ async function importSharedAttachments(
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, fileLimit),
+      pickerOptions(remaining, PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES),
     );
   } catch {
     if (!readTarget()) return { addedCount: 0, warnings: [] };
@@ -1131,11 +1151,27 @@ async function importSharedAttachments(
       warnings: [...warnings, mNow(msg("Could not import shared content."))],
     };
   }
-  const target = readTarget();
+  let target = readTarget();
+  while (target !== null) {
+    const waitingFor = target.environmentId;
+    const limit = serverEnvironment.fileUploadLimitAtom(waitingFor);
+    await awaitFileUploadLimit(appAtomRegistry, limit, result.attachments);
+    target = readTarget();
+    if (target?.environmentId === waitingFor) break;
+  }
   if (target === null) {
     discardAttachmentFiles(result.attachments);
     return { addedCount: 0, warnings: [] };
   }
+  const destination = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
+  const files = destination?.environment.capabilities.fileAttachments;
+  const route = serverEnvironment.fileUploadLimitAtom(target.environmentId);
+  const routeLimit = appAtomRegistry.get(route);
+  const fileLimit =
+    routeLimit === null
+      ? PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
+      : Math.min(routeLimit, files?.maxUploadBytes ?? Infinity);
+  const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(target.key).length;
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
   }
@@ -1144,13 +1180,13 @@ async function importSharedAttachments(
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
-      accepted.length >= remaining
+      accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : picked.sizeBytes <= 0
           ? mNow(msg`'${{ name: picked.name }}' is empty or could not be read.`)
           : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
             ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
-            : kind !== "image" && config !== null && maxUploadBytes === undefined
+            : kind !== "image" && destination !== null && files === undefined
               ? mNow(
                   msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
                 )

@@ -64,7 +64,9 @@ import {
   createRuntimeCommand,
   isEnvironmentRpcUnavailable,
 } from "./runtime.ts";
+import type { PreparedConnection } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { isDirectUploadConnection } from "../connection/routes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -93,6 +95,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import { clampFileAttachmentUploadBytes, directFileAttachmentUploadBytes } from "./attachments.ts";
 
 import * as EnvironmentServers from "./environmentServers.ts";
 import {
@@ -1052,6 +1055,16 @@ export async function writeAgentMcpServerOff<A>(
   }
 }
 
+function withFileUploadLimit(config: ServerConfig, limit: number | null): ServerConfig {
+  const files = config.environment.capabilities.fileAttachments;
+  if (files === undefined) return config;
+  const maxUploadBytes = limit ?? clampFileAttachmentUploadBytes(files.maxUploadBytes);
+  if (maxUploadBytes === files.maxUploadBytes) return config;
+  const fileAttachments = { ...files, maxUploadBytes };
+  const capabilities = { ...config.environment.capabilities, fileAttachments };
+  return { ...config, environment: { ...config.environment, capabilities } };
+}
+
 /**
  * The config subscription's options come from `EnvironmentServers.layer`, which takes the
  * session's own options so only one config subscription opens per environment.
@@ -1070,6 +1083,10 @@ export function createServerEnvironmentAtoms<R, E>(
     ) => Atom.Atom<ServerConfig | null>;
     /** Machine refresh replies carry no providers; the config stream already delivers them. */
     readonly omitRefreshedProviders?: boolean;
+    /** Mobile reads its upload limit from config, so config carries what the current route allows. */
+    readonly fileUploadConnectionAtom?: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<Option.Option<PreparedConnection>>;
   },
 ) {
   const configScheduler = createAtomCommandScheduler();
@@ -1164,18 +1181,34 @@ export function createServerEnvironmentAtoms<R, E>(
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
   );
+  /** The largest file the route in use takes; null until its session and connection are live. */
+  const fileUploadLimitAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): number | null => {
+      const session = get(options.initialConfigValueAtom(environmentId));
+      const connection = options.fileUploadConnectionAtom?.(environmentId);
+      const prepared = connection && Option.getOrNull(get(connection));
+      if (session === null || !prepared) return null;
+      const files = session.environment.capabilities.fileAttachments;
+      return directFileAttachmentUploadBytes(
+        files?.maxUploadBytes ?? Infinity,
+        isDirectUploadConnection(prepared, files?.tailscalePeer),
+      );
+    }).pipe(Atom.withLabel(`environment-data:server:file-upload-limit:${environmentId}`)),
+  );
   const configValueAtom = Atom.family((environmentId: EnvironmentId | null) => {
     if (environmentId === null) {
       return emptyConfigAtom;
     }
     const resolve = makeServerConfigValueResolver();
-    return Atom.make((get): ServerConfig | null =>
-      resolve(
+    return Atom.make((get): ServerConfig | null => {
+      const config = resolve(
         AsyncResult.getOrElse(get(configProjection({ environmentId, input: {} })), () => null),
         get(options.initialConfigValueAtom(environmentId)),
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
-      ),
-    ).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
+      );
+      if (config === null || options.fileUploadConnectionAtom === undefined) return config;
+      return withFileUploadLimit(config, get(fileUploadLimitAtom(environmentId)));
+    }).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
   });
   const updateStateValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
@@ -1559,6 +1592,7 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    fileUploadLimitAtom,
     skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",

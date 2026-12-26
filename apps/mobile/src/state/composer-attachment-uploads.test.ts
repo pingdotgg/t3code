@@ -115,7 +115,8 @@ vi.mock("./workspace", async () => {
 });
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { serverEnvironment: { configValueAtom: Atom.family(() => Atom.make(null)) } };
+  const nullAtom = Atom.family(() => Atom.make(null));
+  return { serverEnvironment: { configValueAtom: nullAtom, fileUploadLimitAtom: nullAtom } };
 });
 vi.mock("./git", () => ({ gitEnvironment: {} }));
 vi.mock("./threads", () => ({ threadEnvironment: {} }));
