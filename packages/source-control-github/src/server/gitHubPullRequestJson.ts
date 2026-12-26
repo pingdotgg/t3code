@@ -88,6 +88,7 @@ import type {
   ReferenceCandidate,
   ReviewerCandidates,
   ReviewerCandidatesLegacy,
+  SubjectPermissions,
   ViewerPermissions,
   WaitingWorkflowRuns,
 } from "./pullRequestReads.graphql.ts";
@@ -320,7 +321,9 @@ export function toPullRequestNodeId(result: {
   return result.repository?.pullRequest?.id ?? null;
 }
 
-export function isSubjectOfPullRequest(result: PullRequestSubject.Result): boolean {
+export function isSubjectOfPullRequest(
+  result: PullRequestSubject.Result | SubjectPermissions.Result,
+): boolean {
   const expected = result.repository?.pullRequest?.id ?? null;
   const node = result.node;
   const actual =
@@ -2088,7 +2091,9 @@ export interface GitHubViewerAccess {
   readonly headSha?: string | undefined;
 }
 
-export function toViewerPermissions(result: ViewerPermissions.Result): GitHubViewerAccess | null {
+export function toViewerPermissions(
+  result: ViewerPermissions.Result | SubjectPermissions.Result,
+): GitHubViewerAccess | null {
   const repository = result.repository;
   if (repository == null) return null;
   return {

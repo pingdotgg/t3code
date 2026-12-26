@@ -2050,6 +2050,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("does not walk the listing of a repository search covers", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "authored",
+        viewer: "bilal",
+        limit: 10,
+        searchCovers: Effect.succeed(true),
+      });
+
+      expect(batch).toEqual({ items: [], truncated: false, continues: true });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+    }),
+  );
+
   it.effect("lists the repository when GitHub's search answers with a bad gateway", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation((call) =>
@@ -3433,6 +3454,32 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(error._tag, "GitHubSubjectScopeError");
       expect(variablesOf(write.mutation)).toEqual([]);
+
+      route([
+        "SubjectPermissions",
+        {
+          data: {
+            repository: {
+              autoMergeAllowed: true,
+              viewerPermission: "WRITE",
+              pullRequest: {
+                id: "PR_thisOne",
+                headRefOid: "abc123",
+                viewerCanUpdate: true,
+                viewerDidAuthor: true,
+                headRepository: null,
+              },
+            },
+            node: {
+              __typename: "PullRequestReviewThread",
+              id: "PRRT_other",
+              threadPullRequest: { id: "PR_someOtherOne" },
+            },
+          },
+        },
+      ]);
+      const unverified = yield* Effect.flip(cli.getViewerAccess(target));
+      assert.strictEqual(unverified._tag, "GitHubSubjectScopeError");
     }),
   );
 

@@ -256,8 +256,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               <ListRow
                 icon="person.2"
                 label={gt`Sharing & access`}
-                description={gt`Pairing links and the clients that can connect.`}
-                onPress={() => navigation.navigate("SettingsAccessEnvironment", { environmentId })}
+                description={gt`Clients and pairing links`}
+                onPress={() => navigation.navigate("SettingsAccess", { scope: environmentId })}
               />
             </SettingsSection>
             {outdated ? (

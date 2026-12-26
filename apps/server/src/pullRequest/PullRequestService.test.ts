@@ -1609,6 +1609,68 @@ it.effect("routes a hosted reference to another repository through a project on 
   }),
 );
 
+it.effect("replies to and resolves a thread on one permission read made for that thread", () =>
+  Effect.gen(function* () {
+    const calls: Array<string> = [];
+    let resolve = true;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getViewerPermissions: ({ threadId }) =>
+            Effect.gen(function* () {
+              calls.push(`permissions ${threadId}`);
+              if (threadId !== "PRRT_1") {
+                return yield* new PullRequestProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "getViewerPermissions",
+                  reason: "failed",
+                  detail: "On another pull request.",
+                });
+              }
+              return {
+                comment: true,
+                review: true,
+                resolve,
+                verdicts: [],
+                edit: true,
+                requestReviewers: false,
+                actions: [],
+                threadVerified: true,
+              };
+            }),
+          replyToThread: ({ threadVerified }) =>
+            Effect.sync(() => void calls.push(`reply ${threadVerified}`)),
+          setThreadResolution: ({ threadVerified }) =>
+            Effect.sync(() => void calls.push(`resolve ${threadVerified}`)),
+        }),
+      ],
+    });
+    const respond = (threadId: string) => {
+      calls.length = 0;
+      return service.respondToThread({
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        threadId,
+        body: "Fixed",
+        resolved: true,
+      });
+    };
+
+    assert.deepStrictEqual(yield* respond("PRRT_1"), {});
+    assert.deepStrictEqual(calls, ["permissions PRRT_1", "reply true", "resolve true"]);
+
+    yield* Effect.flip(respond("PRRT_other"));
+    assert.deepStrictEqual(calls, ["permissions PRRT_other"]);
+
+    resolve = false;
+    const { resolutionError } = yield* respond("PRRT_1");
+    assert.include(resolutionError?.message, "to resolve a review conversation");
+    assert.deepStrictEqual(calls, ["permissions PRRT_1", "reply true"]);
+  }),
+);
+
 it.effect("routes Azure reads and writes through the requested organization's checkout", () =>
   Effect.gen(function* () {
     const seen: string[] = [];

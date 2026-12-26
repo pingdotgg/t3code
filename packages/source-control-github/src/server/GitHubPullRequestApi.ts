@@ -678,6 +678,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      /** Whether search covers the repository, asked only when search finds nothing in it. */
+      readonly searchCovers?: Effect.Effect<boolean, GitHubPullRequestApiError> | undefined;
     }) => Effect.Effect<GitHubPullRequestListBatch, GitHubPullRequestApiError>;
 
     readonly searchPullRequests: (input: {
@@ -886,6 +888,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly allowReserve?: boolean | undefined;
+      /** Fails as `GitHubSubjectScopeError` when this thread is on another pull request. */
+      readonly threadId?: string | undefined;
     }) => Effect.Effect<GitHubViewerAccess, GitHubPullRequestApiError>;
 
     readonly listReviewerCandidates: (input: {
@@ -1007,6 +1011,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly threadId: string;
+      /** `getViewerAccess` has already matched the thread to this pull request. */
+      readonly threadVerified?: boolean | undefined;
       readonly body: string;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
@@ -1016,6 +1022,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
       readonly threadId: string;
+      /** `getViewerAccess` has already matched the thread to this pull request. */
+      readonly threadVerified?: boolean | undefined;
       readonly resolved: boolean;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
 
@@ -1584,17 +1592,20 @@ export const make = Effect.gen(function* () {
     readonly host: string;
     readonly number: number;
     readonly threadId: string;
+    readonly threadVerified?: boolean | undefined;
     readonly operation: string;
   }) =>
-    subjectBelongsToPullRequest({ ...input, subjectId: input.threadId }).pipe(
-      Effect.flatMap((belongs) =>
-        belongs
-          ? Effect.void
-          : Effect.fail(
-              new GitHubSubjectScopeError({ cwd: input.cwd, operation: input.operation }),
-            ),
-      ),
-    );
+    input.threadVerified === true
+      ? Effect.void
+      : subjectBelongsToPullRequest({ ...input, subjectId: input.threadId }).pipe(
+          Effect.flatMap((belongs) =>
+            belongs
+              ? Effect.void
+              : Effect.fail(
+                  new GitHubSubjectScopeError({ cwd: input.cwd, operation: input.operation }),
+                ),
+          ),
+        );
 
   const decodeWith = <A>(
     cwd: string,
@@ -2644,7 +2655,12 @@ export const make = Effect.gen(function* () {
       const listed = read(true).pipe(
         Effect.matchEffect({
           onSuccess: (batch) =>
-            batch.items.length > 0 || !listingServes ? Effect.succeed(batch) : read(false),
+            batch.items.length > 0 || !listingServes
+              ? Effect.succeed(batch)
+              : (input.searchCovers ?? Effect.succeed(false)).pipe(
+                  Effect.orElseSucceed(() => false),
+                  Effect.flatMap((covered) => (covered ? Effect.succeed(batch) : read(false))),
+                ),
           onFailure: (error) =>
             listingServes && isGitHubServerError(error) ? read(false) : Effect.fail(error),
         }),
@@ -3344,14 +3360,22 @@ export const make = Effect.gen(function* () {
 
     getViewerAccess: Effect.fn("GitHubPullRequestApi.getViewerAccess")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
-      const operation = "getViewerAccess";
-      return client
-        .ViewerPermissions({ owner, name, number: input.number })
-        .pipe(
-          graphql({ ...input, operation }),
-          Effect.map(toViewerPermissions),
-          Effect.flatMap(found({ ...input, operation })),
-        );
+      const target = { ...input, operation: "getViewerAccess" };
+      const variables = { owner, name, number: input.number };
+      const access =
+        input.threadId === undefined
+          ? client
+              .ViewerPermissions(variables)
+              .pipe(graphql(target), Effect.map(toViewerPermissions))
+          : client.SubjectPermissions({ ...variables, subjectId: input.threadId }).pipe(
+              graphql(target),
+              Effect.filterOrFail(
+                isSubjectOfPullRequest,
+                () => new GitHubSubjectScopeError(target),
+              ),
+              Effect.map(toViewerPermissions),
+            );
+      return access.pipe(Effect.flatMap(found(target)));
     }),
 
     listReviewerCandidates: Effect.fn("GitHubPullRequestApi.listReviewerCandidates")(
