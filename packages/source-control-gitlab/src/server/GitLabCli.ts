@@ -184,6 +184,19 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
   }
 }
 
+export class GitLabAmbiguousProjectError extends Schema.TaggedError<GitLabAmbiguousProjectError>()(
+  "GitLabAmbiguousProjectError",
+  { command: Schema.Literal("glab"), repository: Schema.String, webProject: Schema.String },
+) {
+  get detail(): string {
+    return `"${this.repository}" is the web address of ${this.webProject} and also the name in an SSH remote, so nothing was sent to GitLab. Try again in 20 minutes. If the remote's project has moved, update the remote's URL.`;
+  }
+
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 export class GitLabMergeRequestListDecodeError extends Schema.TaggedError<GitLabMergeRequestListDecodeError>()(
   "GitLabMergeRequestListDecodeError",
   {
@@ -280,6 +293,7 @@ export const GitLabCliError = Schema.Union([
   GitLabCliRateLimitError,
   GitLabMergeRequestNotFoundError,
   GitLabCliCommandError,
+  GitLabAmbiguousProjectError,
   GitLabMergeRequestListDecodeError,
   GitLabMergeRequestDecodeError,
   GitLabRepositoryDecodeError,
@@ -345,16 +359,27 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
-    /** The API's name for `repository`, which is named by its web address or an SSH remote. */
+    /**
+     * The API's name for `repository`, which is named by its web address or an SSH remote. Fails
+     * when those are two projects.
+     */
     readonly apiProjectPath: (input: {
       readonly host?: string | undefined;
       readonly repository: string;
-    }) => Effect.Effect<string>;
+    }) => Effect.Effect<string, GitLabAmbiguousProjectError>;
 
-    /** The project an SSH remote names; null when the server gives no answer. */
-    readonly projectOfSshRemote: (input: {
+    /** Notes that the app names an SSH remote's project as the remote does, not by its web address. */
+    readonly keepRemoteName: (input: {
       readonly host: string;
       readonly path: string;
+    }) => Effect.Effect<void>;
+
+    /** The project a remote names; null when the server gives no answer. */
+    readonly projectOfRemote: (input: {
+      readonly host: string;
+      readonly path: string;
+      /** An HTTPS remote names the project as its web address does, an SSH remote as the API does. */
+      readonly isWebPath: boolean;
     }) => Effect.Effect<GitLabProject | null>;
 
     readonly listMergeRequests: (input: {
@@ -688,35 +713,53 @@ export const make = Effect.gen(function* () {
 
   // SSH remotes that did not get their web address. They go by the API's name, which as a web
   // address can be another project's: `gitlab/team/app` is `team/app` on a server below `/gitlab`.
-  const apiNamedRemotes = new Set<string>();
+  // An identity is read again after 15 minutes, so a name outlives the last one that has it.
+  const keptRemoteNames = yield* Cache.make({
+    capacity: 512,
+    timeToLive: "20 minutes",
+    lookup: (_key: string) => Effect.void,
+  });
   const remoteKey = (host: string, path: string) => `${host}/${path}`.toLowerCase();
+  const keepRemoteName: GitLabCli["Service"]["keepRemoteName"] = ({ host, path }) =>
+    Cache.set(keptRemoteNames, remoteKey(host, path), undefined);
 
-  const apiProjectPath: GitLabCli["Service"]["apiProjectPath"] = ({ host, repository }) => {
+  const apiProjectPath: GitLabCli["Service"]["apiProjectPath"] = Effect.fnUntraced(function* ({
+    host,
+    repository,
+  }) {
     const path = repository.trim();
     // gitlab.com is not mounted below a path, and a name below one has at least three parts.
-    if (host === undefined || host === "gitlab.com" || path.split("/").length < 3)
-      return Effect.succeed(path);
-    const isWebPath = !apiNamedRemotes.has(remoteKey(host, path));
-    return Cache.get(projects, new ProjectLookup({ host, path, isWebPath })).pipe(
-      Effect.map(Option.match({ onNone: () => path, onSome: (project) => project.path })),
-    );
-  };
+    if (host === undefined || host === "gitlab.com" || path.split("/").length < 3) return path;
+    const web = yield* Cache.get(projects, new ProjectLookup({ host, path, isWebPath: true }));
+    if (Option.isNone(web) || web.value.path === path) return path;
+    // A request does not say which kind of name it has, so a kept one must mean one project.
+    if (yield* Cache.has(keptRemoteNames, remoteKey(host, path))) {
+      const api = yield* Cache.get(projects, new ProjectLookup({ host, path, isWebPath: false }));
+      if (!Option.exists(api, (project) => project.path === web.value.path)) {
+        return yield* new GitLabAmbiguousProjectError({
+          command: "glab",
+          repository: path,
+          webProject: web.value.path,
+        });
+      }
+    }
+    return web.value.path;
+  });
 
-  const projectOfSshRemote: GitLabCli["Service"]["projectOfSshRemote"] = Effect.fn(
-    "GitLabCli.projectOfSshRemote",
-  )(function* ({ host, path }) {
-    const project = yield* Cache.get(projects, new ProjectLookup({ host, path, isWebPath: false }));
-    if (Option.exists(project, (found) => isNamedByRemote(found, { host, path }))) {
-      apiNamedRemotes.delete(remoteKey(host, path));
-    } else {
-      apiNamedRemotes.add(remoteKey(host, path));
+  const projectOfRemote: GitLabCli["Service"]["projectOfRemote"] = Effect.fn(
+    "GitLabCli.projectOfRemote",
+  )(function* (remote) {
+    const project = yield* Cache.get(projects, new ProjectLookup(remote));
+    if (remote.isWebPath) return Option.getOrNull(project);
+    if (!Option.exists(project, (found) => isNamedByRemote(found, remote))) {
+      yield* keepRemoteName(remote);
     }
     // The same answer serves the project's web address, which is not looked up again.
     if (Option.isSome(project)) {
       const webPath = project.value.webUrl.pathname.slice(1);
       yield* Cache.set(
         projects,
-        new ProjectLookup({ host, path: webPath, isWebPath: true }),
+        new ProjectLookup({ host: remote.host, path: webPath, isWebPath: true }),
         project,
       );
     }
@@ -789,7 +832,8 @@ export const make = Effect.gen(function* () {
   return GitLabCli.of({
     execute,
     apiProjectPath,
-    projectOfSshRemote,
+    keepRemoteName,
+    projectOfRemote,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;

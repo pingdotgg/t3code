@@ -426,6 +426,15 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       return events;
     });
 
+    const apiPath = (input: {
+      readonly host: string;
+      readonly scope: string;
+      readonly operation: string;
+    }) =>
+      gitlab
+        .apiProjectPath({ host: input.host, repository: input.scope })
+        .pipe(Effect.mapError(fail(input.operation)));
+
     const awards = (input: {
       readonly cwd: string;
       readonly host: string;
@@ -434,7 +443,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly operation: string;
       readonly cursor?: string | undefined;
     }) =>
-      gitlab.apiProjectPath({ host: input.host, repository: input.scope }).pipe(
+      apiPath(input).pipe(
         Effect.flatMap((fullPath) =>
           read({
             cwd: input.cwd,
@@ -632,7 +641,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   path: paged(`${path}/award_emoji`, 1),
                   decode: decodeAwardListJson,
                 }),
-                gitlab.apiProjectPath({ host: input.host, repository: input.scope }),
+                apiPath({ ...input, operation: "getIssue" }),
               ],
               { concurrency: 4 },
             ),

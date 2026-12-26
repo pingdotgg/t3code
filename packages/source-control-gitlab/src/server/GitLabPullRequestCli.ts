@@ -1881,7 +1881,7 @@ export const make = Effect.gen(function* () {
   }) => {
     const { fullPath } = input.variables;
     // GraphQL names the project in a variable, out of reach of `gitlab.execute`.
-    const project: Effect.Effect<string | undefined> =
+    const project: Effect.Effect<string | undefined, GitLabPullRequestCliError> =
       fullPath === undefined
         ? Effect.undefined
         : gitlab.apiProjectPath({ host: input.host, repository: fullPath });

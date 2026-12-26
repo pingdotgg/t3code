@@ -139,6 +139,14 @@ it.effect.each([
     },
   },
   {
+    name: "tells the server's path from an HTTPS checkout's name",
+    remote: "https://code.example.test/gitlab/gitlab/repo.git",
+    displayName: "gitlab/gitlab/repo",
+    path: "gitlab/repo",
+    webUrl: "https://code.example.test/gitlab/gitlab/repo",
+    refined: { serverPath: "gitlab" },
+  },
+  {
     name: "keeps the name in the remote of a project that has moved",
     path: "team/platform/repo",
     webUrl: "https://code.example.test/team/platform/repo",
@@ -150,19 +158,19 @@ it.effect.each([
     webUrl: "https://web.example.test/team/repo",
     refined: {},
   },
-])("$name", ({ path, webUrl, refined }) =>
+])("$name", ({ remote, displayName = "team/repo", path, webUrl, refined }) =>
   Effect.gen(function* () {
     const provider = yield* makeProvider({
-      projectOfSshRemote: () => Effect.succeed({ path, webUrl: new URL(webUrl) }),
+      projectOfRemote: () => Effect.succeed({ path, webUrl: new URL(webUrl) }),
     });
     const identity: RepositoryIdentity = {
-      canonicalKey: "code.example.test/team/repo",
+      canonicalKey: `code.example.test/${displayName}`,
       locator: {
         source: "git-remote",
         remoteName: "origin",
-        remoteUrl: "git@code.example.test:team/repo.git",
+        remoteUrl: remote ?? "git@code.example.test:team/repo.git",
       },
-      displayName: "team/repo",
+      displayName,
       provider: SourceControlProviderKind.make("gitlab"),
     };
     assert.deepStrictEqual(
@@ -394,4 +402,33 @@ it.effect(
       upstream = "upstream\thttps://gitlab.com/team/source.git (fetch)\n";
       assert.isNull(yield* provider.publishHost!({ cwd }));
     }),
+);
+
+it.effect("notes the name of a fork's SSH origin when its upstream gives no server path", () =>
+  Effect.gen(function* () {
+    const kept: Array<string> = [];
+    const provider = yield* makeProvider({
+      projectOfRemote: () => Effect.succeed(null),
+      keepRemoteName: ({ host, path }) => Effect.sync(() => void kept.push(`${host}/${path}`)),
+    });
+    yield* provider.refineRepositoryIdentity!({
+      identity: {
+        canonicalKey: "code.example.test/gitlab/team/app",
+        locator: {
+          source: "git-remote",
+          remoteName: "upstream",
+          remoteUrl: "https://code.example.test/gitlab/team/app.git",
+        },
+        displayName: "gitlab/team/app",
+        provider: SourceControlProviderKind.make("gitlab"),
+        origin: {
+          canonicalKey: "code.example.test/gitlab/me/app",
+          remoteUrl: "git@code.example.test:gitlab/me/app.git",
+          displayName: "gitlab/me/app",
+        },
+      },
+      resolveContext: () => Effect.succeed(null),
+    });
+    assert.deepStrictEqual(kept, ["code.example.test/gitlab/me/app"]);
+  }),
 );
