@@ -1325,3 +1325,25 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
   }),
 );
+
+it.effect("publishes a waiting subagent before its parent during startup catch-up", () =>
+  Effect.gen(function* () {
+    const parent = shell({ status: "running" });
+    const child = waitingChild();
+    const byId = new Map<ThreadId, OrchestrationV2ThreadShell>([
+      [THREAD_ID, parent],
+      [CHILD_THREAD_ID, child],
+    ]);
+    const { relay, publications } = yield* makeTestRelay({
+      catchUpThreads: [parent, child],
+      readShell: (threadId) => Effect.succeed(byId.get(threadId) ?? null),
+    });
+    yield* relay.start();
+    yield* TestClock.adjust("1 second");
+    yield* relay.drain;
+    assert.deepEqual(
+      publications.map((entry) => entry.state?.phase),
+      ["waiting_for_approval"],
+    );
+  }),
+);
