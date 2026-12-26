@@ -54,6 +54,7 @@ export const discovery = {
   // (~0.25 s), and its YAML starts with the `azure-cli: <version>` line discovery shows.
   versionArgs: ["version", "--output", "yaml"],
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
+  probeEnv: () => AzureDevOpsCli.WITHOUT_TELEMETRY,
   probeTimeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
   parseAuth: parseAzureAuth,
   installHint:

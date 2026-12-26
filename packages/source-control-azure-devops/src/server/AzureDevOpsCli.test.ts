@@ -119,6 +119,7 @@ describe("AzureDevOpsCli.layer", () => {
           "https://dev.azure.com/acme",
         ],
         cwd: "/repo",
+        env: { AZURE_CORE_COLLECT_TELEMETRY: "false" },
         notFoundDetail: "Pull request not found.",
         timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });
@@ -387,9 +388,13 @@ describe("AzureDevOpsCli.executeAll", () => {
       const [batch, ...reruns] = mockRun.mock.calls.map(([input]) => input);
       expect(batch?.command).toBe(interpreter);
       expect(batch?.args.slice(0, 4)).toEqual(["-X", "utf8", "-IB", "-c"]);
+      expect(batch?.env).toEqual({ AZ_INSTALLER: "MSI", AZURE_CORE_COLLECT_TELEMETRY: "false" });
       expect(JSON.parse(batch?.stdin ?? "")).toEqual([show("1"), show("2"), show("3")]);
       // The failed read goes through `execute`, which is what classifies its error.
       expect(reruns.map((input) => input.args.slice(-7))).toEqual([show("2")]);
+      expect(reruns.map((input) => input.env)).toEqual([
+        { AZ_INSTALLER: "MSI", AZURE_CORE_COLLECT_TELEMETRY: "false" },
+      ]);
       expect(
         results.map((result) => (result._tag === "Success" ? result.success.stdout.trim() : null)),
       ).toEqual(['{"id":1}', '{"again":2}', '{"id":3}']);

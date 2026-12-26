@@ -594,10 +594,14 @@ export const textOption = (option: string, value: string) =>
     ? { arg: `${option}=@-`, stdin: value }
     : { arg: `${option}=${value}`, stdin: undefined };
 
+/** Without it every az call writes a telemetry record and starts a detached uploader process. */
+export const WITHOUT_TELEMETRY = { AZURE_CORE_COLLECT_TELEMETRY: "false" };
+
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
   const invocation = yield* azureCliInvocation();
+  const azEnv = { ...invocation.env, ...WITHOUT_TELEMETRY };
 
   const execute: AzureDevOpsCli["Service"]["execute"] = Effect.fn("AzureDevOpsCli.execute")(
     function* (input) {
@@ -640,7 +644,7 @@ export const make = Effect.gen(function* () {
           command: invocation.command,
           args: [...invocation.args, ...args],
           cwd: input.cwd,
-          ...(invocation.env === undefined ? {} : { env: invocation.env }),
+          env: azEnv,
           ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
           classifyFailure: classifyAzFailure,
           notFoundDetail: "Pull request not found.",
@@ -676,7 +680,7 @@ export const make = Effect.gen(function* () {
         command: invocation.command,
         args: [...input.batchArgs, boundary],
         cwd: input.cwd,
-        ...(invocation.env === undefined ? {} : { env: invocation.env }),
+        env: azEnv,
         stdin: encodeCommands(input.commands),
         timeoutMs: AZ_TIMEOUT_MS,
         maxOutputBytes: input.commands.length * BATCH_OUTPUT_BYTES_PER_COMMAND,

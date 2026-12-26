@@ -49,7 +49,7 @@ export type SourceControlCliDiscoverySpec = SourceControlDiscoverySpecBase & {
   readonly authArgs: ReadonlyArray<string>;
   /** Asked in order while the answer is signed out; one counts only when it finds a sign-in. */
   readonly authRetryArgs?: (environment: NodeJS.ProcessEnv) => ReadonlyArray<ReadonlyArray<string>>;
-  /** Environment overrides for one auth or remote probe. */
+  /** Environment overrides for one version, auth or remote probe. */
   readonly probeEnv?: (
     args: ReadonlyArray<string>,
     environment: NodeJS.ProcessEnv,
@@ -220,45 +220,48 @@ function probeCli(input: {
   readonly process: SourceControlHost.SourceControlHost["Service"]["process"];
   readonly cwd: string;
 }): Effect.Effect<DiscoveryProbeResult> {
-  return input.process
-    .run({
-      operation: "source-control.discovery.probe",
-      command: input.spec.executable,
-      args: input.spec.versionArgs,
-      cwd: input.cwd,
-      timeoutMs: probeTimeoutMs(input.spec),
-      maxOutputBytes: 8_000,
-      appendTruncationMarker: true,
-    })
-    .pipe(
-      Effect.map(
-        (result) =>
-          ({
-            kind: input.spec.kind,
-            label: input.spec.label,
-            executable: input.spec.executable,
-            status: "available" as const,
-            version: Option.orElse(firstNonEmptyLine(result.stdout), () =>
-              firstNonEmptyLine(result.stderr),
-            ),
-            installHint: input.spec.installHint,
-            detail: Option.none<string>(),
-          }) satisfies DiscoveryProbeResult,
-      ),
-      Effect.catch((cause) =>
-        Effect.gen(function* () {
-          return {
-            kind: input.spec.kind,
-            label: input.spec.label,
-            executable: input.spec.executable,
-            status: "missing" as const,
-            version: Option.none<string>(),
-            installHint: yield* failedProbeHint(input.spec, cause),
-            detail: detailFromCause(cause),
-          } satisfies DiscoveryProbeResult;
-        }),
-      ),
-    );
+  const { spec } = input;
+  return Effect.service(HostProcess.Environment).pipe(
+    Effect.flatMap((environment) =>
+      input.process.run({
+        operation: "source-control.discovery.probe",
+        command: spec.executable,
+        args: spec.versionArgs,
+        cwd: input.cwd,
+        ...(spec.probeEnv ? { env: spec.probeEnv(spec.versionArgs, environment) } : {}),
+        timeoutMs: probeTimeoutMs(spec),
+        maxOutputBytes: 8_000,
+        appendTruncationMarker: true,
+      }),
+    ),
+    Effect.map(
+      (result) =>
+        ({
+          kind: input.spec.kind,
+          label: input.spec.label,
+          executable: input.spec.executable,
+          status: "available" as const,
+          version: Option.orElse(firstNonEmptyLine(result.stdout), () =>
+            firstNonEmptyLine(result.stderr),
+          ),
+          installHint: input.spec.installHint,
+          detail: Option.none<string>(),
+        }) satisfies DiscoveryProbeResult,
+    ),
+    Effect.catch((cause) =>
+      Effect.gen(function* () {
+        return {
+          kind: input.spec.kind,
+          label: input.spec.label,
+          executable: input.spec.executable,
+          status: "missing" as const,
+          version: Option.none<string>(),
+          installHint: yield* failedProbeHint(input.spec, cause),
+          detail: detailFromCause(cause),
+        } satisfies DiscoveryProbeResult;
+      }),
+    ),
+  );
 }
 
 export function probeSourceControlProvider(input: {

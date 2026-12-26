@@ -1,4 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { probeSourceControlProvider } from "@t3tools/source-control-core/server/discovery";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -13,6 +15,26 @@ import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsSourceControlProvider from "./AzureDevOpsSourceControlProvider.ts";
 
 const { parseAuth } = AzureDevOpsSourceControlProvider.discovery;
+
+it.effect("discovery probes run az without telemetry", () =>
+  Effect.gen(function* () {
+    const probes: Array<readonly [string, unknown]> = [];
+    yield* probeSourceControlProvider({
+      spec: AzureDevOpsSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args, env }) => {
+          probes.push([args[0] ?? "", env]);
+          return Effect.succeed(processOutput("azure-user@example.com\n"));
+        },
+      },
+    });
+    assert.deepStrictEqual(probes.toSorted(), [
+      ["account", { AZURE_CORE_COLLECT_TELEMETRY: "false" }],
+      ["version", { AZURE_CORE_COLLECT_TELEMETRY: "false" }],
+    ]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
+);
 
 it("reads the signed-in Azure account and says when az is signed out", () => {
   assert.deepStrictEqual(parseAuth(processOutput("azure-user@example.com\n")), {
