@@ -12,6 +12,7 @@ import {
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import { usageLimitBlockedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -667,25 +668,27 @@ export const layer: Layer.Layer<
             );
           }
           // Messages behind a usage limit wait only while the limited run is the latest one. The
-          // person is still editing its prompt, so rolling it back must not send them.
-          if (freshContext.runsToRollback.length > 0) {
-            const { runs } = yield* projections.getThreadRecords(input.threadId, ["runs"], {
-              runStatuses: ["queued", "preparing", "starting"],
-            });
-            const unheld = runs.filter((run) => run.status === "queued" && run.queueHeld !== true);
-            const starting = runs.filter((run) => run.status !== "queued");
-            const startingMessages =
-              unheld.length === 0 || starting.length === 0
-                ? []
-                : (yield* projections.getMessagesById(
-                    input.threadId,
-                    starting.map((run) => run.userMessageId),
-                  )).values();
-            // A prompt the person sent during the rewind already released the queue behind it.
-            const promptSent = Array.from(startingMessages).some(
-              (message) => message.createdBy === "user",
+          // person is still editing its prompt, so rolling it back must not send them. Any other
+          // rewind, or a prompt sent while this one ran, leaves the queue as it is.
+          const failedRunIds = freshContext.runsToRollback
+            .filter((run) => run.status === "failed")
+            .map((run) => run.id);
+          if (failedRunIds.length > 0) {
+            const { runs, turnItems } = yield* projections.getThreadRecords(
+              input.threadId,
+              ["runs", "turnItems"],
+              {
+                runStatuses: ["queued"],
+                includeLatestExecutedRun: true,
+                turnItemTypes: ["error"],
+                turnItemStatuses: ["failed"],
+                turnItemRunIds: failedRunIds,
+              },
             );
-            for (const run of promptSent ? [] : unheld) {
+            const limited = usageLimitBlockedRun(runs, turnItems, null);
+            const removesLimit = limited !== null && failedRunIds.includes(limited.id);
+            for (const run of runs) {
+              if (!removesLimit || run.status !== "queued" || run.queueHeld === true) continue;
               events.push(
                 yield* makeEvent({
                   type: "run.updated",

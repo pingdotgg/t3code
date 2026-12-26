@@ -222,6 +222,37 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect("starts a message sent now on another provider while a limited turn rewinds", () => {
+    const story = Story.make({
+      name: "queue-limit-rewind-send-now",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+    });
+    const { codex, claude } = story.providers;
+    const t1 = Thread.ref("limit-rewind-send-now");
+    return story(
+      Story.runningTurn(t1, "limited"),
+      Story.when(Thread.queue(t1, "codex follow-up")),
+      Story.when(Thread.queue(t1, "claude follow-up", { modelSelection: claudeModel })),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Usage limit reached",
+          class: "usage_limit",
+          code: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
+      Story.call(codex.rollbackThread, { threadId: t1 }),
+      Story.when(Thread.startQueued(t1, 1)),
+      Story.succeed(codex.rollbackThread),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, "claude follow-up", { provider: claude }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect("sends the queued message after the limit when the rewind fails", () => {
     const story = Story.make({
       name: "queue-limit-rewind-fails",

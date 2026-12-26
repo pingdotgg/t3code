@@ -116,6 +116,7 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
@@ -3197,9 +3198,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
+        /** The person picked this run while a rewind ran; the rewind may have held it since. */
+        readonly selectedDuringRewind?: boolean;
       },
     ) {
-      if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      if (
+        options?.selectedDuringRewind !== true &&
+        !(yield* projectionStore.canStartQueuedRun(threadId))
+      ) {
+        return;
+      }
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -3510,7 +3518,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // Wait outside the lock the rewind needs. Even if the wait fails, starting rechecks the outbox.
         yield* threadReactions.run(
           threadId,
-          effectOutbox.awaitSettled(rollback.id).pipe(
+          quiescence.waiting(effectOutbox.awaitSettled(rollback.id)).pipe(
             Effect.retry({ schedule: Schedule.exponential("100 millis"), times: 3 }),
             Effect.ignore({ log: "Warn" }),
             Effect.andThen((): Effect.Effect<void, unknown> =>
@@ -3519,7 +3527,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 Effect.suspend(() => {
                   if (rewindStarts.get(threadId) !== start) return Effect.void;
                   rewindStarts.delete(threadId);
-                  return startNextQueuedRun(threadId, options).pipe(Effect.asVoid);
+                  return startNextQueuedRun(threadId, {
+                    ...options,
+                    selectedDuringRewind: start.selected,
+                  }).pipe(Effect.asVoid);
                 }),
               ),
             ),
@@ -21064,6 +21075,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
+  const quiescence = yield* Quiescence;
   // One thread's reactions run in event order; a reaction waiting on one thread's lock must
   // not hold up another thread's.
   const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
