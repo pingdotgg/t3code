@@ -208,6 +208,8 @@ const make = Effect.gen(function* () {
       questionCursor,
       arguments: args,
       limits,
+      // An outside agent has no thread to send, and is still an agent there.
+      agentCall: true,
       ...(sender === undefined ? {} : { sender }),
       success: success as Schema.Decoder<A>,
     });

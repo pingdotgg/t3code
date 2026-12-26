@@ -927,7 +927,8 @@ it.effect("brings a repository to a linked environment, only through full access
       expect(created.structuredContent).toMatchObject(register);
       expect((yield* Ref.get(seen)).clones).toEqual([clone]);
 
-      // An outside agent has no thread here, and is still an agent; only a workflow step is not.
+      // An outside agent has no thread here, and is still an agent. A workflow step is not, and
+      // calls as every release has, with neither a thread nor the agent mark.
       yield* a.callAsClient(
         "t3_project_create",
         { environmentId: box.environmentId, ...register },
@@ -938,7 +939,6 @@ it.effect("brings a repository to a linked environment, only through full access
         tool: "t3_project_create",
         arguments: register,
         limits: { runtimeMode: "full-access", interactionMode: "default" },
-        workflowStep: true,
         success: Schema.Unknown,
       });
       expect((yield* Ref.get(seen)).projects).toMatchObject(

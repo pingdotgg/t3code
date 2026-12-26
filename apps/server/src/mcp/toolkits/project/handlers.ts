@@ -1001,7 +1001,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
           });
         const commandId = yield* newCommandId();
-        const { client } = yield* McpInvocationContext.McpInvocationContext;
+        const scope = yield* McpInvocationContext.McpInvocationContext;
         const created = yield* projects
           .create({
             ...input,
@@ -1009,7 +1009,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             commandId,
             projectId: ProjectId.make(commandId),
             // A linked workflow step names its folder by path and runs in the project at it.
-            refuseProjectWorktree: client?.workflowStep !== true,
+            refuseProjectWorktree: McpInvocationContext.calledByAgent(scope),
           })
           .pipe(Effect.mapError(projectFailure));
         return (yield* withSavedProjectSettingsAfterCreate)(created);
