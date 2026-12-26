@@ -120,10 +120,35 @@ export const TurnEnd = Schema.Union([
 ]);
 export type TurnEnd = typeof TurnEnd.Type;
 
-const readAgain = {
-  schedule: Schedule.spaced("10 seconds"),
-  while: (error: WorkflowAgentError) => error.final !== true,
-};
+// Long enough for a machine to reboot or a route to come back, so a stop does not find its turn
+// at work: past it the machine counts as lost, and the workflow can go on without it.
+const LOST_AFTER = Duration.hours(1);
+// A read of an unreachable machine fails within minutes. One that took longer had answers first.
+const HEARD_AFTER = Duration.minutes(10);
+
+/** Reads again until it succeeds, fails for good, or has only failed for `LOST_AFTER`. */
+const readUntilLost = <A>(read: Effect.Effect<A, WorkflowAgentError>) =>
+  Effect.suspend(() => {
+    let readAt = 0;
+    let failingSince: number | undefined;
+    return Effect.andThen(
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        readAt = now;
+      }),
+      read,
+    ).pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the while predicate ends it on a final error or after LOST_AFTER of failures in a row
+      Effect.retry({
+        schedule: Schedule.spaced("10 seconds"),
+        while: (error) =>
+          Effect.map(Clock.currentTimeMillis, (now) => {
+            if (now - readAt > Duration.toMillis(HEARD_AFTER)) failingSince = undefined;
+            failingSince ??= now;
+            return error.final !== true && now - failingSince < Duration.toMillis(LOST_AFTER);
+          }),
+      }),
+    );
+  });
 
 /** The turn's result, or its thread stopped when the step's time is up. */
 export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
@@ -133,18 +158,18 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
   const { turn, startedAt } = watch;
   const threadOf = { threadId: turn.threadId, environment: turn.environment };
   const resultOf = (quiet: number | undefined) =>
-    agents.result(turn, { quiet: quiet === undefined ? undefined : Duration.millis(quiet) }).pipe(
-      watch.onFailure === "pause"
-        ? Function.identity
-        : (read) =>
-            read.pipe(
-              // oxlint-disable-next-line t3code/no-unbounded-retry -- the turn may be healthy while its machine is out of reach; ends on a final error, at the step's timeout, or with the engine's scope
-              Effect.retry(readAgain),
-              Effect.catch((error) =>
-                Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
+    agents
+      .result(turn, { quiet: quiet === undefined ? undefined : Duration.millis(quiet) })
+      .pipe(
+        watch.onFailure === "pause"
+          ? Function.identity
+          : (read) =>
+              readUntilLost(read).pipe(
+                Effect.catch((error) =>
+                  Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
+                ),
               ),
-            ),
-    );
+      );
   const settled = Effect.gen(function* () {
     if (watch.timeoutMs === undefined || startedAt === undefined) {
       return yield* resultOf(watch.quietMs);

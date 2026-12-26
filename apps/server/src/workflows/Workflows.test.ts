@@ -650,7 +650,7 @@ const fakeAgents = () => {
   let threads = 0;
   let refusals = 0;
   const unreadable = new Set<string>();
-  const gone = new Set<string>();
+  const lost = new Set<string>();
   const unanswered = new Set<string>();
   const unstartable = new Set<string>();
   const turn = (key: string) => {
@@ -697,8 +697,8 @@ const fakeAgents = () => {
           if (once(unreadable)) {
             return Effect.fail(new WorkflowAgentError({ reason: "the result could not be read" }));
           }
-          if (once(gone)) {
-            return Effect.fail(new WorkflowAgentError({ reason: "the link is gone", final: true }));
+          if ([...lost].some((key) => started.turnId.endsWith(`/${key}`))) {
+            return Effect.fail(new WorkflowAgentError({ reason: "the machine is unreachable" }));
           }
           return once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended);
         }),
@@ -722,9 +722,10 @@ const fakeAgents = () => {
     unreadableResult: (key: string) => {
       unreadable.add(key);
     },
-    /** The next read of a turn with this key fails for good. */
-    goneResult: (key: string) => {
-      gone.add(key);
+    /** Every read of a turn with this key fails, until the returned call. */
+    loseResult: (key: string) => {
+      lost.add(key);
+      return () => lost.delete(key);
     },
     /** The next read of a turn with this key never answers, as one that is waited past. */
     unansweredResult: (key: string) => {
@@ -2286,6 +2287,44 @@ it.effect("honors the step deadline while a restarted agent turn is still runnin
     yield* TestClock.adjust("2 minutes");
     const end = Option.getOrUndefined(yield* Fiber.join(settling));
     expect(end && "result" in end ? end.result.ending : undefined).toBe("stopped");
+  }),
+);
+
+it.effect("a turn is given up for failures in a row, not for one outage after another", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const down = new WorkflowAgentError({ reason: "unreachable" });
+    const began = DateTime.toEpochMillis(yield* DateTime.now);
+    const minutes = Effect.map(
+      DateTime.now,
+      (now) => (DateTime.toEpochMillis(now) - began) / 60_000,
+    );
+    const agents = fakeAgents();
+    const service = WorkflowAgents.of({
+      ...agents.service,
+      // Out of reach for 40 minutes, at work in reach for two hours, and out of reach again.
+      result: () =>
+        Effect.gen(function* () {
+          reads++;
+          const at = yield* minutes;
+          if (at >= 40 && at < 160) yield* Effect.sleep("2 hours");
+          if (at < 200) return yield* down;
+          return { ending: "completed" as const, detail: "", reply: "done" };
+        }),
+    });
+    const settling = yield* settleTurn({
+      agent: {
+        step: "write",
+        turn: { threadId: "thread-1", turnId: "turn-1" },
+        owesOutput: false,
+        onFailure: "return",
+      },
+    }).pipe(Effect.provideService(WorkflowAgents, service), Effect.forkChild);
+    yield* TestClock.adjust("5 hours");
+    const end = yield* Fiber.join(settling);
+    assert.isAbove(reads, 2);
+    assert.lengthOf(agents.interrupted, 0);
+    assert.equal("result" in end ? end.result.reply : end.lost, "done");
   }),
 );
 
@@ -3901,7 +3940,7 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
         // the step, and no second turn starts beside it.
         const stopsBefore = agents.interrupted.length;
         agents.refuseStops(3);
-        agents.goneResult("first/0");
+        const machineReturns = agents.loseResult("first/0");
         const unread = yield* workflows.start(
           "fallback",
           { project: "p1" },
@@ -3912,6 +3951,7 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
         yield* agents.end(unread.runId, "second/0", { output: { head: "jkl" } });
         const gaveUp = yield* workflows.waitFor(unread.runId, status("completed", "paused"));
         assert.include(gaveUp.result as string, "its turn could not be stopped");
+        machineReturns();
 
         // One past its time whose turn cannot be stopped says so, for the workflow to weigh.
         agents.refuseStops(3);
