@@ -1304,6 +1304,7 @@ function matchSearchFields(
   } else {
     resolvedRanges = EMPTY_RANGES;
   }
+  // Filler alone does not make the name a match, so the row must be explained by another field.
   if (fillerOptional && !primaryMeaningful) resolvedRanges = EMPTY_RANGES;
   return {
     quality,

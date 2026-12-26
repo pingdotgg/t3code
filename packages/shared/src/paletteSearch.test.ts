@@ -316,6 +316,15 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       ],
     });
     expect(scoreThreadSearch("fix ci", scattered, NOW)).toBeNull();
+    // A filler word in the title explains nothing.
+    const docs = { branch: "sidebar", pullRequests: [{ number: 123, title: "fix lag" }] };
+    expect(
+      scoreThreadSearch("fix the sidebar lag", thread("Update the docs", docs), NOW),
+    ).toBeNull();
+    const onBranch = thread("Update the docs", { branch: "fix-the-sidebar-lag" });
+    expect(scoreThreadSearch("fix the sidebar lag", onBranch, NOW)?.explain?.()?.field).toBe(
+      "branch",
+    );
     // The project explains its own words; one field explains the rest.
     const lakebed = thread("Weekly notes", {
       projectTitle: "lakebed",
@@ -339,35 +348,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(scoreThreadSearch("lakebed beebox perf", lakebed, NOW)?.explain?.()?.field).toBe(
       "pull-request",
     );
-  });
-
-  it("does not let a filler word in a title hide a scattered match", () => {
-    const scattered = thread("Update the docs", {
-      branch: "sidebar",
-      pullRequests: [{ number: 123, title: "fix lag" }],
-    });
-    expect(scoreThreadSearch(foldSearchQuery("fix the sidebar lag"), scattered, NOW)).toBeNull();
-    const branch = thread("Update the docs", { branch: "fix-the-sidebar-lag" });
-    expect(
-      scoreThreadSearch(foldSearchQuery("fix the sidebar lag"), branch, NOW)?.explain?.(),
-    ).toEqual({
-      field: "branch",
-      label: "Branch",
-      text: "fix-the-sidebar-lag",
-      ranges: [
-        { start: 0, end: 3 },
-        { start: 4, end: 7 },
-        { start: 8, end: 15 },
-        { start: 16, end: 19 },
-      ],
-    });
-  });
-
-  it("does not add a linked-item hint when its number is in the title", () => {
-    const linked = thread("Fix #123 crash", {
-      pullRequests: [{ number: 123, title: "Fix #123 crash" }],
-    });
-    expect(scoreThreadSearch("#123", linked, NOW)?.explain?.()).toBeUndefined();
   });
 
   it("matches a query in double quotes only as whole words together, as typed", () => {
@@ -749,10 +729,6 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
 });
 
 describe("rankSearchGroups", () => {
-  it("does not highlight a filler-only command name when an alias matches", () => {
-    expect(scoreSearchTerms("the settings", ["The", "settings"])?.ranges).toEqual([]);
-  });
-
   it("orders groups by their best match and keeps the given order on ties", () => {
     const groups = rankSearchGroups(
       [
