@@ -41,6 +41,11 @@ import {
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
 import {
+  neutralWhenCondition,
+  whenConditionsForOperator,
+  type BooleanOperator,
+} from "@t3tools/client-runtime/keybinding-when";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -159,8 +164,6 @@ function KeybindingsSearchInput({
   );
 }
 
-type BooleanOperator = "and" | "or";
-
 function flattenWhenChildren(
   node: KeybindingWhenNode,
   operator: BooleanOperator,
@@ -212,11 +215,6 @@ function setConditionNegated(node: KeybindingWhenNode, negated: boolean): Keybin
 
 function defaultWhenCondition(): KeybindingWhenNode {
   return { type: "identifier", name: DEFAULT_WHEN_VARIABLE };
-}
-
-/** Starts a new row on the operator's neutral value, so the shortcut keeps working until a variable is picked. */
-function newWhenCondition(operator: BooleanOperator = "and"): KeybindingWhenNode {
-  return { type: "identifier", name: operator === "and" ? "true" : "false" };
 }
 
 function defaultWhenGroup(operator: BooleanOperator = "and"): KeybindingWhenNode {
@@ -497,12 +495,18 @@ function WhenExpressionNodeEditor({
 
   const setOperator = (nextOperator: BooleanOperator) => {
     if (nextOperator === operator) return;
-    const nextNode = buildWhenExpressionGroup(children, nextOperator);
+    const nextNode = buildWhenExpressionGroup(
+      whenConditionsForOperator(children, operator, nextOperator),
+      nextOperator,
+    );
     if (nextNode) onChange(nextNode);
   };
 
   const addCondition = () => {
-    const nextNode = buildWhenExpressionGroup([...children, newWhenCondition(operator)], operator);
+    const nextNode = buildWhenExpressionGroup(
+      [...children, neutralWhenCondition(operator)],
+      operator,
+    );
     if (nextNode) onChange(nextNode);
   };
 
@@ -622,10 +626,10 @@ function WhenExpressionBuilder({
 
   const addRootCondition = () => {
     if (!value) {
-      updateExpressionValue(newWhenCondition());
+      updateExpressionValue(neutralWhenCondition("and"));
       return;
     }
-    updateExpressionValue({ type: "and", left: value, right: newWhenCondition() });
+    updateExpressionValue({ type: "and", left: value, right: neutralWhenCondition("and") });
   };
 
   const addRootGroup = () => {
