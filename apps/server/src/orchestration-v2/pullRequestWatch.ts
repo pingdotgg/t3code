@@ -100,11 +100,52 @@ function preMergeFailuresDigest(body: string): string | null {
   return NodeCrypto.createHash("sha256").update(section.slice(failures)).digest("base64url");
 }
 
-function isReviewAcknowledgement(
+function isRoutineVercelUpdate(body: string): boolean {
+  if (!/^\[vc\]: #\S+\r?\n/.test(body)) return false;
+  const [, intro, ...lines] = body.split(/\r?\n/);
+  if (
+    intro !==
+    "The latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more)."
+  ) {
+    return false;
+  }
+  // One comment can mix failed deployments with a collapsed table of skipped projects.
+  let sawDeployment = false;
+  for (const line of lines) {
+    if (
+      line === "" ||
+      line === "| Project | Deployment | Actions | Updated |" ||
+      line === "| :--- | :----- | :------ | :------ |" ||
+      /^<details><summary>\d+ Skipped Deployments?<\/summary>$/.test(line) ||
+      line === "</details>" ||
+      (line.startsWith('<a href="https://vercel.com/') &&
+        line.endsWith('alt="Request Review"></picture></a>'))
+    ) {
+      continue;
+    }
+    if (!line.startsWith("| ") || !line.endsWith(" |")) return false;
+    const cells = line.slice(2, -2).split(" | ");
+    const [, deployment, actions] = cells;
+    if (
+      cells.length !== 4 ||
+      !/^!\[(Ready|Building|Skipped|Ignored)\]\(\S+\) \[\1\]\(\S+\)$/.test(deployment!) ||
+      (actions !== "" && !/^\[Preview\]\(\S+\)$/.test(actions!))
+    ) {
+      return false;
+    }
+    sawDeployment = true;
+  }
+  return sawDeployment;
+}
+
+function isRoutineBotUpdate(
   remark: PullRequestComment,
   reported: ThreadPullRequestWatch["reportedPreMergeFailures"],
 ): boolean {
   const login = botLogin(remark);
+  if (login === "vercel" && remark.kind === "issue-comment") {
+    return isRoutineVercelUpdate(remark.body);
+  }
   if (login === "chatgpt-codex-connector" && remark.kind === "issue-comment") {
     const header = remark.body.slice(0, 2_000);
     const state =
@@ -364,7 +405,7 @@ export function evaluatePullRequestWatch(
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
   const actionable = fresh.filter(
-    (remark) => !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures),
+    (remark) => !isRoutineBotUpdate(remark, watch.reportedPreMergeFailures),
   );
   for (const remark of actionable) {
     if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;

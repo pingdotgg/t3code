@@ -895,6 +895,38 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("skips routine Vercel deployments but reports a failure edited into the same table", () => {
+    const deployment = (status: string) =>
+      `| app | ![${status}](https://vercel.com/static/status/icon.svg) [${status}](https://vercel.com/app) |  | now |`;
+    const summary: PullRequestComment = {
+      ...remark(
+        "vercel",
+        "2026-10-02T12:05:00Z",
+        `[vc]: #metadata
+The latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more).
+
+| Project | Deployment | Actions | Updated |
+| :--- | :----- | :------ | :------ |
+${deployment("Ready")}
+${deployment("Skipped")}`,
+      ),
+      kind: "issue-comment",
+      path: null,
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [summary]);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.wakes, 0);
+    assert.equal(first.next.remarksThrough, summary.createdAt);
+
+    const failed = {
+      ...summary,
+      body: summary.body.replace(deployment("Ready"), deployment("Error")),
+      editedAt: "2026-10-02T12:06:00Z",
+    };
+    const report = evaluatePullRequestWatch(first.next, detail(), [failed]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [failed] }]);
+  });
+
   it("records Codex progress without waking the agent and reports findings and the edited result", () => {
     const codexSummary = (
       status: "running" | "completed",
