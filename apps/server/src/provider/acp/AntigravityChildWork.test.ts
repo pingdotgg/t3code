@@ -1,7 +1,6 @@
 import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { acpToolCallDiffPatch } from "@t3tools/provider-acp/server/adapter";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,6 +15,7 @@ import {
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
+  type AntigravityFullTranscripts,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
@@ -1256,122 +1256,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
   });
 
-  it("maps multi-edit transcript tool calls to diff entries and omits truncated or unparseable edits", () => {
-    const truncatedWriteArg =
-      '"export const a = 1;\\n\\nexport const b = \\"value\\";\\n\n<truncated 29084 bytes>';
-    const truncatedEditsArg = '[{"Target":"old","Replacement":"new"},\n<truncated 4096 bytes>';
-    const oversizedContent = JSON.stringify(`${"a".repeat(34_000)}\n`);
-    const transcript = [
-      {
-        step_index: 0,
-        source: "MODEL",
-        type: "PLANNER_RESPONSE",
-        status: "DONE",
-        tool_calls: [
-          {
-            name: "edit_file",
-            args: {
-              Path: '"/project/app.ts"',
-              Edits: JSON.stringify([
-                { Target: "const a = 1;\n", Replacement: "const a = 2;\n" },
-                { Target: "const b = 3;\n", Replacement: "const b = 4;\n" },
-              ]),
-            },
-          },
-          {
-            name: "edit_file",
-            args: {
-              Path: '"/project/app.ts"',
-              Edits: truncatedEditsArg,
-            },
-          },
-          {
-            name: "write_file",
-            args: {
-              Path: '"/project/types.ts"',
-              Content: truncatedWriteArg,
-            },
-          },
-          {
-            name: "write_file",
-            args: {
-              Path: '"/project/large.ts"',
-              Content: oversizedContent,
-            },
-          },
-        ],
-      },
-      {
-        step_index: 1,
-        source: "MODEL",
-        type: "GENERIC",
-        status: "DONE",
-        content: "Applied 2 edits (2 replacements) in /project/app.ts (+2/-2 lines).",
-      },
-      {
-        step_index: 2,
-        source: "MODEL",
-        type: "GENERIC",
-        status: "DONE",
-        content: "Applied 9 edits (9 replacements) in /project/app.ts (+27/-27 lines).",
-      },
-      {
-        step_index: 3,
-        source: "MODEL",
-        type: "GENERIC",
-        status: "DONE",
-        content: "Wrote /project/types.ts",
-      },
-      {
-        step_index: 4,
-        source: "MODEL",
-        type: "GENERIC",
-        status: "DONE",
-        content: "Wrote /project/large.ts",
-      },
-    ]
-      .map((line) => JSON.stringify(line))
-      .join("\n");
-
-    const entries = transcriptToSubagentEntries(transcript, { prompt: "edit", finalize: true });
-    const tools = entries.flatMap((entry) => (entry.kind === "tool" ? [entry.toolCall] : []));
-    expect(tools).toHaveLength(4);
-
-    expect(tools[0]?.data.content).toEqual([
-      {
-        type: "diff",
-        path: "/project/app.ts",
-        oldText: "const a = 1;\n",
-        newText: "const a = 2;\n",
-      },
-      {
-        type: "diff",
-        path: "/project/app.ts",
-        oldText: "const b = 3;\n",
-        newText: "const b = 4;\n",
-      },
-    ]);
-    const multiPatch = acpToolCallDiffPatch(tools[0]?.data.content);
-    expect(multiPatch).toContain("-const a = 1;\n+const a = 2;");
-    expect(multiPatch).toContain("-const b = 3;\n+const b = 4;");
-
-    expect(tools[1]?.data.content).toEqual([
-      { type: "diff", path: "/project/app.ts", patch: { format: "omitted" } },
-    ]);
-    expect(acpToolCallDiffPatch(tools[1]?.data.content)).toBeUndefined();
-
-    expect(tools[2]?.data.content).toEqual([
-      { type: "diff", path: "/project/types.ts", patch: { format: "omitted" } },
-    ]);
-    expect(acpToolCallDiffPatch(tools[2]?.data.content)).toBeUndefined();
-
-    expect(tools[3]?.data.content).toEqual([
-      { type: "diff", path: "/project/large.ts", newText: `${"a".repeat(34_000)}\n` },
-    ]);
-    expect(acpToolCallDiffPatch(tools[3]?.data.content)).toContain("new file mode 100644");
-  });
-
-  it.effect("recovers truncated write_file and multi-edit args from transcript_full.jsonl", () =>
+  it.effect("shows batched edits, and recovers cut ones from the full transcript as it grows", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1385,116 +1270,88 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         "logs",
       );
       yield* fs.makeDirectory(logsDir, { recursive: true });
-
-      const fullFileContent =
-        Array.from(
-          { length: 200 },
-          (_, index) => `export const line${index + 1} = ${index + 1};`,
-        ).join("\n") + "\n";
-      const fullEdits = [
-        { Target: "export const line1 = 1;\n", Replacement: "export const line1 = 100;\n" },
-        { Target: "export const line2 = 2;\n", Replacement: "export const line2 = 200;\n" },
-      ];
-
-      const compactLines = [
-        {
-          step_index: 0,
-          source: "MODEL",
-          type: "PLANNER_RESPONSE",
-          status: "DONE",
-          truncated_fields: ["tool_calls"],
-          tool_calls: [
-            {
-              name: "write_file",
-              args: {
-                Path: '"/project/generated.ts"',
-                Content: '"export const line1 = 1;\\n\n<truncated 10000 bytes>',
-              },
-            },
-            {
-              name: "edit_file",
-              args: {
-                Path: '"/project/generated.ts"',
-                Edits: '[{"Target":"export const line1 = 1;\\n",\n<truncated 3000 bytes>',
-              },
-            },
-          ],
-        },
-        {
-          step_index: 1,
-          source: "MODEL",
-          type: "GENERIC",
-          status: "DONE",
-          content: "Wrote /project/generated.ts",
-        },
-        {
-          step_index: 2,
-          source: "MODEL",
-          type: "GENERIC",
-          status: "DONE",
-          content: "Applied 2 edits (2 replacements) in /project/generated.ts (+2/-2 lines).",
-        },
-      ];
-
-      const fullLines = [
-        {
-          step_index: 0,
-          source: "MODEL",
-          type: "PLANNER_RESPONSE",
-          status: "DONE",
-          tool_calls: [
-            {
-              name: "write_file",
-              args: {
-                Path: '"/project/generated.ts"',
-                Content: JSON.stringify(fullFileContent),
-              },
-            },
-            {
-              name: "edit_file",
-              args: {
-                Path: '"/project/generated.ts"',
-                Edits: JSON.stringify(fullEdits),
-              },
-            },
-          ],
-        },
-        compactLines[1],
-        compactLines[2],
-      ];
-
+      const jsonl = (lines: ReadonlyArray<unknown>) =>
+        lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+      const planner = (step_index: number, name: string, args: Record<string, string>) => ({
+        step_index,
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        tool_calls: [{ name, args: { Path: '"/project/app.ts"', ...args } }],
+      });
+      const result = (step_index: number) => ({
+        step_index,
+        type: "GENERIC",
+        status: "DONE",
+        content: "Applied 2 edits (2 replacements) in /project/app.ts (+2/-2 lines).",
+      });
+      const edits = JSON.stringify([
+        { Target: "const a = 1;\n", Replacement: "const a = 2;\n" },
+        { Target: "const b = 3;\n", Replacement: "const b = 4;\n" },
+      ]);
+      const cutEdits = `${edits.slice(0, 20)}\n<truncated 4096 bytes>`;
+      const cutContent = '"line 1\\n\n<truncated 9000 bytes>';
+      const fullContent = Array.from({ length: 200 }, (_, index) => `line ${index + 1}\n`).join("");
       yield* fs.writeFileString(
         path.join(logsDir, "transcript.jsonl"),
-        compactLines.map((line) => JSON.stringify(line)).join("\n") + "\n",
-      );
-      yield* fs.writeFileString(
-        path.join(logsDir, "transcript_full.jsonl"),
-        fullLines.map((line) => JSON.stringify(line)).join("\n") + "\n",
+        jsonl([
+          planner(0, "edit_file", { Edits: edits }),
+          result(1),
+          planner(2, "write_file", { Content: cutContent }),
+          result(3),
+          planner(4, "edit_file", { Edits: cutEdits }),
+          result(5),
+        ]),
       );
 
-      const result = yield* readAntigravitySubagentTranscript({
+      const fullTranscripts: AntigravityFullTranscripts = new Map();
+      const poll = readAntigravitySubagentTranscript({
         profileDirectory: profile,
         rootSessionId: ROOT,
         nativeTaskId: "call_full_1",
         childSessionId: CHILD,
         launch: { title: "Writer", prompt: "Write and edit file" },
         siblings: [],
-        finalize: true,
-      });
-
-      const tools = result.entries.flatMap((entry) =>
-        entry.kind === "tool" ? [entry.toolCall] : [],
+        fullTranscripts,
+      }).pipe(
+        Effect.map(({ entries }) =>
+          entries.flatMap((entry) => (entry.kind === "tool" ? [entry.toolCall.data.content] : [])),
+        ),
       );
-      expect(tools).toHaveLength(2);
+      const omitted = [{ type: "diff", path: "/project/app.ts", patch: { format: "omitted" } }];
+      const batch = [
+        {
+          type: "diff",
+          path: "/project/app.ts",
+          oldText: "const a = 1;\n",
+          newText: "const a = 2;\n",
+        },
+        {
+          type: "diff",
+          path: "/project/app.ts",
+          oldText: "const b = 3;\n",
+          newText: "const b = 4;\n",
+        },
+      ];
+      const written = [{ type: "diff", path: "/project/app.ts", newText: fullContent }];
+      expect(yield* poll).toEqual([batch, omitted, omitted]);
 
-      const writePatch = acpToolCallDiffPatch(tools[0]?.data.content);
-      expect(writePatch).toContain("new file mode 100644");
-      expect(writePatch).toContain("+export const line1 = 1;");
-      expect(writePatch).toContain("+export const line200 = 200;");
+      const fullPath = path.join(logsDir, "transcript_full.jsonl");
+      // A line too long to index comes first, and the last step is only half written.
+      const start = jsonl([
+        planner(0, "edit_file", { Edits: edits }),
+        { step_index: 1, type: "GENERIC", content: "x".repeat(3 * 1024 * 1024) },
+        planner(2, "write_file", { Content: JSON.stringify(fullContent) }),
+      ]);
+      const rest = jsonl([planner(4, "edit_file", { Edits: edits })]);
+      yield* fs.writeFileString(fullPath, start + rest.slice(0, 40));
+      expect(yield* poll).toEqual([batch, written, omitted]);
 
-      const editPatch = acpToolCallDiffPatch(tools[1]?.data.content);
-      expect(editPatch).toContain("-export const line1 = 1;\n+export const line1 = 100;");
-      expect(editPatch).toContain("-export const line2 = 2;\n+export const line2 = 200;");
+      yield* fs.writeFileString(fullPath, start + rest);
+      expect(yield* poll).toEqual([batch, written, batch]);
+
+      // Recovered diffs are kept, so a later poll does not need the file again.
+      yield* fs.remove(fullPath);
+      expect(yield* poll).toEqual([batch, written, batch]);
     }),
   );
 
