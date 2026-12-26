@@ -156,6 +156,9 @@ export interface TimelineActions {
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
 
+/** Kept out of the row data, where a sync would change every row of the thread. */
+export const SyncingMessagesContext = createContext(false);
+
 function useActions(): TimelineActions {
   const actions = useContext(TimelineContext);
   if (actions === null) throw new Error("Timeline rows render inside TimelineContext");
@@ -189,8 +192,6 @@ export interface TimelineRow {
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
-  /** The cached entry can be out of date while the thread checks in. */
-  readonly dimmed?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -2112,9 +2113,11 @@ const UNDIMMED_STYLE = { opacity: 1 } as const;
 
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  // A message waiting to send is this device's own, so it stays clear.
+  const dimmed = useContext(SyncingMessagesContext) && !props.row.entry.pendingRecordings;
   // Always wrapped, so a sync that starts or ends does not rebuild the cell.
   return (
-    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+    <View style={dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
       <TimelineEntryContent row={props.row} />
     </View>
   );

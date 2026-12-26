@@ -30,6 +30,35 @@ export function isRunFoldLoadFailed(
   return key.length > 0 && failedAnchorsByRun.get(entry.runId) === key;
 }
 
+// Four 32 pt calls come close to the timeline's 140 pt estimate, which keeps its scroll range right.
+const CALLS_PER_ROW = 4;
+const workDetailRows = new WeakMap<ThreadFeedEntry, ReadonlyArray<ThreadFeedEntry>>();
+
+export function splitWorkDetails(entry: ThreadFeedEntry): ReadonlyArray<ThreadFeedEntry> {
+  if (
+    entry.type !== "activity-group" ||
+    !entry.id.startsWith("work-details:") ||
+    entry.activities.length <= CALLS_PER_ROW
+  ) {
+    return [entry];
+  }
+  let parts = workDetailRows.get(entry);
+  if (parts === undefined) {
+    const { activities } = entry;
+    parts = Array.from({ length: Math.ceil(activities.length / CALLS_PER_ROW) }, (_, index) => {
+      const end = (index + 1) * CALLS_PER_ROW;
+      return {
+        ...entry,
+        id: index === 0 ? entry.id : `${entry.id}:part-${index}`,
+        activities: activities.slice(index * CALLS_PER_ROW, end),
+        ...(end < activities.length ? { continuesWorkLog: true } : {}),
+      };
+    });
+    workDetailRows.set(entry, parts);
+  }
+  return parts;
+}
+
 interface LatestRun {
   readonly runId: RunId;
   readonly status: OrchestrationV2RunStatus;

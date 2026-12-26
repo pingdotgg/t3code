@@ -826,10 +826,10 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef45d025af 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..5cb755b2063670fc3fa5acd1815505d870942422 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-@@ -1,9 +1,22 @@
+@@ -1,9 +1,27 @@
  internal import Dispatch
  internal import NitroModules
 +internal import QuartzCore
@@ -845,6 +845,11 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +  func scrollToEnd(animated: Bool)
 +}
 +
++/// A view that pins the list inside it to its end. The list asks at its first rows, before the host has found it.
++public protocol EndAnchoringHost: AnyObject {
++  func pinsToEnd(_ list: AnyObject) -> Bool
++}
++
 +final class NativeListCollectionView: UICollectionView, UICollectionViewDelegateFlowLayout, EndAnchoredList {
 +  private let stackLayout = NativeListLayout()
 +  /// Set for a horizontal list only.
@@ -854,7 +859,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    private var diffableDataSource: UICollectionViewDiffableDataSource<Int, String>!
    private var anchorId: String?
    private var anchorAlignment: CGFloat = 0
-@@ -11,6 +24,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -11,6 +29,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // UIKit can request outgoing identifiers until an animated snapshot finishes.
    private var itemsById: [String: ListItemDescriptor] = [:]
    private var indices: [String: Int] = [:]
@@ -862,7 +867,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -18,34 +32,54 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -18,34 +37,54 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    private var onApplied: (any Callback<(), Void>)?
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
@@ -927,7 +932,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func setAnchorItemId(_ id: String?, alignment: CGFloat) {
-@@ -61,6 +95,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -61,6 +100,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
  
    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
      anchorId = nil
@@ -935,7 +940,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
-@@ -71,14 +106,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -71,14 +111,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
@@ -954,7 +959,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      if isHorizontal {
        extent = contentSize.width - bounds.width
        let viewport = bounds.width - insets.left - insets.right
-@@ -89,31 +124,29 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -89,31 +129,29 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
          desired = attributes.frame.minX - insets.left - shift
        }
      } else {
@@ -998,7 +1003,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
    }
  
    func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: UIEdgeInsets) -> Bool {
-@@ -123,23 +156,28 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -123,25 +161,50 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      let nextCrossAxisSize = max(0, availableSize)
      let crossAxisChanged = crossAxisSize != nextCrossAxisSize
      crossAxisSize = nextCrossAxisSize
@@ -1037,8 +1042,30 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +    }
      applyGeneration += 1
      let generation = applyGeneration
++    if case .snapshot(let target, animated: false, let renderer, let completion) = update, !crossAxisChanged, !isHorizontal,
++      onApplied == nil, reorderGesture == nil, let previous = snapshot, previous.hasSameLayout(as: target)
++    {
++      // Opens the run loop's implicit transaction. Without one, `bind`'s own transaction would be the
++      // outermost and draw a resized row before the rows below it have moved.
++      setNeedsLayout()
++      itemsById = target.itemsById
++      snapshot = target
++      cellRenderer = renderer
++      onApplied = completion
++      for (index, item) in target.items.enumerated() where item != previous.items[index] {
++        let indexPath = IndexPath(item: index, section: 0)
++        guard let cell = cellForItem(at: indexPath) as? NativeListCell else { continue }
++        bind(cell, itemId: item.id)
++        stackLayout.resizeRow(at: indexPath, to: cell.container.view.bounds.height)
++      }
++      layoutIfNeeded()
++      snapshotApplied(generation: generation)
++      return
++    }
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +212,430 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+     nativeSnapshot.appendSections([0])
+     let animated: Bool
+@@ -174,30 +237,445 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1052,6 +1079,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 -    if crossAxisChanged {
 -      flowLayout.invalidateLayout()
      }
++    if visibleCells.isEmpty, !anchorsToEnd, hostAnchorsToEnd { anchorsToEnd = true }
      diffableDataSource.apply(nativeSnapshot, animatingDifferences: animated) { [weak self] in
        self?.snapshotApplied(generation: generation)
      }
@@ -1059,6 +1087,15 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      layoutIfNeeded()
    }
  
++  private var hostAnchorsToEnd: Bool {
++    var ancestor = superview
++    while let view = ancestor {
++      if let host = view as? EndAnchoringHost { return host.pinsToEnd(self) }
++      ancestor = view.superview
++    }
++    return false
++  }
++
 +  /// A chat-style list: it opens at its end, follows new content while resting there, and keeps
 +  /// the first visible row still otherwise, including when history is prepended above it.
 +  public var anchorsToEnd = false {
@@ -1119,6 +1156,11 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
 +    updatePinnedFromScroll()
 +    if heldRow == nil { heldRow = rowToHold() }
 +    let start = isUpdating ? positionBeforeUpdate : heldPosition()
++    if anchorId != nil || isPinnedToEnd, !isHorizontal, bounds.height > 0, visibleCells.isEmpty {
++      // Otherwise UIKit first builds the rows at the top.
++      contentSize = collectionViewLayout.collectionViewContentSize
++      settle(from: nil)
++    }
 +    super.layoutSubviews()
 +    updatePinnedFromScroll()
 +    // Moving can bring in rows that measure themselves, which moves the held row again.
@@ -1479,7 +1521,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      layoutIfNeeded()
    }
  
-@@ -205,19 +643,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +683,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1506,7 +1548,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
    }
  
-@@ -227,9 +660,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +700,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1520,7 +1562,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..8b49dba1f62304a875f373786edc14ef
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +704,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +744,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -1764,6 +1806,20 @@ index 0000000000000000000000000000000000000000..37929c1078a73e2e46f08cfaf5f8ab77
 +    }
 +  }
 +}
+diff --git a/Sources/NitroUIRenderer/Components/List/NativeListSnapshot.swift b/Sources/NitroUIRenderer/Components/List/NativeListSnapshot.swift
+index 7ed3b04026f3189edeaf437ca94f3d9c697f5de5..2ff659aa3f2acad1744a178e1bd81aeee0e7cee7 100644
+--- a/Sources/NitroUIRenderer/Components/List/NativeListSnapshot.swift
++++ b/Sources/NitroUIRenderer/Components/List/NativeListSnapshot.swift
+@@ -21,4 +21,9 @@ struct NativeListSnapshot {
+     self.itemsById = itemsById
+     self.indices = indices
+   }
++
++  /// The same rows in the same order with the same fixed dimensions. Only their content may differ.
++  func hasSameLayout(as other: NativeListSnapshot) -> Bool {
++    return items.elementsEqual(other.items) { $0.id == $1.id && $0.width == $1.width && $0.height == $1.height }
++  }
+ }
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift b/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift
 index 5d76f4497f913f17a6cdc9bb960e27db8483a457..985e210388c9e4816b695920f789d56f49e0414a 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListUpdate.swift
@@ -3019,10 +3075,10 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fac67a065c 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..224c81287a5d5bd2c89d1faba2fe8fa60a9f20c3 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-@@ -1,24 +1,64 @@
+@@ -1,24 +1,67 @@
  package com.margelo.nitro.renderer
  
 +import android.animation.ValueAnimator
@@ -3032,6 +3088,8 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
 +import android.view.HapticFeedbackConstants
  import android.view.View
  import android.view.ViewGroup
++import androidx.recyclerview.widget.AdapterListUpdateCallback
++import androidx.recyclerview.widget.BatchingListUpdateCallback
 +import android.view.ViewOutlineProvider
  import androidx.recyclerview.widget.DefaultItemAnimator
  import androidx.recyclerview.widget.DiffUtil
@@ -3039,6 +3097,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
  import androidx.recyclerview.widget.LinearLayoutManager
 -import android.graphics.Color
 -import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
++import androidx.recyclerview.widget.ListUpdateCallback
  import androidx.recyclerview.widget.RecyclerView
 +import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
  import com.margelo.nitro.core.Callback
@@ -3090,7 +3149,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
    private val recyclerView = RecyclerView(shell.context)
    private val layoutManager = LinearLayoutManager(shell.context)
    private val horizontal: Boolean get() = layoutManager.orientation == RecyclerView.HORIZONTAL
-@@ -42,6 +82,8 @@ class HybridListView private constructor(
+@@ -42,6 +85,8 @@ class HybridListView private constructor(
    private var snapshotCompletion: Callback<() -> Unit>? = null
    private var snapshotGeneration = 0L
    private var appliedFrame: Frame? = null
@@ -3099,7 +3158,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
    private var contentPadding: EdgeInsets? = null
    private var appliedPaddingDensity: Double? = null
    private var appliedCrossAxisSize = 0.0
-@@ -52,21 +94,160 @@ class HybridListView private constructor(
+@@ -52,21 +97,160 @@ class HybridListView private constructor(
    private var nextCellId = 0
    private var nextItemId = 0L
    private val viewTypes = mutableMapOf<String, Int>()
@@ -3263,7 +3322,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        }
      })
      recyclerView.clipToPadding = false
-@@ -94,6 +275,122 @@ class HybridListView private constructor(
+@@ -94,6 +278,122 @@ class HybridListView private constructor(
      onScroll = callback
    }
  
@@ -3386,7 +3445,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
    /** How far the row's leading edge sits before the padded leading edge of the viewport, in pixels. */
    private fun startDistance(cell: View): Long {
      if (horizontal == false) return recyclerView.paddingTop.toLong() - cell.top
-@@ -173,7 +470,9 @@ class HybridListView private constructor(
+@@ -173,7 +473,9 @@ class HybridListView private constructor(
  
    override fun setHorizontal(horizontal: Boolean) {
      val orientation = if (horizontal) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL
@@ -3397,7 +3456,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
    }
  
    override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
-@@ -200,6 +499,8 @@ class HybridListView private constructor(
+@@ -200,6 +502,8 @@ class HybridListView private constructor(
      control.addView(recyclerView)
      shell.addView(control)
      refreshLayout = control
@@ -3406,7 +3465,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      scheduleApply()
      return control
    }
-@@ -213,6 +514,8 @@ class HybridListView private constructor(
+@@ -213,6 +517,8 @@ class HybridListView private constructor(
      shell.addView(recyclerView)
      refreshLayout = null
      refreshOffset = null
@@ -3415,7 +3474,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      scheduleApply()
    }
  
-@@ -260,6 +563,7 @@ class HybridListView private constructor(
+@@ -260,6 +566,7 @@ class HybridListView private constructor(
      require(validTop && validRight && validBottom && validLeft) {
        "List contentPadding edges must be finite and non-negative."
      }
@@ -3423,7 +3482,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -282,6 +586,7 @@ class HybridListView private constructor(
+@@ -282,6 +589,7 @@ class HybridListView private constructor(
      snapshotGeneration += 1
      pendingSnapshot = null
      snapshotCompletion = null
@@ -3431,7 +3490,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      cellRenderer = null
      anchorId = null
      anchorPosition = RecyclerView.NO_POSITION
-@@ -308,25 +613,32 @@ class HybridListView private constructor(
+@@ -308,25 +616,32 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
@@ -3473,7 +3532,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -335,24 +647,58 @@ class HybridListView private constructor(
+@@ -335,24 +650,58 @@ class HybridListView private constructor(
        val crossAxisSize = crossAxisPixels.coerceAtLeast(0.0) / density
        val crossAxisChanged = appliedCrossAxisSize != crossAxisSize
        appliedCrossAxisSize = crossAxisSize
@@ -3542,7 +3601,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +706,7 @@ class HybridListView private constructor(
+@@ -360,6 +709,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -3550,7 +3609,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        }
      } finally {
        isApplying = false
-@@ -369,6 +716,7 @@ class HybridListView private constructor(
+@@ -369,6 +719,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -3558,7 +3617,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -380,14 +728,46 @@ class HybridListView private constructor(
+@@ -380,28 +731,77 @@ class HybridListView private constructor(
      }
    }
  
@@ -3591,11 +3650,29 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
    private fun applySnapshotUpdate(snapshot: PendingSnapshot) {
      snapshotGeneration += 1
      val previous = items
+-    val previousById = previous.associateBy { it.descriptor.id }
+-    val next = snapshot.items.map { descriptor ->
+-      val previousItem = previousById[descriptor.id]
 +    val reordered = reorderedPositions
 +    reorderedPositions = IntRange.EMPTY
-     val previousById = previous.associateBy { it.descriptor.id }
-     val next = snapshot.items.map { descriptor ->
-       val previousItem = previousById[descriptor.id]
++    val incoming = snapshot.items
++    // Match the rows at both ends by position, so that only the few rows between them are diffed.
++    var head = 0
++    while (head < minOf(previous.size, incoming.size) && previous[head].descriptor.id == incoming[head].id) head++
++    var previousTail = previous.size
++    var nextTail = incoming.size
++    while (previousTail > head && nextTail > head && previous[previousTail - 1].descriptor.id == incoming[nextTail - 1].id) {
++      previousTail--
++      nextTail--
++    }
++    val previousMiddle = previous.subList(head, previousTail)
++    val previousById = previousMiddle.associateBy { it.descriptor.id }
++    val next = incoming.mapIndexed { index, descriptor ->
++      val previousItem = when {
++        index < head -> previous[index]
++        index >= nextTail -> previous[index - nextTail + previousTail]
++        else -> previousById[descriptor.id]
++      }
        val stableId = previousItem?.stableId ?: nextItemId++
 -      val viewType = viewTypes.getOrPut(descriptor.type) { viewTypes.size }
 +      val viewType = viewTypes.getOrPut(descriptor.type) {
@@ -3605,18 +3682,55 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
 +      }
        CellItem(descriptor, stableId, viewType)
      }
++    val nextMiddle = next.subList(head, nextTail)
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -401,7 +781,8 @@ class HybridListView private constructor(
+-      override fun getOldListSize(): Int = previous.size
+-      override fun getNewListSize(): Int = next.size
++      override fun getOldListSize(): Int = previousMiddle.size
++      override fun getNewListSize(): Int = nextMiddle.size
+ 
+       override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+-        return previous[oldItemPosition].descriptor.id == next[newItemPosition].descriptor.id
++        return previousMiddle[oldItemPosition].descriptor.id == nextMiddle[newItemPosition].descriptor.id
+       }
+ 
        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
-         val oldItem = previous[oldItemPosition].descriptor
-         val newItem = next[newItemPosition].descriptor
+-        val oldItem = previous[oldItemPosition].descriptor
+-        val newItem = next[newItemPosition].descriptor
 -        return oldItem.version == newItem.version && oldItemPosition == newItemPosition
++        val oldItem = previousMiddle[oldItemPosition].descriptor
++        val newItem = nextMiddle[newItemPosition].descriptor
 +        return oldItem.version == newItem.version && oldItemPosition == newItemPosition &&
-+          newItemPosition !in reordered
++          head + newItemPosition !in reordered
        }
      })
      recyclerView.itemAnimator?.endAnimations()
-@@ -428,9 +809,13 @@ class HybridListView private constructor(
+@@ -414,7 +814,23 @@ class HybridListView private constructor(
+     updateAnchorPosition()
+     cellRenderer = snapshot.renderer
+     snapshotCompletion = snapshot.onApplied
+-    difference.dispatchUpdatesTo(adapter)
++    val updates = BatchingListUpdateCallback(AdapterListUpdateCallback(adapter))
++    difference.dispatchUpdatesTo(object : ListUpdateCallback {
++      override fun onInserted(position: Int, count: Int) = updates.onInserted(head + position, count)
++      override fun onRemoved(position: Int, count: Int) = updates.onRemoved(head + position, count)
++      override fun onMoved(fromPosition: Int, toPosition: Int) = updates.onMoved(head + fromPosition, head + toPosition)
++      override fun onChanged(position: Int, count: Int, payload: Any?) = updates.onChanged(head + position, count, payload)
++    })
++    for (index in next.indices) {
++      if (index in head until nextTail) continue
++      val previousIndex = if (index < head) index else index - nextTail + previousTail
++      if (previousIndex != index || index in reordered ||
++        previous[previousIndex].descriptor.version != incoming[index].version
++      ) {
++        updates.onChanged(index, 1, null)
++      }
++    }
++    updates.dispatchLastEvent()
+   }
+ 
+   private fun completeSnapshot(generation: Long) {
+@@ -428,9 +844,13 @@ class HybridListView private constructor(
      if (isClosed) return
      isClosed = true
      onScroll = null
@@ -3630,7 +3744,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -496,6 +881,52 @@ class HybridListView private constructor(
+@@ -496,6 +916,52 @@ class HybridListView private constructor(
      val viewType: Int,
    )
  
@@ -3683,7 +3797,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
    private class TrackedRow {
      var holder: RecyclerView.ViewHolder? = null
      var itemId = RecyclerView.NO_ID
-@@ -543,9 +974,12 @@ class HybridListView private constructor(
+@@ -543,9 +1009,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -3697,7 +3811,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,12 +988,23 @@ class HybridListView private constructor(
+@@ -554,12 +1023,23 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -7174,7 +7288,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..2f71255a4fc3f6a489916569e39c147e
  
    return (
 diff --git a/src/components/List/ListDataSource.ts b/src/components/List/ListDataSource.ts
-index c0210c41232c4b871de2790962d33c992b029f58..9eaa2f0b43dc355d6b2aa41d4d57016b7be57e73 100644
+index c0210c41232c4b871de2790962d33c992b029f58..e14d63d41bd60f6069adcd9f417c1ba60f95ff4a 100644
 --- a/src/components/List/ListDataSource.ts
 +++ b/src/components/List/ListDataSource.ts
 @@ -14,6 +14,10 @@ export type ListItem<
@@ -7197,7 +7311,31 @@ index c0210c41232c4b871de2790962d33c992b029f58..9eaa2f0b43dc355d6b2aa41d4d57016b
     */
    isContentEqualByType?: {
      [Type in keyof Types & string]?: (
-@@ -265,6 +269,7 @@ export class ListDataSource<Types> {
+@@ -112,12 +116,22 @@ export class ListDataSource<Types> {
+     const identities = new Set<string>()
+     const entries: ListDataSourceEntry<Types>[] = []
+     let nextVersion = this.nextVersion
++    let index = 0
+     for (const item of items) {
+-      const id = this.validateItem(item)
++      const retained = this.snapshot.entries[index]
++      index += 1
++      // The same item object at the same index is unchanged, so keep its entry without building its id again.
++      const isRetained = retained !== undefined && retained.item === item &&
++        this.config.isContentEqualByType?.[item.type] !== undefined
++      const id = isRetained ? retained.id : this.validateItem(item)
+       if (identities.has(id)) {
+         throw new Error(`ListDataSource contains a duplicate type and key: ${id}.`)
+       }
+       identities.add(id)
++      if (isRetained) {
++        entries.push(retained)
++        continue
++      }
+       const existing = previous?.get(id)
+       let version: number
+       if (existing !== undefined && this.isContentEqual(existing.item, item)) {
+@@ -265,6 +279,7 @@ export class ListDataSource<Types> {
      if (oldItem.type !== newItem.type || oldItem.width !== newItem.width || oldItem.height !== newItem.height) {
        return false
      }

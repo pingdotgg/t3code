@@ -25,7 +25,6 @@ import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
-import { nodesKeepAttempts } from "./attemptNodes.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
@@ -62,6 +61,7 @@ import { resolveT3McpToolPresentation } from "@t3tools/shared/t3McpToolPresentat
 import {
   type EnvironmentId,
   type MessageId,
+  type NodeId,
   type RunAttemptId,
   type ScheduledTaskId,
   type TurnItemId,
@@ -432,15 +432,38 @@ export function workEntryRowLabel(
 
 type ThreadFeedActivityGroup = Extract<ThreadFeedEntry, { readonly type: "activity-group" }>;
 
-// Immutable source rows let retained history keep its identities while the active item streams.
+interface ProjectedRowEntries {
+  readonly row: ThreadHistoryRow;
+  readonly attemptId: RunAttemptId | null;
+  readonly locale: string | undefined;
+  readonly entries: ReadonlyArray<RawThreadFeedEntry>;
+}
+
+// Loading or removing rows renumbers the ones after them. Nothing in the feed reads a row's
+// `position`, so its entries outlive the copy and can hold an older position.
 const projectedEntriesCache = new WeakMap<
-  OrchestrationV2ProjectedTurnItem,
-  {
-    readonly attemptId: RunAttemptId | null;
-    readonly locale: string | undefined;
-    readonly entries: ReadonlyArray<RawThreadFeedEntry>;
-  }
+  OrchestrationV2TurnItem,
+  ReadonlyArray<ProjectedRowEntries>
 >();
+
+function sameRowApartFromPosition(left: ThreadHistoryRow, right: ThreadHistoryRow): boolean {
+  return (
+    left.item === right.item &&
+    left.visibility === right.visibility &&
+    left.sourceThreadId === right.sourceThreadId &&
+    left.sourceItemId === right.sourceItemId &&
+    left.workAnchorId === right.workAnchorId
+  );
+}
+
+function cacheProjectedEntries(next: ProjectedRowEntries): void {
+  const { item } = next.row;
+  const others = projectedEntriesCache
+    .get(item)
+    ?.filter((cached) => !sameRowApartFromPosition(cached.row, next.row));
+  projectedEntriesCache.set(item, others ? [...others, next] : [next]);
+}
+
 const localMessageEntriesCache = new WeakMap<
   LocalThreadMessage,
   Extract<RawThreadFeedEntry, { readonly type: "message" }>
@@ -449,8 +472,7 @@ const activityGroupsCache = new WeakMap<ThreadFeedActivity, ThreadFeedActivityGr
 const presentedActivityGroupsCache = new WeakMap<
   ThreadFeedActivityGroup,
   {
-    readonly activeRunId: RunId | null;
-    readonly isWorking: boolean;
+    readonly isLive: boolean;
     readonly activeTail: boolean;
     readonly failedRun: boolean;
     readonly windowsHost: boolean;
@@ -1451,22 +1473,40 @@ export function failedFeedRunIds(
   ) {
     return cached.failedRunIds;
   }
-  const failed = new Set<RunId>();
-  if (latestRun?.status === "failed") failed.add(latestRun.runId);
+  const failed: RunId[] = latestRun?.status === "failed" ? [latestRun.runId] : [];
   for (const entry of feed) {
-    if (entry.type !== "activity-group") continue;
-    for (const activity of entry.activities) {
-      const item = activity.projectedItem.item;
-      if (
-        item.type === "error" &&
-        item.status === "failed" &&
-        item.parentItemId === null &&
-        item.runId !== null
-      )
-        failed.add(item.runId);
-    }
+    if (entry.type === "activity-group") failed.push(...factsOfActivityGroup(entry).failedRunIds);
   }
-  return failed;
+  return new Set(failed);
+}
+
+const activityGroupFacts = new WeakMap<
+  ThreadFeedActivityGroup,
+  {
+    readonly failedRunIds: ReadonlyArray<RunId>;
+    readonly deferredWorkItemIds: ReadonlyArray<string>;
+  }
+>();
+
+function factsOfActivityGroup(entry: ThreadFeedActivityGroup) {
+  const cached = activityGroupFacts.get(entry);
+  if (cached) return cached;
+  const failedRunIds: RunId[] = [];
+  const deferredWorkItemIds: string[] = [];
+  for (const { projectedItem } of entry.activities) {
+    const { item } = projectedItem;
+    if (
+      item.type === "error" &&
+      item.status === "failed" &&
+      item.parentItemId === null &&
+      item.runId !== null
+    )
+      failedRunIds.push(item.runId);
+    if (item.deferredWork) deferredWorkItemIds.push(String(projectedItem.sourceItemId));
+  }
+  const facts = { failedRunIds, deferredWorkItemIds };
+  activityGroupFacts.set(entry, facts);
+  return facts;
 }
 
 export function threadFeedEntryMatchesSource(
@@ -1713,10 +1753,11 @@ function feedRunGroupIsStreaming(group: FeedRunGroup): boolean {
  */
 function deriveFeedFoldRetainedAssistantIds(
   groupsByRunId: ReadonlyMap<RunId, FeedRunGroup>,
+  unfoldedRunId: RunId | null,
 ): ReadonlySet<string> {
   const retained = new Set<string>();
-  for (const group of groupsByRunId.values()) {
-    if (feedRunGroupIsStreaming(group)) continue;
+  for (const [runId, group] of groupsByRunId) {
+    if (runId === unfoldedRunId || feedRunGroupIsStreaming(group)) continue;
     const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
     const wakeIndexes = new Set(group.wakeSegments.map((segment) => segment.startIndex));
     const replies: TurnFoldReplyEntry[] = [];
@@ -1786,6 +1827,7 @@ function deriveThreadFeedRunFolds(
   const activeRunId = unsettledRunId(latestRun);
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
   for (const [runId, group] of groupsByRunId) {
+    if (runId === activeRunId) continue;
     const hasItem = (matches: (item: OrchestrationV2TurnItem) => boolean) =>
       group.entries.some(
         (entry) =>
@@ -1794,7 +1836,6 @@ function deriveThreadFeedRunFolds(
       );
     const stopped = hasItem((item) => item.type === "run_interrupt_result");
     if (
-      runId === activeRunId ||
       (runlessWorkActive && runId === runlessKey) ||
       // A stopped run stays itemized only until a newer run starts.
       (stopped && (latestRun === null || latestRun.runId === runId)) ||
@@ -1923,13 +1964,7 @@ function deriveThreadFeedRunFolds(
       if (!firstHiddenEntry || !hidesNonCompactionWork(segment.entries)) continue;
       const lastHiddenEntry = segment.entries.findLast((entry) => hiddenEntryIds.has(entry.id));
       const deferredWorkItemIds = segment.entries.flatMap((entry) =>
-        entry.type === "activity-group"
-          ? entry.activities.flatMap((activity) =>
-              activity.projectedItem.item.deferredWork
-                ? [String(activity.projectedItem.sourceItemId)]
-                : [],
-            )
-          : [],
+        entry.type === "activity-group" ? factsOfActivityGroup(entry).deferredWorkItemIds : [],
       );
       foldsByAnchorId.set(firstHiddenEntry.id, {
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
@@ -1955,9 +1990,7 @@ function deriveThreadFeedRunFolds(
       earlierWork.get(owner)?.add(entry.id);
       continue;
     }
-    const deferredWorkItemIds = entry.activities.flatMap((activity) =>
-      activity.projectedItem.item.deferredWork ? [String(activity.projectedItem.sourceItemId)] : [],
-    );
+    const { deferredWorkItemIds } = factsOfActivityGroup(entry);
     if (!owner && deferredWorkItemIds.length === 0) continue;
     const hiddenEntryIds = new Set([entry.id]);
     if (owner) earlierWork.set(owner, hiddenEntryIds);
@@ -2006,20 +2039,29 @@ function settleSupersededReasoning(
   return settled;
 }
 
+interface ThreadFeedSegment {
+  readonly start: number;
+  readonly end: number;
+  readonly keys: ReadonlySet<string>;
+  readonly failedRunIds: ReadonlyArray<RunId>;
+  /** Activities without a run count as live whenever work runs outside a run. */
+  readonly hasRunlessActivity: boolean;
+  presented: {
+    readonly latestRun: ThreadFeedLatestRun | null;
+    readonly liveness: string;
+    readonly cutOffRun: CutOffRun | undefined;
+    readonly rows: ReadonlyArray<ThreadFeedEntry>;
+    readonly secrets: ReadonlyArray<ThreadFeedEntry>;
+  } | null;
+}
+
 interface ThreadFeedPresentationBuild {
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   readonly latestRun: ThreadFeedLatestRun | null;
-  readonly expandedRunIds: ReadonlySet<RunId>;
-  readonly expandedWorkGroupIds: ReadonlySet<string>;
-  readonly activeWorkStartedAt: string | null;
-  readonly runlessWorkActive: boolean;
   readonly display: ThreadFeedDisplay;
   readonly locale: string | undefined;
-  readonly rows: ReadonlyArray<ThreadFeedEntry>;
-  /** Feed entry `entry` is a user message whose rows start at `rowsLength`. */
-  readonly restarts: ReadonlyArray<{ readonly entry: number; readonly rowsLength: number }>;
-  /** Where each run's entries begin, so a reused prefix never shares a run with the rest. */
-  readonly firstEntryByRun: ReadonlyMap<RunId, number>;
+  readonly segments: ReadonlyArray<ThreadFeedSegment>;
+  readonly segmentByKey: Map<string, number>;
   readonly failedRunIds: ReadonlySet<RunId>;
 }
 
@@ -2068,56 +2110,123 @@ function isUserMessageEntry(entry: ThreadFeedEntry | undefined): boolean {
   return entry?.type === "message" && entry.message.role === "user";
 }
 
+/** Leaves out `cutOffRun`, which only its own segment depends on. */
+function displaysEqual(left: ThreadFeedDisplay, right: ThreadFeedDisplay): boolean {
+  return (
+    left.toolCallVisibility === right.toolCallVisibility &&
+    left.revealedMessageId === right.revealedMessageId &&
+    left.windowsHost === right.windowsHost &&
+    left.hasSubagents === right.hasSubagents &&
+    left.environmentId === right.environmentId &&
+    left.childThreadInputs === right.childThreadInputs
+  );
+}
+
+function feedEntrySegmentKeys(entry: ThreadFeedEntry): ReadonlyArray<string> {
+  const runId = feedEntryRunId(entry);
+  const anchorId =
+    entry.type === "activity-group" ? entry.activities[0]?.projectedItem.workAnchorId : undefined;
+  if (anchorId === undefined) return runId === null ? [] : [runId];
+  return runId === null ? [`anchor:${anchorId}`] : [runId, `anchor:${anchorId}`];
+}
+
+/** A `/compact` prompt can be hidden and a steer continues the work above it. */
+function startsSegment(entry: ThreadFeedEntry): boolean {
+  return (
+    entry.type === "message" &&
+    startsNewTurn(entry.message) &&
+    !isCompactionCommandMessage(entry.message)
+  );
+}
+
 /**
- * A user message starts every fold and is never hidden or grouped, so the
- * rows before it depend only on the entries before it, their runs, and the
- * shared inputs. Returns the user message entry to restart from, or null to
- * present the whole feed.
+ * A prompt starts every fold and is never hidden or grouped, so when no run
+ * crosses it, the rows on each side depend only on the entries on that side.
  */
-function presentationRestart(
+function segmentFeed(
   previous: ThreadFeedPresentationBuild | null,
   feed: ReadonlyArray<ThreadFeedEntry>,
-  latestRun: ThreadFeedLatestRun | null,
+): Pick<ThreadFeedPresentationBuild, "segments" | "segmentByKey"> {
+  let kept = 0;
+  if (previous !== null) {
+    const unchanged = Math.min(firstChangedIndex(previous.feed, feed), feed.length);
+    kept = previous.segments.length;
+    while (kept > 0 && previous.segments[kept - 1]!.end > unchanged) kept -= 1;
+    const next = feed[previous.segments[kept - 1]?.end ?? 0];
+    if (kept > 0 && next !== undefined && !startsSegment(next)) kept -= 1;
+    for (let index = previous.segments[kept - 1]?.end ?? 0; index < feed.length; index += 1) {
+      for (const key of feedEntrySegmentKeys(feed[index]!)) {
+        kept = Math.min(kept, previous.segmentByKey.get(key) ?? kept);
+      }
+    }
+  }
+  const segments = previous === null ? [] : previous.segments.slice(0, kept);
+  const segmentByKey = new Map<string, number>();
+  segments.forEach((segment, index) => {
+    for (const key of segment.keys) segmentByKey.set(key, index);
+  });
+  const replaced = new Map(
+    previous?.segments.slice(kept).map((segment) => [previous.feed[segment.start], segment]),
+  );
+  let start = segments.at(-1)?.end ?? 0;
+  const lastEntryByKey = new Map<string, number>();
+  for (let index = start; index < feed.length; index += 1) {
+    for (const key of feedEntrySegmentKeys(feed[index]!)) lastEntryByKey.set(key, index);
+  }
+  let keys = new Set<string>();
+  let failedRunIds: RunId[] = [];
+  let hasRunlessActivity = false;
+  let reach = start;
+  for (let index = start; index < feed.length; index += 1) {
+    const entry = feed[index]!;
+    for (const key of feedEntrySegmentKeys(entry)) {
+      keys.add(key);
+      segmentByKey.set(key, segments.length);
+      reach = Math.max(reach, lastEntryByKey.get(key)!);
+    }
+    if (entry.type === "activity-group") {
+      hasRunlessActivity ||= entry.runId === null;
+      failedRunIds.push(...factsOfActivityGroup(entry).failedRunIds);
+    }
+    const next = feed[index + 1];
+    if (next !== undefined && (reach > index || !startsSegment(next))) continue;
+    const end = index + 1;
+    const old = replaced.get(feed[start]);
+    let unchanged = old !== undefined && old.end - old.start === end - start;
+    for (let offset = 0; unchanged && offset < end - start; offset += 1) {
+      unchanged = previous!.feed[old!.start + offset] === feed[start + offset];
+    }
+    segments.push({
+      start,
+      end,
+      keys,
+      failedRunIds,
+      hasRunlessActivity,
+      presented: unchanged ? old!.presented : null,
+    });
+    start = index + 1;
+    keys = new Set();
+    failedRunIds = [];
+    hasRunlessActivity = false;
+  }
+  return { segments, segmentByKey };
+}
+
+function disclosuresMatch(
+  rows: ReadonlyArray<ThreadFeedEntry>,
   expandedRunIds: ReadonlySet<RunId>,
   expandedWorkGroupIds: ReadonlySet<string>,
-  activeWorkStartedAt: string | null,
-  runlessWorkActive: boolean,
-  display: ThreadFeedDisplay,
-  locale: string | undefined,
-): { readonly entry: number; readonly rowsLength: number; readonly index: number } | null {
-  if (
-    previous === null ||
-    previous.locale !== locale ||
-    !latestRunsEqual(previous.latestRun, latestRun) ||
-    previous.activeWorkStartedAt !== activeWorkStartedAt ||
-    previous.runlessWorkActive !== runlessWorkActive ||
-    previous.display.toolCallVisibility !== display.toolCallVisibility ||
-    previous.display.revealedMessageId !== display.revealedMessageId ||
-    previous.display.windowsHost !== display.windowsHost ||
-    previous.display.cutOffRun !== display.cutOffRun ||
-    previous.display.hasSubagents !== display.hasSubagents ||
-    previous.display.environmentId !== display.environmentId ||
-    previous.display.childThreadInputs !== display.childThreadInputs ||
-    !setsEqual(previous.expandedRunIds, expandedRunIds) ||
-    !setsEqual(previous.expandedWorkGroupIds, expandedWorkGroupIds)
-  ) {
-    return null;
-  }
-  const firstChanged = firstChangedIndex(previous.feed, feed);
-  let index = previous.restarts.length - 1;
-  while (index >= 0 && previous.restarts[index]!.entry > firstChanged) index -= 1;
-  const restart = previous.restarts[index];
-  if (restart === undefined || !isUserMessageEntry(feed[restart.entry])) return null;
-  for (let entryIndex = restart.entry; entryIndex < feed.length; entryIndex += 1) {
-    const runId = feedEntryRunId(feed[entryIndex]!);
-    const firstEntry = runId === null ? undefined : previous.firstEntryByRun.get(runId);
-    if (firstEntry !== undefined && firstEntry < restart.entry) return null;
-  }
-  // The reused rows hold the live run's fold, which a rebuilt tail would add again.
-  const liveRunId = unsettledRunId(latestRun);
-  const liveRunStart = liveRunId === null ? undefined : previous.firstEntryByRun.get(liveRunId);
-  if (liveRunStart !== undefined && liveRunStart < restart.entry) return null;
-  return { ...restart, index };
+): boolean {
+  return rows.every((row) => {
+    if (row.type === "run-fold") return expandedRunIds.has(row.runId) === row.expanded;
+    const toggle =
+      row.type === "work-toggle"
+        ? row
+        : row.type === "activity-group"
+          ? row.agentToggle
+          : undefined;
+    return toggle === undefined || expandedWorkGroupIds.has(toggle.groupId) === toggle.expanded;
+  });
 }
 
 const visibleActivityGroups = new WeakMap<
@@ -2228,7 +2337,6 @@ function startsResponse(feed: ReadonlyArray<ThreadFeedEntry>, index: number): bo
 
 function zenAnswerMessageIds(
   feed: ReadonlyArray<ThreadFeedEntry>,
-  start: number,
   answering: boolean,
   answeringRunId: RunId | null,
   foldRetainedAssistantIds: ReadonlySet<string>,
@@ -2239,8 +2347,8 @@ function zenAnswerMessageIds(
   let userMessages = 0;
   let awaitingReply = false;
   let candidate: MessageId | null = null;
-  let answeringFrom = answering ? start : feed.length;
-  for (let index = start; index < feed.length; index += 1) {
+  let answeringFrom = answering ? 0 : feed.length;
+  for (let index = 0; index < feed.length; index += 1) {
     const entry = feed[index]!;
     if (
       entry.type === "activity-group" &&
@@ -2429,35 +2537,122 @@ export function deriveThreadFeedPresentation(
   resolve: M = mSource,
   locale?: string,
 ): ThreadFeedEntry[] {
+  const source = feed;
   const pendingStart =
     feed.findLastIndex((entry) => entry.type !== "message" || !isPendingSteer(entry.message)) + 1;
   const pendingSteers = pendingStart < feed.length ? feed.slice(pendingStart) : [];
   if (pendingSteers.length > 0) feed = feed.slice(0, pendingStart);
-  const previous = cache?.presentation ?? null;
-  const restart = presentationRestart(
-    previous,
-    feed,
+  const cached = cache?.presentation ?? null;
+  const previous =
+    cached !== null && cached.locale === locale && displaysEqual(cached.display, display)
+      ? cached
+      : null;
+  const { segments, segmentByKey } = segmentFeed(previous, feed);
+  const failedRunIds = new Set(segments.flatMap((segment) => segment.failedRunIds));
+  if (latestRun?.status === "failed") failedRunIds.add(latestRun.runId);
+  const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
+  const activeRunId = unsettledRunId(latestRun);
+  const shared = {
     latestRun,
     expandedRunIds,
     expandedWorkGroupIds,
     activeWorkStartedAt,
-    runlessWorkActive,
     display,
+    resolve,
     locale,
-  );
-  const start = restart?.entry ?? 0;
-  const result: ThreadFeedEntry[] =
-    restart === null ? [] : previous!.rows.slice(0, restart.rowsLength);
-  const restarts = restart === null ? [] : previous!.restarts.slice(0, restart.index);
-  const firstEntryByRun = new Map<RunId, number>();
-  if (restart !== null) {
-    for (const [runId, entry] of previous!.firstEntryByRun) {
-      if (entry < start) firstEntryByRun.set(runId, entry);
-    }
+    failedRunIds,
+  };
+  // Live rows look at everything from the working prompt to the end of the feed.
+  let liveSegment = segments.length - 1;
+  if (activeRunId !== null) {
+    liveSegment = Math.min(liveSegment, segmentByKey.get(activeRunId) ?? liveSegment);
+  } else if (runlessWorkActive) {
+    const prompt = feed.findLastIndex(
+      (entry) => isUserMessageEntry(entry) && feedEntryRunId(entry) === null,
+    );
+    while (prompt >= 0 && segments[liveSegment]!.start > prompt) liveSegment -= 1;
   }
+  const result: ThreadFeedEntry[] = [];
   const pendingSecrets: ThreadFeedEntry[] = [];
-  const tailStart = result.length;
-  const lastEntryByRun = new Map<RunId, number>();
+  for (let index = 0; index < liveSegment; index += 1) {
+    const segment = segments[index]!;
+    const segmentRun = latestRun !== null && segment.keys.has(latestRun.runId) ? latestRun : null;
+    const runlessActive = segment.hasRunlessActivity && activeRunId === null;
+    const liveness = `${latestRun !== null}:${runlessActive}:${runlessActive && isWorking}`;
+    const cutOffRun =
+      display.cutOffRun && segment.keys.has(display.cutOffRun.id) ? display.cutOffRun : undefined;
+    if (
+      segment.presented === null ||
+      segment.presented.liveness !== liveness ||
+      segment.presented.cutOffRun !== cutOffRun ||
+      !latestRunsEqual(segment.presented.latestRun, segmentRun) ||
+      !disclosuresMatch(segment.presented.rows, expandedRunIds, expandedWorkGroupIds)
+    ) {
+      const rows: ThreadFeedEntry[] = [];
+      const secrets = presentFeedSegment(
+        rows,
+        feed.slice(segment.start, segment.end),
+        false,
+        false,
+        shared,
+      );
+      segment.presented = { latestRun: segmentRun, liveness, cutOffRun, rows, secrets };
+    }
+    for (const row of segment.presented.rows) result.push(row);
+    pendingSecrets.push(...segment.presented.secrets);
+  }
+  const liveStart = segments[liveSegment]?.start ?? 0;
+  pendingSecrets.push(
+    ...presentFeedSegment(
+      result,
+      liveStart === 0 ? feed : feed.slice(liveStart),
+      true,
+      runlessWorkActive,
+      shared,
+    ),
+  );
+  result.push(...pendingSecrets, ...pendingSteers);
+  if (cache) {
+    cache.presentation = {
+      feed: source,
+      latestRun,
+      display,
+      locale,
+      segments,
+      segmentByKey,
+      failedRunIds,
+    };
+  }
+  return result;
+}
+
+function presentFeedSegment(
+  result: ThreadFeedEntry[],
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  isLast: boolean,
+  runlessWorkActive: boolean,
+  {
+    latestRun,
+    expandedRunIds,
+    expandedWorkGroupIds,
+    activeWorkStartedAt,
+    display,
+    resolve,
+    locale,
+    failedRunIds,
+  }: {
+    readonly latestRun: ThreadFeedLatestRun | null;
+    readonly expandedRunIds: ReadonlySet<RunId>;
+    readonly expandedWorkGroupIds: ReadonlySet<string>;
+    readonly activeWorkStartedAt: string | null;
+    readonly display: ThreadFeedDisplay;
+    readonly resolve: M;
+    readonly locale: string | undefined;
+    readonly failedRunIds: ReadonlySet<RunId>;
+  },
+): ReadonlyArray<ThreadFeedEntry> {
+  const segmentStart = result.length;
+  const pendingSecrets: ThreadFeedEntry[] = [];
 
   const retainedFeed: Array<
     Exclude<
@@ -2465,27 +2660,23 @@ export function deriveThreadFeedPresentation(
       { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
     >
   > = [];
-  const retainedFeedIndices: number[] = [];
   const { toolCallVisibility, revealedMessageId } = display;
   const windowsHost = display.windowsHost ?? false;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
-  const failedRunIds = failedFeedRunIds(feed, latestRun);
   const zen = toolCallVisibility === "zen";
-  const answering = isWorking && latestRun?.turnEnded !== true;
+  const answering = isLast && isWorking && latestRun?.turnEnded !== true;
   const { groupsByRunId, runlessKey } = groupFeedEntriesByRun(
-    start === 0 ? feed : feed.slice(start),
+    feed,
     separateSubagentWakeRunIds(latestRun),
   );
-  const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(groupsByRunId);
+  const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(
+    groupsByRunId,
+    // Hidden tools can regroup a wake below, so only a full feed knows what never folds.
+    toolCallVisibility === "showAll" ? activeRunId : null,
+  );
   const zenAnswerIds = zen
-    ? zenAnswerMessageIds(
-        feed,
-        start,
-        answering,
-        answering ? activeRunId : null,
-        foldRetainedAssistantIds,
-      )
+    ? zenAnswerMessageIds(feed, answering, answering ? activeRunId : null, foldRetainedAssistantIds)
     : null;
   const trailingActivityGroupIds = new Set<string>();
   for (const [runId, group] of groupsByRunId) {
@@ -2507,8 +2698,7 @@ export function deriveThreadFeedPresentation(
       }
     }
   }
-  for (let index = start; index < feed.length; index += 1) {
-    let entry = feed[index]!;
+  for (let entry of feed) {
     if (
       entry.type === "run-fold" ||
       entry.type === "work-toggle" ||
@@ -2516,11 +2706,6 @@ export function deriveThreadFeedPresentation(
       entry.type === "viewed-images"
     )
       continue;
-    const runId = feedEntryRunId(entry);
-    if (runId !== null) {
-      if (!firstEntryByRun.has(runId)) firstEntryByRun.set(runId, index);
-      lastEntryByRun.set(runId, index);
-    }
     if (
       entry.type === "activity-group" &&
       toolCallVisibility !== "showAll" &&
@@ -2539,27 +2724,20 @@ export function deriveThreadFeedPresentation(
       continue;
     }
     retainedFeed.push(entry);
-    retainedFeedIndices.push(index);
   }
   const sourceFeed: typeof retainedFeed = [];
-  const sourceFeedIndices: number[] = [];
   for (let index = 0; index < retainedFeed.length; index += 1) {
     const entry = settleSupersededReasoning(
       retainedFeed[index]!,
-      index === retainedFeed.length - 1,
+      isLast && index === retainedFeed.length - 1,
     );
-    const feedIndex = retainedFeedIndices[index]!;
     if (entry.type === "activity-group" && trailingActivityGroupIds.has(entry.id)) {
-      for (const group of splitTrailingActivityGroup(entry)) {
-        sourceFeed.push(group);
-        sourceFeedIndices.push(feedIndex);
-      }
+      for (const group of splitTrailingActivityGroup(entry)) sourceFeed.push(group);
     } else {
       sourceFeed.push(entry);
-      sourceFeedIndices.push(feedIndex);
     }
   }
-  const activeTailGroup = sourceFeed.at(-1);
+  const activeTailGroup = isLast ? sourceFeed.at(-1) : undefined;
   // A bare `/compact` turn is the compaction itself: its compaction row stands in for the prompt
   // and the live activity row. An answered "compact before continuing?" question folds into the
   // compaction it asked for.
@@ -2607,6 +2785,7 @@ export function deriveThreadFeedPresentation(
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
   let liveFold =
+    isLast &&
     !zen &&
     isWorking &&
     activeWorkStartedAt !== null &&
@@ -2661,9 +2840,7 @@ export function deriveThreadFeedPresentation(
     liveFold !== null &&
     activeRunId !== null &&
     !sourceFeed.some((entry) => isUserMessageEntry(entry) && feedEntryRunId(entry) === activeRunId);
-  for (let sourceIndex = 0; sourceIndex < sourceFeed.length; sourceIndex += 1) {
-    const entry = sourceFeed[sourceIndex]!;
-    const feedIndex = sourceFeedIndices[sourceIndex]!;
+  for (const entry of sourceFeed) {
     if (liveFold !== null && !liveFoldPlaced && feedEntryRunId(entry) === activeRunId) {
       if (isUserMessageEntry(entry)) {
         liveFoldReady = activeRunId !== null || entry === runlessPrompt;
@@ -2675,9 +2852,6 @@ export function deriveThreadFeedPresentation(
         result.push(liveFold);
         liveFoldPlaced = true;
       }
-    }
-    if (isUserMessageEntry(entry) && pendingSecrets.length === 0) {
-      restarts.push({ entry: feedIndex, rowsLength: result.length });
     }
     const isActiveTailGroup =
       isWorking &&
@@ -2819,6 +2993,7 @@ export function deriveThreadFeedPresentation(
     latestRow.message.role === "assistant" &&
     latestRow.message.streaming;
   if (
+    isLast &&
     isWorking &&
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
@@ -2861,7 +3036,11 @@ export function deriveThreadFeedPresentation(
     }
   }
   // Zen and pruned histories can have an agent family without a visible work fold.
-  if (display.hasSubagents && !result.some((row) => row.type === "run-fold" && row.agents)) {
+  if (
+    isLast &&
+    display.hasSubagents &&
+    !result.some((row) => row.type === "run-fold" && row.agents)
+  ) {
     const last = result.at(-1);
     const runId = RunId.make("runless:agents");
     result.push({
@@ -2874,9 +3053,7 @@ export function deriveThreadFeedPresentation(
       expanded: false,
     });
   }
-  result.push(...pendingSecrets, ...pendingSteers);
-  // Reused rows are final: the user message after them never continues a work log.
-  for (let index = tailStart; index < result.length; index += 1) {
+  for (let index = segmentStart; index < result.length; index += 1) {
     const row = result[index]!;
     if (!isWorkLogFeedRow(row) || !isWorkLogFeedRow(result[index + 1])) continue;
     let continued = continuedWorkLogRows.get(row);
@@ -2886,43 +3063,7 @@ export function deriveThreadFeedPresentation(
     }
     result[index] = continued;
   }
-  // A run that crosses a user message made the rows before it from entries
-  // after it, so a later build cannot restart there even once those entries
-  // are gone. Only runs of this build's own entries can cross its restarts.
-  const crossings = Array.from({ length: feed.length - start + 1 }, () => 0);
-  for (const [runId, last] of lastEntryByRun) {
-    const first = firstEntryByRun.get(runId)!;
-    if (first >= last) continue;
-    crossings[first - start + 1]! += 1;
-    crossings[last - start + 1]! -= 1;
-  }
-  let crossingRuns = 0;
-  let crossingIndex = 0;
-  const cleanRestarts = restarts.filter((candidate) => {
-    if (candidate.entry < start) return true;
-    while (crossingIndex <= candidate.entry - start) {
-      crossingRuns += crossings[crossingIndex]!;
-      crossingIndex += 1;
-    }
-    return crossingRuns === 0;
-  });
-  if (cache) {
-    cache.presentation = {
-      feed,
-      latestRun,
-      expandedRunIds,
-      expandedWorkGroupIds,
-      activeWorkStartedAt,
-      runlessWorkActive,
-      display,
-      locale,
-      rows: result,
-      restarts: cleanRestarts,
-      firstEntryByRun,
-      failedRunIds,
-    };
-  }
-  return result;
+  return pendingSecrets;
 }
 
 const continuedWorkLogRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();
@@ -3045,6 +3186,8 @@ function appendPresentedFeedEntry(
     result.push(entry);
     return;
   }
+  const isLive = isWorking && entry.runId === activeRunId;
+  let cached = presentedActivityGroupsCache.get(entry);
   const singleActivity = entry.activities.length === 1 ? entry.activities[0] : undefined;
   if (isContextCompactionActivityGroup(entry)) {
     const previous = result.at(-1);
@@ -3061,24 +3204,23 @@ function appendPresentedFeedEntry(
     return;
   }
   if (
-    isContextHandoffActivityGroup(entry) ||
-    isUserInputActivityGroup(entry) ||
-    entry.activities[0]?.projectedItem.item.type === "subagent" ||
-    (singleActivity !== undefined &&
-      (singleActivity.prominent ||
-        (singleActivity.projectedItem.item.type === "error" &&
-          singleActivity.projectedItem.item.status === "failed") ||
-        singleActivity.projectedItem.item.type === "notification"))
+    !cached &&
+    (isContextHandoffActivityGroup(entry) ||
+      isUserInputActivityGroup(entry) ||
+      entry.activities[0]?.projectedItem.item.type === "subagent" ||
+      (singleActivity !== undefined &&
+        (singleActivity.prominent ||
+          (singleActivity.projectedItem.item.type === "error" &&
+            singleActivity.projectedItem.item.status === "failed") ||
+          singleActivity.projectedItem.item.type === "notification")))
   ) {
     result.push(entry);
     return;
   }
 
-  let cached = presentedActivityGroupsCache.get(entry);
   if (
     !cached ||
-    cached.activeRunId !== activeRunId ||
-    cached.isWorking !== isWorking ||
+    cached.isLive !== isLive ||
     cached.activeTail !== activeTail ||
     cached.failedRun !== failedRun ||
     cached.windowsHost !== windowsHost ||
@@ -3092,15 +3234,14 @@ function appendPresentedFeedEntry(
       rows,
       entry,
       expandedWorkGroupIds,
-      activeRunId,
-      isWorking,
+      isLive,
       activeTail,
       failedRun,
       windowsHost,
       resolve,
       locale,
     );
-    cached = { activeRunId, isWorking, activeTail, failedRun, windowsHost, locale, rows };
+    cached = { isLive, activeTail, failedRun, windowsHost, locale, rows };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -3112,8 +3253,7 @@ function appendActivityGroupRows(
   result: ThreadFeedEntry[],
   entry: ThreadFeedActivityGroup,
   expandedWorkGroupIds: ReadonlySet<string>,
-  activeRunId: RunId | null,
-  isWorking: boolean,
+  isLive: boolean,
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
@@ -3135,8 +3275,7 @@ function appendActivityGroupRows(
     (activity) =>
       (threadFeedActivityIsVisible(activity) &&
         !turnItemIsWorkspacePreparation(activity.projectedItem.item)) ||
-      (activity.lifecycleStatus === "inProgress" &&
-        (failedRun || (isWorking && activity.runId === activeRunId))),
+      (activity.lifecycleStatus === "inProgress" && (failedRun || isLive)),
   );
   if (activities.length === 0) {
     return;
@@ -3152,8 +3291,7 @@ function appendActivityGroupRows(
       groupableRun,
       groupId,
       expandedWorkGroupIds,
-      activeRunId,
-      isWorking,
+      isLive,
       activeTail && isTrailingRun,
       windowsHost,
       resolve,
@@ -3196,8 +3334,7 @@ function appendToolGroupRows(
   activities: ReadonlyArray<ThreadFeedActivity>,
   groupId: string,
   expandedWorkGroupIds: ReadonlySet<string>,
-  activeRunId: RunId | null,
-  isWorking: boolean,
+  isLive: boolean,
   activeTail: boolean,
   windowsHost: boolean,
   resolve: M,
@@ -3205,9 +3342,7 @@ function appendToolGroupRows(
 ): void {
   const expanded = expandedWorkGroupIds.has(groupId);
   const latestActiveActivity = latestRunningWork(activities, (activity) =>
-    isWorking && activity.lifecycleStatus === "inProgress" && activity.runId === activeRunId
-      ? activity.workEntry
-      : null,
+    isLive && activity.lifecycleStatus === "inProgress" ? activity.workEntry : null,
   );
   const active = latestActiveActivity !== undefined;
   const live = activeTail || active;
@@ -3217,11 +3352,6 @@ function appendToolGroupRows(
     activities.at(-1)!;
   const shimmer = activeTail && (active || latestActivity.status === "success");
   const singleActivity = activities.length === 1 ? latestActivity : null;
-  const groupSummary = summarizeToolGroup(
-    activities.map((activity) => activity.workEntry),
-    resolve,
-    locale,
-  );
   let thought = "";
   let streamingThoughtItemId: TurnItemId | undefined;
   if (live && !expanded) {
@@ -3257,7 +3387,11 @@ function appendToolGroupRows(
       ? singleToolCallLabel(singleActivity, expanded, resolve)
       : singleActivity !== null && !singleActivity.toolLike
         ? singleActivity.workEntry.label
-        : groupSummary.summary;
+        : summarizeToolGroup(
+            activities.map((activity) => activity.workEntry),
+            resolve,
+            locale,
+          ).summary;
   const id = shimmer ? LIVE_ACTIVITY_ROW_ID : `${live ? "work-live" : "work-toggle"}:${groupId}`;
   // Lone calls replace the header and disclose directly; lone thoughts retain the header to show text on expansion.
   if (singleActivity !== null && singleActivity.workEntry.itemType !== "reasoning") {
@@ -3332,10 +3466,7 @@ function appendToolGroupRows(
     activities: activities.map((activity) =>
       groupedDetailActivity(
         activity,
-        isWorking &&
-          activity.id === latestActivity.id &&
-          activity.lifecycleStatus === "inProgress" &&
-          activity.runId === activeRunId,
+        isLive && activity.id === latestActivity.id && activity.lifecycleStatus === "inProgress",
       ),
     ),
   });
@@ -3408,10 +3539,11 @@ function liveToolActivitySummary(
 interface ThreadFeedBuild {
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly locale: string | undefined;
-  readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
-  readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
+  readonly attemptIndex: AttemptIndex;
+  readonly factRows: ReadonlyArray<number>;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  readonly stoppedCompactionRunIds: ReadonlySet<RunId>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
@@ -3444,18 +3576,6 @@ function mapsEqual<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boo
   return true;
 }
 
-function setMapsEqual<K, V>(
-  left: ReadonlyMap<K, ReadonlySet<V>>,
-  right: ReadonlyMap<K, ReadonlySet<V>>,
-): boolean {
-  if (left.size !== right.size) return false;
-  for (const [key, values] of left) {
-    const other = right.get(key);
-    if (other === undefined || !setsEqual(values, other)) return false;
-  }
-  return true;
-}
-
 /** Index of the first entry that differs, or the shorter length when one extends the other. */
 function firstChangedIndex<T>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>): number {
   const limit = Math.min(previous.length, next.length);
@@ -3463,6 +3583,105 @@ function firstChangedIndex<T>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>
   while (index < limit && previous[index] === next[index]) index += 1;
   return index;
 }
+
+interface AttemptIndex {
+  readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
+  readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
+  readonly attemptByRootNodeId: ReadonlyMap<NodeId, OrchestrationV2RunAttempt>;
+  readonly nodeById: Map<NodeId, OrchestrationV2ExecutionNode>;
+  readonly firstRowByNodeId: Map<NodeId, number>;
+}
+
+const NO_ATTEMPTS: ReadonlyArray<OrchestrationV2RunAttempt> = [];
+const NO_NODES: ReadonlyArray<OrchestrationV2ExecutionNode> = [];
+
+function activeAttemptOf(attempts: ReadonlyArray<OrchestrationV2RunAttempt>) {
+  return attempts.findLast((attempt) => attempt.status === "running");
+}
+
+/**
+ * Moves the index to the given records. Adds the runs whose rows can resolve or
+ * group differently to `changedRunIds`, and returns the first row that looked up
+ * a node whose place in the tree changed.
+ */
+function updateAttemptIndex(
+  previous: AttemptIndex | undefined,
+  attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
+  nodes: ReadonlyArray<OrchestrationV2ExecutionNode>,
+  changedRunIds: Set<RunId>,
+): { readonly index: AttemptIndex; readonly changedRow: number } {
+  let attemptByRootNodeId = previous?.attemptByRootNodeId ?? new Map();
+  const nodeById = previous?.nodeById ?? new Map<NodeId, OrchestrationV2ExecutionNode>();
+  const firstRowByNodeId = previous?.firstRowByNodeId ?? new Map<NodeId, number>();
+  if (previous?.attempts !== attempts) {
+    const before = attemptByRootNodeId;
+    attemptByRootNodeId = new Map(attempts.map((attempt) => [attempt.rootNodeId, attempt]));
+    const active = [activeAttemptOf(previous?.attempts ?? NO_ATTEMPTS), activeAttemptOf(attempts)];
+    if (active[0]?.id !== active[1]?.id) {
+      for (const attempt of active) if (attempt) changedRunIds.add(attempt.runId);
+    }
+    for (const rootNodeId of new Set([...before.keys(), ...attemptByRootNodeId.keys()])) {
+      const left = before.get(rootNodeId);
+      const right = attemptByRootNodeId.get(rootNodeId);
+      if (left?.id === right?.id && left?.runId === right?.runId) continue;
+      if (left) changedRunIds.add(left.runId);
+      if (right) changedRunIds.add(right.runId);
+    }
+  }
+  let changedRow = Infinity;
+  if (previous?.nodes !== nodes) {
+    const before = previous?.nodes ?? NO_NODES;
+    const start = firstChangedIndex(before, nodes);
+    let beforeEnd = before.length;
+    let end = nodes.length;
+    while (beforeEnd > start && end > start && before[beforeEnd - 1] === nodes[end - 1]) {
+      beforeEnd -= 1;
+      end -= 1;
+    }
+    const replaced = new Map(before.slice(start, beforeEnd).map((node) => [node.id, node]));
+    for (const id of replaced.keys()) nodeById.delete(id);
+    for (const node of nodes.slice(start, end)) {
+      nodeById.set(node.id, node);
+      const old = replaced.get(node.id);
+      if (old?.rootNodeId === node.rootNodeId && old.parentNodeId === node.parentNodeId) {
+        replaced.delete(node.id);
+      } else {
+        changedRow = Math.min(changedRow, firstRowByNodeId.get(node.id) ?? Infinity);
+      }
+    }
+    for (const id of replaced.keys()) {
+      changedRow = Math.min(changedRow, firstRowByNodeId.get(id) ?? Infinity);
+    }
+  }
+  return {
+    index: { attempts, nodes, attemptByRootNodeId, nodeById, firstRowByNodeId },
+    changedRow,
+  };
+}
+
+function resolveAttemptId(
+  { attemptByRootNodeId, nodeById, firstRowByNodeId }: AttemptIndex,
+  item: OrchestrationV2TurnItem,
+  row: number,
+): RunAttemptId | null {
+  if (attemptByRootNodeId.size === 0 || item.nodeId === null || item.runId === null) return null;
+  const visited = new Set<NodeId>();
+  let nodeId: NodeId | null = item.nodeId;
+  while (nodeId !== null && !visited.has(nodeId)) {
+    visited.add(nodeId);
+    const directAttempt = attemptByRootNodeId.get(nodeId);
+    if (directAttempt?.runId === item.runId) return directAttempt.id;
+    if (row < (firstRowByNodeId.get(nodeId) ?? Infinity)) firstRowByNodeId.set(nodeId, row);
+    const node = nodeById.get(nodeId);
+    if (node === undefined) return null;
+    const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
+    if (rootAttempt?.runId === item.runId) return rootAttempt.id;
+    nodeId = node.parentNodeId;
+  }
+  return null;
+}
+
+const NO_CHILDREN: ReadonlySet<string> = new Set();
 
 export function buildThreadFeed(
   visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -3480,56 +3699,47 @@ export function buildThreadFeed(
   const resolve = options?.resolve ?? mSource;
   const locale = options?.locale;
   const cache = options?.cache;
-  const previous = cache?.feedBuild ?? null;
+  const attempts = options?.attempts ?? NO_ATTEMPTS;
+  const nodes = options?.nodes ?? NO_NODES;
+  const cachedBuild = cache?.feedBuild ?? null;
+  const previous =
+    cachedBuild !== null && anchoredMessages.length === 0 && cachedBuild.locale === locale
+      ? cachedBuild
+      : null;
   if (
     previous !== null &&
     previous.rows === visibleTurnItems &&
-    anchoredMessages.length === 0 &&
-    previous.locale === locale &&
-    previous.attempts === options?.attempts &&
-    previous.nodes === options?.nodes &&
-    previous.restarts.length > 0
+    previous.attemptIndex.attempts === attempts &&
+    previous.attemptIndex.nodes === nodes
   ) {
     return previous.feed;
   }
-  const hasAttempts = (options?.attempts?.length ?? 0) > 0;
-  let attemptByRootNodeId:
-    | Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2RunAttempt>
-    | undefined;
-  let nodeById: Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2ExecutionNode> | undefined;
-  const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
-    if (!hasAttempts || item.nodeId === null || item.runId === null) return null;
-    if (attemptByRootNodeId === undefined) {
-      attemptByRootNodeId = new Map();
-      for (const attempt of options?.attempts ?? []) {
-        attemptByRootNodeId.set(attempt.rootNodeId, attempt);
-      }
-      nodeById = new Map();
-      for (const node of options?.nodes ?? []) {
-        nodeById.set(node.id, node);
-      }
+  const changedRunIds = new Set<RunId>();
+  const { index: attemptIndex, changedRow: changedNodeRow } = updateAttemptIndex(
+    previous?.attemptIndex,
+    attempts,
+    nodes,
+    changedRunIds,
+  );
+  const firstChanged =
+    previous === null
+      ? 0
+      : previous.rows === visibleTurnItems
+        ? visibleTurnItems.length
+        : (getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
+          firstChangedIndex(previous.rows, visibleTurnItems));
+  const factRows = previous === null ? [] : previous.factRows.filter((row) => row < firstChanged);
+  for (let index = firstChanged; index < visibleTurnItems.length; index += 1) {
+    const { type } = visibleTurnItems[index]!.item;
+    if (
+      type === "user_input_request" ||
+      type === "subagent" ||
+      type === "user_message" ||
+      type === "compaction"
+    ) {
+      factRows.push(index);
     }
-    const firstAttempt = attemptByRootNodeId.get(item.nodeId);
-    if (firstAttempt?.runId === item.runId) return firstAttempt.id;
-    let node = nodeById!.get(item.nodeId);
-    if (node === undefined) return null;
-    const firstRootAttempt = attemptByRootNodeId.get(node.rootNodeId);
-    if (firstRootAttempt?.runId === item.runId) return firstRootAttempt.id;
-    let nodeId = node.parentNodeId;
-    if (nodeId === null) return null;
-    const visited = new Set<OrchestrationV2ExecutionNode["id"]>([item.nodeId]);
-    while (nodeId !== null && !visited.has(nodeId)) {
-      visited.add(nodeId);
-      const directAttempt = attemptByRootNodeId.get(nodeId);
-      if (directAttempt?.runId === item.runId) return directAttempt.id;
-      node = nodeById!.get(nodeId);
-      if (node === undefined) return null;
-      const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
-      if (rootAttempt?.runId === item.runId) return rootAttempt.id;
-      nodeId = node.parentNodeId;
-    }
-    return null;
-  };
+  }
   // Thread-wide facts that change rows anywhere in the feed. A cached prefix
   // is reused only while these match the build that produced it.
   // An answer that started a later run stays a normal message at that run's position.
@@ -3539,8 +3749,8 @@ export function buildThreadFeed(
   // before its provider started has no such row, so it keeps the interrupted one.
   const compactPromptRunIds = new Set<RunId>();
   const compactedRunIds = new Set<RunId>();
-  for (let i = 0; i < visibleTurnItems.length; i += 1) {
-    const item = visibleTurnItems[i]!.item;
+  for (const row of factRows) {
+    const item = visibleTurnItems[row]!.item;
     if (item.type === "user_input_request" && item.questionAnswer) {
       foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
     } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
@@ -3559,30 +3769,51 @@ export function buildThreadFeed(
     }
   }
 
+  const stoppedCompactionRunIds = new Set(
+    [...compactPromptRunIds].filter((runId) => compactedRunIds.has(runId)),
+  );
+
   let restartIndex = -1;
   if (
     previous !== null &&
-    anchoredMessages.length === 0 &&
-    previous.locale === locale &&
-    previous.attempts === options?.attempts &&
-    nodesKeepAttempts(previous.nodes, options?.nodes, previous.rows) &&
-    mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
-    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
+    mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId)
   ) {
-    const firstChanged =
-      getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
-      firstChangedIndex(previous.rows, visibleTurnItems);
+    for (const runId of [...previous.stoppedCompactionRunIds, ...stoppedCompactionRunIds]) {
+      if (previous.stoppedCompactionRunIds.has(runId) !== stoppedCompactionRunIds.has(runId)) {
+        changedRunIds.add(runId);
+      }
+    }
+    for (const runs of [previous.delegatedChildrenByRun, delegatedChildrenByRun]) {
+      for (const runId of runs.keys()) {
+        const before = previous.delegatedChildrenByRun.get(runId) ?? NO_CHILDREN;
+        if (!setsEqual(before, delegatedChildrenByRun.get(runId) ?? NO_CHILDREN)) {
+          changedRunIds.add(runId);
+        }
+      }
+    }
+    const changedRunRow =
+      changedRunIds.size === 0
+        ? -1
+        : visibleTurnItems.findIndex(
+            ({ item }) => item.runId !== null && changedRunIds.has(item.runId),
+          );
+    const changedRow = Math.min(
+      firstChanged,
+      changedNodeRow,
+      changedRunRow === -1 ? Infinity : changedRunRow,
+    );
+    // Unchanged rows rebuild the same feed; returning it keeps the screen's props equal.
+    if (previous.rows === visibleTurnItems && changedRow === visibleTurnItems.length) {
+      cache!.feedBuild = { ...previous, attemptIndex };
+      return previous.feed;
+    }
     restartIndex = previous.restarts.length - 1;
-    while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > firstChanged) {
+    while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > changedRow) {
       restartIndex -= 1;
     }
   }
-  // Unchanged rows rebuild the same feed; returning it keeps the screen's props equal.
-  if (restartIndex !== -1 && previous!.rows === visibleTurnItems) {
-    cache!.feedBuild = { ...previous!, nodes: options?.nodes };
-    return previous!.feed;
-  }
   const restart = restartIndex === -1 ? null : previous!.restarts[restartIndex]!;
+  if (restart === null) attemptIndex.firstRowByNodeId.clear();
   const prefix = restart === null ? [] : previous!.feed.slice(0, restart.feedLength);
   const restarts = restart === null ? [] : previous!.restarts.slice(0, restartIndex + 1);
 
@@ -3609,13 +3840,14 @@ export function buildThreadFeed(
       item.type === "run_interrupt_request" ||
       (item.type === "run_interrupt_result" &&
         item.runId !== null &&
-        compactPromptRunIds.has(item.runId) &&
-        compactedRunIds.has(item.runId))
+        stoppedCompactionRunIds.has(item.runId))
     ) {
       continue;
     }
-    const attemptId = resolveAttemptId(item);
-    const cached = projectedEntriesCache.get(row);
+    const attemptId = resolveAttemptId(attemptIndex, item, index);
+    const cached = projectedEntriesCache
+      .get(item)
+      ?.find((candidate) => sameRowApartFromPosition(candidate.row, row));
     if (cached?.attemptId === attemptId && cached.locale === locale) {
       for (const entry of cached.entries) {
         entries.push(entry);
@@ -3638,7 +3870,7 @@ export function buildThreadFeed(
         runId: item.runId,
         render,
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      cacheProjectedEntries({ row, attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3656,7 +3888,7 @@ export function buildThreadFeed(
         runId: item.runId,
         widgetId: homeWidgetId,
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      cacheProjectedEntries({ row, attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3675,7 +3907,7 @@ export function buildThreadFeed(
         itemId: item.id,
         text: sentMessage,
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      cacheProjectedEntries({ row, attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3715,7 +3947,7 @@ export function buildThreadFeed(
           projectedItem: row,
         },
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      cacheProjectedEntries({ row, attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3739,7 +3971,7 @@ export function buildThreadFeed(
         app,
       });
     }
-    projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+    cacheProjectedEntries({ row, attemptId, locale, entries: rowEntries });
     for (const entry of rowEntries) {
       entries.push(entry);
       entryRows.push(index);
@@ -3788,7 +4020,7 @@ export function buildThreadFeed(
   const grouped = groupAdjacentActivities(
     entries,
     delegatedChildrenByRun,
-    options?.attempts?.findLast((attempt) => attempt.status === "running")?.id,
+    activeAttemptOf(attempts)?.id,
     // Anchored messages shift entries away from their rows; such a build is not reused.
     anchoredMessages.length > 0
       ? undefined
@@ -3806,10 +4038,11 @@ export function buildThreadFeed(
         : {
             rows: visibleTurnItems,
             locale,
-            attempts: options?.attempts,
-            nodes: options?.nodes,
+            attemptIndex,
+            factRows,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
+            stoppedCompactionRunIds,
             feed,
             restarts,
           };

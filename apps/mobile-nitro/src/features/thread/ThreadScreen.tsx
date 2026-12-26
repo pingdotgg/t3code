@@ -207,6 +207,7 @@ import {
   createRunFoldExpansionController,
   INITIAL_RUN_FOLD_EXPANSION_STATE,
   isRunFoldLoadFailed,
+  splitWorkDetails,
 } from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
@@ -214,6 +215,7 @@ import {
   isAutomationMessage,
   LoadEarlier,
   PendingGuestMessageRow,
+  SyncingMessagesContext,
   type TimelineActions,
   TimelineContext,
   TimelineEntry,
@@ -299,7 +301,6 @@ const sameEntryRow = (
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
-  left.data.dimmed === right.data.dimmed &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
 const sameHistoryRow = (
@@ -322,6 +323,28 @@ const samePendingGuestRow = (
   left: { readonly data: Rows["pendingGuest"] },
   right: { readonly data: Rows["pendingGuest"] },
 ) => left.data.guestName === right.data.guestName && left.data.message === right.data.message;
+
+const sameRowByType: {
+  readonly [Type in keyof Rows]: (
+    left: ListItem<Rows, Type>,
+    right: ListItem<Rows, Type>,
+  ) => boolean;
+} = {
+  ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
+    EntryCellType,
+    typeof sameEntryRow
+  >),
+  history: sameHistoryRow,
+  worktreeSetup: sameWorktreeSetupRow,
+  pendingGuest: samePendingGuestRow,
+  mergeBack: () => true,
+  lifecycle: (left, right) => left.data.lifecycle === right.data.lifecycle,
+};
+
+const sameRow = <Type extends keyof Rows>(left: ListItem<Rows>, right: ListItem<Rows, Type>) =>
+  left.type === right.type &&
+  left.key === right.key &&
+  sameRowByType[right.type as Type](left as ListItem<Rows, Type>, right);
 
 const renderers = {
   ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
@@ -1659,17 +1682,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const [rows] = useState(
     () =>
       new ListDataSource<Rows>({
-        isContentEqualByType: {
-          ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
-            EntryCellType,
-            typeof sameEntryRow
-          >),
-          history: sameHistoryRow,
-          worktreeSetup: sameWorktreeSetupRow,
-          pendingGuest: samePendingGuestRow,
-          mergeBack: () => true,
-          lifecycle: (left, right) => left.data.lifecycle === right.data.lifecycle,
-        },
+        isContentEqualByType: sameRowByType,
       }),
   );
 
@@ -1832,7 +1845,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           ...(continuesSteer ? { continuesSteer } : {}),
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
-          dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -1841,9 +1853,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     const listed: Array<ListItem<Rows>> = [];
     for (let index = 0; index < presented.length; index += 1) {
       // The worktree setup card sits between two messages, so the second starts a group of its own.
-      listed.push(
-        toRow(presented[index]!, index - 1 === setupAnchorIndex ? undefined : presented[index - 1]),
-      );
+      const previous = index - 1 === setupAnchorIndex ? undefined : presented[index - 1];
+      for (const entry of splitWorkDetails(presented[index]!)) listed.push(toRow(entry, previous));
       if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
         listed.push({
           type: "worktreeSetup",
@@ -1987,77 +1998,58 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             ? previous.entries
             : null;
         const nextEntries = new Map<string, string>();
-        let prewarmed = 0;
-        for (let index = presented.length - 1; index >= 0 && prewarmed < 32; index -= 1) {
-          const entry = presented[index]!;
-          const text =
-            entry.type === "message" &&
-            entry.message.role === "assistant" &&
-            !entry.message.streaming
-              ? entry.message.text
-              : entry.type === "sent-message"
-                ? entry.text
-                : null;
-          if (text === null || text.trim().length === 0) continue;
-          nextEntries.set(entry.id, text);
-          prewarmed += 1;
-          if (previousEntries?.get(entry.id) !== text) {
+        let index = presented.length - 1;
+        // One message per turn: JavaScript shares the main thread, so a batch would stall a scroll.
+        const prewarmNext = () => {
+          if (cancelled) return;
+          if (isListScrolling()) {
+            void waitForScrollIdle().then(prewarmNext);
+            return;
+          }
+          while (index >= 0 && nextEntries.size < 32) {
+            const entry = presented[index]!;
+            index -= 1;
+            const text =
+              entry.type === "message" &&
+              entry.message.role === "assistant" &&
+              !entry.message.streaming
+                ? entry.message.text
+                : entry.type === "sent-message"
+                  ? entry.text
+                  : null;
+            if (text === null || text.trim().length === 0) continue;
+            nextEntries.set(entry.id, text);
+            if (previousEntries?.get(entry.id) === text) continue;
             prewarmMarkdown(text, theme, m, {
               splitImages: true,
               width: embedWidth,
               windowsDrivePaths,
             });
+            prewarmTimer = setTimeout(prewarmNext, 0);
+            return;
           }
-        }
-        prewarmedEntriesRef.current = {
-          environmentId,
-          threadId,
-          embedWidth,
-          theme,
-          m,
-          typographyKey,
-          windowsDrivePaths,
-          entries: nextEntries,
+          prewarmedEntriesRef.current = {
+            environmentId,
+            threadId,
+            embedWidth,
+            theme,
+            m,
+            typographyKey,
+            windowsDrivePaths,
+            entries: nextEntries,
+          };
         };
+        prewarmNext();
       }, 450);
     };
-    if (
-      rows.itemCount !== listed.length ||
-      listed.some((item, index) => {
-        const previous = rows.getItem(index);
-        if (previous.type !== item.type || previous.key !== item.key) return true;
-        if (previous.type === "history" || item.type === "history") {
-          return (
-            previous.type !== "history" ||
-            item.type !== "history" ||
-            !sameHistoryRow(previous, item)
-          );
-        }
-        if (previous.type === "worktreeSetup" || item.type === "worktreeSetup") {
-          return (
-            previous.type !== "worktreeSetup" ||
-            item.type !== "worktreeSetup" ||
-            !sameWorktreeSetupRow(previous, item)
-          );
-        }
-        if (previous.type === "pendingGuest" || item.type === "pendingGuest") {
-          return (
-            previous.type !== "pendingGuest" ||
-            item.type !== "pendingGuest" ||
-            !samePendingGuestRow(previous, item)
-          );
-        }
-        if (previous.type === "mergeBack" || item.type === "mergeBack") return false;
-        if (previous.type === "lifecycle" || item.type === "lifecycle") {
-          return (
-            previous.type !== "lifecycle" ||
-            item.type !== "lifecycle" ||
-            previous.data.lifecycle !== item.data.lifecycle
-          );
-        }
-        return !sameEntryRow(previous, item);
-      })
-    ) {
+    let changed = rows.itemCount !== listed.length;
+    const comparable = Math.min(rows.itemCount, listed.length);
+    for (let index = 0; index < comparable; index += 1) {
+      const previous = rows.getItem(index);
+      if (sameRow(previous, listed[index]!)) listed[index] = previous;
+      else changed = true;
+    }
+    if (changed) {
       if (rows.itemCount > 0 && isListScrolling()) {
         void waitForScrollIdle().then(() => {
           if (!cancelled) {
@@ -2112,7 +2104,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
-    syncingMessages,
     theme,
     threadId,
     threadKey,
@@ -2219,7 +2210,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      {timeline}
+      <SyncingMessagesContext.Provider value={syncingMessages}>
+        {timeline}
+      </SyncingMessagesContext.Provider>
       {loadError !== null && pendingEntry === null ? (
         <ThreadPlaceholder
           title={m(msg("Could not load conversation"))}
