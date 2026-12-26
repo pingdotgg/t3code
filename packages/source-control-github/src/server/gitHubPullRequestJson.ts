@@ -1432,28 +1432,32 @@ export function toHeadWorkflowRuns(
   return { awaitingApproval, unfinished };
 }
 
-export interface GitHubPullRequestChecksRead {
-  readonly state: PullRequestState;
-  readonly headSha: string;
-  readonly checks: ReadonlyArray<PullRequestCheck>;
-  readonly workflowRuns: GitHubHeadWorkflowRuns;
-}
+export interface GitHubPullRequestChecksRead extends Pick<
+  GitHubPullRequestCore,
+  | "state"
+  | "headSha"
+  | "headBranch"
+  | "headRepositoryOwner"
+  | "isCrossRepository"
+  | "checks"
+  | "workflowRuns"
+> {}
 
-/** Null when one page of checks and suites does not tell the whole story. */
+/** Null when one page of checks does not tell the whole story. */
 export function toPullRequestChecksRead(
   result: PullRequestCheckContexts.Result,
 ): GitHubPullRequestChecksRead | null {
   const pr = result.repository?.pullRequest;
   const page = toPullRequestCheckContextsPage(result);
-  const workflowRuns = toHeadWorkflowRuns(result);
   if (pr == null || page === null || page.nextCursor !== null) return null;
-  // An approval is only told from another pull request's by its branch, which the detail has.
-  if (workflowRuns === undefined || workflowRuns.awaitingApproval) return null;
   return {
     state: toState(pr),
     headSha: page.headSha,
+    headBranch: pr.headRefName,
+    headRepositoryOwner: trimmed(pr.headRepositoryOwner?.login),
+    isCrossRepository: pr.isCrossRepository,
     checks: pullRequestChecksFromContexts(page.contexts).checks,
-    workflowRuns,
+    workflowRuns: toHeadWorkflowRuns(result),
   };
 }
 
