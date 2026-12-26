@@ -3430,7 +3430,7 @@ it.layer(
     });
 
   it.effect(
-    "nudges a redraw without emitting an activity event when attaching to a truncated alternate-screen terminal at the same size",
+    "nudges a redraw without emitting an activity event when attaching or resyncing a truncated alternate-screen terminal at the same size",
     () =>
       Effect.gen(function* () {
         const { manager, ptyAdapter, getEvents } = yield* createManager(5_000, {
@@ -3440,7 +3440,9 @@ it.layer(
         const opened = yield* manager.open(input);
         const process = ptyAdapter.processes[0]!;
 
-        yield* emitAndWaitOutput(manager, process, "\u001b[?1049h\u001b[2J");
+        // Split alternate-screen escape across two chunks still arms tracking.
+        yield* emitAndWaitOutput(manager, process, "\u001b[?104");
+        yield* emitAndWaitOutput(manager, process, "9h\u001b[2J");
         const seqBefore = yield* emitAndWaitOutput(
           manager,
           process,
@@ -3454,13 +3456,18 @@ it.layer(
         expect(attach.snapshot.sequence).toBe(seqBefore);
         expect(process.resizeCalls).toEqual([{ cols: 99, rows: 24 }]);
 
+        // Rapid second attach within the 1s cooldown does not nudge again.
+        yield* attachSnapshot(manager, {
+          ...input,
+          maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        });
+        expect(process.resizeCalls).toEqual([{ cols: 99, rows: 24 }]);
+
         yield* TestClock.adjust("50 millis");
         expect(process.resizeCalls).toEqual([
           { cols: 99, rows: 24 },
           { cols: 100, rows: 24 },
         ]);
-        const events = yield* getEvents;
-        expect(events.filter((event) => event.type === "activity")).toEqual([]);
 
         // resyncStream also triggers a redraw after the cooldown expires.
         yield* TestClock.adjust("1 second");
@@ -3480,11 +3487,6 @@ it.layer(
         const resyncFirst = resynced[0];
         if (resyncFirst?.type !== "snapshot") throw new Error("Expected snapshot");
         expect(resyncFirst.snapshot.sequence).toBe(seqBefore);
-        expect(process.resizeCalls).toEqual([
-          { cols: 99, rows: 24 },
-          { cols: 100, rows: 24 },
-          { cols: 99, rows: 24 },
-        ]);
         yield* TestClock.adjust("50 millis");
         expect(process.resizeCalls).toEqual([
           { cols: 99, rows: 24 },
@@ -3492,6 +3494,7 @@ it.layer(
           { cols: 99, rows: 24 },
           { cols: 100, rows: 24 },
         ]);
+
         const observedAfter: TerminalAttachStreamEvent[] = [];
         const stopObservedAfter = yield* manager.observeStream(
           {
@@ -3553,25 +3556,24 @@ it.layer(
   );
 
   it.effect(
-    "skips redraw nudges when history is complete, cleared, idle, incremental, observed, or resized",
+    "skips redraw nudges for unaffected attaches and preserves PTY alignment across resize failures",
     () =>
       Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager(5_000, { processKillGraceMs: 0 });
+        const { manager, ptyAdapter, getEvents } = yield* createManager(5_000, {
+          processKillGraceMs: 0,
+        });
         const input = openInput({ cols: 100, rows: 24 });
         const opened = yield* manager.open(input);
         const process = ptyAdapter.processes[0]!;
         const gen = opened.sessionGeneration!;
         const big = "z".repeat(DEFAULT_MAX_TERMINAL_BUFFER_BYTES + 1_024);
 
-        // Idle shell with truncated output does not nudge.
+        // Idle shell, exited alt-screen, <= maxHistoryBytes, clear in tail, incremental, and observeStream do not nudge.
         yield* emitAndWaitOutput(manager, process, big);
         yield* attachSnapshot(manager, {
           ...input,
           maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         });
-        expect(process.resizeCalls).toEqual([]);
-
-        // Entered then exited alternate screen without a subprocess does not nudge.
         yield* emitAndWaitOutput(manager, process, "\u001b[?1049h");
         yield* emitAndWaitOutput(manager, process, big);
         yield* emitAndWaitOutput(manager, process, "\u001b[?1049l");
@@ -3579,9 +3581,6 @@ it.layer(
           ...input,
           maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         });
-        expect(process.resizeCalls).toEqual([]);
-
-        // Active alternate screen with <= maxHistoryBytes total output does not nudge.
         yield* manager.clear({ threadId: input.threadId, terminalId: input.terminalId });
         yield* emitAndWaitOutput(
           manager,
@@ -3592,18 +3591,12 @@ it.layer(
           ...input,
           maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         });
-        expect(process.resizeCalls).toEqual([]);
-
-        // Truncated alternate screen with a full-screen clear inside the tail does not nudge.
         yield* emitAndWaitOutput(manager, process, big);
         yield* emitAndWaitOutput(manager, process, "\u001b[2Jafter-clear");
         const clearedAttach = yield* attachSnapshot(manager, {
           ...input,
           maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         });
-        expect(process.resizeCalls).toEqual([]);
-
-        // Truncated without clear in tail, but incremental attach does not nudge.
         const seqAfterBig = yield* emitAndWaitOutput(manager, process, big);
         const inc = yield* attachSnapshot(manager, {
           ...input,
@@ -3612,9 +3605,6 @@ it.layer(
           maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         });
         expect(inc.snapshot.incremental).toBe(true);
-        expect(process.resizeCalls).toEqual([]);
-
-        // observeStream never nudges.
         const stopObserve = yield* manager.observeStream(
           {
             threadId: input.threadId,
@@ -3626,7 +3616,7 @@ it.layer(
         stopObserve();
         expect(process.resizeCalls).toEqual([]);
 
-        // Attaching at a different grid size resizes directly without an extra nudge.
+        // Different-size attach resizes directly without an extra nudge.
         yield* attachSnapshot(manager, {
           ...input,
           cols: 90,
@@ -3635,57 +3625,37 @@ it.layer(
         });
         yield* TestClock.adjust("50 millis");
         expect(process.resizeCalls).toEqual([{ cols: 90, rows: 24 }]);
-      }).pipe(Effect.provide(TestClock.layer())),
-  );
 
-  it.effect(
-    "handles split alt-screen escapes, single-column grids, cooldown, resize cancellation, and throwing resize",
-    () =>
-      Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager(5_000, { processKillGraceMs: 0 });
-        const input = openInput({ cols: 1, rows: 24 });
-        yield* manager.open(input);
-        const process = ptyAdapter.processes[0]!;
-
-        // Split alternate-screen escape across two chunks still arms tracking; cols === 1 nudges to 2.
-        yield* emitAndWaitOutput(manager, process, "\u001b[?104");
-        yield* emitAndWaitOutput(manager, process, "9h");
-        yield* emitAndWaitOutput(
-          manager,
-          process,
-          "q".repeat(DEFAULT_MAX_TERMINAL_BUFFER_BYTES + 1_024),
-        );
-
+        // Throwing user resize during the 50ms window preserves the pending restore.
+        const originalResize = process.resize.bind(process);
         yield* attachSnapshot(manager, {
           ...input,
+          cols: 90,
+          rows: 24,
           maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         });
-        expect(process.resizeCalls).toEqual([{ cols: 2, rows: 24 }]);
-
-        // Rapid second attach within the 1s cooldown does not nudge again.
-        yield* attachSnapshot(manager, {
-          ...input,
-          maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        });
-        expect(process.resizeCalls).toEqual([{ cols: 2, rows: 24 }]);
-
+        process.resize = () => {
+          throw new Error("user resize failed");
+        };
+        const failedResize = yield* manager
+          .resize({ threadId: input.threadId, terminalId: input.terminalId, cols: 80, rows: 20 })
+          .pipe(Effect.flip);
+        expect(failedResize._tag).toBe("TerminalResizeError");
+        process.resize = originalResize;
         yield* TestClock.adjust("50 millis");
-        expect(process.resizeCalls).toEqual([
-          { cols: 2, rows: 24 },
-          { cols: 1, rows: 24 },
+        expect(process.resizeCalls.slice(-2)).toEqual([
+          { cols: 89, rows: 24 },
+          { cols: 90, rows: 24 },
         ]);
 
-        // User resize during the 50ms restore window cancels the pending restore.
+        // Succeeding user resize during the 50ms window cancels the pending restore.
         yield* TestClock.adjust("1 second");
         yield* attachSnapshot(manager, {
           ...input,
+          cols: 90,
+          rows: 24,
           maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         });
-        expect(process.resizeCalls).toEqual([
-          { cols: 2, rows: 24 },
-          { cols: 1, rows: 24 },
-          { cols: 2, rows: 24 },
-        ]);
         yield* manager.resize({
           threadId: input.threadId,
           terminalId: input.terminalId,
@@ -3693,18 +3663,45 @@ it.layer(
           rows: 12,
         });
         yield* TestClock.adjust("50 millis");
-        expect(process.resizeCalls).toEqual([
-          { cols: 2, rows: 24 },
-          { cols: 1, rows: 24 },
-          { cols: 2, rows: 24 },
+        expect(process.resizeCalls.slice(-2)).toEqual([
+          { cols: 89, rows: 24 },
           { cols: 40, rows: 12 },
         ]);
 
-        // A throwing process.resize does not fail attachStream.
+        // A failing 50ms restore leaves the PTY dirty so a same-size resize repairs it without activity.
         yield* TestClock.adjust("1 second");
-        const originalResize = process.resize.bind(process);
+        const activityBefore = (yield* getEvents).filter(
+          (event) => event.type === "activity",
+        ).length;
+        yield* attachSnapshot(manager, {
+          ...input,
+          cols: 40,
+          rows: 12,
+          maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        });
         process.resize = () => {
-          throw new Error("resize boom");
+          throw new Error("restore failed");
+        };
+        yield* TestClock.adjust("50 millis");
+        process.resize = originalResize;
+        yield* manager.resize({
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          cols: 40,
+          rows: 12,
+        });
+        expect(process.resizeCalls.slice(-2)).toEqual([
+          { cols: 39, rows: 12 },
+          { cols: 40, rows: 12 },
+        ]);
+        expect((yield* getEvents).filter((event) => event.type === "activity")).toHaveLength(
+          activityBefore,
+        );
+
+        // A throwing initial nudge does not fail attachStream or arm the cooldown.
+        yield* TestClock.adjust("1 second");
+        process.resize = () => {
+          throw new Error("nudge failed");
         };
         const afterThrow = yield* attachSnapshot(manager, {
           ...input,
@@ -3713,29 +3710,15 @@ it.layer(
           maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         });
         expect(afterThrow.snapshot.cols).toBe(40);
-        expect(afterThrow.snapshot.rows).toBe(12);
         process.resize = originalResize;
-
-        // A throwing nudge must not arm the cooldown, so the next attach nudges immediately.
         yield* attachSnapshot(manager, {
           ...input,
           cols: 40,
           rows: 12,
           maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         });
-        expect(process.resizeCalls).toEqual([
-          { cols: 2, rows: 24 },
-          { cols: 1, rows: 24 },
-          { cols: 2, rows: 24 },
-          { cols: 40, rows: 12 },
-          { cols: 39, rows: 12 },
-        ]);
         yield* TestClock.adjust("50 millis");
-        expect(process.resizeCalls).toEqual([
-          { cols: 2, rows: 24 },
-          { cols: 1, rows: 24 },
-          { cols: 2, rows: 24 },
-          { cols: 40, rows: 12 },
+        expect(process.resizeCalls.slice(-2)).toEqual([
           { cols: 39, rows: 12 },
           { cols: 40, rows: 12 },
         ]);

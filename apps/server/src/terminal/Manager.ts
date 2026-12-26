@@ -410,6 +410,7 @@ interface TerminalSessionState {
   alternateScreen: number | undefined;
   lastRedrawNudgeAt: number | null;
   pendingRedrawNudge: Fiber.Fiber<void, never> | null;
+  redrawNudgeDirty: boolean;
 }
 
 interface TerminalGrid {
@@ -2940,6 +2941,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return fiber;
   };
 
+  const repairDirtyRedrawGrid = Effect.fnUntraced(function* (
+    session: TerminalSessionState,
+    process: PtyAdapter.PtyProcess,
+  ) {
+    if (!session.redrawNudgeDirty) return;
+    yield* resizePtyProcess(session, process, session.cols, session.rows);
+    session.redrawNudgeDirty = false;
+    const pendingRestore = cancelPendingRedrawNudge(session);
+    if (pendingRestore) {
+      yield* Fiber.interrupt(pendingRestore).pipe(Effect.ignore);
+    }
+  });
+
   // Renderers draw the PTY grid, so every size change reaches them. It rides on activity
   // because older clients reject unknown event types.
   const resizeSession = Effect.fnUntraced(function* (
@@ -2948,13 +2962,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     cols: number,
     rows: number,
   ) {
+    yield* resizePtyProcess(session, process, cols, rows);
+    session.redrawNudgeDirty = false;
+    session.cols = cols;
+    session.rows = rows;
     const pendingRestore = cancelPendingRedrawNudge(session);
     if (pendingRestore) {
       yield* Fiber.interrupt(pendingRestore).pipe(Effect.ignore);
     }
-    yield* resizePtyProcess(session, process, cols, rows);
-    session.cols = cols;
-    session.rows = rows;
     session.updatedAt = yield* nowIso;
     const eventStamp = advanceEventSequence(session);
     yield* publishEvent({
@@ -2974,12 +2989,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (Option.isNone(session)) return;
     const process = session.value.process;
     const shared = sharedViewerGrid(toSessionKey(threadId, terminalId));
-    if (
-      !process ||
-      session.value.status !== "running" ||
-      !shared ||
-      (shared.cols === session.value.cols && shared.rows === session.value.rows)
-    ) {
+    if (!process || session.value.status !== "running" || !shared) {
+      return;
+    }
+    if (shared.cols === session.value.cols && shared.rows === session.value.rows) {
+      yield* repairDirtyRedrawGrid(session.value, process);
       return;
     }
     yield* resizeSession(session.value, process, shared.cols, shared.rows);
@@ -2999,6 +3013,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   ) {
     const process = session.process;
     if (!process || session.status !== "running") return;
+    if (session.pendingRedrawNudge !== null) return;
+    if (session.redrawNudgeDirty) {
+      const repaired = yield* resizePtyProcess(session, process, session.cols, session.rows).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (repaired && session.process === process) {
+        session.redrawNudgeDirty = false;
+        session.lastRedrawNudgeAt = clock.currentTimeMillisUnsafe();
+      }
+      return;
+    }
     if (session.alternateScreen === undefined && !session.hasRunningSubprocess) return;
     if (snap.incremental === true) return;
     if (!snapshotTruncated(session, maxHistoryBytes) || hasFullScreenClear(snap.history)) {
@@ -3013,58 +3039,66 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
     const { cols, rows } = session;
     const nudgeCols = cols > 1 ? cols - 1 : cols + 1;
-    const previousRestore = cancelPendingRedrawNudge(session);
-    if (previousRestore) {
-      yield* Fiber.interrupt(previousRestore).pipe(Effect.ignore);
-    }
-    if (
-      session.process !== process ||
-      session.status !== "running" ||
-      session.cols !== cols ||
-      session.rows !== rows
-    ) {
-      return;
-    }
-    const nudged = yield* resizePtyProcess(session, process, nudgeCols, rows).pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!nudged) return;
-    session.lastRedrawNudgeAt = now;
-    let fiber: Fiber.Fiber<void, never> | null = null;
-    fiber = yield* Effect.gen(function* () {
-      yield* Effect.sleep(REDRAW_NUDGE_RESTORE_DELAY);
-      if (
-        session.process !== process ||
-        session.status !== "running" ||
-        session.cols !== cols ||
-        session.rows !== rows
-      ) {
-        return;
-      }
-      yield* resizePtyProcess(session, process, cols, rows).pipe(Effect.ignore);
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (session.pendingRedrawNudge === fiber) {
-            session.pendingRedrawNudge = null;
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (
+          session.process !== process ||
+          session.status !== "running" ||
+          session.cols !== cols ||
+          session.rows !== rows
+        ) {
+          return;
+        }
+        const nudged = yield* resizePtyProcess(session, process, nudgeCols, rows).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!nudged) return;
+        session.redrawNudgeDirty = true;
+        session.lastRedrawNudgeAt = now;
+        let fiber: Fiber.Fiber<void, never> | null = null;
+        fiber = yield* Effect.gen(function* () {
+          yield* Effect.sleep(REDRAW_NUDGE_RESTORE_DELAY);
+          if (
+            session.process !== process ||
+            session.status !== "running" ||
+            session.cols !== cols ||
+            session.rows !== rows
+          ) {
+            return;
           }
-        }),
-      ),
-      Effect.forkIn(workerScope),
+          const restored = yield* resizePtyProcess(session, process, cols, rows).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (restored && session.process === process) {
+            session.redrawNudgeDirty = false;
+          }
+        }).pipe(
+          Effect.interruptible,
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (session.pendingRedrawNudge === fiber) {
+                session.pendingRedrawNudge = null;
+              }
+            }),
+          ),
+          Effect.forkIn(workerScope),
+        );
+        if (fiber.pollUnsafe() === undefined) {
+          if (
+            session.process === process &&
+            session.status === "running" &&
+            session.cols === cols &&
+            session.rows === rows
+          ) {
+            session.pendingRedrawNudge = fiber;
+          } else {
+            yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+          }
+        }
+      }),
     );
-    if (fiber.pollUnsafe() === undefined) {
-      if (
-        session.process === process &&
-        session.status === "running" &&
-        session.cols === cols &&
-        session.rows === rows
-      ) {
-        session.pendingRedrawNudge = fiber;
-      } else {
-        yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
-      }
-    }
   });
 
   const clearKillFiber = Effect.fn("terminal.clearKillFiber")(function* (
@@ -3630,6 +3664,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.pid = null;
         session.alternateScreen = undefined;
         session.lastRedrawNudgeAt = null;
+        session.redrawNudgeDirty = false;
         session.hasRunningSubprocess = false;
         session.childCommandLabel = null;
         session.status = "exited";
@@ -3712,6 +3747,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.pid = null;
       session.alternateScreen = undefined;
       session.lastRedrawNudgeAt = null;
+      session.redrawNudgeDirty = false;
       session.hasRunningSubprocess = false;
       session.childCommandLabel = null;
       session.status = "exited";
@@ -3873,6 +3909,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.exitSignal = null;
       session.alternateScreen = undefined;
       session.lastRedrawNudgeAt = null;
+      session.redrawNudgeDirty = false;
       session.hasRunningSubprocess = false;
       session.childCommandLabel = null;
       session.pendingProcessEvents = [];
@@ -4390,6 +4427,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         alternateScreen: undefined,
         lastRedrawNudgeAt: null,
         pendingRedrawNudge: null,
+        redrawNudgeDirty: false,
       };
 
       const createdSession = session;
@@ -4476,6 +4514,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     if (liveSession.cols !== targetCols || liveSession.rows !== targetRows) {
       yield* resizeSession(liveSession, liveSession.process, targetCols, targetRows);
+    } else if (liveSession.redrawNudgeDirty && liveSession.pendingRedrawNudge === null) {
+      yield* repairDirtyRedrawGrid(liveSession, liveSession.process).pipe(Effect.ignore);
     }
 
     return liveSession;
@@ -5259,11 +5299,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return;
     }
     const process = session.value.process;
-    if (
-      !process ||
-      session.value.status !== "running" ||
-      (session.value.cols === input.cols && session.value.rows === input.rows)
-    ) {
+    if (!process || session.value.status !== "running") {
+      return;
+    }
+    if (session.value.cols === input.cols && session.value.rows === input.rows) {
+      yield* repairDirtyRedrawGrid(session.value, process);
       return;
     }
     yield* resizeSession(session.value, process, input.cols, input.rows);
