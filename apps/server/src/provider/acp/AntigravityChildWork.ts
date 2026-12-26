@@ -53,6 +53,8 @@ const MAX_MESSAGE_FILES = 8_192;
 const MAX_INBOX_DIRECTORY_FILES = 16_384;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
+const INBOX_CACHE_CHARS = 32 * 1024 * 1024;
+const INBOX_CACHE_MESSAGE_CHARS = 1024;
 
 /** T3's title for a batch whose launch text it never saw. */
 export const ANTIGRAVITY_SUBAGENT_BATCH_TITLE = "Antigravity subagent batch";
@@ -1314,7 +1316,50 @@ async function readManagedChildFile(
 
 type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
 
-/** Streams a conversation's inbox in bounded batches. Throws past a bound or on an unreadable file. */
+interface CachedInbox {
+  readonly dev: number;
+  readonly ino: number;
+  readonly messages: ReadonlyMap<string, ChildMessage>;
+  readonly chars: number;
+}
+
+// Every lookup walks all of a thread's inboxes. agy never rewrites a message file, so one decoded
+// under a name stays valid; the names are listed on every read. Least recently used first.
+const inboxCache = new Map<string, CachedInbox>();
+let inboxCacheChars = 0;
+
+function rememberInbox(path: string, inbox: CachedInbox) {
+  inboxCacheChars += inbox.chars - (inboxCache.get(path)?.chars ?? 0);
+  inboxCache.delete(path);
+  inboxCache.set(path, inbox);
+  for (const [oldest, { chars }] of inboxCache) {
+    if (inboxCacheChars <= INBOX_CACHE_CHARS) break;
+    inboxCache.delete(oldest);
+    inboxCacheChars -= chars;
+  }
+}
+
+const isLaunchMessage = (message: ChildMessage) => {
+  const name = message.sourceMetadata?.tool?.toolCall?.name;
+  return name === "invoke_subagent" || name === "swarm";
+};
+
+/** Drops the text nothing reads: only launches and stop notices are looked at past their header. */
+const compactInboxMessage = (message: ChildMessage): ChildMessage =>
+  isLaunchMessage(message) || isStopNotice(message)
+    ? message
+    : {
+        ...message,
+        content: undefined,
+        sourceMetadata: { conversationId: message.sourceMetadata?.conversationId },
+      };
+
+const inboxMessageChars = (message: ChildMessage) =>
+  INBOX_CACHE_MESSAGE_CHARS +
+  (message.content?.length ?? 0) +
+  (message.sourceMetadata?.tool?.toolCall?.argumentsJson?.length ?? 0);
+
+/** Visits a conversation's inbox in bounded batches. Throws past a bound or on an unreadable file. */
 async function forEachInboxMessage(
   profileRoot: string,
   conversationId: string,
@@ -1328,18 +1373,34 @@ async function forEachInboxMessage(
     (name) => name.endsWith(".json") && name !== "read.json",
   );
   if (names.length > MAX_MESSAGE_FILES) throw new Error("Too many messages");
-  for (let offset = 0; offset < names.length; offset += INBOX_READ_CONCURRENCY) {
-    const batch = await Promise.all(
-      names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
+  const { dev, ino } = inbox.info;
+  const cached = inboxCache.get(inbox.path);
+  const known = cached?.dev === dev && cached.ino === ino ? cached.messages : undefined;
+  const messages = new Map<string, ChildMessage>();
+  let chars = 0;
+  const unread: Array<string> = [];
+  for (const name of names) {
+    const message = known?.get(name);
+    if (message === undefined) {
+      unread.push(name);
+      continue;
+    }
+    messages.set(name, message);
+    chars += inboxMessageChars(message);
+  }
+  for (let offset = 0; offset < unread.length; offset += INBOX_READ_CONCURRENCY) {
+    await Promise.all(
+      unread.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
         const raw = await readManagedChildFile(inbox.path, name);
         if (raw === undefined) throw new Error("Unreadable");
-        return Option.getOrThrow(decodeChildMessage(raw));
+        const message = compactInboxMessage(Option.getOrThrow(decodeChildMessage(raw)));
+        messages.set(name, message);
+        chars += inboxMessageChars(message);
       }),
     );
-    for (const message of batch) {
-      onMessage(message);
-    }
   }
+  rememberInbox(inbox.path, { dev, ino, messages, chars });
+  for (const name of names) onMessage(messages.get(name)!);
 }
 
 /** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
@@ -1377,7 +1438,7 @@ function detachedLaunchCall(message: ChildMessage, rootSessionId: string) {
   const call = tool?.toolCall;
   return message.sender === rootSessionId &&
     (tool?.conversationId === undefined || tool.conversationId === rootSessionId) &&
-    (call?.name === "invoke_subagent" || call?.name === "swarm")
+    isLaunchMessage(message)
     ? call
     : undefined;
 }
