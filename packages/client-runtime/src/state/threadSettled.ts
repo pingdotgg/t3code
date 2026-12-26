@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/settings";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -168,6 +169,29 @@ export function effectiveSnoozed(
   if (Number.isNaN(wakeAtMs)) return false;
   if (wakeAtMs <= Date.parse(options.now)) return false;
   return !threadRaisedHandWhileSnoozed(shell);
+}
+
+/**
+ * Whether the thread's row shows a settle or snooze as soon as it is sent, before the server
+ * answers. Asks the update the command queue shows, so the two cannot disagree.
+ */
+export function parkShowsBeforeReply(
+  shell: ThreadSnoozeShell & Pick<EnvironmentThreadShell, "source">,
+  park: { readonly type: "settle" } | { readonly type: "snooze"; readonly snoozedUntil: string },
+  options: { readonly now: string },
+): boolean {
+  const now = DateTime.makeUnsafe(options.now);
+  if (park.type === "settle") {
+    return ThreadShellUpdates.settle(shell.source, now, false) !== shell.source;
+  }
+  return (
+    canSnooze(shell, options) &&
+    ThreadShellUpdates.snooze(park)(shell.source, now, false) !== shell.source &&
+    effectiveSnoozed(
+      { ...shell, snoozedUntil: park.snoozedUntil, snoozedAt: options.now },
+      { now: options.now },
+    )
+  );
 }
 
 export function threadWokeAt(

@@ -8,12 +8,14 @@ import {
   canSnooze,
   effectiveSnoozed,
   hasUnseenRunFailure,
+  parkShowsBeforeReply,
   resolveSnoozePresets,
   threadWokeAt,
   isThreadWokeUnseen,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
 import { isExpiredSnoozeRestoreFailure, planThreadUndo, restoreSnooze } from "./threadUndo.ts";
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
 const SNOOZED_AT = "2026-04-10T09:00:00.000Z";
@@ -382,5 +384,43 @@ describe("planThreadUndo snooze restoration", () => {
     expect(await restoreSnooze([step], step, send)).toBe("wake");
     expect(await restoreSnooze([{ action: "pin" }, step], step, send)).toBe("skip");
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("parkShowsBeforeReply", () => {
+  const idle = { ...v2ThreadShell, status: "idle" as const, pendingRuntimeRequest: null };
+  const snooze = { type: "snooze", snoozedUntil: FUTURE_WAKE } as const;
+  it.each([
+    ["a finished thread settles at once", idle, {}, { type: "settle" }, true],
+    [
+      // The server does not hold a settle for a task delegated to another thread.
+      "a finished thread with a delegated task still running settles at once",
+      {
+        ...idle,
+        pendingBackgroundTasks: [{ taskId: "delegate", kind: "subagent", awaited: false }],
+      },
+      {},
+      { type: "settle" },
+      true,
+    ],
+    [
+      "a running thread waits for the reply",
+      { ...idle, status: "running" },
+      {},
+      { type: "settle" },
+      false,
+    ],
+    ["a finished thread snoozes at once", idle, {}, snooze, true],
+    [
+      "a thread a subagent asks about stays awake",
+      idle,
+      { pendingSubagentRequest: "approval" },
+      snooze,
+      false,
+    ],
+  ] as const)("%s", (_name, source, shell, park, shows) => {
+    expect(
+      parkShowsBeforeReply({ ...makeShell({}), ...shell, source } as never, park, { now: NOW }),
+    ).toBe(shows);
   });
 });
