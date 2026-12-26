@@ -322,6 +322,34 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect("names a token sign-in that has authored no pull requests", () =>
+    Effect.gen(function* () {
+      const account = { $type: "System.String", $value: "ana@acme.dev" };
+      mockedExecute.mockImplementation(({ args }) =>
+        args[0] === "account"
+          ? Effect.fail(
+              new AzureDevOpsCli.AzureDevOpsCliAuthenticationError({
+                operation: "execute",
+                command: "az",
+                cwd: "/w",
+                argumentCount: args.length,
+                cause: "Please run 'az login' to setup account.",
+              }),
+            )
+          : Effect.succeed(
+              output(
+                args[0] === "repos"
+                  ? "[]"
+                  : json({ authenticatedUser: { properties: { Account: account } } }),
+              ),
+            ),
+      );
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+
+      assert.strictEqual(yield* cli.getViewer({ cwd: "/w" }), "ana@acme.dev");
+    }),
+  );
+
   it.effect("does not send a token sign-in with no authored pull requests to az login", () =>
     Effect.gen(function* () {
       mockedExecute.mockImplementation(({ args }) =>

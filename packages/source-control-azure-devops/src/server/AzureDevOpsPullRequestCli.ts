@@ -19,6 +19,7 @@ import { sortChecks } from "@t3tools/source-control-core/server/pullRequestCheck
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import { blobContent, readBlobZip } from "./azureDevOpsBlobZip.ts";
 import {
+  decodeConnectionAccountJson,
   decodeItemContentJson,
   decodeIterationChangesJson,
   decodeIterationsJson,
@@ -61,10 +62,11 @@ export class AzureDevOpsViewerUnavailableError extends Schema.TaggedError<AzureD
   {
     command: Schema.Literal("az"),
     cwd: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   get detail(): string {
-    return "Azure CLI could not name the signed-in account. Run `az login` and retry.";
+    return "Azure DevOps did not name the signed-in account.";
   }
 
   override get message(): string {
@@ -399,6 +401,7 @@ export const make = Effect.gen(function* () {
     readonly routeParameters: ReadonlyArray<string>;
     readonly queryParameters?: ReadonlyArray<string>;
     readonly maxOutputBytes?: number;
+    readonly apiVersion?: string;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
   }): Effect.Effect<A, AzureDevOpsPullRequestCliError> =>
     executeJson({
@@ -413,7 +416,7 @@ export const make = Effect.gen(function* () {
         "--resource",
         input.resource,
         "--api-version",
-        REST_API_VERSION,
+        input.apiVersion ?? REST_API_VERSION,
         "--route-parameters",
         ...input.routeParameters,
         ...(input.queryParameters === undefined
@@ -435,6 +438,30 @@ export const make = Effect.gen(function* () {
             );
       }),
     );
+
+  const readConnectionAccount = (cwd: string) => {
+    const unavailable = (cause?: unknown) =>
+      new AzureDevOpsViewerUnavailableError({ command: "az", cwd, cause });
+    return invoke({
+      cwd,
+      operation: "getViewer",
+      // invoke refuses the `Location` area that owns `connectionData`, but puts route values in
+      // the URL as they are, so a repository route reaches it with the extension's credentials.
+      resource: "repositories",
+      routeParameters: ["repositoryId=../../connectionData"],
+      apiVersion: `${REST_API_VERSION}-preview`,
+      decode: decodeConnectionAccountJson,
+    }).pipe(
+      Effect.filterOrFail(
+        (account) => account !== null,
+        () => unavailable(),
+      ),
+      // The pull request list just answered with these credentials, so signing in is no remedy.
+      Effect.catchTags({
+        AzureDevOpsCliAuthenticationError: (error) => Effect.fail(unavailable(error)),
+      }),
+    );
+  };
 
   /** Azure's items route requires a leading slash. */
   const toItemPath = (path: string) => (path.startsWith("/") ? path : `/${path}`);
@@ -726,9 +753,7 @@ export const make = Effect.gen(function* () {
                   ? decoded.success.items[0]?.author?.login
                   : undefined;
                 return login === undefined
-                  ? Effect.fail(
-                      new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }),
-                    )
+                  ? readConnectionAccount(input.cwd)
                   : Effect.succeed(login);
               }),
             ),

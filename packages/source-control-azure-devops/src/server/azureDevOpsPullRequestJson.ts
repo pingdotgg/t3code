@@ -117,6 +117,14 @@ const RawViewerSchema = Schema.Struct({
   ),
 });
 
+const RawConnectionDataSchema = Schema.Struct({
+  authenticatedUser: Schema.Struct({
+    properties: Schema.Struct({
+      Account: Schema.optional(Schema.Struct({ $value: Schema.String })),
+    }),
+  }),
+});
+
 const RawPolicyEvaluationSchema = Schema.Struct({
   status: Schema.String,
   context: Schema.optional(
@@ -298,6 +306,7 @@ const decodePullRequestCompletion = decodeJsonResult(RawPullRequestCompletionSch
 const decodeThreadPage = decodeJsonResult(RawThreadPageSchema);
 const decodeThreadEntry = Schema.decodeUnknownExit(RawThreadSchema);
 const decodeViewer = decodeJsonResult(RawViewerSchema);
+const decodeConnectionData = decodeJsonResult(RawConnectionDataSchema);
 const decodeLabelPage = decodeJsonResult(Schema.Struct({ value: Schema.Array(Schema.Unknown) }));
 const decodeLabelEntry = Schema.decodeUnknownExit(RawLabelSchema);
 const decodePolicyEvaluations = decodeJsonResult(Schema.Array(RawPolicyEvaluationSchema));
@@ -366,6 +375,14 @@ export function decodeViewerJson(raw: string): Result.Result<string | null, Deco
   return Result.isSuccess(decoded)
     ? Result.succeed(trimmed(decoded.success.user?.name))
     : Result.fail(decoded.failure);
+}
+
+export function decodeConnectionAccountJson(
+  raw: string,
+): Result.Result<string | null, DecodeFailure> {
+  return Result.map(decodeConnectionData(raw), (data) =>
+    trimmed(data.authenticatedUser.properties.Account?.$value),
+  );
 }
 
 export function decodeLabelsJson(
