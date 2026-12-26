@@ -1163,33 +1163,57 @@ export function toolGroupSummaryKind(
 const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
-const betweenPowers =
-  /^[+-]?(?:[\w.]+|\([^*\n`]+\))[ \t]*[-+*/%=][ \t]*[^\s*`]+(?=\*\*[+-]?(?:[\w(]|\.\d))/;
-const chainedPowers = /^\d+(?=\*\*[+-]?(?:\.?\d|\())/;
+const arithmetic = /^[+-]?(?:[\w.]+|\([^*\n`]+\))[ \t]*[-+*/%=][ \t]*[^\s*`]+$/;
+const numericBase = /[\d)\]}]/;
 const numericExponent = /^[+-]?(?:\.?\d|\()/;
-const boldCloser = /^[^*\n`]*[^\s*/`]\*\*(?=\s|$|[.,?!])/;
 
-// Return the last operator in 2**3+4**-5 or 2**3**2.
-function lastPowerOperator(text: string, start: number): number {
-  let index = start;
-  while (true) {
-    const rest = text.slice(index + 2);
-    const base = text[index - 1]!;
-    const gap =
-      betweenPowers.exec(rest)?.[0] ??
-      (/\d/.test(base) ? chainedPowers.exec(rest)?.[0] : undefined);
-    if (!gap) return index;
-    // `n-y` can link two variables, but `pre**commit-hook**s` is ordinary bold.
-    const next = index + gap.length + 2;
-    const compound = /^[a-z]\w*[-+/][\w-]+$/i.test(gap) && !/^\w[-+/]\w$/.test(gap);
-    if (compound && !(/[\d)\]}]/.test(base) && numericExponent.test(text.slice(next + 2))))
-      return index;
-    index = next;
+const wildcardPath = /^[\\/][^\s*]*(?:\*\*[\\/]|\*(?!\*))/;
+const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
+const thoughtMarkerPattern = new RegExp(
+  codeSpanPattern.source + String.raw`|\n|(?<!\*)\*{2,3}(?!\*)`,
+  "g",
+);
+
+// Distinguish adjacent powers (2**3+4**-5) and chains (2**3.5**2) from words like pre**commit-hook**s.
+function connectsPowers(text: string, left: number, right: number): boolean {
+  const rest = text.slice(right + 2);
+  if (!/^[+-]?(?:[\w(]|\.\d)/.test(rest)) return false;
+  const gap = text.slice(left + 2, right);
+  const numeric = numericBase.test(text[left - 1]!) && numericExponent.test(rest);
+  if (arithmetic.test(gap)) {
+    return numeric || !/^[a-z]\w*[-+/][\w-]+$/i.test(gap) || /^\w[-+/]\w$/.test(gap);
   }
+  if (!numeric && !/^[+-]?\.?\d/.test(rest)) return false;
+  return (gap.trim() !== "" && Number.isFinite(Number(gap))) || /^[+-]?\(.+\)$/.test(gap);
 }
 
-const wildcardPath = /^[^\s*]*(?:\*\*[\\/]|\*(?!\*))/;
-const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
+// A heading still needs a closer after the powers. Keep the one in `**API**s + x**n`.
+function powerEnd(text: string, start: number, inHeading: boolean): number {
+  const from = start + 2;
+  const numeric = numericBase.test(text[start - 1]!);
+  let last = start;
+  for (const match of text.slice(from).matchAll(thoughtMarkerPattern)) {
+    if (match[0].includes("\n")) break;
+    if (match[0] !== "**") continue;
+    const index = from + match.index;
+    if (connectsPowers(text, last, index)) {
+      last = index;
+      continue;
+    }
+    if (!inHeading || (last === start && !numericExponent.test(text.slice(from)))) break;
+    const prev = text[index - 1]!;
+    const next = text[index + 2] ?? "";
+    if (numeric && isPathSeparator(next) && (isBlank(prev) || isPunctuation(prev))) continue;
+    if (numeric && numericBase.test(prev) && numericExponent.test(text.slice(index + 2))) {
+      last = index;
+      continue;
+    }
+    if (!isBlank(prev) && prev !== "/" && (isBlank(next) || /[\p{Pe}\p{Pf}\p{Po}]/u.test(next)))
+      return index;
+    break;
+  }
+  return !inHeading && last > start ? last + 2 : start;
+}
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
@@ -1197,10 +1221,6 @@ const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 // `**/*.ts, **/foo/** and dist/**` is three globs.
 export function stripBoldMarkers(text: string): string {
   if (!text.includes("**")) return text;
-  const codeSpans = [...text.matchAll(codeSpanPattern)].map(
-    (match) => [match.index, match.index + match[0].length] as const,
-  );
-  let codeSpan = 0;
   const removed = new Set<number>();
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
@@ -1211,7 +1231,7 @@ export function stripBoldMarkers(text: string): string {
     path: boolean;
     unclosed: boolean;
   }> = [];
-  let lastPower = -1;
+  let skipUntil = 0;
   let scanned = 0;
   // A thought is read while it streams, so bold that has not closed yet is still bold.
   const endParagraph = () => {
@@ -1223,11 +1243,10 @@ export function stripBoldMarkers(text: string): string {
     pathPairs = [];
     pathRuns = [];
   };
-  for (const match of text.matchAll(/(?<!\*)\*{2,3}(?!\*)/g)) {
+  for (const match of text.matchAll(thoughtMarkerPattern)) {
+    if (match[0][0] !== "*") continue;
     const index = match.index;
     const end = index + match[0].length;
-    while (codeSpan < codeSpans.length && codeSpans[codeSpan]![1] <= index) codeSpan++;
-    if (codeSpan < codeSpans.length && index > codeSpans[codeSpan]![0]) continue;
     if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
     scanned = end;
     const prev = text[index - 1] ?? "";
@@ -1239,19 +1258,15 @@ export function stripBoldMarkers(text: string): string {
       !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
     const rightFlanking =
       !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
-    // Keep globstars in headings such as `**Checking **/*.ts files**`.
-    if (leftFlanking && isPathSeparator(next) && wildcardPath.test(text.slice(end + 1))) continue;
+    if (index < skipUntil) continue;
     const opener = openers.at(-1);
-    if (index <= lastPower) continue;
+    // Distinguish `**/src/*.ts**` from the globstar in `**Checking **/*.ts files**`.
+    if (opener?.certain && leftFlanking && wildcardPath.test(text.slice(end))) continue;
     const withinWord = opener && !opener.certain && !/\s/.test(text.slice(opener.end, index));
     if (!withinWord && match[0].length === 2 && /[\w)\]}]/.test(prev)) {
-      const last = lastPowerOperator(text, index);
-      // A heading still needs a closer after the powers. Keep the one in `**API**s + x**n`.
-      const single = (opener?.certain || !leftFlanking) && numericExponent.test(text.slice(end));
-      if ((last > index || single) && (!opener?.certain || boldCloser.test(text.slice(last + 2)))) {
-        lastPower = last;
-        continue;
-      }
+      skipUntil = powerEnd(text, index, opener?.certain ?? false);
+      if (index < skipUntil) continue;
+      if (!opener?.certain && !leftFlanking && numericExponent.test(text.slice(end))) continue;
     }
     if (opener && rightFlanking) {
       const inner = text.slice(opener.end, index);
