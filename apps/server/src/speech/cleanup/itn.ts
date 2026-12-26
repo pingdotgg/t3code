@@ -349,21 +349,37 @@ const amount = (symbol: string, parsed: Parsed) =>
     ? `${symbol}${parsed.written}`
     : `${symbol}${parsed.whole >= 1000n ? grouped(parsed.whole) : parsed.whole.toString()}`;
 
+const isCardinalWord = (word: string) =>
+  ONES.has(word) || TENS.has(word) || SCALES.has(word) || word === "hundred";
+
+/** The tagger can stop inside a number: "five" of "five thirty pm", "twenty" of "twenty first". */
+const continuesNumber = (last: string, next: string, proseAfterNext: string) =>
+  ["hundred", "thousand", "million", "billion", "trillion"].includes(next) ||
+  (isCardinalWord(last) && (ONES.has(next) || TENS.has(next))) ||
+  (next === "and" &&
+    (last === "hundred" || SCALES.has(last)) &&
+    (ONES.has(proseAfterNext) || TENS.has(proseAfterNext))) ||
+  // "thirty second timeout" is a duration, so "second" does not continue "thirty".
+  (TENS.has(last) &&
+    next !== "second" &&
+    ORDINALS.some(([said, value]) => said === next && value < 10n));
+
 /** A NUMBER span with no surrounding context. */
 export const number = (tokens: ReadonlyArray<string>) =>
-  numberInContext(tokens, undefined, undefined);
+  numberInContext(tokens, undefined, undefined, undefined);
 
 function numberInContext(
   tokens: ReadonlyArray<string>,
   prev: string | undefined,
   next: string | undefined,
+  proseAfterNext: string | undefined,
 ): string | undefined {
   const words = norms(tokens);
   const count = words.length;
   if (count === 0) return undefined;
   if (
     next !== undefined &&
-    ["hundred", "thousand", "million", "billion", "trillion"].includes(norm(next))
+    continuesNumber(words[count - 1]!, norm(next), norm(proseAfterNext ?? ""))
   )
     return undefined;
   if (count === 1 && WRITTEN.test(words[0]!)) return tokens[0];
@@ -626,10 +642,11 @@ function formatInContext(
   tokens: ReadonlyArray<string>,
   prev: string | undefined,
   next: string | undefined,
+  proseAfterNext: string | undefined,
 ): string | undefined {
   switch (kind) {
     case "number":
-      return numberInContext(tokens, prev, next);
+      return numberInContext(tokens, prev, next, proseAfterNext);
     case "unit":
       return unit(tokens);
     case "email":
@@ -644,16 +661,18 @@ function formatInContext(
 /**
  * Formats a span with its surrounding punctuation kept ("(two hundred fifty dollars)," is
  * "($250),"), reading surviving neighbours so partial numbers and prose ordinals stay prose.
+ * `proseAfterNext` is the word after `next` when no span marks it.
  */
 export function formatWithContext(
   kind: Kind,
   tokens: ReadonlyArray<string>,
   prev: string | undefined,
   next: string | undefined,
+  proseAfterNext: string | undefined,
 ): string | undefined {
   const cores = [...tokens];
   const first = cores[0];
-  if (first === undefined) return formatInContext(kind, cores, prev, next);
+  if (first === undefined) return formatInContext(kind, cores, prev, next, proseAfterNext);
   let lead = "";
   const leadMatch = LEAD.exec(first);
   if (leadMatch && leadMatch[0].length < first.length) {
@@ -671,6 +690,6 @@ export function formatWithContext(
   const prevInClause =
     prev !== undefined && !/[,.?!;:]$/u.test(trimEndChars(prev, "\"'”’)]}")) ? prev : undefined;
   const nextInClause = /[,.?!;:]/u.test(trail) ? undefined : next;
-  const formatted = formatInContext(kind, cores, prevInClause, nextInClause);
+  const formatted = formatInContext(kind, cores, prevInClause, nextInClause, proseAfterNext);
   return formatted === undefined ? undefined : `${lead}${formatted}${trail}`;
 }
