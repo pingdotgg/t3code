@@ -869,7 +869,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         projectDisplayName: context.projectDisplayName,
         projectIconFallbacks: context.projectIconFallbacks,
         branch: thread.branch,
-        isWorktree: Boolean(thread.worktreePath?.trim()),
+        isWorktree: !project?.isScratch && Boolean(thread.worktreePath?.trim()),
         issues: thread.issues,
         issueAction: live?.onOpenIssues,
         pr:
