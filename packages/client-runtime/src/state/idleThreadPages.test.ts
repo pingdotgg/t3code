@@ -1,8 +1,11 @@
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { threadsThatWentIdle } from "./idleThreadPages.ts";
+import { startIdleThreadPageSaver, threadsThatWentIdle } from "./idleThreadPages.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const now = "2026-06-01T01:00:00.000Z";
@@ -127,5 +130,32 @@ describe("threadsThatWentIdle", () => {
     );
     expect(ids(stillPaused)).toEqual([]);
     expect(ids(threadsThatWentIdle(stillPaused.seen, [thread("a", "idle")], now))).toEqual(["a"]);
+  });
+});
+
+describe("startIdleThreadPageSaver", () => {
+  it("saves every thread of a burst that finished in one update", async () => {
+    const names = Array.from({ length: 12 }, (_, index) => `t${index}`);
+    const rows = (state: "working" | "idle") =>
+      names.map((name) => thread(name, state)) as unknown as ReadonlyArray<EnvironmentThreadShell>;
+    const registry = AtomRegistry.make();
+    const threadsAtom = Atom.make(rows("working"));
+    const saved = new Set<string>();
+    const stop = startIdleThreadPageSaver({
+      registry,
+      threadsAtom,
+      save: async ({ threadId }) => {
+        saved.add(threadId);
+      },
+    });
+
+    // Later list updates bring no new finish.
+    await expect
+      .poll(() => {
+        registry.set(threadsAtom, rows("idle"));
+        return [...saved].sort();
+      })
+      .toEqual([...names].sort());
+    stop();
   });
 });
