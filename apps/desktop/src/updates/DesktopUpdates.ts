@@ -2,13 +2,15 @@ import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+} from "@t3tools/contracts/desktopBootstrap";
+import {
   DesktopUpdateChannelSchema,
   type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -637,8 +639,8 @@ export const make = Effect.gen(function* () {
     const allowsPrerelease = channel === "nightly";
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
-    // An older build can lack migrations this one ran. Only a guarded track switch's own check
-    // may offer one.
+    // An older build can lack migrations this one ran. Only checks for a track switch may offer
+    // one.
     yield* electronUpdater.setAllowDowngrade(false);
     yield* electronUpdater.setFullChangelog(allowsPrerelease);
     yield* logUpdaterInfo("using update channel", {
@@ -693,7 +695,11 @@ export const make = Effect.gen(function* () {
       }
       yield* logUpdaterInfo("checking for updates", { reason });
 
-      return yield* runUpdaterCheck(allowDowngrade).pipe(
+      // The release a guarded switch cleared stays on offer until this build leaves its track.
+      const switchPending =
+        state.channel !== desktopUpdateChannelOf(environment.appVersion) &&
+        Option.isSome(yield* Ref.get(releaseFloorRef));
+      return yield* runUpdaterCheck(allowDowngrade || switchPending).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
         Effect.as(true),
         Effect.catchTags({
@@ -1228,22 +1234,27 @@ export const make = Effect.gen(function* () {
       (expectedVersion === undefined || retainedVersion === expectedVersion);
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
     if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
-      const cleared = yield* stateMutex.withPermits(1)(
-        Effect.gen(function* () {
-          if (Option.isSome(yield* Ref.get(activeUpdateActionRef))) {
-            return false;
-          }
-          const current = yield* Ref.get(updateStateRef);
-          if (current.downloadedVersion !== retainedVersion) {
-            return false;
-          }
-          const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
-          yield* Ref.set(updateStateRef, nextState);
-          yield* PubSub.publish(stateChanges, nextState);
-          return true;
-        }),
+      const admission = yield* Effect.scoped(
+        admitAfterCheck(
+          Effect.gen(function* () {
+            const current = yield* Ref.get(updateStateRef);
+            if (current.downloadedVersion !== retainedVersion) {
+              return "refused" as const;
+            }
+            const activeAction = yield* Ref.get(activeUpdateActionRef);
+            if (Option.isSome(activeAction)) {
+              return activeAction.value === "check"
+                ? ("wait-for-check" as const)
+                : ("refused" as const);
+            }
+            const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
+            yield* Ref.set(updateStateRef, nextState);
+            yield* PubSub.publish(stateChanges, nextState);
+            return "admitted" as const;
+          }),
+        ),
       );
-      if (!cleared) {
+      if (admission === "refused") {
         return {
           accepted: false,
           completed: false,

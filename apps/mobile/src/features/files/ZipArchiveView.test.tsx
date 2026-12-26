@@ -1,8 +1,8 @@
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
 import type { ZipTreeRow } from "@t3tools/client-runtime/zip/tree";
 
@@ -17,6 +17,7 @@ vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
 }));
 vi.mock("../../state/assets", () => ({
+  useNewSession: () => undefined,
   useRefreshAssetUrl: () => server.refresh,
   useFreshAssetUrl: () => AsyncResult.success({ url: "file:///first.zip", authorizedAt: 0 }),
 }));
@@ -144,6 +145,9 @@ vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
 vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
+vi.mock("../voice-input/VoiceInputProvider", () => ({
+  useGlobalVoiceInput: () => ({ pendingSendOwnerKey: null }),
+}));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
     appearance: { codeWordBreak: false },
@@ -219,10 +223,11 @@ it("opens an oversized ZIP chat attachment after the user confirms", async () =>
     fileAttachments: { maxUploadBytes: 1024 },
   };
   const { fetch } = await import("expo/fetch");
+  const archive = Uint8Array.from(files.get("file:///first.zip")!);
   vi.mocked(fetch, { partial: true }).mockImplementation(async () => ({
     ok: true,
-    headers: new Headers(),
-    body: new Response(Uint8Array.from(files.get("file:///first.zip")!)).body,
+    headers: new Headers({ "content-length": String(archive.byteLength) }),
+    body: new Response(archive).body,
   }));
   await act(async () =>
     screen.root.render(

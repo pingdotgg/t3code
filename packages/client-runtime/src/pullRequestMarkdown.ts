@@ -1,8 +1,8 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { blankMarkdownCode, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
-import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";
+import * as Atom from "effect/reactivity/Atom";
+import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 /** `id` is positional on purpose: the same attachment can be embedded twice in one body. */
@@ -694,18 +694,21 @@ function splitBodyAt(
 }
 let githubEmojiByAlias: ReadonlyMap<string, string> | undefined;
 const githubEmojiAlias = /:([a-z\d_+-]+)(?=:)/gu;
+// emojibase leaves U+FE0F off a single symbol that shows as text without it.
+const textSymbol = /^\P{Emoji_Presentation}$/u;
 
 /** GitHub's `:alias:` emoji in `text`; a colon closes one alias only, so `:tada:tada:` has one. */
 export function githubEmojiAliases(
   text: string,
 ): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
   githubEmojiByAlias ??= new Map(
-    GITHUB_EMOJI_ALIASES.trim()
-      .split("\n")
-      .map((line) => {
-        const space = line.indexOf(" ");
-        return [line.slice(0, space), line.slice(space + 1)] as const;
-      }),
+    Object.entries(githubShortcodes).flatMap(([hexcode, aliases]) => {
+      const symbol = String.fromCodePoint(
+        ...hexcode.split("-").map((hex) => Number.parseInt(hex, 16)),
+      );
+      const emoji = textSymbol.test(symbol) ? `${symbol}\uFE0F` : symbol;
+      return [aliases].flat().map((alias) => [alias, emoji] as const);
+    }),
   );
   const found: { index: number; text: string; emoji: string }[] = [];
   let end = 0;
@@ -718,12 +721,34 @@ export function githubEmojiAliases(
   return found;
 }
 
-export function expandGithubEmojiAliases(text: string): string {
+export function expandGithubEmojiAliases(
+  text: string,
+  aliases: ReturnType<typeof githubEmojiAliases> = githubEmojiAliases(text),
+): string {
   let expanded = "";
   let start = 0;
-  for (const alias of githubEmojiAliases(text)) {
+  for (const alias of aliases) {
     expanded += text.slice(start, alias.index) + alias.emoji;
     start = alias.index + alias.text.length;
   }
   return start === 0 ? text : expanded + text.slice(start);
+}
+
+// Every code span, fence and indented block starts with one of these.
+const CODE_OPENER_PATTERN = /`|~~~|\t| {4}/u;
+
+/** Expands aliases in Markdown source, leaving its code as written. */
+export function expandGithubEmojiAliasesInMarkdown(markdown: string): string {
+  const aliases = githubEmojiAliases(markdown);
+  const last = aliases.at(-1);
+  if (last === undefined) return markdown;
+  // Only an alias after something that can open code pays for the code scan.
+  if (!CODE_OPENER_PATTERN.test(markdown.slice(0, last.index))) {
+    return expandGithubEmojiAliases(markdown, aliases);
+  }
+  const prose = blankMarkdownCode(markdown);
+  return expandGithubEmojiAliases(
+    markdown,
+    aliases.filter((alias) => prose[alias.index] === ":"),
+  );
 }

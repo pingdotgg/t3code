@@ -1,10 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  RuntimeRequestId,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -756,6 +752,50 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.runs(target, ["running", "queued", "queued", "queued", "queued"]),
     );
   });
+
+  it.effect(
+    "queued automatic notifications do not trip the same-sender barrier for agent auto sends",
+    () => {
+      const target = Thread.ref("notice-same-sender-barrier");
+      const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
+      return story(
+        Story.runningTurn(target, "first"),
+        Story.when(
+          Thread.queue(target, "launch completed", {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "system", launchedThreadId: Thread.ref("launched-child") },
+              outcome: "completed",
+              summary: "Launched thread completed",
+            },
+          }),
+          Thread.queue(target, "Handoff succeeded.", {
+            createdBy: "agent",
+            creationSource: "server",
+            senderThreadId: target,
+            notification: {
+              source: { kind: "system" },
+              outcome: "updated",
+              summary: "Resumed thread",
+            },
+          }),
+        ),
+        Story.when(
+          Thread.send(target, "scheduled check", {
+            ...agent,
+            scheduledTaskId: ScheduledTaskId.make("task:agent-scheduled"),
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: target, text: /scheduled check$/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.when(Thread.send(target, "same thread check", { ...agent, senderThreadId: target })),
+        Story.call(Provider.steerTurn, { threadId: target, text: /same thread check$/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.runs(target, ["running", "queued", "queued"]),
+      );
+    },
+  );
 
   it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
     const target = Thread.ref("queued-turn-fairness");

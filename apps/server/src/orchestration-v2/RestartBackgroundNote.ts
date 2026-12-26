@@ -1,9 +1,8 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
-  type MessageId,
-  type NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -15,9 +14,8 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type RunId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -48,6 +46,7 @@ export function cancelledTurnItemWork(
   item: OrchestrationV2TurnItem,
   resumeId?: string,
 ): Work | undefined {
+  const owner = item.runId === null ? {} : { runId: item.runId };
   switch (item.type) {
     case "subagent": {
       const nativeId =
@@ -68,6 +67,7 @@ export function cancelledTurnItemWork(
           item.origin === "provider_native" && resumeId !== undefined
             ? `resume:${item.driver}:${resumeId}`
             : item.id,
+        ...owner,
       };
     }
     case "command_execution":
@@ -76,6 +76,7 @@ export function cancelledTurnItemWork(
         label: compactLabel(item.input) ?? compactLabel(item.title) ?? "background command",
         id: item.id,
         ...(item.completionWake === "always" ? { awaited: true as const } : {}),
+        ...owner,
       };
     case "dynamic_tool": {
       const monitor =
@@ -86,6 +87,7 @@ export function cancelledTurnItemWork(
         kind: monitor ? "monitor" : "task",
         label: compactLabel(item.title) ?? compactLabel(item.toolName) ?? "background tool",
         id: item.id,
+        ...owner,
       };
     }
     default:
@@ -121,11 +123,13 @@ function restartWorkKind(task: OrchestrationV2PendingBackgroundTask): Work["kind
 }
 
 export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTask): Work {
+  const owner = task.runId === undefined ? {} : { runId: task.runId };
   if (task.parentTaskId !== undefined) {
     return {
       kind: "subagent",
       label: labelWithId(task.description, "background task", ` (subagent ${task.parentTaskId})`),
       id: task.parentTaskId,
+      ...owner,
     };
   }
   const kind = restartWorkKind(task);
@@ -138,6 +142,7 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
       ) ?? "background task",
     id: task.taskId,
     ...(task.awaited === true ? { awaited: true as const } : {}),
+    ...owner,
   };
 }
 
@@ -369,6 +374,46 @@ export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
   return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
 }
 
+/**
+ * Lost work is recorded on the latest run, whose continuation restarts it. This tells whether that
+ * continuation restarts awaited work of the given runs, so their wait stays open for it.
+ */
+export function carriesAwaitedWorkOf(
+  source: Pick<OrchestrationV2Run, "restartCancelledBackgroundWork">,
+  owns: (runId: RunId) => boolean,
+): boolean {
+  return (source.restartCancelledBackgroundWork ?? []).some(
+    (work) => work.runId !== undefined && isAwaitedWork(work) && owns(work.runId),
+  );
+}
+
+function awaitedWorkOwners(
+  source: Pick<OrchestrationV2Run, "id" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  return (source.restartCancelledBackgroundWork ?? [])
+    .filter(isAwaitedWork)
+    .map((work) => work.runId ?? source.id);
+}
+
+/** The runs whose awaited work a continuation of `source` redoes, or none when `source` has its own. */
+export function otherLostWorkOwners(
+  source: Pick<OrchestrationV2Run, "id" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  const owners = awaitedWorkOwners(source);
+  return owners.includes(source.id) ? [] : owners;
+}
+
+/**
+ * The runs whose work the continuation of `source` carries on. Lost work is recorded on the
+ * thread's latest run, so a completed source can be linked only to restart an earlier run's work.
+ */
+export function restartContinuedRunIds(
+  source: Pick<OrchestrationV2Run, "id" | "status" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  const owners = awaitedWorkOwners(source);
+  return source.status === "completed" && owners.length > 0 ? owners : [source.id, ...owners];
+}
+
 export function runOutcome(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
 ): OrchestrationV2Run["status"] {
@@ -472,13 +517,23 @@ export function delegatedTaskAwaitsWork(
   );
 }
 
-/** A follow-up task's latest run, passing over queued work it no longer waits on, as the original task does. */
+/**
+ * A follow-up task's latest run, passing over queued work it no longer waits on, as the original
+ * task does. A held answer to its question is still its next work; a cancelled task passes no
+ * messages, as it waits for none.
+ */
 export function delegatedTaskResultRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
+  messages: ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "id" | "runId">>,
 ): OrchestrationV2Run | undefined {
+  const answerRunIds = new Set(
+    messages.flatMap((message) => (message.id.startsWith("async-answer:") ? [message.runId] : [])),
+  );
   const taskRuns = runs.toSorted((a, b) => b.ordinal - a.ordinal);
   const awaited = taskRuns.filter(
-    (run) => !cancelledBeforeStart(run) && !(run.status === "queued" && run.queueHeld === true),
+    (run) =>
+      !cancelledBeforeStart(run) &&
+      !(run.status === "queued" && run.queueHeld === true && !answerRunIds.has(run.id)),
   );
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>
@@ -629,6 +684,23 @@ export function latestRestartContinuation(
     current = next;
   }
   return current;
+}
+
+/** The run that answers for `run`: stopping a continuation that only redid other runs' work does not stop it. */
+export function answeringRestartContinuation(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  run: OrchestrationV2Run,
+): OrchestrationV2Run {
+  const latest = latestRestartContinuation(runs, run);
+  if (latest.status !== "interrupted" && latest.status !== "cancelled") return latest;
+  let current = run;
+  while (current.id !== latest.id) {
+    if (current.status === "completed" && otherLostWorkOwners(current).length > 0) return current;
+    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    if (next === undefined) break;
+    current = next;
+  }
+  return latest;
 }
 
 export function restartContinuationBlockReason(
