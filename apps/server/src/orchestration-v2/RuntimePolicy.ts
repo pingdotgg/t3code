@@ -160,10 +160,8 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          (input.includeWorkspace === false
-            ? input.thread.worktreePath
-            : yield* threadWorktreeDirectory(input.thread).pipe(Effect.provide(files))) ??
+        const checkout =
+          input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(
             Effect.mapError(
               (cause) =>
@@ -190,7 +188,7 @@ export const layerFromProjectStore: Layer.Layer<
         const policy = {
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
-          cwd,
+          cwd: checkout,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
         };
         if (input.includeWorkspace === false)
@@ -217,14 +215,17 @@ export const layerFromProjectStore: Layer.Layer<
           ),
           Effect.orElseSucceed(() => false),
           Effect.flatMap((instanceSetsToken) =>
-            instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
+            instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(checkout),
           ),
         );
-        const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {
-          concurrency: 2,
-        });
+        const readFolder = threadWorktreeDirectory(input.thread).pipe(Effect.provide(files));
+        const [workspace, environment, folder] = yield* Effect.all(
+          [readWorkspace, readEnvironment, readFolder],
+          { concurrency: 3 },
+        );
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
+          cwd: folder ?? checkout,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });

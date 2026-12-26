@@ -142,7 +142,7 @@ const threadFolder = (projectRoot: string | undefined, worktreePath: string) =>
   projectRoot === undefined
     ? Effect.succeed(worktreePath)
     : worktreeWorkingDirectory({ projectRoot, worktreePath }).pipe(
-        Effect.map((place) => place.path ?? worktreePath),
+        Effect.map((folder) => folder ?? worktreePath),
       );
 
 /** The composer falls back to the project's t3.json when no setting picks the mode. */
@@ -858,10 +858,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const workingDirectory =
           worktreePath === undefined
             ? undefined
-            : (yield* worktreeWorkingDirectory({
+            : yield* worktreeWorkingDirectory({
                 projectRoot: project.workspaceRoot,
                 worktreePath,
-              })).path;
+              });
         const cwd = workingDirectory ?? worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         const { instanceId, options } = input.modelSelection;

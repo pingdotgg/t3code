@@ -191,6 +191,8 @@ export function findLatestTurnChangingFile<
   const written = writtenPath.replace(/^(?:\.\/)+/, "");
   let linkPath = written;
   let folder = "";
+  // An agent can also write a path from the checkout's root, as Git prints it.
+  let fromRoot: { readonly summary: Summary; readonly path: string } | null = null;
   if (thread?.workingDirectory !== undefined) {
     const { workingDirectory, worktreePath } = thread;
     const counted = workspaceRelativeFilePath(
@@ -199,15 +201,14 @@ export function findLatestTurnChangingFile<
     );
     if (counted === null) return null;
     folder = `${workspaceRelativeFilePath(workingDirectory, worktreePath)}/`;
-    // An agent can also write a path from the checkout's root, as Git prints it.
-    const fromRoot =
-      written.startsWith(folder) &&
-      !summaries.some((summary) => changedPathsOf(summary).paths.has(counted));
-    linkPath = fromRoot ? written : counted;
+    linkPath = counted;
   }
   for (let index = summaries.length - 1; index >= 0; index--) {
     const summary = summaries[index]!;
     const { paths, truncated } = changedPathsOf(summary);
+    if (folder !== "" && written.startsWith(folder) && paths.has(written)) {
+      fromRoot ??= { summary, path: written };
+    }
     let found: ReadonlyArray<string> = [];
     if (paths.has(linkPath)) found = [linkPath];
     else if (needsWorkspaceBasenameLookup(written)) {
@@ -222,7 +223,7 @@ export function findLatestTurnChangingFile<
       return { summary, path };
     }
     // Never fall back to an older turn past an ambiguous or incomplete one.
-    if (found.length > 0 || truncated) return null;
+    if (found.length > 0 || truncated) return fromRoot;
   }
-  return null;
+  return fromRoot;
 }

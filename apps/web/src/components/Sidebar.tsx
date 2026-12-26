@@ -3341,11 +3341,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ref.environmentId === session.environmentId && ref.projectId === session.projectId,
           ),
         );
-        const workspacePath =
-          session.worktreePath ??
-          projectByKey.get(`${session.environmentId}:${session.projectId}`)?.workspaceRoot;
+        const draftProject =
+          projectByKey.get(`${session.environmentId}:${session.projectId}`) ?? null;
+        const workspacePath = session.worktreePath ?? draftProject?.workspaceRoot;
         // Asked for while the menu is open: Safari refuses a copy that waits for the server.
-        const taskFolder = draftTaskFolderAtom(session);
+        const taskFolder = draftTaskFolderAtom(session, draftProject);
         const releaseTaskFolder = taskFolder && appAtomRegistry.mount(taskFolder);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(

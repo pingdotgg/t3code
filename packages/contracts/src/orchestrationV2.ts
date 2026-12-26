@@ -4567,7 +4567,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;
 
-export type OrchestrationV2ServerCommand = OrchestrationV2Command | OrchestrationV2InternalCommand;
+export type OrchestrationV2ServerCommand = (
+  | OrchestrationV2Command
+  | OrchestrationV2InternalCommand
+) & {
+  /**
+   * The project's folder in the command's `worktreePath`, null for its root. Server-only: absent
+   * unless the sender already looked it up.
+   */
+  readonly workingDirectory?: string | null | undefined;
+};
 
 export const ORCHESTRATION_V2_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",

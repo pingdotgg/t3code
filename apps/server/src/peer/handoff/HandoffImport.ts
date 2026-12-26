@@ -225,7 +225,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-      const { path: workingDirectory } = yield* worktreeWorkingDirectory({
+      const workingDirectory = yield* worktreeWorkingDirectory({
         projectRoot: input.repoRoot,
         worktreePath,
       }).pipe(

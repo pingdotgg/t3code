@@ -81,7 +81,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
-import { worktreeWorkingDirectory } from "../workspace/worktreeWorkingDirectory.ts";
+import { projectSubfolder, subfolderInWorktree } from "../workspace/worktreeWorkingDirectory.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
@@ -837,7 +837,14 @@ const make = Effect.gen(function* () {
             ).pipe(Effect.forkIn(preparationScope))
           : null;
       if (branchName !== null) stopBranchName = Fiber.interrupt(branchName);
+      // Set once this launch knows where in its new worktree the thread works; null at the root.
+      let workingDirectory: string | null | undefined;
       if (input.workspaceStrategy.type === "worktree") {
+        // Read while Git makes the worktree, so the launch does not wait for it.
+        const findingSubfolder = yield* projectSubfolder(project.workspaceRoot).pipe(
+          Effect.provide(files),
+          Effect.forkIn(preparationScope),
+        );
         const taskPlan = yield* taskFolders
           .plan({
             projectId: project.id,
@@ -1078,14 +1085,13 @@ const make = Effect.gen(function* () {
               : stage,
           ),
         }));
-        const place = yield* worktreeWorkingDirectory({
-          projectRoot: project.workspaceRoot,
-          worktreePath,
-        }).pipe(Effect.provide(files));
+        const subfolder = yield* Fiber.join(findingSubfolder);
+        workingDirectory =
+          (yield* subfolderInWorktree(subfolder, worktreePath).pipe(Effect.provide(files))) ?? null;
         const checkoutWarning = [
           ...(leftOutDetail === undefined ? [] : [leftOutDetail]),
-          ...(projectIsRepository && place.subfolder !== undefined && place.path === undefined
-            ? [`No ${place.subfolder} on this branch: using the main folder`]
+          ...(projectIsRepository && subfolder !== undefined && workingDirectory === null
+            ? [`No ${subfolder} on this branch: using the main folder`]
             : []),
         ].join(" ");
         yield* checkoutWarning === ""
@@ -1109,6 +1115,7 @@ const make = Effect.gen(function* () {
             threadId,
             branch: recordedBranch,
             worktreePath,
+            workingDirectory,
           })
           .pipe(
             Effect.mapError(mapError(input, "update-thread", threadId)),
@@ -1294,9 +1301,12 @@ const make = Effect.gen(function* () {
         }));
         if (setup.completion) {
           // Read now: once the agent starts, the thread can move while the script still runs.
-          const scriptFolders = yield* projections
-            .getThread(threadId)
-            .pipe(Effect.orElseSucceed(() => ({ worktreePath: setup.cwd })));
+          const scriptFolders =
+            workingDirectory === undefined
+              ? yield* projections
+                  .getThread(threadId)
+                  .pipe(Effect.orElseSucceed(() => ({ worktreePath: setup.cwd })))
+              : { worktreePath, workingDirectory: workingDirectory ?? undefined };
           const awaitCompletion = Effect.gen(function* () {
             const completion = yield* setup.completion!;
             if (completion.skipped) {

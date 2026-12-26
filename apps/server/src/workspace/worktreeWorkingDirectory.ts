@@ -35,30 +35,40 @@ const isFolderInWorktree = Effect.fnUntraced(
   Effect.orElseSucceed(() => false),
 );
 
+/** The project's place in its repository; undefined for a repository's root, or outside one. */
+export const projectSubfolder = Effect.fn("projectSubfolder")(function* (root: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Git makes the worktree of the repository a linked project folder really is in.
+  const projectRoot = yield* fileSystem
+    .realPath(root)
+    .pipe(Effect.orElseSucceed(() => path.resolve(root)));
+  const repository = yield* findRepository(projectRoot);
+  return repository === undefined || repository === projectRoot
+    ? undefined
+    : path.relative(repository, projectRoot);
+});
+
+/** That place in a worktree; undefined when its branch has no such folder. */
+export const subfolderInWorktree = Effect.fn("subfolderInWorktree")(function* (
+  subfolder: string | undefined,
+  worktreePath: string,
+) {
+  if (subfolder === undefined) return undefined;
+  const folder = (yield* Path.Path).join(worktreePath, subfolder);
+  return (yield* isFolderInWorktree(folder, worktreePath)) ? folder : undefined;
+});
+
 /**
  * Where a project's threads work in a worktree, which checks out the whole repository: the place
- * of the project's own folder in it. `subfolder` is undefined for a project that is a repository's
- * root or in none, and `path` is undefined when the worktree is that place, or its branch has no
- * such folder. Decided once, when a thread gets its worktree, and kept as `workingDirectory`.
+ * of the project's own folder in it. Undefined when that is the worktree itself. Decided once,
+ * when a thread gets its worktree, and kept as `workingDirectory`.
  */
 export const worktreeWorkingDirectory = Effect.fn("worktreeWorkingDirectory")(function* (input: {
   readonly projectRoot: string;
   readonly worktreePath: string;
 }) {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  // Git makes the worktree of the repository a linked project folder really is in.
-  const projectRoot = yield* fileSystem
-    .realPath(input.projectRoot)
-    .pipe(Effect.orElseSucceed(() => path.resolve(input.projectRoot)));
-  const repository = yield* findRepository(projectRoot);
-  if (repository === undefined || repository === projectRoot) {
-    return { subfolder: undefined, path: undefined };
-  }
-  const subfolder = path.relative(repository, projectRoot);
-  const folder = path.join(input.worktreePath, subfolder);
-  const usable = yield* isFolderInWorktree(folder, input.worktreePath);
-  return { subfolder, path: usable ? folder : undefined };
+  return yield* subfolderInWorktree(yield* projectSubfolder(input.projectRoot), input.worktreePath);
 });
 
 export interface ThreadFolders {

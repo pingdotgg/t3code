@@ -1488,9 +1488,9 @@ export const layer = Layer.effect(
           ? yield* threadWorktreeDirectory(thread).pipe(Effect.provide(files))
           : worktreePath === null || root === undefined
             ? undefined
-            : (yield* worktreeWorkingDirectory({ projectRoot: root, worktreePath }).pipe(
+            : yield* worktreeWorkingDirectory({ projectRoot: root, worktreePath }).pipe(
                 Effect.provide(files),
-              )).path;
+              );
       const cwd = workingDirectory ?? worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
       const shell = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";

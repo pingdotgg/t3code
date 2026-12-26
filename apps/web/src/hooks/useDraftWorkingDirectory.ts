@@ -1,5 +1,9 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { mayWorkInSubfolder } from "@t3tools/client-runtime/thread-working-directory";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
+import { useProject } from "~/state/entities";
 import { filesystemEnvironment } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -9,9 +13,12 @@ type DraftWorktree = {
   readonly worktreePath: string | null;
 };
 
-/** Null for a draft without an existing worktree, which starts in its project's folder. */
-export const draftTaskFolderAtom = (draft: DraftWorktree | null) =>
-  draft === null || draft.worktreePath === null
+/** Null for a draft that starts in its project's folder or can only work at its worktree's root. */
+export const draftTaskFolderAtom = (
+  draft: DraftWorktree | null,
+  project: EnvironmentProject | null,
+) =>
+  draft === null || draft.worktreePath === null || !mayWorkInSubfolder(project)
     ? null
     : filesystemEnvironment.taskFolder({
         environmentId: draft.environmentId,
@@ -23,5 +30,6 @@ export const draftTaskFolderAtom = (draft: DraftWorktree | null) =>
  * say so, so the server is asked. Undefined at the worktree's root, and from an older server.
  */
 export function useDraftWorkingDirectory(draft: DraftWorktree | null): string | undefined {
-  return useEnvironmentQuery(draftTaskFolderAtom(draft)).data?.workingDirectory;
+  const project = useProject(draft && scopeProjectRef(draft.environmentId, draft.projectId));
+  return useEnvironmentQuery(draftTaskFolderAtom(draft, project)).data?.workingDirectory;
 }

@@ -527,10 +527,8 @@ type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run
 type DispatchCommand = (
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
   | RunInterruptCommand
-) & {
-  /** The project's folder in the command's `worktreePath`, read from disk before the decision. */
-  readonly workingDirectory?: string | undefined;
-};
+) &
+  Pick<OrchestrationV2ServerCommand, "workingDirectory">;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -5194,9 +5192,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
-      ...(command.workingDirectory === undefined
-        ? {}
-        : { workingDirectory: command.workingDirectory }),
+      ...(command.workingDirectory == null ? {} : { workingDirectory: command.workingDirectory }),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
@@ -6104,7 +6100,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
     }
-    const movedTo = workspaceChanged ? { workingDirectory: command.workingDirectory } : {};
+    // A move names the exact folder to work in, which need not be a checkout of the project.
+    const movedTo =
+      command.type === "thread.workspace.move"
+        ? { workingDirectory: undefined }
+        : workspaceChanged
+          ? { workingDirectory: command.workingDirectory ?? undefined }
+          : {};
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
     const toolOverridesChanged =
@@ -20588,25 +20590,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const withWorkingDirectory = Effect.fn("Orchestrator.withWorkingDirectory")(
     function* (command: DispatchCommand) {
       if (
-        (command.type !== "thread.create" &&
-          command.type !== "thread.workspace.move" &&
-          command.type !== "thread.metadata.update") ||
-        command.worktreePath == null
+        (command.type !== "thread.create" && command.type !== "thread.metadata.update") ||
+        command.worktreePath == null ||
+        command.workingDirectory !== undefined
       ) {
         return command;
       }
-      const projectId =
-        command.type === "thread.metadata.update"
-          ? (yield* findThread(command.threadId))?.projectId
-          : command.projectId;
-      if (projectId === undefined) return command;
+      let projectId: ProjectId;
+      if (command.type === "thread.create") projectId = command.projectId;
+      else {
+        // An update that keeps the worktree, such as a branch rename, keeps its folder.
+        if (command.expectedWorktreePath === command.worktreePath) return command;
+        const thread = yield* findThread(command.threadId);
+        if (thread === null || thread.worktreePath === command.worktreePath) return command;
+        projectId = thread.projectId;
+      }
       const project = yield* projects.get(projectId).pipe(mapDispatchError(command));
       if (Option.isNone(project)) return command;
-      const { path: workingDirectory } = yield* worktreeWorkingDirectory({
+      const workingDirectory = yield* worktreeWorkingDirectory({
         projectRoot: project.value.workspaceRoot,
         worktreePath: command.worktreePath,
       });
-      return { ...command, workingDirectory };
+      return { ...command, workingDirectory: workingDirectory ?? null };
     },
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),

@@ -2242,7 +2242,7 @@ const make = Effect.gen(function* () {
           ? Option.none()
           : yield* projects.get(projectId).pipe(Effect.orElseSucceed(() => Option.none()));
       if (Option.isNone(project)) return { taskFolder };
-      const { path: workingDirectory } = yield* worktreeWorkingDirectory({
+      const workingDirectory = yield* worktreeWorkingDirectory({
         projectRoot: project.value.workspaceRoot,
         worktreePath,
       });

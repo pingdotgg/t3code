@@ -366,7 +366,7 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { isNetworkPath } from "@t3tools/shared/path";
+import { isHostPath, isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   parseSocketAckWindow,
@@ -4883,14 +4883,31 @@ const layerWsRpc = (
                   resource: input.resource,
                 });
               }
-              // A full path may name any file of the checkout, not only one in the thread's folder.
-              const folder = path.isAbsolute(input.resource.path)
-                ? thread.thread.worktreePath
-                : yield* threadWorktreeDirectory(thread.thread);
+              const { worktreePath, workingDirectory } = thread.thread;
+              const workspaceRoot = worktreePath ?? project.value.workspaceRoot;
+              const { resource } = input;
+              const fromCheckout = issueAssetUrl({ resource, workspaceRoot });
+              if (
+                worktreePath === null ||
+                workingDirectory === undefined ||
+                isHostPath(resource.path)
+              ) {
+                return yield* fromCheckout;
+              }
+              // Named from the checkout, so a link in its place cannot lead out of it.
+              const folder = path.relative(worktreePath, workingDirectory);
               return yield* issueAssetUrl({
-                resource: input.resource,
-                workspaceRoot: folder ?? project.value.workspaceRoot,
-              });
+                resource: { ...resource, path: path.join(folder, resource.path) },
+                workspaceRoot,
+              }).pipe(
+                Effect.catch((error) =>
+                  threadWorktreeDirectory(thread.thread).pipe(
+                    Effect.flatMap((current) =>
+                      current === worktreePath ? fromCheckout : Effect.fail(error),
+                    ),
+                  ),
+                ),
+              );
             }),
           [WS_METHODS.assetsPersistChatAttachments]: (input) =>
             persistChatAttachments(input).pipe(Effect.map((attachments) => ({ attachments }))),

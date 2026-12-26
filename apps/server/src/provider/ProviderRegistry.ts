@@ -678,7 +678,8 @@ export const layer = Layer.effect(
     const workspaceRescans = yield* Queue.unbounded<{
       readonly instance: ProviderInstance;
       readonly cwd: string;
-      readonly scanCwd?: string;
+      /** Set when `cwd` is this thread's folder, which can be gone by the time of the scan. */
+      readonly thread?: ThreadFolders;
     }>();
     // Mutable so a provider commit can read and clear it in the same synchronous step.
     const maintenanceActionStatesRef = MutableRef.make<
@@ -1590,28 +1591,33 @@ export const layer = Layer.effect(
       }
       return yield* Fiber.join(claim.scan);
     });
-    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, ...folders }) =>
-      refreshWorkspaceSnapshot({
-        instanceId: instance.instanceId,
-        ...folders,
-        rescan: instance,
-      }).pipe(Effect.ignoreCause({ log: true })),
+    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd, thread }) =>
+      Effect.gen(function* () {
+        const scanCwd = thread && (yield* threadWorktreeDirectory(thread));
+        yield* refreshWorkspaceSnapshot({
+          instanceId: instance.instanceId,
+          cwd,
+          ...(scanCwd == null ? {} : { scanCwd }),
+          rescan: instance,
+        });
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.ignoreCause({ log: true }),
+      ),
     ).pipe(Effect.forkScoped);
-    const rescanWorkspace = Effect.fn("ProviderRegistry.rescanWorkspace")(
-      function* (thread: ThreadFolders) {
-        const scanCwd = yield* threadWorktreeDirectory(thread);
-        if (scanCwd === null) return;
-        // Composers ask by the recorded folder, also while it is missing.
-        const cwd = thread.workingDirectory ?? scanCwd;
-        const instances = yield* instanceRegistry.listInstances;
-        yield* Queue.offerAll(
-          workspaceRescans,
-          instances.map((instance) => ({ instance, cwd, scanCwd })),
-        );
-      },
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
+    const rescanWorkspace = Effect.fn("ProviderRegistry.rescanWorkspace")(function* (
+      thread: ThreadFolders,
+    ) {
+      // Composers ask by the recorded folder, also while it is missing.
+      const cwd = thread.workingDirectory ?? thread.worktreePath;
+      if (cwd === null) return;
+      const instances = yield* instanceRegistry.listInstances;
+      yield* Queue.offerAll(
+        workspaceRescans,
+        instances.map((instance) => ({ instance, cwd, thread })),
+      );
+    });
 
     const preloadAdapter = Effect.fn("ProviderRegistry.preloadAdapter")(function* (
       instanceId: ProviderInstanceId,
