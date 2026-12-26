@@ -107,7 +107,7 @@ test(
         `,
       });
       await setCleanup(true);
-      await t3.open("/settings/maintenance");
+      await t3.open("/settings/worktrees");
       const deleteNow = screen.getByRole("button", "Delete now", { exact: true });
       await deleteNow.tap();
       await screen.getByText(/Cleanup failed on/).waitFor();

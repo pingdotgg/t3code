@@ -17,7 +17,11 @@ function PaletteSwatch(props: { readonly palette: GitHubActivityPalette }) {
   return (
     <span aria-hidden className="flex gap-px">
       {GITHUB_ACTIVITY_LEVELS[props.palette].slice(1).map((color) => (
-        <span key={color} className="size-2 rounded-xs" style={{ backgroundColor: color }} />
+        <span
+          key={color}
+          className="size-2 rounded-xs ring-1 ring-foreground/10 ring-inset"
+          style={{ backgroundColor: color }}
+        />
       ))}
     </span>
   );
@@ -33,7 +37,7 @@ export function GitHubActivitySettingsRows() {
     <>
       <SettingsRow
         {...searchableSetting("github-activity")}
-        description={gt`Show your GitHub contribution graph at the bottom of the sidebar.`}
+        description={gt`Your contribution graph, at the bottom of the sidebar.`}
         resetAction={
           enabled !== DEFAULT_GITHUB_ACTIVITY_ENABLED ? (
             <SettingResetButton
@@ -53,7 +57,6 @@ export function GitHubActivitySettingsRows() {
       {enabled ? (
         <SettingsRow
           {...searchableSetting("github-activity-colors")}
-          description={gt`Match the graph to your theme, or use GitHub's green.`}
           resetAction={
             palette !== DEFAULT_GITHUB_ACTIVITY_PALETTE ? (
               <SettingResetButton

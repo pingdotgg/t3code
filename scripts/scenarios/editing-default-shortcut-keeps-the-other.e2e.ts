@@ -27,20 +27,18 @@ test(
       await t3.open("/settings/keybindings");
       const search = screen.getByLabel("Search keybindings");
       await search.fill("Command Palette");
-      await screen
-        .getByRole("button", "Edit shortcut for Command Palette: Toggle: Enter")
-        .waitFor();
+      await screen.getByRole("button", "Edit shortcut for Toggle command palette: Enter").waitFor();
 
-      await search.fill("Chat: New");
-      const unchanged = screen.getByRole("button", "Edit shortcut for Chat: New: Ctrl+N", {
+      await search.fill("New thread");
+      const unchanged = screen.getByRole("button", "Edit shortcut for New thread: Ctrl+N", {
         exact: true,
       });
       await unchanged.waitFor();
-      await screen.getByRole("button", "Edit shortcut for Chat: New: Ctrl+Shift+O").tap();
-      await screen.getByRole("textbox", "Keybinding for Chat: New", { exact: true }).press("F8");
+      await screen.getByRole("button", "Edit shortcut for New thread: Ctrl+Shift+O").tap();
+      await screen.getByRole("textbox", "Keybinding for New thread", { exact: true }).press("F8");
       await screen.getByRole("button", "Save", { exact: true }).tap();
       await screen
-        .getByRole("button", "Edit shortcut for Chat: New: F8", { exact: true })
+        .getByRole("button", "Edit shortcut for New thread: F8", { exact: true })
         .waitFor();
 
       try {

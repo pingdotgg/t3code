@@ -68,6 +68,7 @@ test(
     );
 
     await t3.open(`/settings/providers?instanceId=${instanceId}`);
+    await screen.getByRole("button", "Advanced", { exact: true }).tap();
     await screen.getByRole("button", "List sessions", { exact: true }).tap({ timeout: 60_000 });
     await screen.getByText(SESSION_TITLE, { exact: true }).waitFor();
     const remove = screen.getByRole("button", "Delete", { exact: true });

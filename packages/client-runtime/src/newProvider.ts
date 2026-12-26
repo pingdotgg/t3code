@@ -219,12 +219,23 @@ const CHATGPT_NAME_PREFIX = "ChatGPT - ";
 
 export const newChatGptAccountId = (uuid: string) => ProviderInstanceId.make(`codex_${uuid}`);
 
-export const newChatGptAccount = (name: string): ProviderInstanceConfig => ({
-  driver: CODEX_DRIVER,
-  displayName: `${CHATGPT_NAME_PREFIX}${name.trim()}`,
-  enabled: true,
-  config: { enabled: true, setupMode: "managed" },
-});
+/** A Codex account that runs on T3 Code's own copy of Codex, signed in with ChatGPT. */
+export function newManagedCodexAccount(draft: {
+  readonly displayName: string;
+  readonly accentColor?: string | undefined;
+}): ProviderInstanceConfig {
+  const accentColor = normalizeProviderAccentColor(draft.accentColor);
+  return {
+    driver: CODEX_DRIVER,
+    displayName: draft.displayName.trim(),
+    ...(accentColor ? { accentColor } : {}),
+    enabled: true,
+    config: { enabled: true, setupMode: "managed" },
+  };
+}
+
+const newChatGptAccount = (name: string): ProviderInstanceConfig =>
+  newManagedCodexAccount({ displayName: `${CHATGPT_NAME_PREFIX}${name.trim()}` });
 
 /** The instance a draft adds. Codex added by name uses its own CLI, not ChatGPT's runtime. */
 export function newProviderInstance(draft: NewProviderDraft): ProviderInstanceConfig {

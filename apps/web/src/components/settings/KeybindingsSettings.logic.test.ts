@@ -73,7 +73,7 @@ describe("KeybindingsSettings.logic", () => {
       "Linux x86_64",
     );
     const french = ((message) =>
-      mSource(message) === "Chat: New"
+      mSource(message) === "New thread"
         ? "Créer une discussion"
         : mSource(message)) as MessageResolver;
     for (const query of ["creer", "Cre\u0301er"]) {
@@ -338,7 +338,7 @@ describe("KeybindingsSettings.logic", () => {
     const rows = buildKeybindingRows(config);
     const chatNew = rows.find((row) => row.command === "chat.new");
 
-    expect(chatNew?.conflicts).toEqual(["Chat: New Local"]);
+    expect(chatNew?.conflicts).toEqual(["New thread in current project"]);
     const disabledRows = buildKeybindingRows([
       config[0],
       { ...config[1], whenAst: { type: "identifier", name: "false" } },
@@ -352,6 +352,6 @@ describe("KeybindingsSettings.logic", () => {
         key: "mod+n",
         when: "",
       }),
-    ).toEqual(["Chat: New Local"]);
+    ).toEqual(["New thread in current project"]);
   });
 });

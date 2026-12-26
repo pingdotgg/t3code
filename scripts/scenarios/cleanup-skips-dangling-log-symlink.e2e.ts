@@ -33,11 +33,12 @@ test(
       );
       await t3.open("/settings/maintenance");
       await screen.getByLabel("Delete old rotated logs in days").waitFor();
+      await app.open("/settings/worktrees");
 
       const deleteNow = screen.getByRole("button", "Delete now", { exact: true });
       await deleteNow.tap();
       await screen.getByRole("button", "Deleting…", { exact: true }).waitFor({ state: "hidden" });
-      await screen.getByRole("button", /^Last run/).tap();
+      await screen.getByRole("button", "Last cleanup", { exact: true }).tap();
       const logsResult = browser
         .locator('#storage-cleanup-last-run [data-slot="settings-row"]')
         .filter({ has: screen.getByText("Rotated logs", { exact: true }) });

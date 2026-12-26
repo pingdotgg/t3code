@@ -62,9 +62,6 @@ const mocks = vi.hoisted(() => ({
   onLevel: undefined as ((level: number) => void) | undefined,
 }));
 
-vi.mock("../components/sidebar/mainAppLocation", () => ({
-  useCloseAppModal: () => () => Promise.resolve(),
-}));
 vi.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
   usePreparedConnection: (environmentId: string | null) => {

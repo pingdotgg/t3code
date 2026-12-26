@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The config reads the commit before an Effect runtime exists.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -24,6 +26,14 @@ import { iconSetPlugin } from "./vite/iconSet";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
+
+function readSourceCommit(): string {
+  const result = NodeChildProcess.spawnSync("git", ["rev-parse", "--short=10", "HEAD"], {
+    cwd: import.meta.dirname,
+    encoding: "utf8",
+  });
+  return result.status === 0 ? result.stdout.trim() : "";
+}
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -504,6 +514,7 @@ export default defineConfig(({ command, mode }) => {
       ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
+      "import.meta.env.BETTER_T3_BUILD": JSON.stringify(readSourceCommit()),
     },
     resolve: {
       tsconfigPaths: true,

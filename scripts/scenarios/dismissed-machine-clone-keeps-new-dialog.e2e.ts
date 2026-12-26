@@ -86,8 +86,10 @@ test(
       await pairing.getByPlaceholder("backend.example.com").fill(host);
       await pairing.getByPlaceholder("PAIRCODE").fill(token);
       await pairing.getByRole("button", "Add environment").tap();
-      await screen.getByRole("button", "List", { exact: true }).tap();
-      await screen.getByRole("button", "More actions for Scenario").waitFor();
+      await browser
+        .locator("[data-settings-list-item]")
+        .getByRole("button", "More actions for Scenario")
+        .waitFor();
 
       await app.open("/");
       const projectPicker = browser.locator("[data-draft-project-trigger]");

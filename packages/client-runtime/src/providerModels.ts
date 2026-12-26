@@ -159,12 +159,16 @@ export type ProviderModelListing = ReturnType<typeof listProviderModels>;
 export const foldProviderModels = (
   rows: ReadonlyArray<ListedModel>,
   kept: ReadonlySet<string>,
+  extraRows = 0,
 ): ReadonlyArray<ListedModel> =>
   rows.length <= FOLD_THRESHOLD
     ? rows
     : rows.filter(
         ({ model, group }, index) =>
-          index < FOLD_ROWS || group === "favorite" || model.isCustom || kept.has(model.slug),
+          index < FOLD_ROWS + extraRows ||
+          group === "favorite" ||
+          model.isCustom ||
+          kept.has(model.slug),
       );
 
 /** What one press hides or shows: only the models the filter leaves, and only those it changes. */

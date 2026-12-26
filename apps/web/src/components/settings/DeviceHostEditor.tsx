@@ -23,6 +23,7 @@ import {
   parseDeviceHostDraft,
   type DeviceHostCheckTarget,
 } from "./deviceHostConnectionChecks";
+import { SettingsNote } from "./SettingsNote";
 
 const EXAMPLE_HOST_NAME = "Mac mini";
 
@@ -114,7 +115,9 @@ function DeviceHostEditorForm({
       }}
     >
       <DialogHeader>
-        <DialogTitle>{isNew ? gt`Add device host` : gt`Edit device host`}</DialogTitle>
+        <DialogTitle>
+          {isNew ? gt`Add a machine over SSH` : gt`Edit ${{ name: host.label }}`}
+        </DialogTitle>
         <DialogDescription>
           {targets.length === 1
             ? gt`Connect from ${{ environment: targets[0]?.label }}.`
@@ -128,8 +131,8 @@ function DeviceHostEditorForm({
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
-        <label className="block space-y-1.5 text-sm">
-          <span>
+        <label className="grid gap-1.5 text-sm">
+          <span className="font-medium">
             <T>Name</T>
           </span>
           <Input
@@ -144,8 +147,8 @@ function DeviceHostEditorForm({
             placeholder={EXAMPLE_HOST_NAME}
           />
         </label>
-        <label className="block space-y-1.5 text-sm">
-          <span>
+        <label className="grid gap-1.5 text-sm">
+          <span className="font-medium">
             <T>SSH target</T>
           </span>
           <Input
@@ -160,61 +163,63 @@ function DeviceHostEditorForm({
             placeholder={gt`user@host or SSH alias`}
           />
         </label>
-        <details
-          open={host.port !== undefined || host.identityFile !== undefined || undefined}
-          className="text-sm"
-        >
-          <summary className="cursor-pointer text-muted-foreground">
-            <T>SSH options</T>
-          </summary>
-          <div className="mt-3 grid grid-cols-[minmax(0,1fr)_7rem] gap-3">
-            <label className="block space-y-1.5">
-              <span>
-                <T>Identity file</T>
-              </span>
-              <Input
-                dir="ltr"
-                value={draft.identityFile ?? ""}
-                disabled={busy}
-                onChange={(event) => {
-                  const identityFile = event.target.value;
-                  setDraft((current) => {
-                    const { identityFile: _, ...rest } = current;
-                    return identityFile ? { ...rest, identityFile } : rest;
-                  });
-                }}
-                placeholder={gt`SSH config default`}
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span>
-                <T>Port</T>
-              </span>
-              <Input
-                type="number"
-                min={1}
-                max={65535}
-                value={draft.port ?? ""}
-                disabled={busy}
-                onChange={(event) => {
-                  const port = event.target.value;
-                  setDraft((current) => {
-                    const { port: _, ...rest } = current;
-                    return port ? { ...rest, port: Number(port) } : rest;
-                  });
-                }}
-                placeholder={gt({ context: "uses the default SSH port" })`Default`}
-              />
-            </label>
-          </div>
-          <p className="mt-2 text-xs text-muted-foreground">
-            <T>Optional. Resolved separately on each environment.</T>
-          </p>
-        </details>
+        <div className="text-xs">
+          <Collapsible defaultOpen={host.port !== undefined || host.identityFile !== undefined}>
+            <CollapsibleTrigger render={<InlineButton tone="muted" className="group" />}>
+              <T>SSH options</T>
+              <ChevronDownIcon className="size-3 shrink-0 group-data-panel-open:rotate-180" />
+            </CollapsibleTrigger>
+            <CollapsiblePanel>
+              <div className="mt-3 grid grid-cols-[minmax(0,1fr)_7rem] gap-3 text-sm">
+                <label className="grid gap-1.5">
+                  <span className="font-medium">
+                    <T>Identity file</T>
+                  </span>
+                  <Input
+                    dir="ltr"
+                    value={draft.identityFile ?? ""}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const identityFile = event.target.value;
+                      setDraft((current) => {
+                        const { identityFile: _, ...rest } = current;
+                        return identityFile ? { ...rest, identityFile } : rest;
+                      });
+                    }}
+                    placeholder={gt`SSH config default`}
+                  />
+                </label>
+                <label className="grid gap-1.5">
+                  <span className="font-medium">
+                    <T>Port</T>
+                  </span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={draft.port ?? ""}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const port = event.target.value;
+                      setDraft((current) => {
+                        const { port: _, ...rest } = current;
+                        return port ? { ...rest, port: Number(port) } : rest;
+                      });
+                    }}
+                    placeholder={gt({ context: "uses the default SSH port" })`Default`}
+                  />
+                </label>
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                <T>Optional. Each environment uses its own copy of the file.</T>
+              </p>
+            </CollapsiblePanel>
+          </Collapsible>
+        </div>
         <Collapsible
           open={checksOpen}
           onOpenChange={(open) => setExpandedChecks({ key: connectionKey, open })}
-          render={<div className="rounded-lg border border-border/60" />}
+          render={<div className="rounded-lg bg-foreground/[0.04]" />}
         >
           <div className="flex items-center justify-between gap-3 px-3 py-2.5">
             {targets.length === 1 ? (
@@ -293,14 +298,9 @@ function DeviceHostEditorForm({
                       </div>
                     ) : null}
                     {result.status === "failed" ? (
-                      <details className="mt-1.5 text-muted-foreground">
-                        <summary className="cursor-pointer">
-                          <T>Show error</T>
-                        </summary>
-                        <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words">
-                          {result.error}
-                        </p>
-                      </details>
+                      <p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">
+                        {result.error}
+                      </p>
                     ) : null}
                   </li>
                 );
@@ -309,9 +309,9 @@ function DeviceHostEditorForm({
           ) : null}
         </Collapsible>
         {removed ? (
-          <p className="text-xs text-destructive" role="alert">
-            <T>This device host no longer exists.</T>
-          </p>
+          <SettingsNote tone="danger">
+            <T>This device source no longer exists.</T>
+          </SettingsNote>
         ) : null}
       </DialogPanel>
       <DialogFooter>
@@ -322,7 +322,7 @@ function DeviceHostEditorForm({
           type="submit"
           disabled={busy || checking || !valid || !draft.label.trim() || removed}
         >
-          {busy ? <Spinner size="xs" /> : null} <T>Save host</T>
+          {busy ? <Spinner size="xs" /> : null} {isNew ? <T>Add</T> : <T>Save</T>}
         </Button>
       </DialogFooter>
     </form>

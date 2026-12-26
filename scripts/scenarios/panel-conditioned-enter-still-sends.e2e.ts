@@ -37,9 +37,7 @@ test(
 
       // The settings list shows the rule once the server has loaded the saved file.
       await t3.open("/settings/keybindings");
-      await screen
-        .getByRole("button", "Edit shortcut for Command Palette: Toggle: Enter")
-        .waitFor();
+      await screen.getByRole("button", "Edit shortcut for Toggle command palette: Enter").waitFor();
 
       await t3.open(thread);
       await screen.getByRole("button", "Toggle right panel").tap();

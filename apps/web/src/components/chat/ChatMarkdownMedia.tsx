@@ -38,7 +38,7 @@ import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { readProject, readThreadShell } from "../../state/entities";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
-import { MediaUnavailable } from "../media/MediaUnavailable";
+import { MediaUnavailable, MediaWaitLabel } from "../media/MediaUnavailable";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
@@ -341,10 +341,9 @@ export function ChatMarkdownImage(props: {
         data-markdown-copy={props.copyMarkdown}
         className={cn(CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME, CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME)}
         style={props.frameStyle ?? props.style}
-        {...(failed
-          ? { role: "alert" as const }
-          : { role: "status" as const, "aria-label": gt`Loading image` })}
+        {...(failed ? { role: "alert" as const } : { role: "status" as const })}
       >
+        {failed ? null : <MediaWaitLabel>{gt`Loading image`}</MediaWaitLabel>}
         {failed ? (
           <MediaUnavailable name={props.alt} detail={props.unavailableDetail} />
         ) : src !== null ? (

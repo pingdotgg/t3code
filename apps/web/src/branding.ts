@@ -30,6 +30,10 @@ export const APP_DISPLAY_NAME =
   injectedDesktopAppBranding?.displayName ??
   formatAppDisplayName({ baseName: APP_BASE_NAME, stageLabel: APP_STAGE_LABEL });
 export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
+/** The commit this interface was built from, or empty when it was built outside its repository. */
+export const BETTER_T3_BUILD = import.meta.env.BETTER_T3_BUILD || "";
+export const BETTER_T3_URL = "https://github.com/paolo-auletta/better-t3";
+export const T3_CODE_REPOSITORY_URL = "https://github.com/pingdotgg/t3code";
 export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
 // Redirects to the App Store or Google Play to match the phone that opens it.
 export const MOBILE_APP_URL = "https://t3.codes/mobile";

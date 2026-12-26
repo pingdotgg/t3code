@@ -45,7 +45,13 @@ import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
-import { isAppModalPage } from "./sidebar/mainAppLocation";
+import { isSettingsPage } from "./sidebar/mainAppLocation";
+import { SettingsSidebarTakeover } from "./settings/SettingsSidebarNav";
+import {
+  readSettingsLayout,
+  settingsTakeSidebar,
+  useSettingsLayout,
+} from "./settings/settingsLayoutPreference";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
@@ -240,14 +246,15 @@ const MODIFIER_KEYS = new Set(["Alt", "Control", "Meta", "Shift"]);
 // hold must survive whatever that re-renders.
 let heldUndoKey: string | null = null;
 
-// Undoes the thread actions in the sidebar's notice. Settings and Usage own
-// mod+z while open. Captured so mod+z reaches it before the composer's own
+// Undoes the thread actions in the sidebar's notice, unless Settings covers it.
+// Captured so mod+z reaches it before the composer's own
 // undo handler consumes the key.
 function registerThreadUndoCommands(
   router: AnyRouter,
   readSidebarVisible: () => boolean,
 ): () => void {
-  const threadSidebarShown = () => !isAppModalPage(router.state.location.pathname);
+  const threadSidebarShown = () =>
+    !(isSettingsPage(router.state.location.pathname) && settingsTakeSidebar(readSettingsLayout()));
   const unregister = registerCommands(
     {},
     {
@@ -318,8 +325,8 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
     registerWorkspaceFocusCommands(router),
     registerPullRequestsEscapeCommand(router),
     registerMenuAction("open-settings", () => {
-      if (!/^\/settings(\/|$)/.test(router.state.location.pathname))
-        void router.navigate({ to: "/settings" });
+      if (/^\/settings(\/|$)/.test(router.state.location.pathname)) return;
+      void router.navigate({ to: "/settings" });
     }),
   ];
   return () => {
@@ -468,6 +475,8 @@ export function AppSidebarLayout({
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
   const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
+  const [settingsLayout] = useSettingsLayout();
+  const settingsTakeover = settingsTakeSidebar(settingsLayout) && isSettingsPage(renderedPathname);
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     renderedPathname,
     panelAnimationsActive,
@@ -538,7 +547,11 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              {threadSidebar}
+              {/* Stays mounted under the settings sections, so leaving them finds the list as it was. */}
+              <div className="contents" inert={settingsTakeover}>
+                {threadSidebar}
+              </div>
+              {settingsTakeover ? <SettingsSidebarTakeover pathname={renderedPathname} /> : null}
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

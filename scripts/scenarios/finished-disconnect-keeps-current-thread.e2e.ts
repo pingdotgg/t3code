@@ -57,8 +57,8 @@ test(
       await dialog.getByRole("button", "Add environment").tap();
       await dialog.waitFor({ state: "hidden" });
       await screen
-        .getByRole("dialog", "Settings", { exact: true })
-        .getByRole("button", "Close", { exact: true })
+        .getByRole("navigation", "Settings sections")
+        .getByRole("button", "Back", { exact: true })
         .tap();
       const row = (thread: { threadId: string }) =>
         browser.locator(`[data-sidebar-row$=":${thread.threadId}"]`);

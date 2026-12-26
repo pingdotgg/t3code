@@ -3,7 +3,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { BookMarkedIcon, EyeIcon, EyeOffIcon, PlusIcon, UsersIcon, XIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { T, useGT, Var } from "gt-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -15,6 +15,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import {
   accountOverrides,
@@ -28,7 +29,10 @@ import {
   projectRepositoryOn,
   withSavedRuleHosts,
 } from "./SourceControlAccountSettings.logic";
-import { SettingsInertControl, SettingsRow } from "./settingsLayout";
+import { SettingsInset } from "./SettingsInset";
+import { SettingsItem } from "./SettingsItem";
+import { SettingsNote } from "./SettingsNote";
+import { SettingsInertControl, SettingsRow, SettingsSection } from "./settingsLayout";
 import {
   readHostCredentialSettings,
   sourceControlClients,
@@ -48,9 +52,9 @@ function RedactedLogin(props: {
 }) {
   const gt = useGT();
   const content = props.revealed ? (
-    <span className="min-w-0 truncate font-mono text-2xs">{props.account}</span>
+    <span className="min-w-0 truncate font-mono">{props.account}</span>
   ) : (
-    <span className="min-w-0 truncate font-mono text-2xs">
+    <span className="min-w-0 truncate font-mono">
       <span className="select-none blur-xs" aria-hidden>
         {redactedPlaceholder(props.account)}
       </span>
@@ -88,42 +92,40 @@ function HostAccountSelect(props: {
 }) {
   const gt = useGT();
   return (
-    <div className="w-56 max-w-full">
-      <Select
-        value={props.value ?? ACTIVE_ACCOUNT}
-        disabled={props.disabled}
-        onValueChange={(value) => {
-          if (typeof value !== "string") return;
-          props.onChange(value === ACTIVE_ACCOUNT ? null : value);
-        }}
-      >
-        <SelectTrigger size="sm" aria-label={props.ariaLabel}>
-          <SelectValue>
-            {(value: string) =>
-              value === ACTIVE_ACCOUNT ? (
-                props.defaultLabel
-              ) : (
-                <RedactedLogin revealed={props.revealed} account={value} />
-              )
-            }
-          </SelectValue>
-        </SelectTrigger>
-        <SelectPopup align="end" alignItemWithTrigger={false}>
-          {props.defaultLabel === undefined ? null : (
-            <SelectItem value={ACTIVE_ACCOUNT}>{props.defaultLabel}</SelectItem>
-          )}
-          {props.accounts.map((account, index) => (
-            <SelectItem key={account} value={account}>
-              <RedactedLogin
-                revealed={props.revealed}
-                account={account}
-                label={gt`Account ${{ number: index + 1 }}`}
-              />
-            </SelectItem>
-          ))}
-        </SelectPopup>
-      </Select>
-    </div>
+    <Select
+      value={props.value ?? ACTIVE_ACCOUNT}
+      disabled={props.disabled}
+      onValueChange={(value) => {
+        if (typeof value !== "string") return;
+        props.onChange(value === ACTIVE_ACCOUNT ? null : value);
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={props.ariaLabel}>
+        <SelectValue>
+          {(value: string) =>
+            value === ACTIVE_ACCOUNT ? (
+              props.defaultLabel
+            ) : (
+              <RedactedLogin revealed={props.revealed} account={value} />
+            )
+          }
+        </SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        {props.defaultLabel === undefined ? null : (
+          <SelectItem value={ACTIVE_ACCOUNT}>{props.defaultLabel}</SelectItem>
+        )}
+        {props.accounts.map((account, index) => (
+          <SelectItem key={account} value={account}>
+            <RedactedLogin
+              revealed={props.revealed}
+              account={account}
+              label={gt`Account ${{ number: index + 1 }}`}
+            />
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }
 
@@ -158,41 +160,42 @@ function AccountOverrideRow(props: {
   const stale = !props.accounts.includes(props.account);
   const Icon = props.kind === "owner" ? UsersIcon : BookMarkedIcon;
   return (
-    <div className="flex items-center gap-3 px-3 py-2">
-      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-xs text-foreground">{props.name}</p>
-        {stale ? (
-          <p className="text-2xs text-warning">
-            <T>
-              This login is no longer signed in, so <Var>{props.name}</Var> uses the default
-              account.
-            </T>
-          </p>
+    <SettingsItem
+      className="px-3"
+      icon={<Icon aria-hidden />}
+      name={props.name}
+      status={stale ? { tone: "warning" } : undefined}
+      detail={
+        stale ? (
+          <T>No longer signed in, so the default is used</T>
         ) : props.kind === "owner" ? (
-          <p className="text-2xs text-muted-foreground">
-            <T>All of this owner&apos;s repositories</T>
-          </p>
-        ) : null}
-      </div>
-      <HostAccountSelect
-        value={props.account}
-        accounts={props.accounts}
-        revealed={props.revealed}
-        disabled={props.disabled}
-        ariaLabel={props.ariaLabel}
-        onChange={props.onChange}
-      />
-      <Button
-        size="icon-xs"
-        variant="ghost-muted"
-        disabled={props.disabled}
-        aria-label={gt`Remove override for ${{ name: props.name }}`}
-        onClick={() => props.onChange(null)}
-      >
-        <XIcon />
-      </Button>
-    </div>
+          <T>All of this owner&apos;s repositories</T>
+        ) : undefined
+      }
+      actions={
+        <>
+          <div className="w-52 max-sm:w-32">
+            <HostAccountSelect
+              value={props.account}
+              accounts={props.accounts}
+              revealed={props.revealed}
+              disabled={props.disabled}
+              ariaLabel={props.ariaLabel}
+              onChange={props.onChange}
+            />
+          </div>
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            disabled={props.disabled}
+            aria-label={gt`Remove the exception for ${{ name: props.name }}`}
+            onClick={() => props.onChange(null)}
+          >
+            <XIcon />
+          </Button>
+        </>
+      }
+    />
   );
 }
 
@@ -207,11 +210,11 @@ function AddAccountOverrideMenu(props: {
     <Menu>
       <MenuTrigger
         render={
-          <Button type="button" size="xs" variant="outline" disabled={props.disabled || empty} />
+          <Button type="button" size="sm" variant="outline" disabled={props.disabled || empty} />
         }
       >
         <PlusIcon />
-        <T>Add override</T>
+        <T>Add exception</T>
       </MenuTrigger>
       <MenuPopup align="end" className="max-h-80">
         {props.owners.length > 0 ? (
@@ -294,48 +297,44 @@ export function SourceControlAccountSettings({
     if (result._tag === "Success") onSaved();
   };
 
-  if (groups.length === 0) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        <T>
-          Sign in with{" "}
-          <code className="rounded bg-muted px-1 py-px text-2xs">
-            <Var>{credentials.loginCommand}</Var>
-          </code>{" "}
-          on the server host, then rescan to choose accounts here.
-        </T>
-      </p>
-    );
-  }
+  if (groups.length === 0) return null;
 
   return (
-    <div className="grid gap-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
-          <T>
-            Choose which{" "}
-            <code className="rounded bg-muted px-1 py-px text-2xs">
-              <Var>{cliName}</Var>
-            </code>{" "}
-            login each <Var>{label}</Var> host uses, or turn a host off.
-          </T>
-        </p>
-        <Button
-          size="icon-xs"
-          variant="ghost-muted"
-          onClick={() => setRevealed((current) => !current)}
-          aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
-          aria-pressed={revealed}
+    <SettingsSection
+      title={gt`Accounts`}
+      description={
+        <T>
+          Which{" "}
+          <code className="font-mono text-foreground">
+            <Var>{cliName}</Var>
+          </code>{" "}
+          login T3 Code uses on each <Var>{label}</Var> host.
+        </T>
+      }
+      titleAction={
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              onClick={() => setRevealed((current) => !current)}
+              aria-label={
+                revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`
+              }
+              aria-pressed={revealed}
+            />
+          }
+          label={revealed ? gt`Hide accounts` : gt`Show accounts`}
         >
           {revealed ? <EyeOffIcon /> : <EyeIcon />}
-        </Button>
-      </div>
+        </SharedTooltipTrigger>
+      }
+    >
       {groups.map((group) => {
         const choice = hosts[group.host];
         const enabled = choice?.enabled ?? true;
         const stalePin =
           choice?.account !== undefined && !group.selectable.includes(choice.account);
-        const pinned = choice?.account !== undefined && !stalePin ? choice.account : ACTIVE_ACCOUNT;
         const disabled = saving || !enabled || !writable;
         const overrides = accountOverrides(choice);
         // Overrides only matter where there is more than one login; saved ones stay visible.
@@ -343,159 +342,124 @@ export function SourceControlAccountSettings({
           credentials.accountRules === true &&
           (group.selectable.length > 1 || overrides.length > 0);
         const candidates = accountRuleCandidates(definition.kind, group.host, identities, choice);
+        const notes = [
+          ...(stalePin
+            ? [
+                <SettingsNote
+                  key="stale"
+                  tone="warning"
+                  action={
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={saving}
+                      onClick={() => void save(group.host, { account: null })}
+                    >
+                      <T>Use active login</T>
+                    </Button>
+                  }
+                >
+                  <T>
+                    The chosen login is no longer signed in, so the active <Var>{cliName}</Var>{" "}
+                    login is used.
+                  </T>
+                </SettingsNote>,
+              ]
+            : []),
+          ...(group.environmentVariable
+            ? [
+                <SettingsNote key="variable" tone="warning">
+                  <T>
+                    <Var>{group.environmentVariable}</Var> is set on the server and is used instead
+                    of the account chosen here.
+                  </T>
+                </SettingsNote>,
+              ]
+            : []),
+          ...group.broken.map((entry) => (
+            <SettingsNote key={`broken:${entry.account}`} tone="warning">
+              <T>
+                <RedactedLogin
+                  revealed={revealed}
+                  account={entry.account}
+                  onToggle={() => setRevealed((current) => !current)}
+                />{" "}
+                can&apos;t be used:{" "}
+                <Var>{entry.error ?? gt`${{ cliName }} says this login is no longer valid.`}</Var>
+              </T>
+            </SettingsNote>
+          )),
+        ];
         return (
-          <div key={group.host} className="grid gap-2">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0 space-y-0.5">
-                <span className="text-xs font-medium text-foreground">{group.host}</span>
-                {group.selectable.length === 1 && group.selectable[0] !== undefined ? (
-                  <p className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                    <span>
-                      <T>Signed in as</T>
-                    </span>
+          <Fragment key={group.host}>
+            <SettingsRow
+              title={<span dir="ltr">{group.host}</span>}
+              description={
+                group.selectable.length === 1 && group.selectable[0] !== undefined ? (
+                  <span className="flex min-w-0 items-center gap-1">
+                    <T>Signed in as</T>
                     <RedactedLogin
                       revealed={revealed}
                       account={group.selectable[0]}
                       onToggle={() => setRevealed((current) => !current)}
                     />
-                  </p>
-                ) : null}
-              </div>
-              <Switch
-                checked={enabled}
-                disabled={saving}
-                aria-label={gt`Use ${{ label }} on ${{ host: group.host }}`}
-                onCheckedChange={(checked) => void save(group.host, { enabled: checked })}
-              />
-            </div>
-            {group.selectable.length > 1 ? (
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs text-muted-foreground">
-                  {credentials.accountRules ? <T>Default account</T> : <T>Account</T>}
-                </span>
-                <div className="w-64 max-w-full">
-                  <Select
-                    value={pinned}
-                    disabled={disabled}
-                    onValueChange={(value) => {
-                      if (typeof value !== "string") return;
-                      void save(group.host, {
-                        account: value === ACTIVE_ACCOUNT ? null : value,
-                      });
-                    }}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      aria-label={gt`${{ label }} account for ${{ host: group.host }}`}
-                    >
-                      <SelectValue>
-                        {(value: string) =>
-                          value === ACTIVE_ACCOUNT ? (
-                            <span className="min-w-0 truncate">
-                              {group.activeAccount ? (
-                                <T>
-                                  Active <Var>{cliName}</Var> account (
-                                  <RedactedLogin
-                                    revealed={revealed}
-                                    account={group.activeAccount}
-                                  />
-                                  )
-                                </T>
-                              ) : (
-                                <T>
-                                  Active <Var>{cliName}</Var> account
-                                </T>
-                              )}
-                            </span>
-                          ) : (
-                            <RedactedLogin revealed={revealed} account={value} />
-                          )
-                        }
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end" alignItemWithTrigger={false}>
-                      <SelectItem value={ACTIVE_ACCOUNT}>
-                        <span className="min-w-0 truncate">
-                          {group.activeAccount ? (
-                            <T>
-                              Active <Var>{cliName}</Var> account (
-                              <RedactedLogin revealed={revealed} account={group.activeAccount} />)
-                            </T>
-                          ) : (
-                            <T>
-                              Active <Var>{cliName}</Var> account
-                            </T>
-                          )}
-                        </span>
-                      </SelectItem>
-                      {group.selectable.map((account, index) => (
-                        <SelectItem key={account} value={account}>
-                          <RedactedLogin
-                            revealed={revealed}
-                            account={account}
-                            label={gt`Account ${{ number: index + 1 }}`}
-                          />
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-              </div>
-            ) : null}
-            {stalePin ? (
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-xs text-warning">
-                  <T>
-                    The chosen login is no longer signed in, so the active <Var>{cliName}</Var>{" "}
-                    login is used.
-                  </T>
-                </p>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={saving}
-                  onClick={() => void save(group.host, { account: null })}
-                >
-                  <T>Use active login</T>
-                </Button>
-              </div>
-            ) : null}
-            {group.broken.map((entry) => (
-              <p
-                key={entry.account}
-                className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground/70"
-              >
-                {entry.error ? (
-                  <T>
-                    <RedactedLogin
-                      revealed={revealed}
-                      account={entry.account}
-                      onToggle={() => setRevealed((current) => !current)}
-                    />{" "}
-                    <span>
-                      can&apos;t be used: <Var>{entry.error}</Var>
-                    </span>
-                  </T>
-                ) : (
-                  <T>
-                    <RedactedLogin
-                      revealed={revealed}
-                      account={entry.account}
-                      onToggle={() => setRevealed((current) => !current)}
-                    />{" "}
-                    <span>
-                      can&apos;t be used: <Var>{cliName}</Var> reports this login as invalid.
-                    </span>
-                  </T>
-                )}
-              </p>
-            ))}
-            {showOverrides ? (
-              <div className="grid gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted-foreground">
-                    <T>Overrides</T>
                   </span>
+                ) : undefined
+              }
+              control={
+                <Switch
+                  checked={enabled}
+                  disabled={saving || !writable}
+                  aria-label={gt`Use ${{ label }} on ${{ host: group.host }}`}
+                  onCheckedChange={(checked) => void save(group.host, { enabled: checked })}
+                />
+              }
+            >
+              {notes.length > 0 ? <div className="space-y-2 pb-3">{notes}</div> : null}
+            </SettingsRow>
+            {group.selectable.length > 1 ? (
+              <SettingsRow
+                title={credentials.accountRules ? gt`Default account` : gt`Account`}
+                description={
+                  group.activeAccount && (stalePin || choice?.account === undefined) ? (
+                    <span className="flex min-w-0 items-center gap-1">
+                      <T>Now</T>
+                      <RedactedLogin
+                        revealed={revealed}
+                        account={group.activeAccount}
+                        onToggle={() => setRevealed((current) => !current)}
+                      />
+                    </span>
+                  ) : undefined
+                }
+                control={
+                  <HostAccountSelect
+                    value={stalePin ? undefined : choice?.account}
+                    accounts={group.selectable}
+                    defaultLabel={
+                      <span className="min-w-0 truncate">
+                        <T>
+                          Active <Var>{cliName}</Var> login
+                        </T>
+                      </span>
+                    }
+                    revealed={revealed}
+                    disabled={disabled}
+                    ariaLabel={gt`${{ label }} account for ${{ host: group.host }}`}
+                    onChange={(account) => void save(group.host, { account })}
+                  />
+                }
+              />
+            ) : null}
+            {showOverrides ? (
+              <SettingsRow
+                title={gt`Exceptions`}
+                description={
+                  candidates.owners.length === 0 && candidates.repositories.length === 0
+                    ? gt`Add a project from ${{ host: group.host }} to use another account for it.`
+                    : gt`Use another account for one owner or repository.`
+                }
+                control={
                   <AddAccountOverrideMenu
                     owners={candidates.owners}
                     repositories={candidates.repositories}
@@ -513,9 +477,10 @@ export function SourceControlAccountSettings({
                       );
                     }}
                   />
-                </div>
+                }
+              >
                 {overrides.length > 0 ? (
-                  <div className="divide-y divide-border/50 rounded-lg border border-border/60">
+                  <SettingsInset divided className="mb-3">
                     {overrides.map((override) => (
                       <AccountOverrideRow
                         key={`${override.kind}:${override.name}`}
@@ -546,29 +511,14 @@ export function SourceControlAccountSettings({
                         }
                       />
                     ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    <T>
-                      Every repository uses the default account. Add an override to use another
-                      login for one owner or repository.
-                    </T>
-                  </p>
-                )}
-              </div>
+                  </SettingsInset>
+                ) : null}
+              </SettingsRow>
             ) : null}
-            {group.environmentVariable ? (
-              <p className="text-xs text-warning">
-                <T>
-                  <Var>{group.environmentVariable}</Var> is set on the server, so it overrides the
-                  account chosen here until it is unset.
-                </T>
-              </p>
-            ) : null}
-          </div>
+          </Fragment>
         );
       })}
-    </div>
+    </SettingsSection>
   );
 }
 
@@ -645,7 +595,7 @@ export function ProjectSourceControlAccountRow({
   const picker = (
     <div className="flex items-center gap-1">
       <Button
-        size="icon-xs"
+        size="icon-sm"
         variant="ghost-muted"
         onClick={() => setRevealed((current) => !current)}
         aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
@@ -655,7 +605,7 @@ export function ProjectSourceControlAccountRow({
       </Button>
       {stale ? (
         <Button
-          size="xs"
+          size="sm"
           variant="outline"
           disabled={saving || !writable}
           onClick={() => void save(null)}
@@ -692,7 +642,7 @@ export function ProjectSourceControlAccountRow({
           ? gt`${{ variable: group.environmentVariable }} is set on the server, so it overrides this choice until it is unset.`
           : stale
             ? gt`The chosen login is no longer signed in, so the default account is used.`
-            : gt`The login pull requests in ${{ repository: target.repository }} are read and written as. Default follows the ${{ owner }} owner in Source control settings.`
+            : gt`Reads and writes pull requests in ${{ repository: target.repository }}. Default follows the ${{ owner }} owner.`
       }
       control={
         writable ? (

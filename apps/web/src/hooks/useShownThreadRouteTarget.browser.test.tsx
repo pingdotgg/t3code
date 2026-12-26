@@ -63,7 +63,7 @@ describe("useShownThreadRouteTarget", () => {
     await act(() => router.navigate({ to: "/settings/general" }));
     await expect.element(shown).toHaveTextContent("thread-a");
 
-    // Usage is a full page, not a modal over the thread.
+    // Usage is a full page, and does not keep the thread.
     await act(() => router.navigate({ to: "/usage" }));
     await expect.element(shown).toHaveTextContent("none");
 

@@ -61,9 +61,9 @@ test(
     });
 
     await t3.open(`/settings/devices?machine=${encodeURIComponent(environment)}#device-sources`);
-    const more = browser.locator("#device-sources").getByRole("button", "More", { exact: true });
+    const more = screen.getByRole("button", "More actions for Slow host", { exact: true });
     const testConnection = screen.getByRole("menuitem", "Test connection", { exact: true });
-    const pending = screen.getByText("Testing connection", { exact: true });
+    const pending = screen.getByText("Testing connection", { exact: false });
     try {
       await more.tap();
       await testConnection.tap();

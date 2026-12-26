@@ -32,7 +32,7 @@ import { isProviderSignInActive, providerNames } from "@t3tools/client-runtime/p
 import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
-import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -50,6 +50,7 @@ import { ChatGptAccountPicker } from "./ChatGptAccountPicker";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { WizardFooter, WizardPanel } from "../ui/wizard";
 import {
   AccountEmail,
   CopySignInLinkButton,
@@ -59,7 +60,6 @@ import {
 } from "./ProviderAuthenticationSection";
 import { DownloadProgress } from "./ProviderSetupSection";
 import { SettingsRow } from "./settingsLayout";
-import { AddCodexAccountDialog } from "./AddCodexAccountDialog";
 import {
   isLocalConnection,
   prefersClientCallback,
@@ -115,40 +115,51 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
   return content;
 }
 
-export function AddManagedCodexAccountDialog({
+/** The last step of adding a ChatGPT account: installs Codex if needed, then signs in. */
+export function ChatGptWizardSignInStep({
   environmentId,
+  instanceId,
+  provider,
   onClose,
-  onAccountCreated,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly provider: ServerProvider | undefined;
   readonly onClose: () => void;
-  readonly onAccountCreated?:
-    | ((instanceId: ProviderInstanceId, displayName: string) => void)
-    | undefined;
 }) {
+  const gt = useGT();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   return (
-    <AddCodexAccountDialog
-      environmentId={environmentId}
-      onClose={onClose}
-      onAccountCreated={onAccountCreated}
-      renderSetup={(instanceId, provider) => (
-        <ManagedCodexSetup
-          key={instanceId}
-          environmentId={environmentId}
-          instanceId={instanceId}
-          provider={provider}
-          mode="managed"
-          enabled
-          readOnly={!canManageProviders}
-          autoStart
-          onAutoStartConsumed={noop}
-          onModeChange={noop}
-          onSignInCancelled={onClose}
-          allowExistingCli={false}
-        />
-      )}
-    />
+    <>
+      <WizardPanel>
+        {provider?.setup ? (
+          <ManagedCodexSetup
+            key={instanceId}
+            environmentId={environmentId}
+            instanceId={instanceId}
+            provider={provider}
+            mode="managed"
+            enabled
+            readOnly={!canManageProviders}
+            autoStart
+            onAutoStartConsumed={noop}
+            onModeChange={noop}
+            onSignInCancelled={onClose}
+            allowExistingCli={false}
+          />
+        ) : (
+          <SettingsRow
+            title={gt`ChatGPT account`}
+            description={<SignInStatus busy>{gt`Preparing sign-in…`}</SignInStatus>}
+          />
+        )}
+      </WizardPanel>
+      <WizardFooter>
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          <T>Finish later</T>
+        </Button>
+      </WizardFooter>
+    </>
   );
 }
 
@@ -795,7 +806,6 @@ function ManagedCodexSetup({
                       }
                     >
                       <T>Open sign-in page</T>
-                      <ExternalLinkIcon />
                     </Button>
                     <CopySignInLinkButton
                       url={signInPageUrl}

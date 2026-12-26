@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -17,7 +19,8 @@ const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 vi.mock("../../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
-vi.mock("@t3tools/shared/openVsxThemes", () => ({
+vi.mock(import("@t3tools/shared/openVsxThemes"), async (original) => ({
+  ...(await original()),
   searchOpenVsxThemes,
   importOpenVsxThemeExtension: vi.fn(),
 }));
@@ -60,6 +63,7 @@ describe("ThemeImportDialog JSONC imports", () => {
       />,
     );
     const json = themeJsonc("JSONC Night", "#002b36");
+    await page.getByRole("button", { name: "File or JSON" }).click();
     if (source === "paste") {
       await page.getByRole("textbox", { name: "Theme JSON" }).fill(json);
     } else {

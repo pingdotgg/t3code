@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
+import { useScopedSettingSource, useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { scopedSettingsTargetMember } from "./scopedSettings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -25,24 +25,19 @@ import {
   type ProjectScriptEditorRequest,
 } from "../projectScriptEditor";
 import { Button } from "../ui/button";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ProjectActionsList } from "./ProjectActionsList";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 import {
+  SettingResetButton,
   SettingsInertControl,
-  SettingsRow,
   SettingsSection,
   useSettingsControlLock,
 } from "./settingsLayout";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsNote } from "./SettingsNote";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { SettingsEnvironmentPicker } from "./SettingsScopeSentence";
 
 const ACTION_SETTING_KEYS = ["defaultProjectScripts"] as const;
 
@@ -61,6 +56,7 @@ export function ProjectActionsSettings() {
     (candidate) =>
       JSON.stringify(candidate.settings.defaultProjectScripts) !== JSON.stringify(scripts),
   );
+  const source = useScopedSettingSource(ACTION_SETTING_KEYS);
   const canWriteSettings = useScopedSettingsWriteAllowed();
   const [request, setRequest] = useState<ProjectScriptEditorRequest | null>(null);
   const { saving, persist, submit } = useProjectScriptSettings(
@@ -137,14 +133,14 @@ export function ProjectActionsSettings() {
           render={
             <Button
               id="import-scripts"
-              size="xs"
+              size="sm"
               variant="ghost"
               disabled={saving || !canWriteSettings}
               type="button"
             />
           }
         >
-          <T>Import scripts</T>
+          <T>Import</T>
           <ChevronDownIcon className="size-3.5" />
         </MenuTrigger>
         <MenuPopup align="end">
@@ -152,96 +148,117 @@ export function ProjectActionsSettings() {
             <MenuGroupLabel>
               <T>Import from t3.json</T>
             </MenuGroupLabel>
-            <p className="px-2 pb-2 text-pretty text-sm text-muted-foreground">
-              <T>Add actions declared by this checkout without editing them first.</T>
-            </p>
           </MenuGroup>
-          <MenuSeparator />
-          {importableScripts.map((fileScript) => (
-            <MenuItem
-              key={`${fileScript.name} ${fileScript.command}`}
-              onClick={() => void importFileScript(fileScript)}
-            >
-              <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div
-                  dir={textDirection(fileScript.name)}
-                  className="w-fit max-w-full truncate font-medium"
-                >
-                  {fileScript.name}
+          {importableScripts.map((fileScript) => {
+            const runs = [
+              ...(fileScript.runOnWorktreeCreate ? [gt`Runs in new worktrees`] : []),
+              ...(fileScript.runOnSettle ? [gt`Runs on settle`] : []),
+              ...(fileScript.previewUrl ? [gt`Opens a preview`] : []),
+            ];
+            return (
+              <MenuItem
+                key={`${fileScript.name} ${fileScript.command}`}
+                onClick={() => void importFileScript(fileScript)}
+              >
+                <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div
+                    dir={textDirection(fileScript.name)}
+                    className="w-fit max-w-full truncate font-medium"
+                  >
+                    {fileScript.name}
+                  </div>
+                  <div className="truncate font-mono text-muted-foreground">
+                    {fileScript.command}
+                  </div>
+                  {runs.length > 0 ? (
+                    <div className="text-xs text-muted-foreground">{runs.join(", ")}</div>
+                  ) : null}
                 </div>
-                <div className="truncate font-mono text-muted-foreground">{fileScript.command}</div>
-              </div>
-            </MenuItem>
-          ))}
+              </MenuItem>
+            );
+          })}
         </MenuPopup>
       </Menu>
     ) : null;
 
+  const ownList = !isEnvironmentScope && (source === "project" || source === "mixed");
+  const controls = (
+    <div className="flex items-center gap-2">
+      {importMenu}
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={saving || !canWriteSettings || targets.length === 0}
+        onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
+      >
+        <PlusIcon />
+        <T>Add action</T>
+      </Button>
+    </div>
+  );
+
   return (
     <SettingsSection
       id="project-actions"
-      title={isEnvironmentScope ? gt`Default actions` : gt`Actions`}
+      title={isEnvironmentScope ? gt`Shared actions` : gt`Actions`}
+      titleAction={
+        ownList && actionsLock.writable ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset actions to default`}
+            tooltip={gt`Use the shared actions again`}
+            onClick={() => void persist(() => null)}
+          />
+        ) : isEnvironmentScope ? (
+          <SettingsEnvironmentPicker />
+        ) : undefined
+      }
       description={
         isEnvironmentScope
-          ? gt`Inherited by every project on this environment unless overridden.`
-          : undefined
+          ? gt`Commands to run from the top bar or a shortcut, like a dev server. A project can have its own list instead.`
+          : ownList || mixed || scripts.length === 0
+            ? undefined
+            : source === "t3.json"
+              ? gt`From the repository's t3.json. A change here gives this project its own list.`
+              : gt`Shared with every project. A change here gives this project its own list.`
       }
       headerAction={
-        importMenu && actionsLock.reason !== undefined ? (
-          <SettingsInertControl reason={actionsLock.reason}>{importMenu}</SettingsInertControl>
+        actionsLock.reason !== undefined ? (
+          <SettingsInertControl reason={actionsLock.reason}>{controls}</SettingsInertControl>
         ) : (
-          importMenu
+          controls
         )
       }
     >
       {mixed ? (
-        <SettingsRow
-          title={gt`Different actions across checkouts`}
-          description={gt`Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.`}
-        />
+        <SettingsEmpty>
+          {isEnvironmentScope ? (
+            <T>Your machines have different lists. Adding an action here adds it to all of them.</T>
+          ) : (
+            <T>
+              The checkouts have different lists. Open one below to edit its own. Adding an action
+              here adds it to all of them.
+            </T>
+          )}
+        </SettingsEmpty>
       ) : (
         <ProjectActionsList
+          shared={isEnvironmentScope}
           scripts={scripts}
           keybindings={keybindings}
-          disabled={saving || !canWriteSettings}
+          disabled={saving || actionsLock.reason !== undefined}
           onEdit={(script) => setRequest(editorRequestForScript(script, keybindings))}
         />
       )}
-      <SettingsRow
-        serverScoped
-        settingKeys={ACTION_SETTING_KEYS}
-        mixed={mixed}
-        title={
-          <span className="inline-flex items-center gap-2">
-            <PlusIcon className="size-3.5 text-muted-foreground" />
-            {gt`Add action`}
-          </span>
-        }
-        description={
-          isEnvironmentScope
-            ? gt`Runs in each project's checkout or worktree, with an optional shortcut.`
-            : gt`Runs in this checkout or its worktree, with an optional shortcut.`
-        }
-        onResetOverride={() => void persist(() => null)}
-        control={
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={saving || !canWriteSettings || targets.length === 0}
-            onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
-          >
-            <PlusIcon className="size-3.5" />
-            {gt({ context: "verb, adds a project action" })`Add`}
-          </Button>
-        }
-      />
       {t3File.status === "invalid" ? (
-        <SettingsRow
-          title={gt`t3.json is invalid`}
-          description={gt`A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}
-          className="text-warning"
-        />
+        <div className="py-3">
+          <SettingsNote tone="warning" title={gt`t3.json is invalid`}>
+            <T>
+              Its actions and icon are ignored until it can be read. Check the JSON syntax and the
+              icon names.
+            </T>
+          </SettingsNote>
+        </div>
       ) : null}
       {target && (
         <ProjectScriptEditorDialog

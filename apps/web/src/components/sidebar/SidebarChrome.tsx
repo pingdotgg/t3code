@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, ChartNoAxesColumnIcon, SettingsIcon, GiftIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
@@ -226,9 +226,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/wrapped" });
   };
 
-  const handleBackClick = () => {
+  const handleBackClick = (event: MouseEvent) => {
     closeMobileSidebar();
-    void navigateToMainApp();
+    void navigateToMainApp({ fromKeyboard: event.detail === 0 });
   };
 
   return (

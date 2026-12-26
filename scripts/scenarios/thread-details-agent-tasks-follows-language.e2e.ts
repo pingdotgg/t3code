@@ -9,7 +9,7 @@ test("Agent tasks follows the German language setting", WEB, async ({ t3, app, s
   await screen.getByText("Deutsch", { exact: true }).tap();
   await screen.getByLabel("Sprache", { exact: true }).waitFor();
 
-  await t3.open("/settings/appearance");
+  await t3.open("/settings/chat");
   await screen.getByRole("button", /^Thread-Details: \d+ von \d+ an$/).tap({ timeout: 120_000 });
   await screen.getByText("In Thread-Details anzeigen", { exact: true }).waitFor();
 

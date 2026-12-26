@@ -172,8 +172,11 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
           </SettingsScopeProvider>
         );
         await using screen = await render(panel());
-        // Advanced stays open across destination switches.
+        // Both sections stay open across destination switches.
         await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+        await userEvent.click(
+          screen.getByRole("button", { name: "Transcription models", exact: true }),
+        );
         await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
         const streaming = screen.getByRole("switch", { name: "Streaming transcription" });
         await expect.element(streaming).toBeEnabled();
@@ -342,14 +345,16 @@ it("tests the selected model after download and preserves its transcript across 
             </SettingsScopeProvider>,
           );
           const testModel = screen.getByRole("button", { name: "Test model", exact: true });
-          // The default view's model line downloads; the browser and its test sit under Advanced.
+          // The default view's model line downloads; the browser and its test sit in their own section.
           const download = screen.getByRole("button", { name: "Download", exact: true });
           await expect.element(download).toBeVisible();
           await expect.element(screen.getByText("Not downloaded", { exact: true })).toBeVisible();
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(download);
           await expect.element(screen.getByText("Ready", { exact: true })).toBeVisible();
-          await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+          await userEvent.click(
+            screen.getByRole("button", { name: "Transcription models", exact: true }),
+          );
           await expect.element(testModel).toBeVisible();
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(testModel);
@@ -505,7 +510,9 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
               <VoiceSettingsPanel />
             </SettingsScopeProvider>,
           );
-          await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+          await userEvent.click(
+            screen.getByRole("button", { name: "Transcription models", exact: true }),
+          );
           await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
           await expect.element(screen.getByText("No speech heard", { exact: true })).toBeVisible();
           expect(screen.getByRole("button", { name: "Record again" }).query()).toBeNull();
@@ -604,7 +611,7 @@ it("loads relay models using the server tier", async () => {
   await vi.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
   expect(notify).not.toHaveBeenCalled();
   expect(authorizations).toEqual(["DPoP relay-access-token"]);
-  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Transcription models", exact: true }));
   const region = screen.getByRole("region", { name: "Transcription models" });
   await vi.waitFor(() => expect(region.element().textContent).toContain("CPU pick"));
   await vi.waitFor(() =>
@@ -660,7 +667,6 @@ it("records from the first connected microphone in the saved order", async () =>
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
   const list = screen.getByRole("list", { name: "Microphones, preferred first" });
   await expect.poll(saved).toEqual(["Blue Yeti", "System default", "AirPods Pro"]);
   const row = (index: number) => list.getByRole("listitem").nth(index);
@@ -714,7 +720,6 @@ it("keeps Refresh microphones live while a project is selected", async () => {
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
   const refresh = screen.getByRole("button", { name: "Refresh microphones" });
   await expect.element(refresh).toBeInTheDocument();
   expect(refresh.element().closest("[inert]")).toBeNull();

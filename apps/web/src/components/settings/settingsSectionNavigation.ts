@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from "react";
 
-const SECTION = "[data-settings-section]";
+const SECTION = "[data-settings-section], [data-settings-group]";
 
 /** Arrow keys move focus between settings sections without opening them. */
 export function handleSettingsSectionKeyDown(event: KeyboardEvent<HTMLElement>) {
@@ -13,6 +13,13 @@ export function handleSettingsSectionKeyDown(event: KeyboardEvent<HTMLElement>) 
     !event.target.matches(SECTION)
   )
     return;
+  const group = event.target.closest<HTMLElement>("[data-settings-group]");
+  if (group && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+    const expand = (event.key === "ArrowRight") !== (getComputedStyle(group).direction === "rtl");
+    event.preventDefault();
+    if (expand !== (group.getAttribute("aria-expanded") === "true")) group.click();
+    return;
+  }
   const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(SECTION));
   const index = items.indexOf(event.target);
   const next =

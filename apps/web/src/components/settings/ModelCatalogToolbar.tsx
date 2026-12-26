@@ -58,12 +58,13 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
       : selectedLanguages.map((code) => speechLanguageLabel(code, locale)).join(", ");
   return (
     <div className="mt-3 flex min-w-0 gap-2">
-      <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
+      <InputGroup className="min-w-0 flex-1">
         <InputGroupAddon>
           <SearchIcon aria-hidden />
         </InputGroupAddon>
         {/* Native search inputs clear on Escape even during IME composition. */}
         <InputGroupInput
+          size="sm"
           type="text"
           role="searchbox"
           aria-label={props.searchLabel}
@@ -85,7 +86,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
       <MenuPrimitive.FilterProvider filter={null}>
         <Menu onOpenChange={(open) => (open ? undefined : setLanguageSearch(""))}>
           <MenuTrigger
-            render={<Button variant="outline" className="max-w-56" />}
+            render={<Button size="sm" variant="outline" className="max-w-56" />}
             aria-label={gt`Filter by language: ${{ languagesLabel }}`}
           >
             <LanguagesIcon />
@@ -143,7 +144,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
       </MenuPrimitive.FilterProvider>
       <Menu>
         <MenuTrigger
-          render={<Button variant="outline" />}
+          render={<Button size="sm" variant="outline" />}
           aria-label={
             props.downloadedOnly
               ? gt`Sort and filter models: ${{ sort: sortLabels[sort] }}, downloaded only`

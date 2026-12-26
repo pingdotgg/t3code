@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   DEFAULT_SNOOZE_PRESETS,
   MAX_SNOOZE_PRESET_MINUTES,
@@ -6,15 +6,12 @@ import {
   SnoozePresetDay,
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
-import {
-  resolveSnoozePreset,
-  resolveSnoozePresets,
-  snoozePresetId,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { resolveSnoozePreset, snoozePresetId } from "@t3tools/client-runtime/state/thread-settled";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, type Msg } from "gt-react";
-import { PlusIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon } from "lucide-react";
+import { cn } from "~/lib/utils";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -36,6 +33,7 @@ import {
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
+import { SettingsInset } from "./SettingsInset";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   useScopedSettings,
@@ -168,6 +166,7 @@ export function SnoozePresetsRow() {
   );
   const { presets, keys } = rows;
   const [nextKey, setNextKey] = useState(saved.length);
+  const [openKey, setOpenKey] = useState<number | null>(null);
   // Null forces the next render to adopt the saved value, as after a failed write.
   const [savedSource, setSavedSource] = useState<ReadonlyArray<SnoozePresetSetting> | null>(saved);
   // Environments disagree, so equal-looking edits and Reset must still write to all of them.
@@ -212,7 +211,7 @@ export function SnoozePresetsRow() {
       serverScoped
       settingKeys={["snoozePresets"]}
       {...searchableSetting("snooze-options")}
-      description={gt`Choices in every snooze menu, listed soonest first. Weekdays mean the next one after today.`}
+      description={gt`What every snooze menu offers. A weekday means the next one after today.`}
       resetAction={
         !mixed && sameSnoozePresets(presets, DEFAULT_SNOOZE_PRESETS) ? null : (
           <SettingResetButton
@@ -232,6 +231,8 @@ export function SnoozePresetsRow() {
       <SnoozePresetList
         presets={presets}
         keys={keys}
+        openKey={openKey}
+        onOpenChange={setOpenKey}
         timestampFormat={settings.timestampFormat}
         onChange={replaceAt}
         onRemove={(index) =>
@@ -240,7 +241,11 @@ export function SnoozePresetsRow() {
             keys.filter((_, candidate) => candidate !== index),
           )
         }
-        onAdd={() => save([...presets, nextCandidate(presets)], [...keys, ...freshKeys(1)])}
+        onAdd={() => {
+          const [added = nextKey] = freshKeys(1);
+          save([...presets, nextCandidate(presets)], [...keys, added]);
+          setOpenKey(added);
+        }}
         onSettle={() => setRows((current) => sortSnoozeRows(current.presets, current.keys, now))}
       />
     </SettingsRow>
@@ -250,6 +255,8 @@ export function SnoozePresetsRow() {
 function SnoozePresetList(props: {
   presets: ReadonlyArray<SnoozePresetSetting>;
   keys: ReadonlyArray<number>;
+  openKey: number | null;
+  onOpenChange: (key: number | null) => void;
   timestampFormat: Parameters<typeof formatShortTimestamp>[1];
   onChange: (index: number, preset: SnoozePresetSetting) => void;
   onRemove: (index: number) => void;
@@ -263,35 +270,31 @@ function SnoozePresetList(props: {
   const now = new Date(`${nowMinute}Z`);
   const formatTime = (date: Date) =>
     formatShortTimestamp(date.toISOString(), props.timestampFormat, locale);
+  const uiLocale = useLocale();
+  const addRef = useRef<HTMLButtonElement>(null);
   const seenIds = new Set<string>();
   const seenWakes = new Set<string>();
   const previews = props.presets.map((preset) => {
     const resolved = resolveSnoozePreset(preset, now, formatTime, m, locale);
-    if (resolved === null) return { tone: "muted", text: gt`Passed for today` } as const;
+    if (resolved === null) {
+      // Only a set time today can have passed.
+      const day = preset.kind === "at" ? whenLabel(preset.day, m, uiLocale) : "";
+      return { label: day, when: gt`Passed for today` };
+    }
     if (seenIds.has(resolved.id)) {
-      return { tone: "muted", text: gt`Duplicate of an option above` } as const;
+      return { label: resolved.label, when: gt`Duplicate of an option above` };
     }
     if (seenWakes.has(resolved.snoozedUntil)) {
-      return { tone: "muted", text: gt`Same time as an option above` } as const;
+      return { label: resolved.label, when: gt`Same time as an option above` };
     }
     seenIds.add(resolved.id);
     seenWakes.add(resolved.snoozedUntil);
-    return { tone: "menu", label: resolved.label, when: resolved.whenLabel } as const;
+    return { label: resolved.label, when: resolved.whenLabel };
   });
 
-  const menuPresets = resolveSnoozePresets(now, { presets: props.presets, formatTime, locale }, m);
-  const repeatedLabels = new Set(
-    menuPresets
-      .map((preset) => preset.label)
-      .filter((label, index, labels) => labels.indexOf(label) !== index),
-  );
-  const menuOrder = menuPresets.map((preset) =>
-    repeatedLabels.has(preset.label) ? `${preset.label} ${preset.whenLabel}` : preset.label,
-  );
-
   return (
-    <div
-      className="flex flex-col gap-1.5 pt-3 pb-2"
+    <SettingsInset
+      className="mt-3 mb-3 space-y-0.5 p-1 sm:p-1"
       onBlur={(event) => {
         const list = event.currentTarget;
         const next = event.relatedTarget;
@@ -306,46 +309,65 @@ function SnoozePresetList(props: {
     >
       {props.presets.map((preset, index) => {
         const preview = previews[index]!;
+        const key = props.keys[index]!;
+        const open = props.openKey === key;
         return (
           <div
-            key={props.keys[index]}
+            key={key}
             role="group"
             aria-label={gt`Snooze option ${{ number: index + 1 }}`}
-            className="flex flex-wrap items-center gap-2"
+            className={cn("rounded-md", open && "bg-foreground/[0.04]")}
           >
-            <SnoozePresetFields preset={preset} onChange={(next) => props.onChange(index, next)} />
-            <div className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-              {preview.tone === "menu" ? (
-                <span className="truncate">
-                  <span className="text-foreground">{preview.label}</span>
-                  <span className="ps-2 tabular-nums">{preview.when}</span>
-                </span>
-              ) : (
-                <span dir="auto" className="truncate">
-                  {preview.text}
-                </span>
-              )}
-              <Button
-                variant="ghost-muted"
-                size="icon-sm"
-                aria-label={gt`Remove snooze option ${{ number: index + 1 }}`}
-                onClick={() => props.onRemove(index)}
-              >
-                <XIcon />
-              </Button>
-            </div>
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => props.onOpenChange(open ? null : key)}
+              className="flex min-h-9 w-full cursor-pointer items-center gap-3 rounded-md px-2 text-start text-sm outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:min-h-11"
+            >
+              <span dir="auto" className="min-w-0 flex-1 truncate">
+                {preview.label}
+              </span>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {preview.when}
+              </span>
+              <ChevronRightIcon
+                aria-hidden
+                className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-90")}
+              />
+            </button>
+            {open ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-1 pb-2">
+                <SnoozePresetFields
+                  preset={preset}
+                  onChange={(next) => props.onChange(index, next)}
+                />
+                <Button
+                  variant="ghost-muted"
+                  size="sm"
+                  aria-label={gt`Remove snooze option ${{ number: index + 1 }}`}
+                  onClick={() => {
+                    addRef.current?.focus();
+                    props.onOpenChange(null);
+                    props.onRemove(index);
+                  }}
+                >
+                  <T>Remove</T>
+                </Button>
+              </div>
+            ) : null}
           </div>
         );
       })}
-      <p className="text-xs text-muted-foreground">
-        {menuOrder.length === 0
-          ? gt`Menus offer only Custom…`
-          : gt`Menu now: ${{ options: menuOrder.join(", ") }}`}
-      </p>
+      {props.presets.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          <T>Menus offer only Custom…</T>
+        </p>
+      ) : null}
       <div>
         <Button
+          ref={addRef}
           variant="ghost-muted"
-          size="compact"
+          size="sm"
           // Not `disabled`: that drops focus, which the list would read as leaving it and sort.
           aria-disabled={props.presets.length >= MAX_SNOOZE_PRESETS || undefined}
           onClick={props.presets.length >= MAX_SNOOZE_PRESETS ? undefined : props.onAdd}
@@ -361,7 +383,7 @@ function SnoozePresetList(props: {
           </span>
         ) : null}
       </div>
-    </div>
+    </SettingsInset>
   );
 }
 

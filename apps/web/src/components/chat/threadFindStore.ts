@@ -203,18 +203,13 @@ export function closeThreadFindIn(threadKey: string): void {
 
 /**
  * Find belongs to the thread it was opened in: a route showing anything else
- * closes it. Settings and Usage draw over the thread, so they keep it, and a
- * side chat is shown by its parent's route while its pane is open there. This
- * is the main window's find: a thread pop-out has its own, off the route.
+ * closes it. A side chat is shown by its parent's route while its pane is open
+ * there. This is the main window's find: a thread pop-out has its own, off the route.
  */
-export function retainThreadFindForRoute(route: {
-  readonly modalPage: boolean;
-  readonly threadRef: ScopedThreadRef | null;
-}): void {
-  if (route.modalPage) return;
+export function retainThreadFindForRoute(threadRef: ScopedThreadRef | null): void {
   const state = useThreadFindStore.getState();
   if (!state.threadKey && !state.seed) return;
-  const shownKey = route.threadRef ? scopedThreadKey(route.threadRef) : null;
+  const shownKey = threadRef ? scopedThreadKey(threadRef) : null;
   const isShown = (threadKey: string) => {
     if (threadKey === shownKey) return true;
     const ref = parseScopedThreadKey(threadKey);

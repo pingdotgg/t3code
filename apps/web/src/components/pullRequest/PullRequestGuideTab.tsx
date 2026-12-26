@@ -100,7 +100,7 @@ export function PullRequestGuideTab({
   const failure =
     runState?._tag === "Failed" && runState.headSha === currentHeadSha ? runState.detail : null;
   const guideSettings = {
-    to: "/settings/source-control",
+    to: "/settings/diffs",
     search: { machine: environmentId },
     hash: "review-guides",
     className: "underline underline-offset-2 hover:text-foreground",
@@ -148,7 +148,7 @@ export function PullRequestGuideTab({
           ) : (
             <T>
               Check the review guide model in{" "}
-              <Link {...guideSettings}>Settings → Source control & issues</Link>.
+              <Link {...guideSettings}>Settings → Diffs & pull requests</Link>.
             </T>
           )}
         </p>
@@ -172,7 +172,7 @@ export function PullRequestGuideTab({
               <p>
                 <T>
                   Could not rewrite this guide. Check the review guide model in{" "}
-                  <Link {...guideSettings}>Settings → Source control & issues</Link>.
+                  <Link {...guideSettings}>Settings → Diffs & pull requests</Link>.
                 </T>
               </p>
               <FailureDetails detail={failure} />

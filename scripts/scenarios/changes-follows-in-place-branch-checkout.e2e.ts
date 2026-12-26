@@ -10,7 +10,7 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
-    await t3.open("/settings/appearance");
+    await t3.open("/settings/chat");
     await screen.getByRole("button", /^Thread details: \d+ of \d+ on$/).tap();
     const changesSummary = screen.getByRole("menuitemcheckbox", "Changes", { exact: true });
     await changesSummary.tap();

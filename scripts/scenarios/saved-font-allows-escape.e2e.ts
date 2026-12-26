@@ -3,16 +3,19 @@ import { expect } from "e2e";
 import { test, WEB } from "./t3.ts";
 
 test(
-  "Escape closes settings after a padded font name saves",
+  "Escape leaves settings after a padded font name saves",
   WEB,
   async ({ t3, app, browser, screen }) => {
     await t3.open("/settings/appearance");
 
-    await screen.getByRole("textbox", "Interface font family").fill("  monospace  ");
+    const font = screen.getByRole("textbox", "Interface font family");
+    await font.fill("  monospace  ");
     await screen.getByRole("button", "Reset interface font to default").waitFor();
+    // The first Escape leaves the field, the next one leaves the page.
+    await browser.keyboard.press("Escape");
     await browser.keyboard.press("Escape");
 
     await app.screenshot("after-escape-from-saved-font");
-    await expect(screen.getByRole("dialog", "Settings", { exact: true })).toBeHidden();
+    await expect(font).toBeHidden();
   },
 );

@@ -11,11 +11,11 @@ import type {
   ServerProcessDiagnosticsEntry,
   ServerProcessResourceHistorySummary,
   ServerProcessSignal,
+  ServerTraceDiagnosticsResult,
 } from "@t3tools/contracts/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
-  AlertTriangleIcon,
   CopyIcon,
   FolderOpenIcon,
   InfoIcon,
@@ -42,7 +42,9 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { Button } from "../ui/button";
+import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "../ui/select";
 import { ScrollArea } from "../ui/scroll-area";
+import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import {
@@ -57,10 +59,14 @@ import {
   formatCpuTime,
   formatHistoryWindowLabel,
 } from "./ResourceTelemetryDiagnostics.logic";
+import { CpuHistoryChart } from "./ResourceHistoryChart";
+import { EachMachine } from "./EachMachine";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsNote } from "./SettingsNote";
+import { SettingsStatusDot } from "./SettingsStatusDot";
 import { SettingsLoadingNotice, SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { TelemetryExportSettings } from "./TelemetryExportSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function RelativeTimeNoWrap(props: { value: DateTime.Utc }) {
@@ -83,40 +89,37 @@ export function StatBlock({
   value,
   tooltip,
   tone = "default",
+  loading = false,
 }: {
   label: string;
-  value: string;
+  value: string | null;
   tooltip?: ReactNode;
   tone?: "default" | "warning" | "danger";
+  loading?: boolean;
 }) {
   const gt = useGT();
   return (
-    <div className="min-w-0 border-border/60 px-4 py-3 sm:px-5">
-      <div className="flex min-w-0 items-center gap-1.5 text-2xs font-medium uppercase tracking-widest text-muted-foreground/70">
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-h-5 min-w-0 items-center gap-1 text-xs text-muted-foreground">
         <span className="min-w-0 truncate">{label}</span>
         {tooltip ? (
           <SharedTooltipTrigger
             render={
-              <button
-                type="button"
-                className="cursor-pointer inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground/60 hover:text-foreground"
-                aria-label={gt`${{ label }} details`}
-              >
-                <InfoIcon className="size-3" />
-              </button>
+              <Button size="icon-micro" variant="ghost-muted" aria-label={gt`${{ label }} details`}>
+                <InfoIcon />
+              </Button>
             }
             label={tooltip}
           />
         ) : null}
       </div>
-      <div
-        className={cn(
-          "mt-1 truncate font-mono text-lg font-semibold tabular-nums text-foreground",
-          tone === "warning" && "text-warning-foreground",
-          tone === "danger" && "text-destructive",
+      <div className="flex h-5 min-w-0 items-center gap-1.5 text-sm font-medium tabular-nums text-foreground">
+        {tone === "default" ? null : <SettingsStatusDot tone={tone} />}
+        {value === null && loading ? (
+          <Skeleton className="h-3.5 w-14" />
+        ) : (
+          <span className="truncate">{value ?? "–"}</span>
         )}
-      >
-        {value}
       </div>
     </div>
   );
@@ -124,79 +127,148 @@ export function StatBlock({
 
 function StatsGrid({ children }: { children: ReactNode }) {
   return (
-    <div className="relative grid grid-cols-2 sm:grid-cols-4">
-      <span
-        className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-border/60"
-        aria-hidden
-      />
-      <span
-        className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-border/60 sm:hidden"
-        aria-hidden
-      />
-      <span
-        className="pointer-events-none absolute inset-y-0 left-1/4 hidden w-px bg-border/60 sm:block"
-        aria-hidden
-      />
-      <span
-        className="pointer-events-none absolute inset-y-0 left-3/4 hidden w-px bg-border/60 sm:block"
-        aria-hidden
-      />
+    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-4 sm:auto-cols-fr sm:grid-flow-col sm:grid-cols-none">
       {children}
     </div>
   );
 }
 
-function EmptyRows({ label }: { label: string }) {
-  return <div className="px-4 py-4 text-xs text-muted-foreground sm:px-5">{label}</div>;
+interface DiagnosticsNotice {
+  readonly id: string;
+  readonly message: string | null | undefined;
+  readonly tone?: "warning" | "danger";
+}
+
+function DiagnosticsNotices({ notices }: { notices: ReadonlyArray<DiagnosticsNotice> }) {
+  const shown = notices.filter((notice) => notice.message);
+  if (shown.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2 py-3">
+      {shown.map((notice) => (
+        <SettingsNote key={notice.id} tone={notice.tone ?? "danger"}>
+          <p>{notice.message}</p>
+        </SettingsNote>
+      ))}
+    </div>
+  );
+}
+
+/** Stands in for a table with no rows: still loading, or nothing to list. */
+function EmptyRows({ label, loading }: { label: string; loading: boolean }) {
+  if (!loading) return <SettingsEmpty>{label}</SettingsEmpty>;
+  return (
+    <div role="status" className="divide-y divide-border/50">
+      <span className="sr-only">{label}</span>
+      {["w-2/5", "w-1/2", "w-1/3"].map((width) => (
+        <div key={width} className="flex h-10 items-center justify-between gap-6">
+          <div className={width}>
+            <Skeleton className="h-3 w-full" />
+          </div>
+          <Skeleton className="h-3 w-16" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+interface DiagnosticsColumn {
+  readonly id: string;
+  readonly label: ReactNode;
+  readonly width: string;
+  readonly numeric?: boolean;
 }
 
 function DiagnosticsTable({
-  headers,
+  label,
+  columns,
   children,
-  minTableWidth = "min-w-[640px]",
-  columnWidths,
+  minTableWidth,
+  capHeight = false,
 }: {
-  headers: ReadonlyArray<string>;
+  label: string;
+  columns: ReadonlyArray<DiagnosticsColumn>;
   children: ReactNode;
-  minTableWidth?: string;
-  columnWidths?: ReadonlyArray<string>;
+  minTableWidth: string;
+  /** For process lists, which can run to hundreds of rows. The header stays in view. */
+  capHeight?: boolean;
 }) {
   return (
     <ScrollArea
       radius="none"
       chainVerticalScroll
-      scrollFade
-      hideScrollbars
-      className="w-full max-w-full"
+      scrollFade="horizontal"
+      className={cn("w-full max-w-full", capHeight && "max-h-[min(64vh,44rem)]")}
     >
       <table
-        className={cn("w-full text-left text-xs", minTableWidth, columnWidths && "table-fixed")}
+        aria-label={label}
+        className={cn("w-full table-fixed text-left text-xs", minTableWidth)}
       >
-        {columnWidths ? (
-          <colgroup>
-            {headers.map((header, index) => (
-              <col key={header} className={columnWidths[index]} />
-            ))}
-          </colgroup>
-        ) : null}
-        <thead className="border-b border-border/60 text-2xs uppercase tracking-widest text-muted-foreground/70">
-          <tr>
-            {headers.map((header, index) => (
+        <colgroup>
+          {columns.map((column) => (
+            <col key={column.id} className={column.width} />
+          ))}
+        </colgroup>
+        <thead
+          className={cn("text-muted-foreground", capHeight && "sticky top-0 z-10 bg-background")}
+        >
+          <tr className="border-b border-border/60">
+            {columns.map((column) => (
               <th
-                key={header}
+                key={column.id}
+                scope="col"
                 className={cn(
-                  "whitespace-nowrap px-4 py-2.5 font-semibold first:sm:pl-5 last:sm:pr-5",
-                  !columnWidths && index === headers.length - 1 && "w-px",
+                  "truncate px-3 py-2 font-normal first:ps-0 last:pe-0",
+                  column.numeric && "text-right",
                 )}
               >
-                {header.replaceAll(" ", "\u00a0")}
+                {column.label}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-border/60">{children}</tbody>
+        <tbody className="divide-y divide-border/50">{children}</tbody>
       </table>
     </ScrollArea>
+  );
+}
+
+function DiagnosticsCell({
+  variant = "text",
+  align = "middle",
+  children,
+}: {
+  variant?: "name" | "text" | "number" | "muted-number";
+  /** `top` for rows whose text can wrap or expand. */
+  align?: "middle" | "top";
+  children: ReactNode;
+}) {
+  return (
+    <td
+      className={cn(
+        "px-3 py-2.5 first:ps-0 last:pe-0",
+        align === "top" ? "align-top" : "align-middle",
+        variant === "name" && "font-medium text-foreground [overflow-wrap:anywhere]",
+        variant === "text" && "text-muted-foreground",
+        variant === "number" && "text-right tabular-nums text-foreground",
+        variant === "muted-number" && "text-right tabular-nums text-muted-foreground",
+      )}
+    >
+      {children}
+    </td>
+  );
+}
+
+function CommandText({ command }: { command: string }) {
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span dir="ltr" className="block truncate">
+          {command}
+        </span>
+      }
+      label={command}
+      variant="code"
+    />
   );
 }
 
@@ -215,7 +287,7 @@ function TraceIdCell({ traceId }: { traceId: string }) {
     <div className="flex w-full min-w-0 max-w-full items-center gap-2">
       <SharedTooltipTrigger
         render={
-          <span className="min-w-0 flex-1 truncate font-mono text-2xs">
+          <span className="min-w-0 flex-1 truncate font-mono text-xs">
             {shortenTraceId(traceId)}
           </span>
         }
@@ -230,7 +302,7 @@ function TraceIdCell({ traceId }: { traceId: string }) {
             aria-label={copied ? gt`Copied trace ID` : gt`Copy trace ID`}
             onClick={() => copyToClipboard(traceId)}
           >
-            <CopyIcon className="size-3" />
+            <CopyIcon />
           </Button>
         }
         label={copied ? gt`Copied` : gt`Copy full trace ID`}
@@ -264,13 +336,14 @@ function ProcessNameCell({
 
   return (
     <div
-      className="grid min-w-0 grid-cols-[1.25rem_0.375rem_minmax(0,1fr)] items-center gap-2"
+      className="grid min-w-0 grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-1.5"
       style={{ paddingLeft: `${Math.min(process.depth, 6) * 10}px` }}
     >
       {hasChildren ? (
         <Button
           size="icon-micro"
           variant="ghost-muted"
+          aria-expanded={isExpanded}
           aria-label={isExpanded ? gt`Collapse ${{ name }}` : gt`Expand ${{ name }}`}
           onClick={() => onToggle(process.pid)}
         >
@@ -283,7 +356,6 @@ function ProcessNameCell({
       ) : (
         <span className="size-5 shrink-0" aria-hidden="true" />
       )}
-      <span className="size-1.5 shrink-0 rounded-full bg-success/80" />
       <SharedTooltipTrigger
         render={
           <span dir="ltr" className="min-w-0 truncate font-medium text-foreground">
@@ -325,12 +397,14 @@ function ProcessDiagnosticsTable({
   signalingPid,
   onSignal,
   emptyLabel,
+  loading,
 }: {
   processes: ReadonlyArray<ServerProcessDiagnosticsEntry>;
   canMaintainEnvironment: boolean;
   signalingPid: number | null;
   onSignal: (pid: number, signal: ServerProcessSignal) => void;
-  emptyLabel?: string;
+  emptyLabel: string;
+  loading: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -349,102 +423,50 @@ function ProcessDiagnosticsTable({
     });
   };
 
+  if (processes.length === 0) return <EmptyRows label={emptyLabel} loading={loading} />;
+
   return (
-    <div className="border-t border-border/60">
-      <ScrollArea
-        radius="none"
-        chainVerticalScroll
-        scrollFade
-        hideScrollbars
-        className="max-h-[min(64vh,44rem)] w-full max-w-full"
-      >
-        <table className="w-full min-w-[1040px] table-fixed text-left text-xs">
-          <colgroup>
-            <col className="w-[24%]" />
-            <col className="w-[8%]" />
-            <col className="w-[10%]" />
-            <col className="w-[33%]" />
-            <col className="w-[8%]" />
-            <col className="w-[11%]" />
-            <col className="w-[6%]" />
-          </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70">
-            <tr>
-              <th className="px-4 py-2 font-semibold sm:pl-5">
-                <T>Name</T>
-              </th>
-              <th className="px-3 py-2 text-right font-semibold">
-                <T>CPU</T>
-              </th>
-              <th className="px-3 py-2 text-right font-semibold">
-                <T>Memory</T>
-              </th>
-              <th className="px-3 py-2 font-semibold">
-                <T>Command</T>
-              </th>
-              <th className="px-3 py-2 text-right font-semibold">
-                <T>PID</T>
-              </th>
-              <th className="px-3 py-2 font-semibold">
-                <T>Type</T>
-              </th>
-              <th className="p-2 text-right font-semibold sm:pr-4">
-                <T>Kill</T>
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/50">
-            {visibleProcesses.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
-                  {emptyLabel ?? gt`No live descendant processes found.`}
-                </td>
-              </tr>
-            ) : null}
-            {visibleProcesses.map((process) => (
-              <tr key={process.pid} className="hover:bg-muted/20">
-                <td className="px-4 py-2 align-middle sm:pl-5">
-                  <ProcessNameCell
-                    process={process}
-                    isExpanded={!collapsedPids.has(process.pid)}
-                    onToggle={toggleProcess}
-                  />
-                </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatCpuPercent(process.cpuPercent)}%
-                </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatBytes(process.rssBytes)}
-                </td>
-                <td className="px-3 py-2 align-middle text-muted-foreground">
-                  <SharedTooltipTrigger
-                    render={
-                      <span dir="ltr" className="block truncate">
-                        {process.command}
-                      </span>
-                    }
-                    label={process.command}
-                    variant="code"
-                  />
-                </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums text-muted-foreground">
-                  {process.pid}
-                </td>
-                <td className="truncate px-3 py-2 align-middle text-muted-foreground">
-                  {formatProcessType(process, m)}
-                </td>
-                <td className="p-2 align-middle sm:pr-4">
-                  <ProcessSignalActions
-                    disabled={!canMaintainEnvironment || signalingPid === process.pid}
-                    onSignal={(signal) => onSignal(process.pid, signal)}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </ScrollArea>
-    </div>
+    <DiagnosticsTable
+      label={gt`Live Processes`}
+      capHeight
+      minTableWidth="min-w-[860px]"
+      columns={[
+        { id: "name", label: <T>Name</T>, width: "w-[26%]" },
+        { id: "cpu", label: <T>CPU</T>, width: "w-[8%]", numeric: true },
+        { id: "memory", label: <T>Memory</T>, width: "w-[10%]", numeric: true },
+        { id: "command", label: <T>Command</T>, width: "w-[27%]" },
+        { id: "pid", label: <T>PID</T>, width: "w-[8%]", numeric: true },
+        { id: "type", label: <T>Type</T>, width: "w-[11%]" },
+        { id: "kill", label: <T>Kill</T>, width: "w-[10%]", numeric: true },
+      ]}
+    >
+      {visibleProcesses.map((process) => (
+        <tr key={process.pid}>
+          <DiagnosticsCell variant="name">
+            <ProcessNameCell
+              process={process}
+              isExpanded={!collapsedPids.has(process.pid)}
+              onToggle={toggleProcess}
+            />
+          </DiagnosticsCell>
+          <DiagnosticsCell variant="number">
+            {formatCpuPercent(process.cpuPercent)}%
+          </DiagnosticsCell>
+          <DiagnosticsCell variant="number">{formatBytes(process.rssBytes)}</DiagnosticsCell>
+          <DiagnosticsCell>
+            <CommandText command={process.command} />
+          </DiagnosticsCell>
+          <DiagnosticsCell variant="muted-number">{process.pid}</DiagnosticsCell>
+          <DiagnosticsCell>{formatProcessType(process, m)}</DiagnosticsCell>
+          <DiagnosticsCell>
+            <ProcessSignalActions
+              disabled={!canMaintainEnvironment || signalingPid === process.pid}
+              onSignal={(signal) => onSignal(process.pid, signal)}
+            />
+          </DiagnosticsCell>
+        </tr>
+      ))}
+    </DiagnosticsTable>
   );
 }
 
@@ -467,19 +489,12 @@ function ResourceHistoryProcessNameCell({
 
   return (
     <div
-      className="grid min-w-0 grid-cols-[1.25rem_0.375rem_minmax(0,1fr)] items-center gap-2"
-      style={{ paddingLeft: `${Math.min(visualDepth, 6) * 10}px` }}
+      className="flex min-w-0 items-center"
+      style={{ paddingLeft: `${Math.min(visualDepth, 6) * 12}px` }}
       aria-label={
         process.isServerRoot ? gt`Root process ${{ name }}` : gt`Child process ${{ name }}`
       }
     >
-      <span className="size-5 shrink-0" aria-hidden="true" />
-      <span
-        className={cn(
-          "size-1.5 shrink-0 rounded-full",
-          process.isServerRoot ? "bg-warning/90" : "bg-success/80",
-        )}
-      />
       <SharedTooltipTrigger
         render={
           <span dir="ltr" className="min-w-0 truncate font-medium text-foreground">
@@ -489,53 +504,6 @@ function ResourceHistoryProcessNameCell({
         label={process.command}
         variant="code"
       />
-    </div>
-  );
-}
-
-function ProcessResourceHistoryChart({
-  buckets,
-}: {
-  buckets: ReadonlyArray<{
-    readonly startedAt: DateTime.Utc;
-    readonly avgCpuPercent: number;
-    readonly maxCpuPercent: number;
-  }>;
-}) {
-  const gt = useGT();
-  const maxCpuPercent = Math.max(1, ...buckets.map((bucket) => bucket.maxCpuPercent));
-
-  return (
-    <div className="border-t border-border/60 px-4 py-3 sm:px-5">
-      <div className="flex h-28 items-end gap-1 overflow-hidden rounded-sm bg-muted/10 p-2">
-        {buckets.map((bucket) => {
-          const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
-          const averageHeight = Math.max(2, (bucket.avgCpuPercent / maxCpuPercent) * 100);
-          return (
-            <SharedTooltipTrigger
-              key={DateTime.formatIso(bucket.startedAt)}
-              render={
-                <div className="flex h-full min-w-1 flex-1 items-end">
-                  <div className="relative h-full w-full">
-                    <span className="sr-only">
-                      {gt`Average CPU ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak CPU ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
-                    </span>
-                    <div
-                      className="absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15 transition-colors"
-                      style={{ height: `${peakHeight}%` }}
-                    />
-                    <div
-                      className="absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/60 transition-colors"
-                      style={{ height: `${averageHeight}%` }}
-                    />
-                  </div>
-                </div>
-              }
-              label={gt`Avg ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
-            />
-          );
-        })}
-      </div>
     </div>
   );
 }
@@ -573,118 +541,69 @@ function ResourceHistoryWindowSelector({
 function ProcessResourceHistoryTable({
   processes,
   emptyLabel,
+  loading,
 }: {
   processes: ReadonlyArray<ServerProcessResourceHistorySummary>;
   emptyLabel: string;
+  loading: boolean;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const shallowestChildDepth = processes.reduce<number | null>((minDepth, process) => {
     if (process.isServerRoot) return minDepth;
     return minDepth === null ? process.depth : Math.min(minDepth, process.depth);
   }, null);
 
+  if (processes.length === 0) return <EmptyRows label={emptyLabel} loading={loading} />;
+
   return (
-    <div className="border-t border-border/60">
-      <ScrollArea
-        chainVerticalScroll
-        scrollFade
-        hideScrollbars
-        className="max-h-[min(64vh,44rem)] w-full max-w-full"
-      >
-        <table className="w-full min-w-[980px] table-fixed text-left text-xs">
-          <colgroup>
-            <col className="w-[24%]" />
-            <col className="w-[10%]" />
-            <col className="w-[10%]" />
-            <col className="w-[10%]" />
-            <col className="w-[10%]" />
-            <col className="w-[10%]" />
-            <col className="w-[16%]" />
-            <col className="w-[10%]" />
-          </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70">
-            <tr>
-              <th className="px-4 py-2 font-semibold sm:pl-5">
-                <T>Process</T>
-              </th>
-              <th className="px-3 py-2 text-right font-semibold">
-                <T>CPU Time</T>
-              </th>
-              <th className="px-3 py-2 text-right font-semibold">
-                <T>Current</T>
-              </th>
-              <th className="px-3 py-2 text-right font-semibold">
-                <T>Average</T>
-              </th>
-              <th className="px-3 py-2 text-right font-semibold">
-                <T>Peak</T>
-              </th>
-              <th className="px-3 py-2 text-right font-semibold">
-                <T>Max Mem</T>
-              </th>
-              <th className="px-3 py-2 font-semibold">
-                <T>Command</T>
-              </th>
-              <th className="px-3 py-2 text-right font-semibold sm:pr-5">
-                <T>PID</T>
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/50">
-            {processes.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
-                  {emptyLabel}
-                </td>
-              </tr>
-            ) : null}
-            {processes.map((process) => (
-              <tr key={process.processKey} className="hover:bg-muted/20">
-                <td className="px-4 py-2 align-middle sm:pl-5">
-                  <ResourceHistoryProcessNameCell
-                    process={process}
-                    visualDepth={
-                      process.isServerRoot || shallowestChildDepth === null
-                        ? 0
-                        : Math.max(1, process.depth - shallowestChildDepth + 1)
-                    }
-                  />
-                </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatCpuTime(process.cpuSecondsApprox, m)}
-                </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatCpuPercent(process.currentCpuPercent)}%
-                </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatCpuPercent(process.avgCpuPercent)}%
-                </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatCpuPercent(process.maxCpuPercent)}%
-                </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums">
-                  {formatBytes(process.maxRssBytes)}
-                </td>
-                <td className="px-3 py-2 align-middle text-muted-foreground">
-                  <SharedTooltipTrigger
-                    render={
-                      <span dir="ltr" className="block truncate">
-                        {process.command}
-                      </span>
-                    }
-                    label={process.command}
-                    variant="code"
-                  />
-                </td>
-                <td className="px-3 py-2 text-right align-middle font-mono tabular-nums text-muted-foreground sm:pr-5">
-                  {process.pid}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </ScrollArea>
-    </div>
+    <DiagnosticsTable
+      label={gt`Resource History`}
+      capHeight
+      minTableWidth="min-w-[900px]"
+      columns={[
+        { id: "process", label: <T>Process</T>, width: "w-[24%]" },
+        { id: "cpu-time", label: <T>CPU Time</T>, width: "w-[10%]", numeric: true },
+        { id: "current", label: <T>Current</T>, width: "w-[9%]", numeric: true },
+        { id: "average", label: <T>Average</T>, width: "w-[9%]", numeric: true },
+        { id: "peak", label: <T>Peak</T>, width: "w-[9%]", numeric: true },
+        { id: "max-mem", label: <T>Max Mem</T>, width: "w-[11%]", numeric: true },
+        { id: "command", label: <T>Command</T>, width: "w-[20%]" },
+        { id: "pid", label: <T>PID</T>, width: "w-[8%]", numeric: true },
+      ]}
+    >
+      {processes.map((process) => (
+        <tr key={process.processKey}>
+          <DiagnosticsCell variant="name">
+            <ResourceHistoryProcessNameCell
+              process={process}
+              visualDepth={
+                process.isServerRoot || shallowestChildDepth === null
+                  ? 0
+                  : Math.max(1, process.depth - shallowestChildDepth + 1)
+              }
+            />
+          </DiagnosticsCell>
+          <DiagnosticsCell variant="number">
+            {formatCpuTime(process.cpuSecondsApprox, m)}
+          </DiagnosticsCell>
+          <DiagnosticsCell variant="number">
+            {formatCpuPercent(process.currentCpuPercent)}%
+          </DiagnosticsCell>
+          <DiagnosticsCell variant="number">
+            {formatCpuPercent(process.avgCpuPercent)}%
+          </DiagnosticsCell>
+          <DiagnosticsCell variant="number">
+            {formatCpuPercent(process.maxCpuPercent)}%
+          </DiagnosticsCell>
+          <DiagnosticsCell variant="number">{formatBytes(process.maxRssBytes)}</DiagnosticsCell>
+          <DiagnosticsCell>
+            <CommandText command={process.command} />
+          </DiagnosticsCell>
+          <DiagnosticsCell variant="muted-number">{process.pid}</DiagnosticsCell>
+        </tr>
+      ))}
+    </DiagnosticsTable>
   );
 }
 
@@ -694,7 +613,7 @@ function DiagnosticsLastChecked({ checkedAt }: { checkedAt: DateTime.Utc | null 
 
   if (relative.status === "missing") {
     return (
-      <span className="text-2xs text-muted-foreground/50">
+      <span className="text-xs text-muted-foreground">
         <T>Checking</T>
       </span>
     );
@@ -702,18 +621,18 @@ function DiagnosticsLastChecked({ checkedAt }: { checkedAt: DateTime.Utc | null 
 
   if (relative.status === "invalid") {
     return (
-      <span className="text-2xs text-muted-foreground/50">
+      <span className="text-xs text-muted-foreground">
         <T>Checked unavailable</T>
       </span>
     );
   }
 
   return (
-    <span className="text-2xs text-muted-foreground/60">
+    <span className="text-xs text-muted-foreground">
       {relative.suffix ? (
         <T context="the time is an elapsed time such as 5m">
           Checked{" "}
-          <span className="font-mono tabular-nums">
+          <span className="tabular-nums">
             <Var>{relative.value}</Var>
           </span>{" "}
           ago
@@ -738,7 +657,7 @@ function DiagnosticsRefreshButton({
     <SharedTooltipTrigger
       render={
         <Button
-          size="icon-xs"
+          size="icon-sm"
           variant="ghost-muted"
           disabled={isPending}
           onClick={onClick}
@@ -752,7 +671,313 @@ function DiagnosticsRefreshButton({
   );
 }
 
+type DiagnosticsView = "processes" | "history" | "traces" | "monitor";
+
+function DiagnosticsViewSelector({
+  view,
+  onSelect,
+}: {
+  view: DiagnosticsView;
+  onSelect: (view: DiagnosticsView) => void;
+}) {
+  const gt = useGT();
+  const views: ReadonlyArray<{ readonly value: DiagnosticsView; readonly label: string }> = [
+    { value: "processes", label: gt`Live Processes` },
+    { value: "history", label: gt`Resource History` },
+    { value: "traces", label: gt`Trace Diagnostics` },
+    { value: "monitor", label: gt`Resource monitor` },
+  ];
+  return (
+    <div>
+      <div className="@min-[44rem]/settings-page:hidden">
+        <Select
+          value={view}
+          onValueChange={(value) => {
+            const selected = views.find((option) => option.value === value);
+            if (selected) onSelect(selected.value);
+          }}
+        >
+          <SelectTrigger aria-label={gt`Diagnostics view`} size="sm">
+            <SelectValue>{views.find((option) => option.value === view)?.label}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="start">
+            {views.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </div>
+      <div className="hidden overflow-x-auto @min-[44rem]/settings-page:block">
+        <ToggleGroup
+          aria-label={gt`Diagnostics view`}
+          variant="segmented"
+          value={[view]}
+          onValueChange={(next) => {
+            const selected = views.find((option) => option.value === next[0]);
+            if (selected) onSelect(selected.value);
+          }}
+        >
+          {views.map((option) => (
+            <Toggle key={option.value} value={option.value}>
+              {option.label}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+      </div>
+    </div>
+  );
+}
+
+type TraceView = "latest" | "common" | "slowest" | "logs" | "names";
+
+function TraceDetails({
+  data,
+  loading,
+}: {
+  data: ServerTraceDiagnosticsResult | null;
+  loading: boolean;
+}) {
+  const gt = useGT();
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
+  const [view, setView] = useState<TraceView>("latest");
+  const views: ReadonlyArray<{ readonly value: TraceView; readonly label: string }> = [
+    { value: "latest", label: gt`Latest Failures` },
+    { value: "common", label: gt`Most Common Failures` },
+    { value: "slowest", label: gt`Slowest Spans` },
+    { value: "logs", label: gt`Span Logs` },
+    { value: "names", label: gt`Top Span Names` },
+  ];
+  const viewLabel = views.find((option) => option.value === view)?.label ?? "";
+
+  let content: ReactNode;
+  if (view === "latest") {
+    content = data?.latestFailures.length ? (
+      <DiagnosticsTable
+        label={viewLabel}
+        minTableWidth="min-w-[640px]"
+        columns={[
+          { id: "span", label: gt`Span`, width: "w-[30%]" },
+          { id: "cause", label: gt`Cause`, width: "w-[46%]" },
+          { id: "duration", label: gt`Duration`, width: "w-[12%]", numeric: true },
+          { id: "ended", label: gt`Ended`, width: "w-[12%]", numeric: true },
+        ]}
+      >
+        {data.latestFailures.map((failure) => (
+          <tr key={`${failure.traceId}:${failure.spanId}`}>
+            <DiagnosticsCell variant="name" align="top">
+              {failure.name}
+            </DiagnosticsCell>
+            <DiagnosticsCell align="top">
+              <ExpandableText text={failure.cause} />
+            </DiagnosticsCell>
+            <DiagnosticsCell variant="number" align="top">
+              {formatDiagnosticsDuration(failure.durationMs)}
+            </DiagnosticsCell>
+            <DiagnosticsCell variant="muted-number" align="top">
+              <RelativeTimeNoWrap value={failure.endedAt} />
+            </DiagnosticsCell>
+          </tr>
+        ))}
+      </DiagnosticsTable>
+    ) : (
+      <EmptyRows
+        loading={loading}
+        label={loading ? gt`Loading failures...` : gt`No failed spans found.`}
+      />
+    );
+  } else if (view === "common") {
+    content = data?.commonFailures.length ? (
+      <DiagnosticsTable
+        label={viewLabel}
+        minTableWidth="min-w-[640px]"
+        columns={[
+          { id: "span", label: gt`Span`, width: "w-[30%]" },
+          { id: "cause", label: gt`Cause`, width: "w-[46%]" },
+          { id: "count", label: gt`Count`, width: "w-[12%]", numeric: true },
+          { id: "last-seen", label: gt`Last Seen`, width: "w-[12%]", numeric: true },
+        ]}
+      >
+        {data.commonFailures.map((failure) => (
+          <tr key={`${failure.name}:${failure.cause}`}>
+            <DiagnosticsCell variant="name" align="top">
+              {failure.name}
+            </DiagnosticsCell>
+            <DiagnosticsCell align="top">
+              <ExpandableText text={failure.cause} />
+            </DiagnosticsCell>
+            <DiagnosticsCell variant="number" align="top">
+              {countFormat.format(failure.count)}
+            </DiagnosticsCell>
+            <DiagnosticsCell variant="muted-number" align="top">
+              <RelativeTimeNoWrap value={failure.lastSeenAt} />
+            </DiagnosticsCell>
+          </tr>
+        ))}
+      </DiagnosticsTable>
+    ) : (
+      <EmptyRows
+        loading={loading}
+        label={loading ? gt`Loading failure groups...` : gt`No repeated failures found.`}
+      />
+    );
+  } else if (view === "slowest") {
+    content = data?.slowestSpans.length ? (
+      <DiagnosticsTable
+        label={viewLabel}
+        minTableWidth="min-w-[760px]"
+        columns={[
+          { id: "span", label: gt`Span`, width: "w-[42%]" },
+          { id: "duration", label: gt`Duration`, width: "w-[13%]", numeric: true },
+          { id: "ended", label: gt`Ended`, width: "w-[13%]", numeric: true },
+          { id: "trace", label: gt`Trace`, width: "w-[32%]" },
+        ]}
+      >
+        {data.slowestSpans.map((span) => (
+          <tr key={`${span.traceId}:${span.spanId}`}>
+            <DiagnosticsCell variant="name" align="top">
+              {span.name}
+            </DiagnosticsCell>
+            <DiagnosticsCell variant="number" align="top">
+              {formatDiagnosticsDuration(span.durationMs)}
+            </DiagnosticsCell>
+            <DiagnosticsCell variant="muted-number" align="top">
+              <RelativeTimeNoWrap value={span.endedAt} />
+            </DiagnosticsCell>
+            <DiagnosticsCell align="top">
+              <TraceIdCell traceId={span.traceId} />
+            </DiagnosticsCell>
+          </tr>
+        ))}
+      </DiagnosticsTable>
+    ) : (
+      <EmptyRows
+        loading={loading}
+        label={loading ? gt`Loading slow spans...` : gt`No spans found.`}
+      />
+    );
+  } else if (view === "logs") {
+    content = data?.latestWarningAndErrorLogs.length ? (
+      <DiagnosticsTable
+        label={viewLabel}
+        minTableWidth="min-w-[900px]"
+        columns={[
+          { id: "time", label: <T>Time</T>, width: "w-[10%]" },
+          { id: "level", label: <T>Level</T>, width: "w-[10%]" },
+          { id: "span", label: <T>Span</T>, width: "w-[22%]" },
+          { id: "message", label: <T>Message</T>, width: "w-[32%]" },
+          { id: "trace", label: <T>Trace</T>, width: "w-[26%]" },
+        ]}
+      >
+        {data.latestWarningAndErrorLogs.map((event) => (
+          <tr
+            key={`${event.traceId}:${event.spanId}:${DateTime.formatIso(event.seenAt)}:${event.message}`}
+          >
+            <DiagnosticsCell align="top">
+              <span className="tabular-nums">
+                <RelativeTimeNoWrap value={event.seenAt} />
+              </span>
+            </DiagnosticsCell>
+            <DiagnosticsCell align="top">
+              <span className="flex min-w-0 items-center gap-1.5 text-foreground">
+                <SettingsStatusDot tone={/^warn/i.test(event.level) ? "warning" : "danger"} />
+                <span className="truncate">{event.level}</span>
+              </span>
+            </DiagnosticsCell>
+            <DiagnosticsCell variant="name" align="top">
+              {event.spanName}
+            </DiagnosticsCell>
+            <DiagnosticsCell align="top">
+              <ExpandableText
+                collapsedClassName="line-clamp-2"
+                expandLabel={gt`Show full message`}
+                text={event.message}
+              />
+            </DiagnosticsCell>
+            <DiagnosticsCell align="top">
+              <TraceIdCell traceId={event.traceId} />
+            </DiagnosticsCell>
+          </tr>
+        ))}
+      </DiagnosticsTable>
+    ) : (
+      <EmptyRows
+        loading={loading}
+        label={loading ? gt`Loading recent logs...` : gt`No warnings or errors found.`}
+      />
+    );
+  } else {
+    content = data?.topSpansByCount.length ? (
+      <DiagnosticsTable
+        label={viewLabel}
+        minTableWidth="min-w-[640px]"
+        columns={[
+          { id: "span", label: gt`Span`, width: "w-[48%]" },
+          { id: "count", label: gt`Count`, width: "w-[13%]", numeric: true },
+          { id: "failures", label: gt`Failures`, width: "w-[13%]", numeric: true },
+          { id: "average", label: gt`Average`, width: "w-[13%]", numeric: true },
+          { id: "max", label: gt`Max`, width: "w-[13%]", numeric: true },
+        ]}
+      >
+        {data.topSpansByCount.map((span) => (
+          <tr key={span.name}>
+            <DiagnosticsCell variant="name">{span.name}</DiagnosticsCell>
+            <DiagnosticsCell variant="number">{countFormat.format(span.count)}</DiagnosticsCell>
+            <DiagnosticsCell variant="number">
+              {countFormat.format(span.failureCount)}
+            </DiagnosticsCell>
+            <DiagnosticsCell variant="number">
+              {formatDiagnosticsDuration(span.averageDurationMs)}
+            </DiagnosticsCell>
+            <DiagnosticsCell variant="number">
+              {formatDiagnosticsDuration(span.maxDurationMs)}
+            </DiagnosticsCell>
+          </tr>
+        ))}
+      </DiagnosticsTable>
+    ) : (
+      <EmptyRows
+        loading={loading}
+        label={loading ? gt`Loading span names...` : gt`No spans found.`}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-64">
+      <div className="overflow-x-auto py-3">
+        <ToggleGroup
+          aria-label={gt`Trace Diagnostics`}
+          variant="segmented"
+          value={[view]}
+          onValueChange={(next) => {
+            const selected = views.find((option) => option.value === next[0]);
+            if (selected) setView(selected.value);
+          }}
+        >
+          {views.map((option) => (
+            <Toggle key={option.value} value={option.value}>
+              {option.label}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+      </div>
+      {/* Keyed so an expanded message or scroll offset never carries over to another list. */}
+      <div key={view}>{content}</div>
+    </div>
+  );
+}
+
 export function DiagnosticsSettingsPanel() {
+  return (
+    <EachMachine>
+      <MachineDiagnostics />
+    </EachMachine>
+  );
+}
+
+function MachineDiagnostics() {
   const { environment } = useSettingsScope();
   // Signals and pending UI state belong to one environment, so a scope switch starts fresh.
   return <DiagnosticsSettingsBody key={environment?.environmentId ?? ""} />;
@@ -785,6 +1010,7 @@ function DiagnosticsSettingsBody() {
     reportFailure: false,
   });
   const openInEditor = useOpenInPreferredEditor(environmentId, availableEditors ?? []);
+  const [view, setView] = useState<DiagnosticsView>("processes");
   const [resourceWindowMs, setResourceWindowMs] = useState(15 * 60_000);
   const selectedResourceWindow =
     RESOURCE_HISTORY_WINDOWS.find((option) => option.windowMs === resourceWindowMs) ??
@@ -858,18 +1084,6 @@ function DiagnosticsSettingsBody() {
   const isInitialLoading = isPending && data === null;
   const isProcessInitialLoading = isProcessPending && processData === null;
   const isResourceInitialLoading = isResourcePending && resourceData === null;
-  // Wait for initial tables to stabilize search targets; later loads must preserve export drafts.
-  const [exportFormEnvironmentId, setExportFormEnvironmentId] =
-    useState<typeof environmentId>(null);
-  if (
-    exportFormEnvironmentId !== environmentId &&
-    canReadDiagnostics &&
-    !isInitialLoading &&
-    !isProcessInitialLoading &&
-    !isResourceInitialLoading
-  ) {
-    setExportFormEnvironmentId(environmentId);
-  }
   const signalProcess = async (pid: number, signal: ServerProcessSignal) => {
     const targetEnvironmentId = environmentId;
     const process = processData?.processes.find((entry) => entry.pid === pid);
@@ -976,442 +1190,240 @@ function DiagnosticsSettingsBody() {
   if (!canReadDiagnostics) {
     return (
       <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">
-          {environmentId === null
-            ? gt`Connect an environment to see diagnostics.`
-            : diagnosticsAccess.isPending
-              ? gt`Checking diagnostics access…`
-              : diagnosticsAccess.error}
-        </p>
+        {environmentId !== null && !diagnosticsAccess.isPending && diagnosticsAccess.error ? (
+          <SettingsNote>
+            <p>{diagnosticsAccess.error}</p>
+          </SettingsNote>
+        ) : (
+          <SettingsEmpty>
+            {environmentId === null
+              ? gt`Connect an environment to see diagnostics.`
+              : diagnosticsAccess.isPending
+                ? gt`Checking diagnostics access…`
+                : diagnosticsAccess.error}
+          </SettingsEmpty>
+        )}
       </SettingsPageContainer>
     );
   }
 
   return (
-    <SettingsPageContainer width="expanded" className="gap-10">
-      <ResourceTelemetryDiagnostics environmentId={environmentId} />
-
-      <SettingsSection
-        title={gt`Live Processes`}
-        headerAction={
-          <div className="flex items-center gap-1.5">
-            <DiagnosticsLastChecked checkedAt={processData?.readAt ?? null} />
-            <DiagnosticsRefreshButton
-              isPending={isProcessPending}
-              label={gt`Refresh process diagnostics`}
-              onClick={refreshProcesses}
-            />
-          </div>
-        }
-      >
+    <SettingsPageContainer width="expanded">
+      <SettingsSection title={gt`Overview`} hideTitle>
         <StatsGrid>
           <StatBlock
-            label={gt`Child Processes`}
-            value={processData ? countFormat.format(processData.processCount) : "..."}
-          />
-          <StatBlock
+            loading={isProcessInitialLoading}
             label={gt`CPU`}
-            value={processData ? `${formatCpuPercent(processData.totalCpuPercent)}%` : "..."}
+            value={processData ? `${formatCpuPercent(processData.totalCpuPercent)}%` : null}
             tooltip={gt`Total CPU across live child processes of the current server process. The desktop shell and other parent processes are not included.`}
           />
           <StatBlock
+            loading={isProcessInitialLoading}
             label={gt`Memory`}
-            value={processData ? formatBytes(processData.totalRssBytes) : "..."}
+            value={processData ? formatBytes(processData.totalRssBytes) : null}
             tooltip={gt`Total resident memory across live child processes of the current server process. The desktop shell and other parent processes are not included.`}
           />
           <StatBlock
-            label={gt`Server PID`}
-            value={processData ? String(processData.serverPid) : "..."}
-          />
-        </StatsGrid>
-        {processDiagnosticsError || processError ? (
-          <div className="space-y-2 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
-            {processDiagnosticsError ? (
-              <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
-                <span>{processDiagnosticsError.message}</span>
-              </div>
-            ) : null}
-            {processError ? (
-              <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
-                <span>{processError}</span>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        <ProcessDiagnosticsTable
-          processes={processData?.processes ?? []}
-          canMaintainEnvironment={canMaintainEnvironment}
-          signalingPid={signalingPid}
-          onSignal={signalProcess}
-          emptyLabel={
-            isProcessInitialLoading
-              ? gt`Loading live processes...`
-              : gt`No live descendant processes found.`
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection
-        title={gt`Resource History`}
-        headerAction={
-          <div className="flex items-center gap-1.5">
-            <ResourceHistoryWindowSelector
-              selectedWindowMs={resourceWindowMs}
-              onSelect={setResourceWindowMs}
-            />
-            <DiagnosticsLastChecked checkedAt={resourceData?.readAt ?? null} />
-            <DiagnosticsRefreshButton
-              isPending={isResourcePending}
-              label={gt`Refresh resource history`}
-              onClick={refreshResources}
-            />
-          </div>
-        }
-      >
-        <StatsGrid>
-          <StatBlock
-            label={gt`CPU Time`}
-            value={resourceData ? formatCpuTime(resourceData.totalCpuSecondsApprox, m) : "..."}
-            tooltip={gt`Approximate active CPU time for the T3 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.`}
+            loading={isProcessInitialLoading}
+            label={gt`Child Processes`}
+            value={processData ? countFormat.format(processData.processCount) : null}
           />
           <StatBlock
-            label={gt`Samples`}
-            value={resourceData ? countFormat.format(resourceData.retainedSampleCount) : "..."}
-            tooltip={gt`In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.`}
-          />
-          <StatBlock
-            label={gt`Interval`}
-            value={
-              resourceData
-                ? resourceData.sampleIntervalMs === 0
-                  ? gt`On demand`
-                  : formatDiagnosticsDuration(resourceData.sampleIntervalMs)
-                : "..."
-            }
-          />
-          <StatBlock
-            label={gt`Processes`}
-            value={resourceData ? countFormat.format(resourceData.topProcesses.length) : "..."}
-          />
-        </StatsGrid>
-        {processResourceError || resourceError ? (
-          <div className="space-y-2 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
-            {processResourceError ? (
-              <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
-                <span>{processResourceError.message}</span>
-              </div>
-            ) : null}
-            {resourceError ? (
-              <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
-                <span>{resourceError}</span>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        <ProcessResourceHistoryChart buckets={resourceData?.buckets ?? []} />
-        <ProcessResourceHistoryTable
-          processes={resourceData?.topProcesses ?? []}
-          emptyLabel={
-            isResourceInitialLoading
-              ? gt`Collecting process resource samples...`
-              : gt`No process resource samples found for this window.`
-          }
-        />
-      </SettingsSection>
-
-      <SettingsSection
-        title={gt`Trace Diagnostics`}
-        headerAction={
-          <div className="flex items-center gap-1.5">
-            <DiagnosticsLastChecked checkedAt={data?.readAt ?? null} />
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  disabled={
-                    !canOpenHostEditor ||
-                    !observability?.logsDirectoryPath ||
-                    isOpeningLogsDirectory
-                  }
-                  onClick={openLogsDirectory}
-                  aria-label={gt`Open logs folder`}
-                >
-                  <FolderOpenIcon />
-                </Button>
-              }
-              label={
-                <>
-                  <T>Open logs folder</T>
-                </>
-              }
-            />
-            <DiagnosticsRefreshButton
-              isPending={isPending}
-              label={gt`Refresh trace diagnostics`}
-              onClick={refresh}
-            />
-          </div>
-        }
-      >
-        <StatsGrid>
-          <StatBlock
-            label={gt`Spans`}
-            value={data ? countFormat.format(data.recordCount) : "..."}
-          />
-          <StatBlock
+            loading={isInitialLoading}
             label={gt`Failures`}
-            value={data ? countFormat.format(data.failureCount) : "..."}
+            value={data ? countFormat.format(data.failureCount) : null}
+            tooltip={gt`Failed operations in the server's trace files. Trace Diagnostics lists them.`}
             tone={data && data.failureCount > 0 ? "danger" : "default"}
           />
-          <StatBlock
-            label={gt`Slow Spans`}
-            value={data ? countFormat.format(data.slowSpanCount) : "..."}
-            tooltip={
-              data
-                ? gt`Spans with a duration of ${{ duration: formatDiagnosticsDuration(data.slowSpanThresholdMs) }} or longer.`
-                : gt`Spans at or above the configured slow-span threshold.`
-            }
-            tone={data && data.slowSpanCount > 0 ? "warning" : "default"}
-          />
-          <StatBlock
-            label={gt`Parse Errors`}
-            value={data ? countFormat.format(data.parseErrorCount) : "..."}
-            tone={data && data.parseErrorCount > 0 ? "warning" : "default"}
-          />
         </StatsGrid>
-        {openLogsDirectoryError || traceDiagnosticsError || error ? (
-          <div className="space-y-2 border-t border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
-            {openLogsDirectoryError ? (
-              <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
-                <span>{openLogsDirectoryError}</span>
-              </div>
-            ) : null}
-            {traceDiagnosticsError ? (
-              <div
-                className={cn(
-                  "flex items-start gap-2",
-                  traceDiagnosticsPartialFailure ? "text-warning-foreground" : "text-destructive",
-                )}
+        <DiagnosticsNotices
+          notices={[
+            { id: "process-result", message: processDiagnosticsError?.message },
+            { id: "process-query", message: processError },
+            {
+              id: "trace-result",
+              tone: traceDiagnosticsPartialFailure ? "warning" : "danger",
+              message:
+                traceDiagnosticsError && traceDiagnosticsPartialFailure
+                  ? gt`Some trace files could not be read, so diagnostics may be incomplete. ${{ message: traceDiagnosticsError.message }}`
+                  : traceDiagnosticsError?.message,
+            },
+            { id: "trace-query", message: error },
+          ]}
+        />
+      </SettingsSection>
+
+      <DiagnosticsViewSelector view={view} onSelect={setView} />
+
+      {view === "processes" ? (
+        <SettingsSection
+          title={gt`Live Processes`}
+          description={
+            processData
+              ? gt`What the server is running now. The server itself is PID ${{ pid: String(processData.serverPid) }}.`
+              : gt`What the server is running now.`
+          }
+          headerAction={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <DiagnosticsLastChecked checkedAt={processData?.readAt ?? null} />
+              <DiagnosticsRefreshButton
+                isPending={isProcessPending}
+                label={gt`Refresh process diagnostics`}
+                onClick={refreshProcesses}
+              />
+            </div>
+          }
+        >
+          {processData || !processError ? (
+            <ProcessDiagnosticsTable
+              processes={processData?.processes ?? []}
+              canMaintainEnvironment={canMaintainEnvironment}
+              signalingPid={signalingPid}
+              onSignal={signalProcess}
+              loading={isProcessInitialLoading}
+              emptyLabel={
+                isProcessInitialLoading
+                  ? gt`Loading live processes...`
+                  : gt`No live descendant processes found.`
+              }
+            />
+          ) : null}
+        </SettingsSection>
+      ) : null}
+
+      {view === "history" ? (
+        <SettingsSection
+          title={gt`Resource History`}
+          description={gt`CPU and memory over time, and the processes that used the most.`}
+          headerAction={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <ResourceHistoryWindowSelector
+                selectedWindowMs={resourceWindowMs}
+                onSelect={setResourceWindowMs}
+              />
+              <DiagnosticsLastChecked checkedAt={resourceData?.readAt ?? null} />
+              <DiagnosticsRefreshButton
+                isPending={isResourcePending}
+                label={gt`Refresh resource history`}
+                onClick={refreshResources}
+              />
+            </div>
+          }
+        >
+          <StatsGrid>
+            <StatBlock
+              loading={isResourceInitialLoading}
+              label={gt`CPU Time`}
+              value={resourceData ? formatCpuTime(resourceData.totalCpuSecondsApprox, m) : null}
+              tooltip={gt`Approximate active CPU time for the T3 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.`}
+            />
+            <StatBlock
+              loading={isResourceInitialLoading}
+              label={gt`Samples`}
+              value={resourceData ? countFormat.format(resourceData.retainedSampleCount) : null}
+              tooltip={gt`In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.`}
+            />
+            <StatBlock
+              loading={isResourceInitialLoading}
+              label={gt`Interval`}
+              value={
+                resourceData
+                  ? resourceData.sampleIntervalMs === 0
+                    ? gt`On demand`
+                    : formatDiagnosticsDuration(resourceData.sampleIntervalMs)
+                  : null
+              }
+            />
+            <StatBlock
+              loading={isResourceInitialLoading}
+              label={gt`Processes`}
+              value={resourceData ? countFormat.format(resourceData.topProcesses.length) : null}
+            />
+          </StatsGrid>
+          <DiagnosticsNotices
+            notices={[
+              { id: "result", message: processResourceError?.message },
+              { id: "query", message: resourceError },
+            ]}
+          />
+          {isResourceInitialLoading ? (
+            <div className="py-4">
+              <Skeleton className="h-35" />
+            </div>
+          ) : null}
+          {resourceData && resourceData.buckets.length > 0 ? (
+            <CpuHistoryChart buckets={resourceData.buckets} />
+          ) : null}
+          {resourceData || !resourceError ? (
+            <ProcessResourceHistoryTable
+              processes={resourceData?.topProcesses ?? []}
+              loading={isResourceInitialLoading}
+              emptyLabel={
+                isResourceInitialLoading
+                  ? gt`Collecting process resource samples...`
+                  : gt`No process resource samples found for this window.`
+              }
+            />
+          ) : null}
+        </SettingsSection>
+      ) : null}
+
+      {view === "traces" ? (
+        <SettingsSection
+          title={gt`Trace Diagnostics`}
+          description={gt`What the server recorded about its own work: failures, slow steps and warnings.`}
+          headerAction={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <DiagnosticsLastChecked checkedAt={data?.readAt ?? null} />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={
+                  !canOpenHostEditor || !observability?.logsDirectoryPath || isOpeningLogsDirectory
+                }
+                onClick={openLogsDirectory}
               >
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
-                <span>
-                  {traceDiagnosticsPartialFailure
-                    ? gt`Some trace files could not be read, so diagnostics may be incomplete. ${{ message: traceDiagnosticsError.message }}`
-                    : traceDiagnosticsError.message}
-                </span>
-              </div>
-            ) : null}
-            {error ? (
-              <div className="flex items-start gap-2 text-destructive">
-                <AlertTriangleIcon className="size-3.5 h-lh shrink-0" />
-                <span>{error}</span>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </SettingsSection>
+                <FolderOpenIcon />
+                <T>Open logs folder</T>
+              </Button>
+              <DiagnosticsRefreshButton
+                isPending={isPending}
+                label={gt`Refresh trace diagnostics`}
+                onClick={refresh}
+              />
+            </div>
+          }
+        >
+          <StatsGrid>
+            <StatBlock
+              loading={isInitialLoading}
+              label={gt`Spans`}
+              value={data ? countFormat.format(data.recordCount) : null}
+            />
+            <StatBlock
+              loading={isInitialLoading}
+              label={gt`Slow Spans`}
+              value={data ? countFormat.format(data.slowSpanCount) : null}
+              tooltip={
+                data
+                  ? gt`Spans with a duration of ${{ duration: formatDiagnosticsDuration(data.slowSpanThresholdMs) }} or longer.`
+                  : gt`Spans at or above the configured slow-span threshold.`
+              }
+              tone={data && data.slowSpanCount > 0 ? "warning" : "default"}
+            />
+            <StatBlock
+              loading={isInitialLoading}
+              label={gt`Parse Errors`}
+              value={data ? countFormat.format(data.parseErrorCount) : null}
+              tone={data && data.parseErrorCount > 0 ? "warning" : "default"}
+            />
+          </StatsGrid>
+          <DiagnosticsNotices notices={[{ id: "logs-folder", message: openLogsDirectoryError }]} />
+          {data || !error ? <TraceDetails data={data} loading={isInitialLoading} /> : null}
+        </SettingsSection>
+      ) : null}
 
-      <SettingsSection title={gt`Latest Failures`}>
-        {data && data.latestFailures.length > 0 ? (
-          <DiagnosticsTable headers={[gt`Span`, gt`Cause`, gt`Duration`, gt`Ended`]}>
-            {data.latestFailures.map((failure) => (
-              <tr key={`${failure.traceId}:${failure.spanId}`}>
-                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5">
-                  {failure.name}
-                </td>
-                <td className="max-w-[360px] px-4 py-3 align-top text-muted-foreground">
-                  <ExpandableText text={failure.cause} />
-                </td>
-                <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDiagnosticsDuration(failure.durationMs)}
-                </td>
-                <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5">
-                  <RelativeTimeNoWrap value={failure.endedAt} />
-                </td>
-              </tr>
-            ))}
-          </DiagnosticsTable>
-        ) : (
-          <EmptyRows
-            label={isInitialLoading ? gt`Loading failures...` : gt`No failed spans found.`}
-          />
-        )}
-      </SettingsSection>
-
-      <SettingsSection title={gt`Most Common Failures`}>
-        {data && data.commonFailures.length > 0 ? (
-          <DiagnosticsTable
-            headers={[gt`Span`, gt`Count`, gt`Cause`, gt`Last Seen`]}
-            minTableWidth="min-w-[760px]"
-          >
-            {data.commonFailures.map((failure) => (
-              <tr key={`${failure.name}:${failure.cause}`}>
-                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5">
-                  {failure.name}
-                </td>
-                <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {countFormat.format(failure.count)}
-                </td>
-                <td className="max-w-[360px] px-4 py-3 align-top text-muted-foreground">
-                  <ExpandableText text={failure.cause} />
-                </td>
-                <td className="w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5">
-                  <RelativeTimeNoWrap value={failure.lastSeenAt} />
-                </td>
-              </tr>
-            ))}
-          </DiagnosticsTable>
-        ) : (
-          <EmptyRows
-            label={
-              isInitialLoading ? gt`Loading failure groups...` : gt`No repeated failures found.`
-            }
-          />
-        )}
-      </SettingsSection>
-
-      <SettingsSection title={gt`Slowest Spans`}>
-        {data && data.slowestSpans.length > 0 ? (
-          <DiagnosticsTable
-            headers={[gt`Span`, gt`Duration`, gt`Ended`, gt`Trace`]}
-            minTableWidth="min-w-[900px]"
-            columnWidths={["w-[44%]", "w-[14%]", "w-[12%]", "w-[30%]"]}
-          >
-            {data.slowestSpans.map((span) => (
-              <tr key={`${span.traceId}:${span.spanId}`}>
-                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5">
-                  {span.name}
-                </td>
-                <td className="px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDiagnosticsDuration(span.durationMs)}
-                </td>
-                <td className="w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground">
-                  <RelativeTimeNoWrap value={span.endedAt} />
-                </td>
-                <td className="min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground last:sm:pr-5">
-                  <TraceIdCell traceId={span.traceId} />
-                </td>
-              </tr>
-            ))}
-          </DiagnosticsTable>
-        ) : (
-          <EmptyRows label={isInitialLoading ? gt`Loading slow spans...` : gt`No spans found.`} />
-        )}
-      </SettingsSection>
-
-      <SettingsSection title={gt`Span Logs`}>
-        {data && data.latestWarningAndErrorLogs.length > 0 ? (
-          <ScrollArea
-            radius="none"
-            chainVerticalScroll
-            scrollFade
-            hideScrollbars
-            className="w-full max-w-full"
-          >
-            <table className="w-full min-w-[920px] table-fixed text-left text-xs">
-              <colgroup>
-                <col className="w-[11%]" />
-                <col className="w-[9%]" />
-                <col className="w-[24%]" />
-                <col className="w-[26%]" />
-                <col className="w-[30%]" />
-              </colgroup>
-              <thead className="border-b border-border/60 text-2xs uppercase tracking-widest text-muted-foreground/70">
-                <tr>
-                  <th className="whitespace-nowrap px-4 py-2.5 font-semibold sm:pl-5">
-                    <T>Time</T>
-                  </th>
-                  <th className="whitespace-nowrap px-4 py-2.5 font-semibold">
-                    <T>Level</T>
-                  </th>
-                  <th className="whitespace-nowrap px-4 py-2.5 font-semibold">
-                    <T>Span</T>
-                  </th>
-                  <th className="whitespace-nowrap px-4 py-2.5 font-semibold">
-                    <T>Message</T>
-                  </th>
-                  <th className="whitespace-nowrap px-4 py-2.5 font-semibold sm:pr-5">
-                    <T>Trace</T>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
-                {data.latestWarningAndErrorLogs.map((event) => (
-                  <tr
-                    key={`${event.traceId}:${event.spanId}:${DateTime.formatIso(event.seenAt)}:${event.message}`}
-                    className="hover:bg-muted/15"
-                  >
-                    <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground sm:pl-5">
-                      <RelativeTimeNoWrap value={event.seenAt} />
-                    </td>
-                    <td className="px-4 py-3 align-top">
-                      <span className="inline-flex rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-medium uppercase text-foreground/80">
-                        {event.level}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 align-top">
-                      <div className="truncate font-medium text-foreground">{event.spanName}</div>
-                    </td>
-                    <td className="px-4 py-3 align-top text-muted-foreground">
-                      <ExpandableText
-                        collapsedClassName="line-clamp-2"
-                        expandLabel={gt`Show full message`}
-                        text={event.message}
-                      />
-                    </td>
-                    <td className="min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground sm:pr-5">
-                      <TraceIdCell traceId={event.traceId} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ScrollArea>
-        ) : (
-          <EmptyRows
-            label={isInitialLoading ? gt`Loading recent logs...` : gt`No warnings or errors found.`}
-          />
-        )}
-      </SettingsSection>
-
-      <SettingsSection title={gt`Top Span Names`}>
-        {data && data.topSpansByCount.length > 0 ? (
-          <DiagnosticsTable
-            headers={[gt`Span`, gt`Count`, gt`Failures`, gt`Average`, gt`Max`]}
-            minTableWidth="min-w-[760px]"
-            columnWidths={["w-[48%]", "w-[13%]", "w-[13%]", "w-[13%]", "w-[13%]"]}
-          >
-            {data.topSpansByCount.map((span) => (
-              <tr key={span.name}>
-                <td className="px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5">
-                  {span.name}
-                </td>
-                <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
-                  {countFormat.format(span.count)}
-                </td>
-                <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
-                  {countFormat.format(span.failureCount)}
-                </td>
-                <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums">
-                  {formatDiagnosticsDuration(span.averageDurationMs)}
-                </td>
-                <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums last:sm:pr-5">
-                  {formatDiagnosticsDuration(span.maxDurationMs)}
-                </td>
-              </tr>
-            ))}
-          </DiagnosticsTable>
-        ) : (
-          <EmptyRows label={isInitialLoading ? gt`Loading span names...` : gt`No spans found.`} />
-        )}
-      </SettingsSection>
-      {exportFormEnvironmentId === environmentId && <TelemetryExportSettings />}
+      {view === "monitor" ? <ResourceTelemetryDiagnostics environmentId={environmentId} /> : null}
     </SettingsPageContainer>
   );
 }

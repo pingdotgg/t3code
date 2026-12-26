@@ -39,11 +39,14 @@ test(
       await t3.project("demo");
       await t3.open("/settings/source-control");
 
-      await screen.getByRole("button", "Toggle Linear details").tap();
-      await browser.locator('input[id^="issue-tracker-linear-"]').fill("lin_api_scenario");
+      await screen.getByRole("button", "Linear", { exact: true }).tap();
+      const dialog = screen.getByRole("dialog", "Connect Linear", { exact: true });
+      await browser.locator('[role=dialog] input[id$="-token"]').fill("lin_api_scenario");
       await browser.keyboard.press("Enter");
+      await dialog.waitFor({ state: "hidden" });
+      await screen.getByRole("button", "Open Linear", { exact: true }).tap();
       await expect(
-        screen.getByText("Pick one or more Linear teams for each project", { exact: false }),
+        screen.getByText("Pick the Linear teams each project shows issues from", { exact: false }),
       ).toBeVisible();
       await app.screenshot("linear-projects");
 

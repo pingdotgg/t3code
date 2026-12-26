@@ -28,6 +28,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render, type Screen } from "../../../test/render";
 import type { Project } from "../../types";
+import type { SettingsDetail } from "./SettingsDetail";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 const state = vi.hoisted(() => ({
@@ -52,6 +53,7 @@ const state = vi.hoisted(() => ({
   clearDraft: vi.fn(),
   toast: vi.fn(),
   refreshFavicon: vi.fn(),
+  setDetail: vi.fn<(detail: SettingsDetail | null) => void>(),
 }));
 
 // Session grants come from the server; each test drives them through these atoms.
@@ -151,6 +153,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
+import { SettingsDetailContext } from "./SettingsDetail";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
@@ -293,7 +296,9 @@ async function mountSettings(search: SettingsScopeSearch) {
         search={route.useSearch()}
         onChange={(next) => void router.navigate({ to: "/settings/projects", search: () => next })}
       >
-        <ProjectsSettings />
+        <SettingsDetailContext value={state.setDetail}>
+          <ProjectsSettings />
+        </SettingsDetailContext>
       </SettingsScopeProvider>
     ),
   });
@@ -318,10 +323,11 @@ const nameInput = (screen: Screen) =>
   screen.container.querySelector<HTMLInputElement>('[aria-label="Project name"]')!;
 const removeCheckout = (screen: Screen, root: string) =>
   screen.container.querySelector<HTMLButtonElement>(`[aria-label="Remove checkout ${root}"]`)!;
-const removeAll = (screen: Screen) =>
-  [...screen.container.querySelectorAll("button")].find((button) =>
-    button.textContent?.includes("Remove all entries"),
-  )!;
+const menuItem = async (name: string) => {
+  await userEvent.click(page.getByRole("button", { name: "More actions for Shared repo" }));
+  return page.getByRole("menuitem", { name });
+};
+const removeAll = () => menuItem("Remove this project everywhere");
 
 async function grant(id: EnvironmentId, result: SessionResult) {
   await act(async () => appAtomRegistry.set(state.sessions.get(id)!, result));
@@ -350,7 +356,7 @@ describe("project organization", () => {
   it("archives the checkout on every machine while one machine is picked", async () => {
     setup();
     await using _screen = await mountPanel({ machine: primaryId });
-    await userEvent.click(page.getByRole("button", { name: "Archive" }));
+    await userEvent.click(await menuItem("Archive"));
     await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
     expect(
       state.update.mock.calls.map(([request]) => [request.environmentId, request.input.archived]),
@@ -368,7 +374,7 @@ describe("project settings permissions", () => {
     await using screen = await mountPanel();
 
     expect(nameInput(screen).disabled).toBe(true);
-    expect(removeAll(screen).disabled).toBe(true);
+    await expect.element(await removeAll()).toHaveAttribute("aria-disabled", "true");
     expect(screen.container.textContent).toContain(
       "Shared settings require permission to change every checkout in this group.",
     );
@@ -417,7 +423,8 @@ describe("project settings permissions", () => {
     await grant(remoteId, AsyncResult.success(session([])));
     await using screen = await mountPanel();
     const initialHref = screen.router.state.location.href;
-    expect(removeAll(screen).disabled).toBe(true);
+    await expect.element(await removeAll()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
 
     await userEvent.click(removeCheckout(screen, "/work/primary"));
     await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
@@ -437,7 +444,7 @@ describe("project settings permissions", () => {
     state.delete.mockReturnValueOnce(deletion.promise);
     await using screen = await mountPanel();
 
-    await userEvent.click(page.getByRole("button", { name: "Remove project" }));
+    await userEvent.click(await menuItem("Remove project"));
     await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
     await screen.router.navigate({ to: "/settings/projects", search: { project: "another" } });
     await act(async () => deletion.resolve(AsyncResult.success(undefined)));
@@ -512,9 +519,9 @@ describe("project settings permissions", () => {
         ? AsyncResult.success(undefined)
         : AsyncResult.failure(Cause.fail(new Error("Disconnected"))),
     );
-    await using screen = await mountPanel();
+    await using _screen = await mountPanel();
 
-    await userEvent.click(removeAll(screen));
+    await userEvent.click(await removeAll());
     await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
 
     expect(state.delete).toHaveBeenCalledTimes(2);
@@ -529,8 +536,8 @@ describe("project settings permissions", () => {
     setup();
     const confirmed = deferred<boolean>();
     state.confirm.mockReturnValueOnce(confirmed.promise);
-    await using screen = await mountPanel();
-    await userEvent.click(removeAll(screen));
+    await using _screen = await mountPanel();
+    await userEvent.click(await removeAll());
     expect(state.confirm).toHaveBeenCalledOnce();
 
     await grant(remoteId, AsyncResult.success(session([])));
@@ -588,7 +595,7 @@ describe("project settings permissions", () => {
 });
 
 describe("project settings scope", () => {
-  it("lists only the selected environment's projects and keeps it when one is opened", async () => {
+  it("lists only the picked machine's projects, and opens and leaves one on that machine", async () => {
     setup();
     const [primaryProject, remoteProject] = state.projects;
     state.projects = [
@@ -601,18 +608,23 @@ describe("project settings scope", () => {
     ];
     await using screen = await mountSettings({ machine: primaryId });
 
-    await expect.element(page.getByRole("button", { name: /^Shared repo/ })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: /^Remote only/ }))
-      .not.toBeInTheDocument();
-
-    await userEvent.click(page.getByRole("button", { name: /^Shared repo/ }));
+    await expect.element(page.getByRole("button", { name: "Open Shared repo" })).toBeVisible();
+    expect(page.getByRole("button", { name: "Open Remote only" }).query()).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "Open Shared repo" }));
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({
         project: projectKey(),
         machine: primaryId,
       }),
     );
+    await vi.waitFor(() => expect(state.setDetail.mock.lastCall?.[0]).not.toBeNull());
+    await act(async () => state.setDetail.mock.lastCall![0]!.onBack());
+    await vi.waitFor(() =>
+      expect(screen.router.state.location.search).toEqual({ machine: primaryId }),
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Show all environments" }));
+    await expect.element(page.getByRole("button", { name: "Open Remote only" })).toBeVisible();
   });
 
   it("reaches each checkout on one environment and returns to all of them", async () => {
@@ -623,25 +635,19 @@ describe("project settings scope", () => {
       { ...first!, id: ProjectId.make("clone-b"), workspaceRoot: "/work/clone-b" },
     ];
     const key = projectKey();
-    await using screen = await mountSettings({ project: key, machine: primaryId });
+    await using screen = await mountSettings({ project: key });
 
-    await userEvent.click(page.getByRole("button", { name: "Checkout scope: All checkouts" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: /clone-b/ }));
-
-    await expect
-      .element(page.getByRole("button", { name: "Checkout scope: clone-b" }))
-      .toBeVisible();
-    expect(screen.router.state.location.search).toMatchObject({
-      project: key,
-      machine: primaryId,
-      checkout: expect.stringContaining("clone-b"),
-    });
-
-    await userEvent.click(page.getByRole("button", { name: "Checkout scope: clone-b" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: "All checkouts" }));
-
+    await userEvent.click(page.getByRole("button", { name: "Open checkout /work/clone-b" }));
     await vi.waitFor(() =>
-      expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
+      expect(screen.router.state.location.search).toMatchObject({
+        project: key,
+        machine: primaryId,
+        checkout: expect.stringContaining("clone-b"),
+      }),
     );
+
+    await vi.waitFor(() => expect(state.setDetail.mock.lastCall?.[0]).not.toBeNull());
+    await act(async () => state.setDetail.mock.lastCall![0]!.onBack());
+    await vi.waitFor(() => expect(screen.router.state.location.search).toEqual({ project: key }));
   });
 });

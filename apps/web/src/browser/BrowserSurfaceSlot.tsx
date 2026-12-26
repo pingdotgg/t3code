@@ -1,7 +1,8 @@
 import { T } from "gt-react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, use, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { HiddenThreadContext } from "../components/chat/backgroundThread";
 import { Button } from "../components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { useOwnerWindow } from "../lib/ownerWindow";
@@ -61,7 +62,7 @@ function BrowserInMainWindow({ className }: { readonly className?: string | unde
 function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
   const {
     tabId,
-    visible,
+    visible: visibleInThread,
     cornerRadius = 0,
     zIndex = 30,
     layoutVersion,
@@ -69,6 +70,8 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
     fitSourceContent = false,
     children,
   } = props;
+  // The page paints in its own layer, which hiding the thread does not reach.
+  const visible = !use(HiddenThreadContext) && visibleInThread;
   const presentationRef = useRef({ visible, cornerRadius, zIndex });
   const updateRef = useRef<(() => void) | null>(null);
   const [lifted, setLifted] = useState<{ zIndex: number; container: Element } | null>(null);

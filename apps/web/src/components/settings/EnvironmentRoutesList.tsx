@@ -30,7 +30,7 @@ import {
   pendingRouteOrder,
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
-import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
+import { GripVerticalIcon, XIcon } from "lucide-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -49,13 +49,12 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { SettingsStatusDot } from "./SettingsStatusDot";
 
 export function EnvironmentRoutesList({
   environment,
-  onAddRoute,
 }: {
   readonly environment: EnvironmentPresentation;
-  readonly onAddRoute: () => void;
 }) {
   const saved = connectionRoutes(environment.entry);
   const savedIds = saved.map((route) => connectionRouteId(route.target));
@@ -135,7 +134,7 @@ ${{ address }}`,
   };
 
   return (
-    <div className="mt-2 border-t border-border/50 py-2">
+    <div>
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -143,7 +142,10 @@ ${{ address }}`,
         onDragEnd={handleDragEnd}
       >
         <SortableContext items={order} strategy={verticalListSortingStrategy}>
-          <ol aria-label={gt`Routes to ${{ environment: environment.label }}, preferred first`}>
+          <ol
+            aria-label={gt`Routes to ${{ environment: environment.label }}, preferred first`}
+            className="*:not-first:border-t *:not-first:border-border/50"
+          >
             {routes.map((route, index) => (
               <SortableRouteRow
                 key={connectionRouteId(route.target)}
@@ -151,6 +153,7 @@ ${{ address }}`,
                 position={index + 1}
                 inUse={connectionRouteId(route.target) === activeRouteId}
                 refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
+                sortable={routes.length > 1}
                 removable={canRemoveRoute(routes, route)}
                 onRemove={() => void confirmRemove(route)}
                 pairingRouteId={pairingRouteId}
@@ -164,12 +167,6 @@ ${{ address }}`,
           </ol>
         </SortableContext>
       </DndContext>
-      <div className="-ml-1.5 pt-1">
-        <Button size="xs" variant="ghost-muted" onClick={onAddRoute}>
-          <PlusIcon className="size-3" />
-          <T>Add route</T>
-        </Button>
-      </div>
     </div>
   );
 }
@@ -179,6 +176,7 @@ function SortableRouteRow({
   position,
   inUse,
   refused,
+  sortable,
   removable,
   onRemove,
   pairingRouteId,
@@ -188,6 +186,7 @@ function SortableRouteRow({
   readonly position: number;
   readonly inUse: boolean;
   readonly refused: boolean;
+  readonly sortable: boolean;
   readonly removable: boolean;
   readonly onRemove: () => void;
   readonly pairingRouteId: string | null;
@@ -213,26 +212,28 @@ function SortableRouteRow({
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        "flex items-center gap-2 py-2",
+        "flex min-h-14 items-center gap-2 py-2.5",
         isDragging && "relative z-10 rounded-md bg-background shadow-md",
       )}
     >
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+        <p className="flex items-center gap-2 text-sm font-medium text-foreground">
           {label}
           {inUse ? (
-            <span className="rounded-sm bg-success/12 px-1 text-2xs font-normal text-success-foreground">
+            <span className="inline-flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+              <SettingsStatusDot tone="success" />
               <T>In use</T>
             </span>
           ) : null}
           {refused ? (
-            <span className="rounded-sm bg-destructive/8 px-1 text-2xs font-normal text-destructive-foreground">
+            <span className="inline-flex items-center gap-1.5 text-xs font-normal text-destructive">
+              <SettingsStatusDot tone="danger" />
               <T>Sign-in refused</T>
             </span>
           ) : null}
         </p>
         {address !== null ? (
-          <p className="truncate text-2xs text-muted-foreground">
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">
             {address}
             {isLearned(route) ? `, ${gt`found automatically`}` : ""}
             {isPairedOverConnect(route) ? (
@@ -249,7 +250,7 @@ function SortableRouteRow({
           </p>
         ) : null}
         {refused && address !== null ? (
-          <p className="text-2xs text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             <T>The host refused this device's sign-in. Pair this address again with Add route.</T>
           </p>
         ) : null}
@@ -259,7 +260,7 @@ function SortableRouteRow({
           render={
             <Button
               type="button"
-              size="xs"
+              size="sm"
               variant="ghost-muted"
               disabled={pairingRouteId !== null}
               aria-busy={pairingRouteId === id}
@@ -276,23 +277,25 @@ function SortableRouteRow({
           {pairingRouteId === id ? <T>Pairing…</T> : <T>Pair directly</T>}
         </SharedTooltipTrigger>
       ) : null}
-      <button
-        type="button"
-        ref={setActivatorNodeRef}
-        {...attributes}
-        {...listeners}
-        aria-label={gt`Reorder ${{ route: label }}, position ${{ position }}`}
-        className="flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
-      >
-        <GripVerticalIcon className="size-3.5" />
-      </button>
+      {sortable ? (
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          aria-label={gt`Reorder ${{ route: label }}, position ${{ position }}`}
+          className="flex size-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
+        >
+          <GripVerticalIcon className="size-3.5" />
+        </button>
+      ) : null}
       {removable ? (
         <SharedTooltipTrigger
           render={
             <Button
               type="button"
               variant="ghost-muted"
-              size="icon-xs"
+              size="icon-sm"
               aria-label={gt`Remove ${{ route: label }} route`}
               onClick={onRemove}
             />
@@ -303,7 +306,7 @@ function SortableRouteRow({
             </>
           }
         >
-          <XIcon className="size-3" />
+          <XIcon />
         </SharedTooltipTrigger>
       ) : null}
     </li>

@@ -7,6 +7,7 @@ import {
   textGeneratorKeyNote,
   textGeneratorKeyProblem,
 } from "@t3tools/client-runtime/text-generators";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { secretForUrl } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -25,13 +26,18 @@ import { formatEnvironmentQueryError } from "~/state/query";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { PlusIcon, ServerIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useServerConfigs } from "../../state/entities";
-import { serverEnvironment } from "../../state/server";
+import {
+  useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironments,
+} from "../../state/environments";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useEnvironmentsWithScope } from "../../state/session";
 import {
   checkTextGeneratorConfig,
   rereadTextGeneratorModels,
@@ -56,6 +62,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { MenuItem } from "../ui/menu";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
@@ -67,25 +74,83 @@ import {
   SettingsItemRow,
   useSaveEnvironmentSettings,
 } from "./SettingsItemRow";
+import { useSettingsScope } from "./SettingsScopeContext";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useSearchableSetting } from "./settingsSearch";
-import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SETTINGS_TARGET_SUPPORT } from "./settingsTargetSupport";
+import { ChoiceTile, ChoiceTileGroup } from "./ChoiceTile";
+import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsInset } from "./SettingsInset";
+import { SettingsNote } from "./SettingsNote";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsSection } from "./settingsLayout";
 
 const decodeTextGenerator = Schema.decodeUnknownOption(TextGeneratorConfig);
 
 type Saved = { readonly id: ProviderInstanceId; readonly config: TextGeneratorConfig };
 type Editing = Saved | "new";
 
+/** Each machine keeps its own generators, so the section names the one it lists. */
+export function MachineTextGenerators() {
+  const gt = useGT();
+  const { connectedEnvironments, environment } = useSettingsScope();
+  const { environments } = useEnvironments();
+  const providers = useEnvironmentProvidersIgnoringCheckedAt();
+  const machines = connectedEnvironments.filter(SETTINGS_TARGET_SUPPORT["text-generators"].on);
+  const manageableIds = useEnvironmentsWithScope(machines, AuthProvidersManageScope);
+  const settingsWritableIds = useEnvironmentsWithScope(machines, AuthSettingsWriteScope);
+  const [picked, setPicked] = useState<string | null>(null);
+  const shown =
+    machines.find(({ environmentId }) => environmentId === picked) ??
+    machines.find(({ environmentId }) => environmentId === environment?.environmentId) ??
+    machines[0];
+  if (!shown) return null;
+  const label = settingsScopeEnvironmentLabel(shown, environments);
+  return (
+    <TextGeneratorsSettings
+      key={shown.environmentId}
+      environmentId={shown.environmentId}
+      environmentLabel={label}
+      providers={providers.get(shown.environmentId) ?? EMPTY_SERVER_PROVIDERS}
+      readOnly={!manageableIds.has(shown.environmentId)}
+      canWriteSettings={settingsWritableIds.has(shown.environmentId)}
+      machine={
+        machines.length > 1 ? (
+          <Select value={shown.environmentId} onValueChange={setPicked}>
+            <SelectTrigger size="sm" className="w-60" aria-label={gt`Text generators on`}>
+              <SelectValue>{label}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {machines.map((machine) => (
+                <SelectItem key={machine.environmentId} value={machine.environmentId}>
+                  {settingsScopeEnvironmentLabel(machine, environments)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        ) : environments.length > 1 ? (
+          <span className="text-xs text-muted-foreground">{label}</span>
+        ) : null
+      }
+    />
+  );
+}
+
 /** Rows that list, add, edit, and remove one environment's text generators. */
-export function TextGeneratorsSettings({
+function TextGeneratorsSettings({
   environmentId,
   environmentLabel,
   providers,
   readOnly,
+  canWriteSettings,
+  machine,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly readOnly: boolean;
+  /** Reading a service's models needs this, and adding or editing a generator does that first. */
+  readonly canWriteSettings: boolean;
+  readonly machine: ReactNode;
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -95,6 +160,7 @@ export function TextGeneratorsSettings({
   const saveSettings = useSaveEnvironmentSettings(environmentId);
   const acceptsUpdates =
     useServerConfigs().get(environmentId)?.environment.capabilities.textGeneratorUpdates === true;
+  const canEdit = !readOnly && canWriteSettings;
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<{
     readonly id: ProviderInstanceId;
@@ -109,17 +175,24 @@ export function TextGeneratorsSettings({
     <>
       <SettingsSection
         {...setting("text-generators")}
-        description={gt`Model APIs that write thread titles, commit messages, and other short text without starting a coding agent.`}
+        description={gt`Model APIs that write titles, commit messages and other short text. Every project shares them.`}
         headerAction={
-          !readOnly ? (
-            <Button size="xs" variant="outline" onClick={() => setEditing("new")}>
-              <PlusIcon className="size-3" aria-hidden />
-              <T>Add generator</T>
-            </Button>
-          ) : null
+          <div className="flex items-center gap-2">
+            {machine}
+            {canEdit ? (
+              <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
+                <PlusIcon aria-hidden />
+                <T>Add generator</T>
+              </Button>
+            ) : null}
+          </div>
         }
       >
-        {generators.length === 0 ? <SettingsRow title={gt`No text generators yet`} /> : null}
+        {generators.length === 0 ? (
+          <SettingsEmpty>
+            <T>No generators yet. Your providers write these texts.</T>
+          </SettingsEmpty>
+        ) : null}
         {generators.map(([id, config]) => {
           const name = textGeneratorDisplayName(config, messages);
           return (
@@ -139,7 +212,7 @@ export function TextGeneratorsSettings({
               enabled={config.enabled}
               readOnly={readOnly}
               menuItems={
-                config.enabled ? (
+                config.enabled && canWriteSettings ? (
                   <MenuItem onClick={() => setViewing({ id, config })}>
                     <T>Show models</T>
                   </MenuItem>
@@ -151,15 +224,16 @@ export function TextGeneratorsSettings({
                   textGenerators: { [id]: acceptsUpdates ? { update: next } : next },
                 });
               }}
-              onEdit={() => setEditing({ id, config })}
+              onEdit={canEdit ? () => setEditing({ id, config }) : undefined}
               onRemove={() => setRemoving({ id, name })}
             />
           );
         })}
       </SettingsSection>
-      {editing !== null ? (
+      {editing !== null && canEdit ? (
         <TextGeneratorWizard
           environmentId={environmentId}
+          environmentLabel={environmentLabel}
           editing={editing}
           generators={settings.textGenerators}
           providers={providers}
@@ -220,6 +294,7 @@ const TASKS = [
  */
 function TextGeneratorWizard({
   environmentId,
+  environmentLabel,
   editing,
   generators,
   providers,
@@ -228,6 +303,7 @@ function TextGeneratorWizard({
   newId,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
   readonly editing: Editing;
   readonly generators: Readonly<Record<ProviderInstanceId, TextGeneratorConfig>>;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -340,7 +416,7 @@ function TextGeneratorWizard({
               ? gt`Edit ${{ name: textGeneratorDisplayName(existing, messages) }}`
               : gt`Add a text generator`
           }
-          description={gt`Writes thread titles, commit messages, and other short text without starting a coding agent. Your API key is stored on this environment.`}
+          description={gt`Your API key is stored on this environment.`}
         >
           {existing?.enabled === false ? null : (
             <WizardSteps
@@ -368,45 +444,38 @@ function TextGeneratorWizard({
                     <span className="text-sm font-medium">
                       <T>Service</T>
                     </span>
-                    <div
-                      role="radiogroup"
-                      aria-label={gt`Service`}
-                      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                    <ChoiceTileGroup
+                      label={gt`Service`}
+                      value={preset.id}
+                      disabled={checking}
+                      onValueChange={(id) => {
+                        const candidate = TEXT_GENERATOR_PRESETS.find((entry) => entry.id === id);
+                        if (!candidate) return;
+                        setPreset(candidate);
+                        setBaseUrl(candidate.baseUrl);
+                        setCheckError(null);
+                        setAttempted(false);
+                      }}
                     >
-                      {TEXT_GENERATOR_PRESETS.map((candidate) => {
-                        const selected = candidate.id === preset.id;
-                        return (
-                          <button
-                            key={candidate.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            className={
-                              selected
-                                ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-primary/5 px-2 py-3 text-sm font-medium text-foreground ring-1 ring-primary ring-inset outline-none focus-visible:ring-2 focus-visible:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:outline-double forced-colors:focus-visible:-outline-offset-4"
-                                : "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2"
-                            }
-                            onClick={() => {
-                              setPreset(candidate);
-                              setBaseUrl(candidate.baseUrl);
-                              setCheckError(null);
-                              setAttempted(false);
-                            }}
-                          >
-                            {candidate.id === "custom" ? (
-                              <ServerIcon className="size-5" aria-hidden />
+                      {TEXT_GENERATOR_PRESETS.map((candidate) => (
+                        <ChoiceTile
+                          key={candidate.id}
+                          value={candidate.id}
+                          icon={
+                            candidate.id === "custom" ? (
+                              <ServerIcon aria-hidden />
                             ) : (
                               <ProviderInstanceIcon
                                 driverKind={textGeneratorBrand(candidate)}
                                 displayName={candidate.label}
                                 badgeContent="none"
                               />
-                            )}
-                            {candidate.id === "custom" ? gt`Custom` : candidate.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                            )
+                          }
+                          title={candidate.id === "custom" ? gt`Custom` : candidate.label}
+                        />
+                      ))}
+                    </ChoiceTileGroup>
                   </div>
                 ) : null}
                 {showBaseUrl ? (
@@ -477,9 +546,11 @@ function TextGeneratorWizard({
                     onChange={(event) => setLabel(event.target.value)}
                   />
                 </div>
-                <FieldProblem>
-                  {removed ? gt`This text generator no longer exists.` : checkError}
-                </FieldProblem>
+                {removed || checkError ? (
+                  <SettingsNote tone="danger">
+                    {removed ? gt`This text generator no longer exists.` : checkError}
+                  </SettingsNote>
+                ) : null}
               </fieldset>
             </form>
           ) : (
@@ -492,6 +563,9 @@ function TextGeneratorWizard({
                     other: part`${{ name }} is connected and lists ${{ count: modelCount }} models. Switch any of these to it, or keep what they use now.`,
                   },
                 )}`}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {gt`These are the defaults for every project on ${{ environment: environmentLabel }}.`}
               </p>
               {/* One grid for all rows, so pickers and Test buttons line up in columns. */}
               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-4 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
@@ -635,7 +709,7 @@ function TextGenerationTaskPicker({
       <div className="justify-self-end">
         {testable ? (
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
             aria-busy={testing}
             disabled={testing}
@@ -697,13 +771,13 @@ function TextGeneratorModelList({
           }}
         />
       ) : null}
-      <div className="max-h-80 overflow-y-auto rounded-lg border divide-y divide-border/60">
+      <SettingsInset divided scroll>
         {shown.length === 0 ? (
           <p className="px-3 py-2 text-sm text-muted-foreground">
             <T>No models match.</T>
           </p>
         ) : (
-          <ul role="list" aria-label={gt`Models`}>
+          <ul role="list" aria-label={gt`Models`} className="divide-y divide-border/50">
             {shown.map((model) => (
               <li key={model.id}>
                 <div className="flex items-center gap-2 px-3 py-2 text-sm">
@@ -720,7 +794,7 @@ function TextGeneratorModelList({
             ))}
           </ul>
         )}
-      </div>
+      </SettingsInset>
     </div>
   );
 }
@@ -781,9 +855,7 @@ function TextGeneratorModelsDialog({
         </DialogHeader>
         <DialogPanel>
           {error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
+            <SettingsNote tone="danger">{error}</SettingsNote>
           ) : models === null ? (
             <Spinner tone="muted" />
           ) : (

@@ -184,7 +184,7 @@ export function FleetDetails(props: FleetDetailsProps) {
             </span>{" "}
             {connectProblem.message}
           </p>
-          <Button size="xs" variant="outline" onClick={connectProblem.retry}>
+          <Button size="sm" variant="outline" onClick={connectProblem.retry}>
             {gt`Try again`}
           </Button>
         </div>
@@ -334,7 +334,7 @@ function LinkButton({
         <span className="truncate text-foreground/80">
           {m(accessConfig[edge.link.access].label)}
         </span>
-        <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
+        <span className="hidden truncate font-mono text-xs text-muted-foreground lg:block">
           {edge.link.urls[0]}
         </span>
         <span
@@ -498,7 +498,7 @@ function StackDetails({
         >
           {range}
         </Heading>
-        <Button size="xs" variant="outline" onClick={onToggle}>
+        <Button size="sm" variant="outline" onClick={onToggle}>
           {stack.expanded
             ? gt({ context: "button: folds a group of machines back into one card" })`Collapse`
             : gt`Show on map`}
@@ -574,7 +574,7 @@ function MemberButton({
         {member.label}
       </span>
       <span className="truncate text-foreground/80">{member.detail}</span>
-      <span className="hidden truncate font-mono text-2xs text-muted-foreground lg:block">
+      <span className="hidden truncate font-mono text-xs text-muted-foreground lg:block">
         {member.address}
       </span>
       {worst === null ? (
@@ -606,7 +606,7 @@ function LinkAnother({
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(node.environmentId));
   if (!canLink || node.linking !== "ready") return null;
   return (
-    <Button size="xs" onClick={() => onLinkFrom(node.id)}>
+    <Button size="sm" onClick={() => onLinkFrom(node.id)}>
       <PlusIcon className="size-3" />
       {gt({ context: "verb, links an environment" })`Link`}
     </Button>
@@ -623,7 +623,7 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
     <div className="flex flex-wrap items-center gap-2">
       <span className="text-muted-foreground">{savedBackendStatus(environment, m).text}</span>
       <Button
-        size="xs"
+        size="sm"
         variant="outline"
         disabled={phase === "connecting"}
         onClick={signInMissing ? retryClerkLoad : () => void retryNow(environment.environmentId)}
@@ -753,7 +753,7 @@ function NodeDetails({
             <span dir={textDirection(node.label)}>{node.label}</span>
           </Heading>
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
             onClick={() =>
               onAddEnvironment({
@@ -889,13 +889,13 @@ function LinkDetails({
         </h3>
         <div className="flex items-center gap-2">
           {onLinkBack ? (
-            <Button size="xs" variant="outline" onClick={onLinkBack}>
+            <Button size="sm" variant="outline" onClick={onLinkBack}>
               {gt({ context: "button: also link the second machine to the first one" })`Link back…`}
             </Button>
           ) : null}
           {canUnlink ? (
             <Button
-              size="xs"
+              size="sm"
               variant="destructive-outline"
               disabled={busy}
               onClick={() => void forget()}
@@ -927,7 +927,7 @@ function LinkDetails({
         <dt className={term}>{gt({ context: "label before the date a link expires" })`Expires`}</dt>
         <dd className="text-foreground">{when(link.expiresAt)}</dd>
         <dt className={term}>{gt`Addresses`}</dt>
-        <dd className="min-w-0 font-mono text-2xs break-all text-foreground">
+        <dd className="min-w-0 font-mono text-xs break-all text-foreground">
           {link.urls.map((url) => (
             <span key={url} className="block">
               {url}

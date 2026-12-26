@@ -60,7 +60,9 @@ async function loadBackground(
 export function applyThemeBackground(themeId: string | undefined): void {
   if (typeof document === "undefined") return;
   appliedThemeId = themeId;
-  const bundledUrl = themeId === undefined ? undefined : BUNDLED_THEME_BACKGROUNDS.get(themeId);
+  const bundled = themeId === undefined ? undefined : BUNDLED_THEME_BACKGROUNDS.get(themeId);
+  const bundledUrl =
+    document.documentElement.dataset.dither === "off" ? bundled?.smooth : bundled?.dithered;
   if (bundledUrl !== undefined) {
     if (shownKey === bundledUrl) return;
     shownKey = bundledUrl;
@@ -119,17 +121,22 @@ export function applyThemeBackground(themeId: string | undefined): void {
   load();
 }
 
+/** Shows the picture that fits the root's `data-dither`, after it changed. */
+export const repaintThemeBackground = () => applyThemeBackground(appliedThemeId);
+
 /**
  * A new image revision does not change the palette, so it does not repaint the theme.
  * Coming back online retries a download that failed; a shown image is left alone.
  */
 export function startThemeBackground(): () => void {
-  const reapply = () => applyThemeBackground(appliedThemeId);
-  const unsubscribe = subscribeAtomChanges(themeServerEnvironmentThemesAtom, reapply);
-  window.addEventListener("online", reapply);
+  const unsubscribe = subscribeAtomChanges(
+    themeServerEnvironmentThemesAtom,
+    repaintThemeBackground,
+  );
+  window.addEventListener("online", repaintThemeBackground);
   return () => {
     unsubscribe();
-    window.removeEventListener("online", reapply);
+    window.removeEventListener("online", repaintThemeBackground);
     loading?.abort();
     loading = null;
     shownKey = null;

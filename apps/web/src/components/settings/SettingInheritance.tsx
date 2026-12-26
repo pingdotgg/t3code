@@ -46,7 +46,7 @@ interface InheritanceLayer {
 }
 
 const WRITING_STYLE_LABELS: Record<string, string> = {
-  repo_conventions: msg("Repository conventions"),
+  repo_conventions: msg("Repository style"),
   conventional_commits: msg("Conventional Commits"),
   custom: msg("Custom instructions"),
 };
@@ -387,8 +387,8 @@ export function SettingInheritance({
           <PopoverTrigger
             render={
               <Button
-                size="icon-micro"
-                variant="ghost-muted"
+                size={state === "overridden" ? "xs" : "icon-micro"}
+                variant={state === "overridden" ? "secondary" : "ghost-muted"}
                 aria-label={gt`${{ overrideSummary }}. Show where this value comes from`}
               />
             }
@@ -403,8 +403,9 @@ export function SettingInheritance({
             state === "mixed" && "text-warning",
           )}
         />
+        {state === "overridden" ? <T>Override</T> : null}
       </SharedTooltipTrigger>
-      <PopoverPopup align="start" width="md" padding="none">
+      <PopoverPopup align="start" width="lg" padding="none">
         <div className="divide-y divide-border/60">
           {groups.map((members) => {
             const first = members[0];
@@ -416,13 +417,13 @@ export function SettingInheritance({
                   <li
                     key={layer.key}
                     className={cn(
-                      "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
+                      "grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-x-3 rounded-md px-2 py-1",
                       layer.effective && "bg-foreground/[0.06]",
                     )}
                   >
                     <span
                       className={cn(
-                        "min-w-0 truncate",
+                        "min-w-0 wrap-anywhere",
                         layer.effective ? "font-medium text-foreground" : "text-muted-foreground",
                       )}
                     >
@@ -430,7 +431,7 @@ export function SettingInheritance({
                     </span>
                     <span
                       className={cn(
-                        "flex items-center gap-1.5 tabular-nums",
+                        "flex min-w-0 items-center justify-end gap-1.5 tabular-nums",
                         layer.effective
                           ? "text-foreground"
                           : layer.set
@@ -438,7 +439,7 @@ export function SettingInheritance({
                             : "text-muted-foreground/60",
                       )}
                     >
-                      <span dir="ltr" className="max-w-32 truncate">
+                      <span dir="auto" className="min-w-0 text-end wrap-anywhere">
                         {layer.value}
                       </span>
                       {layer.effective ? (
