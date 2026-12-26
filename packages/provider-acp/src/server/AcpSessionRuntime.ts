@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -646,6 +647,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         // load replays history, so quarantine only the loading session.
         const loadingThisSession =
           Option.isSome(gate) && notification.sessionId === gate.value.sessionId;
+        if (loadingThisSession) {
+          const lastActivityAtMillis = yield* Clock.currentTimeMillis;
+          yield* Ref.update(sessionLoadGateRef, (current) =>
+            Option.isSome(current)
+              ? Option.some({ ...current.value, lastActivityAtMillis })
+              : current,
+          );
+        }
         if (sessionUpdateIsReplay(notification)) {
           return;
         }
@@ -828,12 +837,31 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   ): Effect.Effect<EffectAcpSchema.LoadSessionResponse, EffectAcpErrors.AcpError> =>
     sessionLoadSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        yield* Ref.set(sessionLoadGateRef, Option.some({ sessionId: loadPayload.sessionId }));
+        yield* Ref.set(
+          sessionLoadGateRef,
+          Option.some({
+            sessionId: loadPayload.sessionId,
+            lastActivityAtMillis: yield* Clock.currentTimeMillis,
+          }),
+        );
         yield* logRequest({ method: "session/load", payload: loadPayload, status: "started" });
-        const response = yield* acp.agent.loadSession(loadPayload).pipe(
-          Effect.timeoutOrElse({
-            duration: startupRequestTimeout,
-            orElse: () =>
+        // A long history can take longer than the deadline to replay, so the deadline counts from
+        // the last replayed update, not from the request.
+        const replayWentIdle = Effect.gen(function* () {
+          while (true) {
+            const gate = yield* Ref.get(sessionLoadGateRef);
+            if (Option.isNone(gate)) return yield* Effect.never;
+            const idleUntil =
+              gate.value.lastActivityAtMillis + Duration.toMillis(startupRequestTimeout);
+            const now = yield* Clock.currentTimeMillis;
+            if (now >= idleUntil) return;
+            yield* Effect.sleep(Duration.millis(idleUntil - now));
+          }
+        });
+        const response = yield* Effect.raceFirst(
+          acp.agent.loadSession(loadPayload),
+          replayWentIdle.pipe(
+            Effect.andThen(
               Effect.fail(
                 new EffectAcpErrors.AcpTransportError({
                   operation: "call-rpc",
@@ -842,7 +870,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                   cause: undefined,
                 }),
               ),
-          }),
+            ),
+          ),
+        ).pipe(
           Effect.tap((result) =>
             logRequest({
               method: "session/load",

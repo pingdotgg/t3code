@@ -1567,6 +1567,8 @@ export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotificatio
 
 export interface SessionLoadGate {
   readonly sessionId: string;
+  // When the loading session last sent an update; the load times out when none follows in time.
+  readonly lastActivityAtMillis: number;
   readonly candidateConfigOptions?: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
 }
 
