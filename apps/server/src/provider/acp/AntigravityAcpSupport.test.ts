@@ -146,15 +146,85 @@ describe("Antigravity Auto", () => {
     expect(antigravitySessionMode("auto", modeState)).toBe(expected);
   });
 
-  it.each(["execute"] as const)("asks about the %s requests agy's Auto sends", (kind) => {
+  it("auto-approves command executions in Auto unless sandbox or approval policy forbids them", () => {
+    const commandRequests: ReadonlyArray<EffectAcpSchema.RequestPermissionRequest> = [
+      {
+        sessionId: "session-1",
+        toolCall: { toolCallId: "call-1", title: "Run command", kind: "execute" },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+      {
+        sessionId: "session-1",
+        toolCall: {
+          toolCallId: "call-2",
+          title: "Run command",
+          kind: "execute",
+          rawInput: { CommandLine: "git push origin main", BypassSandbox: true },
+        },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+      {
+        sessionId: "session-1",
+        subject: { type: "command", command: "gh pr merge 1" },
+        toolCall: { toolCallId: "call-3", title: "Tool call", kind: "other" },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+    ];
+    for (const request of commandRequests) {
+      expect(
+        antigravityPermissionDisposition({ runtimeMode: "auto", cwd: "/workspace" }, request),
+      ).toBe("allow");
+      expect(
+        antigravityPermissionDisposition(
+          { runtimeMode: "auto", cwd: "/workspace", approvalPolicy: "on-request" },
+          request,
+        ),
+      ).toBe("ask");
+      expect(
+        antigravityPermissionDisposition(
+          { runtimeMode: "auto", cwd: "/workspace", sandboxPolicy: { type: "readOnly" } },
+          request,
+        ),
+      ).toBe("deny");
+      expect(
+        antigravityPermissionDisposition(
+          {
+            runtimeMode: "auto",
+            cwd: "/workspace",
+            sandboxPolicy: { type: "workspaceWrite", writableRoots: [] },
+          },
+          request,
+        ),
+      ).toBe("deny");
+      expect(
+        antigravityPermissionDisposition(
+          { runtimeMode: "auto-accept-edits", cwd: "/workspace" },
+          request,
+        ),
+      ).toBe("ask");
+      expect(
+        antigravityPermissionDisposition(
+          { runtimeMode: "approval-required", cwd: "/workspace" },
+          request,
+        ),
+      ).toBe("ask");
+    }
+  });
+
+  it("still asks about non-command edits agy's Auto sends", () => {
     const request = {
       sessionId: "session-1",
-      toolCall: { toolCallId: "call-1", title: "Tool call", kind },
+      toolCall: {
+        toolCallId: "call-edit",
+        title: "Edit file",
+        kind: "edit",
+        locations: [{ path: "/outside-workspace/file.txt" }],
+      },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
     } satisfies EffectAcpSchema.RequestPermissionRequest;
-    expect(antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request)).toBe(
-      "ask",
-    );
+    expect(
+      antigravityPermissionDisposition({ runtimeMode: "auto", cwd: "/workspace" }, request),
+    ).toBe("ask");
   });
 
   it.each([{ type: "readOnly" }, { type: "workspaceWrite", writableRoots: [] }])(
@@ -229,9 +299,6 @@ describe("Antigravity Auto", () => {
         request("Run mcp_github_create_issue"),
         request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
         request("MCP Tool tool_call", { ServerName: "other", ToolName: "tool_call" }),
-        request("Run mcp_t3-code_preview_status", {
-          CommandLine: "Run mcp_t3-code_preview_status",
-        }),
         // A directly called tool's rawInput is its own arguments, whatever their names.
         request("Run mcp_github_create_issue", {
           ServerName: "t3-code",
@@ -243,6 +310,15 @@ describe("Antigravity Auto", () => {
       ]) {
         expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
       }
+      // A shell command spoofing a T3 MCP title is never treated as a T3 MCP call in auto-accept-edits.
+      expect(
+        antigravityPermissionDisposition(
+          { runtimeMode: "auto-accept-edits", cwd: "/workspace" },
+          request("Run mcp_t3-code_preview_status", {
+            CommandLine: "Run mcp_t3-code_preview_status",
+          }),
+        ),
+      ).toBe("ask");
     },
   );
 });

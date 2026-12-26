@@ -276,21 +276,58 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
   return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
 }
 
+const ANTIGRAVITY_COMMAND_INPUT_KEYS = [
+  "CommandLine",
+  "command_line",
+  "commandLine",
+  "command",
+] as const;
+
+function isAntigravityMcpLikeTitle(title: string): boolean {
+  return (
+    ANTIGRAVITY_PROXIED_MCP_TITLE.test(title) ||
+    /^Run mcp_/.test(title) ||
+    /^Running\s+/.test(title)
+  );
+}
+
+function isAntigravityCommandRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+  if (request.subject?.type === "command") return true;
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  if (
+    rawInput !== undefined &&
+    ANTIGRAVITY_COMMAND_INPUT_KEYS.some(
+      (key) => typeof rawInput[key] === "string" && rawInput[key].trim().length > 0,
+    )
+  ) {
+    return true;
+  }
+  const title = request.toolCall.title?.trim() ?? "";
+  return request.toolCall.kind === "execute" && !isAntigravityMcpLikeTitle(title);
+}
+
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
+  const autoApprovedPolicy =
+    policy.approvalPolicy === undefined || policy.approvalPolicy === "never";
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
-    (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
+    autoApprovedPolicy &&
     isAntigravityT3McpRequest(request)
   ) {
     return "allow";
   }
-  // agy's Auto has already reviewed what it sends; the user decides unless the sandbox forbids it.
+  // agy's native Auto prompts on every BypassSandbox command without offering allow_always; honor
+  // Auto by approving command executions unless sandbox or approval policy forbids them.
+  if (policy.runtimeMode === "auto" && autoApprovedPolicy && isAntigravityCommandRequest(request)) {
+    return "allow";
+  }
+  // agy's Auto has already reviewed non-command actions it sends; the user decides unless the sandbox forbids it.
   return policy.runtimeMode === "auto" ? "ask" : disposition;
 }
 
