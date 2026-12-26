@@ -48,7 +48,6 @@ import { trackHostComposition } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import { isWaylandSession } from "../snapShot/snapShot.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
@@ -62,6 +61,7 @@ import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { offerReloadWhenUnresponsive } from "./UnresponsiveReload.ts";
+import { clipboardOwnerAnswers, makeWaylandPasteGate } from "./WaylandPasteGate.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
 import connectingTemplate from "./connecting.html?raw";
@@ -505,7 +505,11 @@ export const make = Effect.gen(function* () {
   const isWsl = environment.platform === "linux" && (env.WSL_DISTRO_NAME || env.WSL_INTEROP);
   // Chromium reads the Wayland clipboard with no timeout, so pasting from an owner that stopped
   // answering freezes the page for as long as that owner stays stopped.
-  const pasteCanHang = isWaylandSession(environment.platform, env);
+  const pasteCanHang =
+    environment.platform === "linux" &&
+    Electron.app.commandLine.getSwitchValue("ozone-platform") === "wayland";
+  const holdPasteIn = (contents: Electron.WebContents) =>
+    makeWaylandPasteGate(contents, () => runPromise(clipboardOwnerAnswers(contents)));
   const askToReload = (owner: Electron.BrowserWindow, options: Electron.MessageBoxOptions) =>
     Electron.dialog.showMessageBox(owner, options);
   const desktopState = yield* DesktopState.DesktopState;
@@ -1021,7 +1025,11 @@ export const make = Effect.gen(function* () {
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
       // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      // WSL watches Ctrl+V itself to fetch images from Windows, and must see each press once.
+      const holdPopoutPaste = pasteCanHang && !isWsl ? holdPasteIn(popout.webContents) : undefined;
+      popout.webContents.on("before-input-event", (event, input) => {
+        if (!holdPopoutPaste?.(event, input)) quitShortcutHandler(event, input);
+      });
       // A pop-out shares this window's renderer, so a paste in it hangs both.
       if (pasteCanHang) offerReloadWhenUnresponsive(popout, askToReload);
       if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);
@@ -1079,7 +1087,9 @@ export const make = Effect.gen(function* () {
         });
       }
     });
+    const holdPaste = pasteCanHang && !isWsl ? holdPasteIn(window.webContents) : undefined;
     window.webContents.on("before-input-event", (event, input) => {
+      if (holdPaste?.(event, input)) return;
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
