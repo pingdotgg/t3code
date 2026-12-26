@@ -30,6 +30,21 @@ export function resolveComposerDispatchMode(input: {
   return defaultAction;
 }
 
+/**
+ * The mode to send. "queue" tells the server the user chose to wait, so later steers may pass the
+ * message. One that waits only because steering was unavailable goes as "start", which keeps its
+ * place in the send order.
+ */
+export function composerSendDispatchMode(input: {
+  readonly dispatchMode: ComposerDispatchMode;
+  readonly canSteer: boolean;
+  readonly activeTurnDefault: ActiveTurnComposerAction;
+}): ComposerDispatchMode | "start" {
+  return input.dispatchMode === "queue" && !input.canSteer && input.activeTurnDefault !== "queue"
+    ? "start"
+    : input.dispatchMode;
+}
+
 // Automatic compaction takes steers only where the provider says a steer leaves it running.
 export function compactionBlocksSteering(input: {
   readonly compactCommandIsActive: boolean;
