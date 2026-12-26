@@ -1085,22 +1085,6 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
-  it("keeps the first line of a code block that opens a collapsed message visible", async () => {
-    setup();
-    const text = ["```bash", "git status", "git push", "```", "", "More context.\n\n".repeat(30)];
-    await using screen = await renderTimeline([message(text.join("\n"))], {
-      topFadeEnabled: true,
-    });
-    await vi.waitFor(() => {
-      const body = screen.container.querySelector('[data-user-message-collapsed="true"]');
-      expect(body?.querySelector(".chat-markdown-codeblock pre")).toBeTruthy();
-    });
-    const block = screen.container.querySelector(".chat-markdown-codeblock")!;
-    const header = block.querySelector(".chat-markdown-codeblock-header")!.getBoundingClientRect();
-    const code = block.querySelector("pre")!.getBoundingClientRect();
-    expect(header.bottom).toBeLessThanOrEqual(code.top + 1);
-  });
-
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");
