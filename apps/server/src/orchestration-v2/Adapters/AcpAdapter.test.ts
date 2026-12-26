@@ -1610,6 +1610,52 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // Factory Droid falls back to another model mid-turn when its usage limit runs out.
+  it.effect("reports an agent-driven model change when it happens, during the turn", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-midturn-model");
+      const choices: ReadonlyArray<readonly [string, string]> = [
+        ["agent", "Current"],
+        ["fallback", "Fallback"],
+      ];
+      const modelOption = selectOpt("model", "Agent", "model", "agent", choices);
+      const switchedOption = selectOpt("model", "Fallback", "model", "fallback", choices);
+      const promptOpen = yield* Deferred.make<void>();
+      const releasePrompt = yield* Deferred.make<void>();
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: { instanceId, model: "agent" },
+        runtime: {
+          configOptions: [modelOption],
+          onSetConfigOption: () => Effect.succeed({ configOptions: [modelOption] }),
+          onPrompt: Effect.fn("midturnModel.onPrompt")(function* () {
+            yield* Deferred.succeed(promptOpen, undefined);
+            yield* Deferred.await(releasePrompt);
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("Start");
+      yield* Deferred.await(promptOpen);
+      yield* acp.controller().emitSessionUpdate({
+        sessionUpdate: "config_option_update",
+        configOptions: [switchedOption],
+      });
+      // The prompt is still open here, so only a report made during the turn can arrive.
+      yield* acp.harness.awaitEventOf("thread_model_selection.updated");
+      yield* Deferred.succeed(releasePrompt, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepStrictEqual(
+        acp.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
+        [{ from: "agent", to: "fallback" }],
+      );
+      assert.deepStrictEqual(
+        acp.items().flatMap((i) => (i.type === "system_notice" ? [i.message] : [])),
+        ["Fake ACP is now using Fallback instead of Current."],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "names the session's effort in the runtime notes and resends them when it changes",
     () =>

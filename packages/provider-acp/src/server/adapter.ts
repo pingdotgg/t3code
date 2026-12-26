@@ -9450,6 +9450,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ) {
                 yield* publishSessionConfiguration(runtime);
               }
+              if (notification.update.sessionUpdate === "config_option_update") {
+                // A change made while idle has no run to record it; the next turn's end reports it.
+                const context = yield* Ref.get(activeTurn);
+                if (
+                  context !== null &&
+                  !context.finalized &&
+                  context.nativeThreadId === notification.sessionId
+                ) {
+                  yield* reportAgentSelectionChanges(context.input.threadId, context);
+                }
+              }
               const normalized = flavor.normalizeSessionUpdate?.(notification) ?? notification;
               // Turn projection misses compactions that finish while idle or after settlement.
               if (
@@ -10993,7 +11004,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Re-applying the thread's mode would undo a deliberate exit, such as leaving plan mode once
         // the plan was approved. Report it instead, so picking the old mode again is a real change.
         // Likewise a model the agent kept after declining the pick, so it is not proposed again.
-        const reportAgentSelectionChanges = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const reportAgentSelectionChanges = Effect.fnUntraced(function* (
+          threadId: ThreadId,
+          runningTurn?: ActiveAcpTurn,
+        ) {
           const selection = yield* Ref.get(activeSelection);
           if (selection === null) return;
           // Only a model the agent offers was proposed; unadvertised "default"/"auto" stay agent-controlled.
@@ -11001,13 +11015,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.applyModelSelection === undefined
               ? findModelConfigOption(yield* runtime.getConfigOptions)
               : undefined;
+          const modelChoices =
+            modelOption === undefined ? [] : flattenSelectChoices(modelOption.options);
           const modelChange =
             modelOption !== undefined &&
             modelOption.currentValue.length > 0 &&
             modelOption.currentValue !== selection.model &&
-            flattenSelectChoices(modelOption.options).some(
-              (choice) => choice.value === selection.model,
-            )
+            modelChoices.some((choice) => choice.value === selection.model)
               ? { from: selection.model, to: modelOption.currentValue }
               : undefined;
           const configured = yield* Ref.get(configuredModes);
@@ -11040,6 +11054,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             instanceId: selection.instanceId,
             ...(modelChange === undefined ? {} : { modelChange }),
             changes,
+          });
+          if (runningTurn === undefined || modelChange === undefined) return;
+          const agent = (yield* Ref.get(activeSessionSetup))?.initializeResult.agentInfo?.title;
+          const nameOf = (model: string) =>
+            modelChoices.find((choice) => choice.value === model)?.name ?? model;
+          // Not "switched from": an agent that declined the thread's pick never ran on it.
+          yield* emitNotice(runningTurn, {
+            severity: "warning",
+            title: `${agent?.trim() || "The agent"} is now using ${nameOf(modelChange.to)} instead of ${nameOf(modelChange.from)}.`,
           });
         });
 
