@@ -2,6 +2,7 @@
 // oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
@@ -30,8 +31,6 @@ const geminiApiKey = process.env.GEMINI_API_KEY;
 const failLoadSession = process.env.T3_ACP_FAIL_LOAD_SESSION === "1";
 const emitLoadReplay = process.env.T3_ACP_EMIT_LOAD_REPLAY === "1";
 const loadReplyDelayMs = Number(process.env.T3_ACP_LOAD_REPLY_DELAY_MS ?? "0");
-// While the load reply is delayed, send one more replay update this often, like a long history.
-const loadReplayIntervalMs = Number(process.env.T3_ACP_LOAD_REPLAY_INTERVAL_MS ?? "0");
 const rejectPromptUntilLoaded = process.env.T3_ACP_REJECT_PROMPT_UNTIL_LOADED === "1";
 // JSON for the `data` of an "Internal error" response to `session/new`, as
 // Antigravity sends when its runtime cannot reach its local harness.
@@ -225,6 +224,10 @@ function modelState(): AcpCompat.SessionModelState {
 }
 
 const program = Effect.gen(function* () {
+  // While the load reply is delayed, send one more replay update this often, like a long history.
+  const loadReplayIntervalMs = yield* Config.Number("T3_ACP_LOAD_REPLAY_INTERVAL_MS").pipe(
+    Config.withDefault(0),
+  );
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
