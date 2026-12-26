@@ -4515,6 +4515,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 modelLabel={providerSubagentModelLabel}
                                 effortLabel={providerSubagentEffortLabel}
+                                environmentId={environmentId}
                                 status={providerSubagentStatus}
                                 onOpenParent={
                                   originLink?.open === undefined ? null : openOriginStable

@@ -1061,7 +1061,7 @@ it.effect("reads ordinary current branches for ref lists and reviews without sta
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("asks Git for the current branch when HEAD is not an ordinary loose branch", () =>
+it.effect("asks Git for the current branch only when HEAD does not name it directly", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -1074,11 +1074,13 @@ it.effect("asks Git for the current branch when HEAD is not an ordinary loose br
       yield* git(cwd, ["branch", "feature"]);
       yield* git(cwd, ["symbolic-ref", "refs/heads/alias", "refs/heads/feature"]);
       const states = [
-        { name: "packed", cwd, setup: ["pack-refs", "--all"] },
-        { name: "chained", cwd, setup: ["symbolic-ref", "HEAD", "refs/heads/alias"] },
-        { name: "detached", cwd, setup: ["checkout", "--detach", initialBranch] },
-        { name: "unborn", cwd, setup: ["symbolic-ref", "HEAD", "refs/heads/unborn"] },
-        ...(gitHasReftable ? [{ name: "reftable", cwd: reftable, setup: ["status"] }] : []),
+        { name: "packed", cwd, setup: ["pack-refs", "--all"], reads: 0 },
+        { name: "chained", cwd, setup: ["symbolic-ref", "HEAD", "refs/heads/alias"], reads: 2 },
+        { name: "detached", cwd, setup: ["checkout", "--detach", initialBranch], reads: 2 },
+        { name: "unborn", cwd, setup: ["symbolic-ref", "HEAD", "refs/heads/unborn"], reads: 0 },
+        ...(gitHasReftable
+          ? [{ name: "reftable", cwd: reftable, setup: ["status"], reads: 2 }]
+          : []),
       ];
       for (const state of states) {
         yield* git(state.cwd, state.setup);
@@ -1098,7 +1100,7 @@ it.effect("asks Git for the current branch when HEAD is not an ordinary loose br
           expected ?? "HEAD",
           state.name,
         );
-        assert.strictEqual(headReads.count, 2, state.name);
+        assert.strictEqual(headReads.count, state.reads, state.name);
       }
 
       // A repository created later between the cached root and a subdirectory owns the subdirectory.
@@ -1225,8 +1227,8 @@ it.effect.each(["on a branch", "detached", "unborn"] as const)(
           return counts;
         };
         const warm = { commonDir: 0, worktreeRoot: 0, branch: 0 };
-        // A loose branch is read from HEAD directly; detached and unborn heads ask Git.
-        const branchRead = state === "on a branch" ? warm : { ...warm, branch: 1 };
+        // A branch is read from HEAD directly; a detached head asks Git.
+        const branchRead = state === "detached" ? { ...warm, branch: 1 } : warm;
         const cwd = yield* makeTmpDir();
         if (state === "unborn") {
           yield* git(cwd, ["init", "-b", "main"]);

@@ -5826,6 +5826,30 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("hands an MCP app Claude's images as MCP image blocks", () =>
+    Effect.gen(function* () {
+      const claudeResult = {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/webp", data: "UklGRg==" } },
+          { type: "image", source: { type: "url", url: "https://example.test/shot.png" } },
+          { type: "image", data: "iVBORw==", mimeType: "image/png" },
+          { type: "text", text: '{"path":"/"}' },
+        ],
+        structuredContent: { path: "/" },
+      };
+      const { item } = yield* runMcpAppTurn({}, undefined, claudeResult);
+      assert.deepInclude(item.output, {
+        result: {
+          ...claudeResult,
+          content: [
+            { type: "image", data: "UklGRg==", mimeType: "image/webp" },
+            ...claudeResult.content.slice(1),
+          ],
+        },
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { case: "no permission rules", rules: [], called: true, readOnly: true },
     {
