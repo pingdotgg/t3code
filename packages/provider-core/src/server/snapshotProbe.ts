@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem would become a requirement of every probe caller for one existence check.
+import * as NodeFSP from "node:fs/promises";
 import type { CustomModelSetting, ModelCapabilities } from "@t3tools/contracts/model";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -151,6 +153,46 @@ function withProbeForceKill(command: ChildProcess.Command): ChildProcess.Command
   });
 }
 
+/**
+ * execvp reports EACCES for a missing command when it cannot search one PATH directory, as with
+ * locked Windows folders under WSL. Only a file that is there and refused means an installed CLI.
+ */
+const missingWhenOnlyPathDenied = Effect.fnUntraced(function* (
+  command: ChildProcess.Command,
+  error: PlatformError.PlatformError,
+) {
+  if (
+    error.reason._tag !== "PermissionDenied" ||
+    !ChildProcess.isStandardCommand(command) ||
+    command.command.includes("/") ||
+    (yield* HostProcess.Platform) === "win32"
+  ) {
+    return error;
+  }
+  const { cwd, env, extendEnv } = command.options;
+  const inherited =
+    env === undefined || extendEnv === true ? (yield* HostProcess.Environment).PATH : undefined;
+  const searched = env?.PATH ?? inherited;
+  if (typeof searched !== "string") return error;
+  for (const entry of searched.split(":")) {
+    const directory = entry.startsWith("/") ? entry : `${cwd ?? "."}/${entry || "."}`;
+    const present = yield* Effect.promise(() =>
+      NodeFSP.access(`${directory}/${command.command}`).then(
+        () => true,
+        () => false,
+      ),
+    );
+    if (present) return error;
+  }
+  return PlatformError.systemError({
+    _tag: "NotFound",
+    module: "ChildProcess",
+    method: "spawn",
+    pathOrDescriptor: command.command,
+    cause: error,
+  });
+});
+
 export const spawnAndCollect = Effect.fn("snapshotProbe.spawnAndCollect")(function* (
   binaryPath: string,
   command: ChildProcess.Command,
@@ -158,7 +200,13 @@ export const spawnAndCollect = Effect.fn("snapshotProbe.spawnAndCollect")(functi
 ) {
   const maxStdoutBytes = options?.maxStdoutBytes ?? MAX_PROBE_OUTPUT_BYTES;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const child = yield* spawner.spawn(withProbeForceKill(command));
+  const child = yield* spawner
+    .spawn(withProbeForceKill(command))
+    .pipe(
+      Effect.catch((error) =>
+        missingWhenOnlyPathDenied(command, error).pipe(Effect.flatMap(Effect.fail)),
+      ),
+    );
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
       collectUint8StreamText({ stream: child.stdout, maxBytes: maxStdoutBytes }),
