@@ -28,6 +28,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as BrowserSession from "./BrowserSession.ts";
@@ -87,6 +88,7 @@ const {
   clipboardItemConstructor,
   createFromPath,
   fromId,
+  fromPartition,
   getFocusedWebContents,
   mkdir,
   previewSession,
@@ -105,6 +107,7 @@ const {
     toPNG: () => Buffer.from("png"),
   })),
   fromId: vi.fn<(_id?: number) => Electron.WebContents | null>((_id?: number) => null),
+  fromPartition: vi.fn(),
   getFocusedWebContents: vi.fn(() => null),
   mkdir: vi.fn((_path: string) => undefined),
   previewSession: { on: vi.fn() },
@@ -115,7 +118,13 @@ const {
 }));
 
 vi.mock("electron", () => ({
-  app: { getPath: vi.fn() },
+  app: {
+    getPath: vi.fn(),
+    getPreferredSystemLanguages: () => [],
+    on: vi.fn(),
+    removeListener: vi.fn(),
+    userAgentFallback: "",
+  },
   BrowserWindow: browserWindowConstructor,
   // oxlint-disable-next-line typescript/no-extraneous-class -- This constructor-only mock implements the browser ClipboardItem API.
   ClipboardItem: class {
@@ -133,7 +142,8 @@ vi.mock("electron", () => ({
     showItemInFolder,
   },
   session: {
-    fromPartition: vi.fn(),
+    defaultSession: { getUserAgent: () => "", setUserAgent: vi.fn() },
+    fromPartition,
   },
   webContents: {
     fromId,
@@ -152,6 +162,8 @@ const layerBrowserSession = Layer.succeed(
     clearCache: () => Effect.void,
   }),
 );
+
+const layerRealBrowserSession = BrowserSession.layer.pipe(Layer.provide(ElectronApp.layer));
 
 const environmentLayer = (browserArtifactsDir = "/tmp/t3/dev/browser-artifacts") =>
   Layer.succeed(
@@ -189,6 +201,7 @@ const layerFileSystem = FileSystem.layerNoop({
 const managerLayer = (
   platform: NodeJS.Platform = "darwin",
   artifacts?: { readonly directory: string; readonly fileSystem: FileSystem.FileSystem },
+  browserSession: typeof layerBrowserSession | typeof layerRealBrowserSession = layerBrowserSession,
 ) =>
   PreviewManager.layer.pipe(
     Layer.provideMerge(
@@ -200,7 +213,7 @@ const managerLayer = (
       }),
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
-    Layer.provideMerge(layerBrowserSession),
+    Layer.provideMerge(browserSession),
     Layer.provideMerge(
       Layer.mock(ElectronDialog.ElectronDialog)({
         showMessageBoxSync: (options) => Effect.sync(() => showMessageBoxSync(options)),
@@ -1781,6 +1794,47 @@ describe("PreviewManager", () => {
         Object.assign(contents, { focusedFrame: {} });
         expect(yield* openBlankLink).toBe(false);
       }).pipe(Effect.provide(managerLayer()), Effect.scoped),
+  );
+
+  effectIt.effect("lets a page capture the mouse only while its tab is on screen", () =>
+    Effect.gen(function* () {
+      const setPermissionRequestHandler = vi.fn<Electron.Session["setPermissionRequestHandler"]>();
+      fromPartition.mockReturnValue({
+        on: vi.fn(),
+        getUserAgent: () => "",
+        setUserAgent: vi.fn(),
+        setPermissionRequestHandler,
+        setPermissionCheckHandler: vi.fn(),
+        webRequest: { onBeforeSendHeaders: vi.fn() },
+      });
+      const manager = yield* PreviewManager.PreviewManager;
+      const session = yield* manager.getBrowserSession("scope-a");
+      const guest = Object.assign(
+        makeTestStillImageWebContents(async () => makeStillImage()),
+        { session, getUserAgent: () => "Electron", once: vi.fn() },
+      );
+      fromId.mockReturnValue(guest);
+      yield* manager.createTab("tab_1", {
+        serverTab: { threadId: "thread-1", tabId: "server-tab-1" },
+      });
+      yield* manager.registerWebview("tab_1", guest.id);
+      const capturesMouse = () => {
+        const callback = vi.fn<(granted: boolean) => void>();
+        setPermissionRequestHandler.mock.lastCall?.[0]?.(guest, "pointerLock", callback, {
+          isMainFrame: true,
+          requestingUrl: "https://example.com/",
+        });
+        return callback.mock.lastCall?.[0];
+      };
+
+      yield* manager.setShown("tab_1", true);
+      expect(capturesMouse()).toBe(true);
+      yield* manager.setShown("tab_1", false);
+      expect(capturesMouse()).toBe(false);
+    }).pipe(
+      Effect.provide(managerLayer("darwin", undefined, layerRealBrowserSession)),
+      Effect.scoped,
+    ),
   );
 
   effectIt.effect("reports early and subsequent load failures for the current guest", () =>
