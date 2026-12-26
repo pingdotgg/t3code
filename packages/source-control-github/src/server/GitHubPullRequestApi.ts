@@ -4255,21 +4255,23 @@ export const make = Effect.gen(function* () {
     }),
 
     updatePullRequest: Effect.fn("GitHubPullRequestApi.updatePullRequest")(function (input) {
-      return pullRequestNodeId({ ...input, operation: "updatePullRequest" }).pipe(
-        Effect.flatMap((pullRequestId) =>
-          client
-            .UpdatePullRequest({
-              pullRequestId,
-              ...(input.maintainerCanModify === undefined
-                ? {}
-                : { maintainerCanModify: input.maintainerCanModify }),
-              ...(input.title === undefined ? {} : { title: input.title }),
-              ...(input.body === undefined ? {} : { body: input.body }),
-            })
-            .pipe(graphql({ ...input, operation: "updatePullRequest" })),
-        ),
-        Effect.asVoid,
-      );
+      const { owner, name } = parseRepositorySelector(input.repository);
+      return api
+        .rest({
+          host: input.host,
+          operation: "updatePullRequest",
+          method: "PATCH",
+          path: `repos/${owner}/${name}/pulls/${input.number}`,
+          body: {
+            ...(input.maintainerCanModify === undefined
+              ? {}
+              : { maintainer_can_modify: input.maintainerCanModify }),
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(input.body === undefined ? {} : { body: input.body }),
+          },
+          discardSuccessBody: true,
+        })
+        .pipe(Effect.asVoid);
     }),
 
     updateComment: Effect.fn("GitHubPullRequestApi.updateComment")(function (input) {
