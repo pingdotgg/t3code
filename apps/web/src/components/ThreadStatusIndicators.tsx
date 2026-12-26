@@ -1233,7 +1233,6 @@ function ThreadStatusLabel({ status }: { status: ThreadStatusPill }) {
 }
 
 export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummary }) {
-  const gt = useGT();
   const m = useMessages();
   const { leaseLiveStatus, rowRef } = useSidebarRowSubscriptionLease(false);
   // A new ref callback would detach and reattach the row, and each reattach sets lease state.
@@ -1298,47 +1297,50 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
   });
 
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
-  const pendingLink =
-    pr === null && supportsMultiplePullRequests
-      ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
-      : null;
+  const currentLink = supportsMultiplePullRequests
+    ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
+    : null;
+  const badge = useSharedThreadPullRequestBadge(
+    thread.environmentId,
+    thread.projectId,
+    supportsMultiplePullRequests ? thread.pullRequests : undefined,
+  );
+  const presentation = resolveThreadPullRequestBadgePresentation(
+    {
+      badge,
+      number: pr?.number ?? currentLink?.number,
+      url: pr?.url ?? currentLink?.url,
+      status: prStatus,
+    },
+    m,
+  );
 
   return (
     <span
       ref={statusRef}
       className={
-        prStatus || threadStatus ? "inline-flex shrink-0 items-center gap-1.5" : "contents"
+        presentation || threadStatus ? "inline-flex shrink-0 items-center gap-1.5" : "contents"
       }
     >
-      {prStatus && pr ? (
+      {presentation ? (
         <SharedTooltipTrigger
           render={
             <span
-              aria-label={prStatus.tooltip}
-              className={`inline-flex items-center justify-center ${prStatus.colorClass}`}
+              role="img"
+              aria-label={presentation.label}
+              className={`inline-flex items-center justify-center ${presentation.toneClassName}`}
             />
           }
           label={
-            <>
+            prStatus && presentation.more === 0 ? (
               <PrStatusTooltipContent status={prStatus} />
-            </>
+            ) : (
+              presentation.label
+            )
           }
         >
-          <ChangeRequestStatusIcon state={pr.state} isDraft={pr.isDraft} className="size-3" />
+          <presentation.Icon aria-hidden className="size-3 text-current" />
         </SharedTooltipTrigger>
-      ) : null}
-      {pendingLink ? (
-        <PullRequestGlyph.pullRequest
-          className="size-3 text-muted-foreground"
-          aria-label={gt`${select(
-            { term: changeRequestTermKind(changeRequestTerminologyForUrl(pendingLink.url)) },
-            {
-              mr: "MR",
-              cr: "change request",
-              other: "PR",
-            },
-          )} #${{ number: pendingLink.number }}, status pending`}
-        />
       ) : null}
       {threadStatus ? <ThreadStatusLabel status={threadStatus} /> : null}
     </span>
