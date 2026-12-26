@@ -2994,7 +2994,9 @@ const make = Effect.gen(function* () {
   };
 
   const runOperation = async (
-    request: PreviewAutomationRequest,
+    request: PreviewAutomationRequest & {
+      readonly [PreviewAutomationBroker.onEvaluationTarget]?: (tabId: string) => void;
+    },
     deadlineMs: number,
   ): Promise<unknown> => {
     const input = request.input;
@@ -3190,6 +3192,7 @@ const make = Effect.gen(function* () {
       }
     }
     const tab = await requireTab(request);
+    request[PreviewAutomationBroker.onEvaluationTarget]?.(tab.tabId);
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
       if (tab.control.agentId === null)
