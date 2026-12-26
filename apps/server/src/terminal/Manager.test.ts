@@ -1292,25 +1292,25 @@ it.layer(
   );
 
   it.effect.each([
-    ["linux", ["SIGHUP", "SIGTERM"]],
-    ["win32", ["SIGTERM"]],
-  ] as const)("closing a %s terminal hangs up the shell's jobs", ([platform, signals]) =>
+    ["linux", "SIGHUP"],
+    ["win32", "SIGTERM"],
+  ] as const)("a closed %s terminal gets time to end its jobs after %s", ([platform, signal]) =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager(5).pipe(
+      const { manager, ptyAdapter } = yield* createManager(5, { processKillGraceMs: 1_000 }).pipe(
         Effect.provide(layerWithHostPlatform(platform)),
       );
       yield* manager.open(openInput());
       const shell = ptyAdapter.processes[0]!;
-      const terminated = yield* Deferred.make<void>();
-      shell.onKill = (signal) => {
-        if (signal === "SIGTERM") Deferred.doneUnsafe(terminated, Effect.void);
-      };
+      const signalled = yield* Deferred.make<void>();
+      shell.onKill = () => Deferred.doneUnsafe(signalled, Effect.void);
 
       yield* manager.close({ threadId: "thread-1" });
-      yield* Deferred.await(terminated);
-
-      expect(shell.killSignals).toEqual(signals);
+      yield* Deferred.await(signalled);
+      yield* TestClock.adjust("200 millis");
       shell.emitExit({ exitCode: 0, signal: 0 });
+      yield* TestClock.adjust("1 second");
+
+      expect(shell.killSignals).toEqual([signal]);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -2584,10 +2584,11 @@ it.layer(
         if (signal === "SIGTERM") Deferred.doneUnsafe(sigterm, Effect.void);
       };
       yield* manager.close({ threadId: "thread-1" });
+      yield* TestClock.adjust("250 millis");
       yield* Deferred.await(sigterm);
 
       const shutdown = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
-      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("750 millis");
       yield* Fiber.join(shutdown);
 
       const platform = yield* HostProcess.Platform;

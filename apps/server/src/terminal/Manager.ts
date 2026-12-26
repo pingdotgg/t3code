@@ -186,7 +186,7 @@ class TerminalProcessSignalError extends Schema.TaggedError<TerminalProcessSigna
   "TerminalProcessSignalError",
   {
     cause: Schema.optional(Schema.Defect()),
-    signal: Schema.Literals(["SIGTERM", "SIGKILL"]),
+    signal: Schema.Literals(["SIGHUP", "SIGTERM", "SIGKILL"]),
     terminalPid: Schema.Number,
   },
 ) {
@@ -2984,22 +2984,28 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     threadId: string,
     terminalId: string,
   ) {
-    // Subscribe before SIGTERM to catch immediate exits; Effect.ensuring releases even on interruption, unlike JS finally.
+    // Subscribe before signalling to catch immediate exits; Effect.ensuring releases even on interruption, unlike JS finally.
     const exited = Deferred.makeUnsafe<void>();
     const unsubscribeExit = process.onExit(() => {
       Deferred.doneUnsafe(exited, Effect.void);
     });
     yield* Effect.gen(function* () {
-      // Interactive shells ignore SIGTERM but pass SIGHUP to their background jobs, skipping nohup'd and disowned ones.
+      // Interactive shells pass SIGHUP to their background jobs, skipping nohup'd and disowned ones.
+      // fish before 4.7 needs a moment for that: a SIGTERM sent right behind kills it first.
       // Windows ignores the signal and node-pty kills the whole tree there.
+      const hangupGraceMs = platform === "win32" ? 0 : processKillGraceMs / 4;
       if (platform !== "win32") {
-        yield* Effect.sync(() => {
-          try {
-            process.kill("SIGHUP");
-          } catch {
-            // The SIGTERM below reports a shell that can no longer be signalled.
-          }
-        });
+        const hungUp = yield* Effect.try({
+          try: () => process.kill("SIGHUP"),
+          catch: (cause) =>
+            new TerminalProcessSignalError({ cause, signal: "SIGHUP", terminalPid: process.pid }),
+        }).pipe(
+          Effect.andThen(Deferred.await(exited)),
+          Effect.timeoutOption(hangupGraceMs),
+          // The SIGTERM below reports a shell that can no longer be signalled.
+          Effect.orElseSucceed(() => Option.none()),
+        );
+        if (Option.isSome(hungUp)) return;
       }
       const terminated = yield* Effect.try({
         try: () => process.kill("SIGTERM"),
@@ -3027,7 +3033,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const exitedBeforeGrace = yield* Deferred.await(exited).pipe(
         Effect.as(true),
         Effect.timeoutOrElse({
-          duration: processKillGraceMs,
+          duration: processKillGraceMs - hangupGraceMs,
           orElse: () => Effect.succeed(false),
         }),
       );
