@@ -13101,5 +13101,8 @@
   "bb1270b2126e33f3": ["Em ", ["count"], " ambientes"],
   "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
-  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
+  "10b816c8da726f85": "Mostra Citar, Perguntar no chat paralelo e Ler a partir daqui quando você seleciona texto na resposta de um agente. Desativado, elas ficam ocultas: o atalho de Citar continua funcionando, e Tab as mostra para uma seleção em uma resposta.",
+  "b2fda02e0dbdd3a9": "Redefinir ações da seleção para o padrão",
+  "6c7f99e5fe49029c": "citar citação chat paralelo ler em voz alta selecionar texto clique duplo pop-up barra"
 }

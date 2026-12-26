@@ -12881,5 +12881,8 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "10b816c8da726f85": "Visar Citera, Fråga i sidochatt och Läs upp härifrån när du markerar text i ett agentsvar. När det är av förblir de dolda: kortkommandot för Citera fungerar fortfarande, och Tab visar dem för en markering i ett svar.",
+  "b2fda02e0dbdd3a9": "Återställ åtgärder för markering till standard",
+  "6c7f99e5fe49029c": "citera citat sidochatt läs upp markera text dubbelklick popup verktygsfält"
 }

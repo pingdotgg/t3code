@@ -444,6 +444,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("latex tex katex equations formulas markdown")],
   },
   {
+    id: "selection-actions",
+    title: msg("Selection actions"),
+    to: "/settings/appearance",
+    searchTerms: [msg("cite quote side chat read aloud select text double click popup toolbar")],
+  },
+  {
     id: "panel-animations",
     title: msg("Panel animations"),
     to: "/settings/appearance",

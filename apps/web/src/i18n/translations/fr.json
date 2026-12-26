@@ -13200,5 +13200,8 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
+  "10b816c8da726f85": "Affiche Citer, Demander en discussion annexe et Lire à partir d'ici lorsque vous sélectionnez du texte dans la réponse d'un agent. Désactivées, ces actions restent masquées : le raccourci Citer fonctionne toujours, et Tab les affiche pour une sélection dans une réponse.",
+  "b2fda02e0dbdd3a9": "Réinitialiser les actions sur la sélection",
+  "6c7f99e5fe49029c": "citer citation discussion annexe lire à voix haute sélectionner texte double clic fenêtre contextuelle barre"
 }
