@@ -2077,18 +2077,35 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-remote-" });
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-remote-cwd-" });
       const remoteFile = path.join(home, "remote-settings.json");
-      const openWith = (launchArgs = "") =>
+      const openWith = (launchArgs = "", fs = fileSystem) =>
         Effect.scoped(
           Effect.gen(function* () {
             const h = yield* makeClaudeHarness({
               settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home, launchArgs },
               runtimePolicy: { cwd },
               resolveSettings: ClaudeSdk.resolveSettings,
+              fileSystem: fs,
             });
             yield* h.startTurn("Run git status.");
             return h.claude.latestOptions()!;
           }),
         );
+      // Each read of the file finds the next of these contents. The last one stays.
+      const openWhileRewritten = Effect.fnUntraced(function* (...contents: [string, ...string[]]) {
+        const read = yield* Deferred.make<void>();
+        const opened = yield* openWith("", {
+          ...fileSystem,
+          readFileString: (file, encoding) =>
+            file === remoteFile
+              ? Effect.map(Deferred.succeed(read, undefined), () =>
+                  contents.length > 1 ? contents.shift()! : contents[0],
+                )
+              : fileSystem.readFileString(file, encoding),
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(read);
+        yield* TestClock.adjust("1 second");
+        return yield* Fiber.join(opened);
+      });
 
       yield* fileSystem.writeFileString(
         remoteFile,
@@ -2123,11 +2140,10 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       );
       assert.equal((yield* openWith()).permissionMode, "default");
 
-      yield* fileSystem.writeFileString(
-        remoteFile,
-        encodeJsonString({ permissions: { disableBypassPermissionsMode: true } }),
-      );
-      assert.equal((yield* openWith()).permissionMode, "auto");
+      const unknownPolicy = encodeJsonString({
+        permissions: { disableBypassPermissionsMode: true },
+      });
+      assert.equal((yield* openWhileRewritten(unknownPolicy)).permissionMode, "auto");
 
       yield* fileSystem.remove(remoteFile);
       assert.equal((yield* openWith()).permissionMode, "bypassPermissions");
@@ -2138,9 +2154,13 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       assert.equal(launchRestricted.permissionMode, "auto");
       assert.isUndefined(launchRestricted.allowDangerouslySkipPermissions);
 
-      yield* fileSystem.writeFileString(remoteFile, "{ invalid json");
-      assert.equal((yield* openWith()).permissionMode, "auto");
-      yield* fileSystem.remove(remoteFile);
+      // Another Claude process empties the file as it starts, then writes it again.
+      assert.equal((yield* openWhileRewritten("", "{", "{}")).permissionMode, "bypassPermissions");
+      const policy = encodeJsonString({
+        permissions: { disableBypassPermissionsMode: "disable", disableAutoMode: "disable" },
+      });
+      assert.equal((yield* openWhileRewritten("", policy)).permissionMode, "default");
+      assert.equal((yield* openWhileRewritten("")).permissionMode, "auto");
       yield* fileSystem.makeDirectory(remoteFile);
       assert.equal((yield* openWith()).permissionMode, "auto");
     }).pipe(Effect.provide(layerAdapterTest)),
