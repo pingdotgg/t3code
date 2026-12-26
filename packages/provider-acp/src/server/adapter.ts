@@ -1997,7 +1997,7 @@ interface ActiveTextSegment {
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
-  // Unnamed code may stay open across a tool. The next update can append or replace it.
+  // Unnamed code can stay open across a tool, and named messages can reopen after one.
   textAtLastTool?: string;
   finalAnswer?: boolean;
 }
@@ -4848,6 +4848,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }
           yield* closeTextStream(context, "user");
+          // A named message closed by reasoning can also be replayed unchanged after the tool.
+          for (const segment of context.closingAssistantSegments) {
+            if (segment.sourceMessageId !== null) segment.textAtLastTool = segment.text;
+          }
           context.closingAssistantSegments.length = 0;
         });
 

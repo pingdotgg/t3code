@@ -1825,12 +1825,15 @@ describe("AcpAdapter", () => {
     "marks the named post-tool reply as final before the terminal event and leaves the preamble alone",
     () =>
       Effect.gen(function* () {
+        const preamble = "Neither follow-up has landed on main yet. Checking the branch.";
         const items = yield* runScriptedTextTurn([
-          u.msg("Neither follow-up has landed on main yet. Checking the branch.", "msg-pre-tool"),
+          u.msg(preamble, "msg-pre-tool"),
+          u.thought("Check the branch history."),
           u.tc("tool-1", "jj status", "execute", "in_progress", {
             rawInput: { command: "jj status" },
           }),
           u.done("tool-1"),
+          u.msgAuth("msg-pre-tool", preamble),
           u.msg("Both follow-ups are ready to merge.", "msg-post-tool"),
         ]);
         const latest = [...new Map(items.map((i) => [String(i.id), i])).values()].toSorted(
