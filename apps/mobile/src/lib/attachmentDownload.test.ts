@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   uuid: vi.fn(),
   beginBackground: vi.fn(),
   endBackground: vi.fn(),
+  platform: { OS: "android" },
+  createTask: vi.fn(),
 }));
 
 vi.mock("expo-file-system", () => {
@@ -49,6 +51,7 @@ vi.mock("expo-file-system", () => {
 
   class File {
     static downloadFileAsync = mocks.download;
+    static createDownloadTask = mocks.createTask;
     readonly uri: string;
 
     constructor(source: Directory | string, name?: string) {
@@ -69,7 +72,7 @@ vi.mock("expo", () => ({
       ? { begin: mocks.beginBackground, end: mocks.endBackground }
       : { openFile: mocks.open },
 }));
-vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("react-native", () => ({ Platform: mocks.platform }));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
@@ -103,6 +106,8 @@ beforeEach(() => {
   mocks.shareFromSource.mockReset();
   mocks.available.mockReset();
   mocks.uuid.mockReset();
+  mocks.platform.OS = "android";
+  mocks.createTask.mockReset();
   mocks.beginBackground.mockReset().mockResolvedValue(7);
   mocks.endBackground.mockReset().mockResolvedValue(undefined);
   mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => file);
@@ -182,6 +187,38 @@ describe("attachment preview files", () => {
     mocks.download.mockRejectedValueOnce(new Error("offline"));
     await expect(downloadAttachmentForPreview(request)).rejects.toThrow("Could not download");
     expect(mocks.endBackground).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds an iOS background session until the file is disposed, and stops after an hour", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.platform.OS = "ios";
+      const pending = Promise.withResolvers<void>();
+      const task = {
+        downloadAsync: vi.fn(async () => {}),
+        cancel: vi.fn(() => pending.reject(new Error("cancelled"))),
+        acknowledgeBackgroundCompletionAsync: vi.fn(async () => {}),
+      };
+      mocks.createTask.mockReturnValue(task);
+      const request = { ...input, signal: new AbortController().signal, background: true };
+
+      const file = await downloadAttachmentForPreview(request);
+      expect(mocks.download).not.toHaveBeenCalled();
+      expect(task.acknowledgeBackgroundCompletionAsync).not.toHaveBeenCalled();
+      file?.dispose();
+      expect(task.acknowledgeBackgroundCompletionAsync).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+
+      task.downloadAsync.mockReturnValueOnce(pending.promise);
+      const failed = expect(downloadAttachmentForPreview(request)).rejects.toThrow(
+        "Could not download",
+      );
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1_000);
+      await failed;
+      expect(task.cancel).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("copies a local original before sharing without downloading or deleting the source", async () => {
