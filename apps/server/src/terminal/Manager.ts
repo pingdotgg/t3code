@@ -46,6 +46,7 @@ import {
 import { makeKeyedCoalescingWorker } from "@t3tools/shared/KeyedCoalescingWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { isWindowsRenameLock } from "@t3tools/shared/atomicWrite";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
@@ -121,6 +122,7 @@ const MAX_HISTORY_FILENAME_BYTES = 143;
 const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
 const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
+const HISTORY_TEMP_PREFIX = ".history-";
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const MAX_SUBPROCESS_POLL_INTERVAL_MS = 60_000;
 const SHELL_PREPARATION_TIMEOUT = "15 seconds";
@@ -2575,6 +2577,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const unregisterTerminal = options.unregisterTerminal ?? (() => Effect.void);
 
   yield* fileSystem.makeDirectory(logsDir, { recursive: true }).pipe(Effect.orDie);
+  // A killed server leaves its unfinished save, which deleting a thread's history would miss.
+  yield* fileSystem.readDirectory(logsDir).pipe(
+    Effect.flatMap((names) =>
+      Effect.forEach(
+        names.filter((name) => name.startsWith(HISTORY_TEMP_PREFIX)),
+        (name) =>
+          fileSystem
+            .remove(path.join(logsDir, name), { recursive: true, force: true })
+            .pipe(Effect.ignore({ log: true })),
+        { discard: true },
+      ),
+    ),
+    Effect.ignore({ log: true }),
+  );
 
   const managerId = NodeCrypto.randomUUID();
   const deltaByteLimit = Math.min(historyByteLimit, DEFAULT_MAX_TERMINAL_BUFFER_BYTES);
@@ -3078,6 +3094,27 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* registerKillFiber(process, fiber);
   });
 
+  // The old log stays until the new one is complete, so a kill during the write cannot lose it.
+  const replaceHistoryFile = (filePath: string, contents: string) =>
+    Effect.acquireUseRelease(
+      fileSystem.makeTempDirectory({ directory: logsDir, prefix: HISTORY_TEMP_PREFIX }),
+      (directory) => {
+        const temporaryPath = path.join(directory, "history.log");
+        const rename = fileSystem.rename(temporaryPath, filePath).pipe(
+          // Windows refuses the rename while a scanner or backup holds the log open.
+          Effect.catchIf(
+            (error) => platform === "win32" && isWindowsRenameLock(error),
+            () => fileSystem.writeFileString(filePath, contents),
+          ),
+        );
+        return fileSystem.writeFileString(temporaryPath, contents).pipe(Effect.andThen(rename));
+      },
+      (directory) =>
+        fileSystem
+          .remove(directory, { recursive: true, force: true })
+          .pipe(Effect.ignore({ log: true })),
+    );
+
   const persistedHistory = new WeakMap<BoundedTerminalHistory, TerminalHistoryPersistenceCursor>();
   const closedHistories = new WeakSet<BoundedTerminalHistory>();
   const liveHistories = new WeakMap<BoundedTerminalHistory, Deferred.Deferred<void>>();
@@ -3130,21 +3167,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // An append may partially succeed before failing. Retry from a full snapshot,
       // never from an uncertain file offset.
       persistedHistory.delete(request.history);
-      yield* fileSystem
-        .writeFileString(historyPath(threadId, terminalId), update.data, {
-          flag: update.append ? "a" : "w",
-        })
-        .pipe(
-          historyWrites.withPermits(1),
-          Effect.tap(() => Effect.sync(() => persistedHistory.set(request.history, update.cursor))),
-          Effect.catch((error) =>
-            Effect.logWarning("failed to persist terminal history", {
-              threadId,
-              terminalId,
-              error,
-            }),
-          ),
-        );
+      const filePath = historyPath(threadId, terminalId);
+      yield* (
+        update.append
+          ? fileSystem.writeFileString(filePath, update.data, { flag: "a" })
+          : replaceHistoryFile(filePath, update.data)
+      ).pipe(
+        historyWrites.withPermits(1),
+        Effect.tap(() => Effect.sync(() => persistedHistory.set(request.history, update.cursor))),
+        Effect.catch((error) =>
+          Effect.logWarning("failed to persist terminal history", {
+            threadId,
+            terminalId,
+            error,
+          }),
+        ),
+      );
     }),
   });
 
@@ -3251,15 +3289,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const history = new BoundedTerminalHistory(historyLineLimit, raw, historyByteLimit);
       const capped = history.value();
       if (migrating || truncated || capped !== raw) {
-        const write = Effect.gen(function* () {
-          const temporaryPath = yield* fileSystem.makeTempFileScoped({
-            directory: logsDir,
-            prefix: ".history-",
-          });
-          yield* fileSystem.writeFileString(temporaryPath, capped);
-          yield* fileSystem.rename(temporaryPath, nextPath);
-        }).pipe(
-          Effect.scoped,
+        const write = replaceHistoryFile(nextPath, capped).pipe(
           Effect.mapError(
             (cause) =>
               new TerminalHistoryError({
@@ -4154,9 +4184,31 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         yield* runKillEscalation(session.process, session.threadId, session.terminalId);
       });
 
+      const stopOutput = Effect.fn("terminal.stopOutput")(function* (
+        session: TerminalSessionState,
+      ) {
+        cleanupProcessHandles(session);
+        if (session.pid !== null) yield* drainProcessEvents(session, session.pid);
+        finishOutput(session.history);
+      });
+
+      // One writer saves every terminal, so none may still wait for output when the first is saved.
+      const saveHistories = Effect.forEach(sessions, stopOutput, { discard: true }).pipe(
+        Effect.andThen(
+          Effect.forEach(
+            sessions,
+            (session) => flushPersist(session.threadId, session.terminalId),
+            { discard: true },
+          ),
+        ),
+        // For all saves together: the desktop app kills the server after 5 seconds.
+        Effect.timeoutOption("3 seconds"),
+      );
+
       // Closing workerScope next would interrupt escalations of already stopped terminals.
       yield* Effect.all(
         [
+          saveHistories,
           Effect.forEach(sessions, cleanupSession, { concurrency: "unbounded", discard: true }),
           Fiber.awaitAll(pendingKills),
         ],

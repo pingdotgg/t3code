@@ -2571,6 +2571,56 @@ it.layer(
       }),
   );
 
+  it.effect("saves only unsaved terminal output when the manager shuts down", () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-terminal-" });
+      const writes: string[] = [];
+      const firstWrite = yield* Deferred.make<void>();
+      const { manager, ptyAdapter, logsDir } = yield* createManager().pipe(
+        Effect.provideService(Scope.Scope, scope),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          makeTempDirectoryScoped: () => Effect.succeed(baseDir),
+          writeFileString: (filePath, data, options) =>
+            data.startsWith("old history\n")
+              ? fs.writeFileString(filePath, "old", options).pipe(Effect.andThen(Effect.die("cut")))
+              : fs.writeFileString(filePath, data, options).pipe(
+                  Effect.tap(() => {
+                    writes.push(`${options?.flag ?? "w"}:${data}`);
+                    return Deferred.succeed(firstWrite, undefined);
+                  }),
+                ),
+        }),
+      );
+      const open = (terminalId: string) =>
+        Effect.gen(function* () {
+          yield* manager.open(openInput({ terminalId }));
+          const process = ptyAdapter.processes.at(-1)!;
+          process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+          return process;
+        });
+      const ended = yield* open("ended");
+      ended.emitData("already saved\n");
+      ended.emitExit({ exitCode: 0, signal: 0 });
+      yield* Deferred.await(firstWrite);
+      // Reopening an ended terminal clears its history and saves that at once.
+      const reopened = yield* open("reopened");
+      reopened.emitExit({ exitCode: 0, signal: 0 });
+      (yield* open("reopened")).emitData("unsaved 1\n");
+      (yield* open("running")).emitData("unsaved 2\n");
+      const restoredLog = yield* historyLogPath(logsDir);
+      yield* fs.writeFileString(restoredLog, "old history\n");
+      (yield* open(DEFAULT_TERMINAL_ID)).emitData("cut off\n");
+
+      yield* Scope.close(scope, Exit.void);
+
+      expect(writes).toEqual(["w:already saved\n", "w:", "a:unsaved 1\n", "w:unsaved 2\n"]);
+      expect(yield* fs.readFileString(restoredLog)).toBe("old history\n");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("force-kills a closed terminal that ignores SIGTERM when the manager shuts down", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();
