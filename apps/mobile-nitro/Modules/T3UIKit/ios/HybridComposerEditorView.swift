@@ -955,12 +955,17 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   }
 
   private func baseAttributes() -> [NSAttributedString.Key: Any] {
+    let font = UIFont.systemFont(ofSize: fontSize)
     let paragraph = NSMutableParagraphStyle()
     paragraph.minimumLineHeight = lineHeight
     paragraph.maximumLineHeight = lineHeight
+    // TextKit puts extra line height above the ascender while UILabel centers the plain
+    // placeholder in the line box; raising the baseline keeps typed text aligned with it.
+    let baselineOffset = max(0, (lineHeight - font.lineHeight) / 2)
     return [
-      .font: UIFont.systemFont(ofSize: fontSize), .foregroundColor: textColor,
+      .font: font, .foregroundColor: textColor,
       .paragraphStyle: paragraph,
+      .baselineOffset: baselineOffset,
     ]
   }
 

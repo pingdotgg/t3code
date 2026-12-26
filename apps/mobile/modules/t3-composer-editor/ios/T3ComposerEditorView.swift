@@ -1395,10 +1395,14 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     let paragraph = NSMutableParagraphStyle()
     paragraph.minimumLineHeight = lineHeight
     paragraph.maximumLineHeight = lineHeight
+    // TextKit puts extra line height above the ascender while UILabel centers the plain
+    // placeholder in the line box; raising the baseline keeps typed text aligned with it.
+    let baselineOffset = max(0, (lineHeight - font.lineHeight) / 2)
     return [
       .font: font,
       .foregroundColor: UIColor(composerHex: theme.text) ?? .label,
       .paragraphStyle: paragraph,
+      .baselineOffset: baselineOffset,
     ]
   }
 
