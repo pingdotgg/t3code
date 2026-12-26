@@ -29,11 +29,11 @@ import { useIssueFilterCandidates } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 import { textDirection } from "~/textDirection";
 
-import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-
 import {
+  ProjectFilterIcon,
   PullRequestFilterRadioSubmenu,
   pullRequestProjectKey,
+  type ProjectFilterProject,
   type PullRequestFilterOption,
 } from "../pullRequest/PullRequestListFilters";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
@@ -56,7 +56,7 @@ export function IssueFiltersMenu(props: {
   onLabels: (labels: ReadonlyArray<string>) => void;
   assignee: string | undefined;
   onAssignee: (assignee: string | undefined) => void;
-  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
+  projects: ReadonlyArray<ProjectFilterProject>;
   hiddenProjects: ReadonlySet<string>;
   onHiddenProjects: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
@@ -184,7 +184,7 @@ function ProjectsSubmenu(props: { searchable: boolean; children: ReactNode }) {
 }
 
 function ProjectChoices(props: {
-  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
+  projects: ReadonlyArray<ProjectFilterProject>;
   hidden: ReadonlySet<string>;
   onChange: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
@@ -228,7 +228,7 @@ function ProjectChoices(props: {
             }}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <ProjectFavicon project={project} className="size-3.5" />
+              <ProjectFilterIcon project={project} />
               <span className="min-w-0 flex-1 truncate" dir={textDirection(project.title)}>
                 {project.title}
               </span>
