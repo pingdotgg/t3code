@@ -2,6 +2,7 @@ import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -21,6 +22,7 @@ import {
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   UsageDay,
+  UsageReadError,
   type UsageSource,
   type UsageSummary,
   type UsageSummaryInput,
@@ -319,6 +321,52 @@ const layerService = (input: {
         ...input.environment,
       }),
     ),
+  );
+
+/** Records the transcripts the reader opens; `beforeRead` can hold a read while a test acts. */
+const watchTranscripts = (beforeRead?: (name: string) => Promise<void>) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      // The reader opens files through node:fs/promises, whose ESM exports follow this object.
+      const fsPromises: { open: typeof NodeFSP.open } = NodeModule.createRequire(import.meta.url)(
+        "node:fs/promises",
+      );
+      const { open } = fsPromises;
+      const watch = {
+        opened: [] as Array<{ name: string; reads: number }>,
+        openNow: 0,
+        peakOpen: 0,
+        restore: () => {
+          fsPromises.open = open;
+          NodeModule.syncBuiltinESMExports();
+        },
+      };
+      fsPromises.open = async (path, ...rest) => {
+        const handle = await open(path, ...rest);
+        const name = NodePath.basename(String(path));
+        if (!name.endsWith(".jsonl")) return handle;
+        const file = { name, reads: 0 };
+        watch.opened.push(file);
+        watch.openNow += 1;
+        watch.peakOpen = Math.max(watch.peakOpen, watch.openNow);
+        const read = handle.read.bind(handle);
+        const close = handle.close.bind(handle);
+        return Object.assign(handle, {
+          read: async (...args: Parameters<typeof read>) => {
+            file.reads += 1;
+            await beforeRead?.(name);
+            return read(...args);
+          },
+          close: async () => {
+            await close();
+            watch.openNow -= 1;
+          },
+        });
+      };
+      NodeModule.syncBuiltinESMExports();
+      return watch;
+    }),
+    ({ restore }) => Effect.sync(restore),
   );
 
 function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens: number } }[] }) {
@@ -3013,7 +3061,7 @@ describe("UsageService", () => {
   );
 
   it.effect(
-    "parses each cold transcript once across overlapping windows and keeps the settled summary cached",
+    "parses each cold or grown transcript once across overlapping windows and keeps the settled summary cached",
     () =>
       Effect.gen(function* () {
         const { transcript, settings, home } = yield* setup;
@@ -3052,15 +3100,13 @@ describe("UsageService", () => {
             return span;
           },
         });
-        const { overlapping, followUpDirScans } = yield* Effect.gen(function* () {
+        const { overlapping, followUpDirScans, grown, peakOpen } = yield* Effect.gen(function* () {
           const service = yield* UsageService.make;
-          const overlapping = yield* Effect.forEach(
-            windows,
-            (input) => service.readSummary(input),
-            {
-              concurrency: "unbounded",
-            },
-          );
+          const transcripts = yield* watchTranscripts();
+          const readOverlapping = Effect.forEach(windows, (input) => service.readSummary(input), {
+            concurrency: "unbounded",
+          });
+          const overlapping = yield* readOverlapping;
           // Every overlapping window reused the settled cold cache entries, so a follow-up maxStaleMs read hits summaryCache.
           const scansBefore = dirScans;
           const cached = yield* Effect.forEach(windows, (input) =>
@@ -3069,20 +3115,83 @@ describe("UsageService", () => {
           for (const [index, summary] of cached.entries()) {
             assert.strictEqual(summary.revision, overlapping[index]!.revision);
           }
-          return { overlapping, followUpDirScans: dirScans - scansBefore };
+          const followUpDirScans = dirScans - scansBefore;
+          yield* Effect.forEach(paths, (file, i) =>
+            Effect.promise(() =>
+              NodeFSP.appendFile(file, claudeLine(20 + i, 1, "claude-fable-5", `session-${i % 5}`)),
+            ),
+          );
+          const grown = yield* readOverlapping;
+          return { overlapping, followUpDirScans, grown, peakOpen: transcripts.peakOpen };
         }).pipe(Effect.withTracer(parseTracer), Effect.provide(serviceLayer("overlap-concurrent")));
 
-        // Each window scans the same 12 cold transcripts; only one scan parses each.
+        // Each window scans the same 12 transcripts, cold and then grown; only one scan parses each.
         assert.strictEqual(
           parsedFiles.reduce((sum: number, count) => sum + Number(count), 0),
-          paths.length,
+          paths.length * 2,
         );
+        assert.isAtMost(peakOpen, 2);
         assert.strictEqual(followUpDirScans, 0);
+        for (const summary of grown) assert.strictEqual(totalOutputTokens(summary), 90);
         for (const [index, summary] of overlapping.entries()) {
           assert.strictEqual(totalOutputTokens(summary), 78);
           assert.deepStrictEqual(summary.buckets, sequential[index]!.buckets);
           assert.deepStrictEqual(summary.sources, sequential[index]!.sources);
         }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "stops reading when a scan fails, without delaying saved answers or the next scan",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const large = NodePath.join(NodePath.dirname(transcript), "large.jsonl");
+        const reading = Promise.withResolvers<void>();
+        const disk = Promise.withResolvers<void>();
+        const transcripts = yield* watchTranscripts(async (name) => {
+          if (name !== "large.jsonl") return;
+          reading.resolve();
+          await disk.promise;
+        });
+        let otherSource: Effect.Effect<[], UsageReadError> = Effect.succeed([]);
+        const service = yield* UsageService.make.pipe(
+          Effect.provideService(AntigravityUsage.AntigravityUsage, {
+            scan: ({ fromMemory }) =>
+              fromMemory ? Effect.succeed([]) : Effect.suspend(() => otherSource),
+            awaitPersisted: Effect.void,
+          }),
+          Effect.provide(layerService({ prefix: "usage-service-failed-scan", home, settings })),
+        );
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(0, 5)));
+        yield* service.readSummary(WINDOW);
+
+        // Each line fills a read of its own, so a read that nothing stops makes at least 40.
+        const lines = Array.from(
+          { length: 40 },
+          (_, i) => `${" ".repeat(256 * 1024)}\n${claudeLine(i + 1, 1)}`,
+        );
+        yield* Effect.promise(() => NodeFSP.writeFile(large, lines.join("")));
+        const failure = yield* Deferred.make<[], UsageReadError>();
+        otherSource = Deferred.await(failure);
+        const failed = yield* Effect.forkChild(Effect.flip(service.readSummary(WINDOW)));
+        yield* Effect.promise(() => reading.promise);
+        const saved = yield* service.readSummary({ ...WINDOW, provisional: true });
+        assert.strictEqual(totalOutputTokens(saved), 5);
+
+        yield* Deferred.fail(
+          failure,
+          new UsageReadError({ reason: "scanFailed", detail: "Another source could not be read." }),
+        );
+        disk.resolve();
+        assert.strictEqual((yield* Fiber.join(failed)).reason, "scanFailed");
+        assert.strictEqual(transcripts.openNow, 0);
+        const stopped = transcripts.opened.find(({ name }) => name === "large.jsonl");
+        assert.isBelow(stopped?.reads ?? Infinity, lines.length);
+
+        otherSource = Effect.succeed([]);
+        const next = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(next), 5 + lines.length);
       }).pipe(Effect.scoped),
   );
 
