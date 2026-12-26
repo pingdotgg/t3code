@@ -85,6 +85,14 @@ const PUSH_COMMAND = new RegExp(
 // Codex runs each command as `/bin/zsh -lc <script>`, quoting the script in pieces such as
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
+// On Windows it runs `"C:\\...\\pwsh.exe" -Command <script>`, quoted the same way. The script
+// must be the last word. A doubled quote is not unwrapped: an outer PowerShell reads it as an
+// escaped quote, not as two pieces.
+const POWERSHELL_WRAPPER =
+  /^\s*(?:"(?:[^"]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:\S*[\\/])?(?:pwsh|powershell)(?:\.exe)?)\s+(?:-NoProfile\s+)?-c(?:ommand)?\s+((?:"(?:\\[\s\S]|[^"\\])*"(?!")|'[^']*'(?!'))+)\s*$/iu;
+// PowerShell quoting the scanner below cannot read: backtick escapes, smart quotes, block
+// comments, here-strings and `--%`.
+const POWERSHELL_ONLY_QUOTING = /[`‘’‚‛“”„]|<#|@["']|--%/u;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
 const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
@@ -93,18 +101,6 @@ const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
 const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
 const URL_LINE = /^[ \t]*(https?:\/\/\S+)[ \t]*$/gmu;
-
-/** The script a shell input runs, unwrapped from Codex's `sh -lc`. */
-function shellScript(input: string): string {
-  const [, wrapped] = SHELL_WRAPPER.exec(input) ?? [];
-  return wrapped === undefined
-    ? input
-    : Array.from(
-        wrapped.matchAll(SHELL_WORD_PIECE),
-        ([, double, single, escaped, bare]) =>
-          double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? escaped ?? bare,
-      ).join("");
-}
 
 function heredocOpener(script: string, at: number) {
   HEREDOC_OPENER.lastIndex = at;
@@ -273,9 +269,71 @@ function shellSegments(script: string): ReadonlyArray<string> {
   return segments;
 }
 
-const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
+const unquoted = (word: string) =>
+  Array.from(
+    word.matchAll(SHELL_WORD_PIECE),
+    ([, double, single, escaped, bare]) =>
+      double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? escaped ?? bare,
+  ).join("");
+
+const NOTHING_READ = { script: "", code: "" };
+
+/**
+ * PowerShell code without what its `{}` blocks hold, or nothing when they do not pair up. A block
+ * can be a function or script block that is defined and never called, and no keyword before it
+ * tells: `function Invoke-Try {` ends in one. So no command inside a block counts as run.
+ */
+function withoutBlocks(code: string): string | undefined {
+  let result = "";
+  let depth = 0;
+  let start = 0;
+  for (const { 0: brace, index } of code.matchAll(/[{}]/gu)) {
+    if (brace === "{") {
+      if (depth++ === 0) result += code.slice(start, index + 1);
+    } else {
+      if (--depth < 0) return undefined;
+      if (depth === 0) start = index;
+    }
+  }
+  return depth === 0 ? result + code.slice(start) : undefined;
+}
+
+/**
+ * The script a shell input runs, unwrapped from Codex's `sh -lc` or `pwsh -Command`, and the
+ * commands in it. A PowerShell script that lacks `mentions` is not read, since every command
+ * Codex runs on Windows has the wrapper. Nor is one the scanner could misread: a missed command
+ * costs a link, a misread one makes a wrong link.
+ */
+function shellRun(input: string, mentions?: RegExp) {
+  const [, posix] = SHELL_WRAPPER.exec(input) ?? [];
+  const [, powershell] = posix === undefined ? (POWERSHELL_WRAPPER.exec(input) ?? []) : [];
+  if (powershell === undefined) {
+    const script = posix === undefined ? input : unquoted(posix);
+    return { script, code: shellCode(script) };
+  }
+  if (mentions?.test(powershell) === false) return NOTHING_READ;
+  const literal = unquoted(powershell);
+  if (POWERSHELL_ONLY_QUOTING.test(literal)) return NOTHING_READ;
+  // PowerShell backslashes are literal, so each is escaped for the scanner.
+  const script = literal.replaceAll("\\", "\\\\");
+  const code = shellCode(script);
+  // PowerShell starts a comment at a `#` in places a POSIX shell does not. A block could list
+  // change requests where the commands outside it no longer show that.
+  if (code.includes("#")) return NOTHING_READ;
+  if (!code.includes("{") && !code.includes("}")) return { script, code };
+  const run = LISTS_CHANGE_REQUESTS.test(code) ? undefined : withoutBlocks(code);
+  return run === undefined ? NOTHING_READ : { script, code: run };
+}
+
+const PUSH_WORD = /push|submit/u;
+const isPushCommand = (input: string) => PUSH_COMMAND.test(shellRun(input, PUSH_WORD).code);
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
+
+// A command the user or an approval reviewer refused never ran: it pushed nothing, and its output
+// is the refusal, which can name a pull request. Codex marks it `declined`, Claude `user-rejected`.
+const wasRefused = (item: CommandExecution) =>
+  item.toolNonExecutionKind === "declined" || item.toolNonExecutionKind === "user-rejected";
 
 /**
  * The change requests a shell command opened: URLs on lines of their own in the output of a
@@ -285,8 +343,7 @@ type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "comma
  */
 export function changeRequestsCreatedBy(input: string, output: string) {
   if (!CREATE_COMMANDS.some(({ command }) => command.test(input))) return [];
-  const script = shellScript(input);
-  const code = shellCode(script);
+  const { script, code } = shellRun(input);
   const creates = createCommandCount(code);
   if (creates === 0) return [];
   const otherCommands = code
@@ -1035,10 +1092,12 @@ export const make = Effect.gen(function* () {
           case "turn-item.updated": {
             const item = event.payload;
             if (item.type !== "command_execution") return Effect.void;
-            let reaction = Effect.andThen(
-              linkCreatedChangeRequests(event.threadId, item),
-              reopenWatchedChecks(event.threadId, item),
-            );
+            let reaction = wasRefused(item)
+              ? Effect.void
+              : Effect.andThen(
+                  linkCreatedChangeRequests(event.threadId, item),
+                  reopenWatchedChecks(event.threadId, item),
+                );
             const active = isOrchestrationV2WorkActive(item.status);
             if (isChangeRequestCloseCommand(item.input)) {
               const ended = closeCommands.get(event.threadId) ?? new Set<string>();
