@@ -3611,6 +3611,51 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const joiner = (yield* orchestrator.getThreadProjection(joinerId)).thread;
       assert.equal(DateTime.formatIso(joiner.snoozedUntil!), "2099-07-25T09:00:00.000Z");
+      // One that is working stays awake, where the user can see it.
+      const workerId = ThreadId.make("lifecycle-working-joiner");
+      const workerRunId = RunId.make("lifecycle-working-joiner-run");
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-working-joiner-c"),
+        threadId: workerId,
+      });
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("lifecycle-working-joiner-run"),
+            type: "run.created",
+            threadId: workerId,
+            runId: workerRunId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              id: workerRunId,
+              threadId: workerId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("lifecycle-working-joiner-message"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "running",
+              requestedAt: yield* DateTime.now,
+              startedAt: yield* DateTime.now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-working-joiner-g"),
+        threadId: workerId,
+        group: sleepers,
+      });
+      const worker = (yield* orchestrator.getThreadProjection(workerId)).thread;
+      assert.deepEqual(worker.group, sleepers);
+      assert.isNull(worker.snoozedUntil ?? null);
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
 

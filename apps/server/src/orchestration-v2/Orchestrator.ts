@@ -6385,14 +6385,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const shell = yield* projectionStore
           .getThreadShell(command.threadId)
           .pipe(mapDispatchError(command));
-        // Unlike a snooze the user picks, a join never hides a card, a guest message or a failure.
-        const needsUser =
+        // Unlike a snooze the user picks, a join never hides work in progress, a card, a guest
+        // message or a failure. A run that only waits on another thread is not work in progress.
+        const staysAwake =
           shell === null ||
+          (shell.activeRunId !== null && shell.blockedOnThreadWait !== true) ||
           shell.pendingRuntimeRequest !== null ||
           (shell.pendingGuestMessageCount ?? 0) > 0 ||
           backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) ||
           shell.status === "failed";
-        if (!needsUser && (yield* snoozeBlocker(command, projection)) === null) {
+        if (!staysAwake && (yield* snoozeBlocker(command, projection)) === null) {
           groupSnoozedUntil = members.reduce(
             (latest, member) => DateTime.max(latest, member.snoozedUntil!),
             members[0]!.snoozedUntil!,
