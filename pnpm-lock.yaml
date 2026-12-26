@@ -347,6 +347,7 @@ overrides:
   alchemy: 2.0.0-beta.88
   expo-audio: 58.0.12
   expo-camera: 58.0.14
+  expo-image: 58.0.18
   expo-image-manipulator: 58.0.16
   expo-network: 58.0.5
   '@clerk/expo-native-components': 1.1.3
@@ -469,6 +470,7 @@ patchedDependencies:
   expo-audio@58.0.12: ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2
   expo-camera@58.0.14: 1764985677bc2215652889506d6505cfed4b3d83b706ce69456cf9865c261c1b
   expo-image-manipulator@58.0.16: f287251b6a1a6977d3caf5e65cfb48c4660637f812dbc0ecf2b5e44b46082b66
+  expo-image@58.0.18: 1c6bca5e19eabd0d6dd205fe26f8efb91ada77936fd5b12ae3488b64c1ce4915
   expo-modules-core@58.1.0: 664c5922b030643a22ce05bb70f7b24565a100a9fdb3881f8693affbe0ba3d99
   expo-network@58.0.5: 159c2d760d1cd5102e95df51c20600111e7a72096ef0daea8215d50cae48bd98
   expo-sharing@58.0.23: e886a75e866008d250bcbab91b8e7ea430a47fd53fbcb9acfec9d6fb47bc4728
@@ -806,8 +808,8 @@ importers:
         specifier: ~58.0.8
         version: 58.0.8(861052346dfdd1a6f487b21362f64eab)
       expo-image:
-        specifier: ~58.0.18
-        version: 58.0.18(12503aa6a87574a36af5c410483c6fdb)
+        specifier: 58.0.18
+        version: 58.0.18(patch_hash=1c6bca5e19eabd0d6dd205fe26f8efb91ada77936fd5b12ae3488b64c1ce4915)(12503aa6a87574a36af5c410483c6fdb)
       expo-image-manipulator:
         specifier: 58.0.16
         version: 58.0.16(patch_hash=f287251b6a1a6977d3caf5e65cfb48c4660637f812dbc0ecf2b5e44b46082b66)(12503aa6a87574a36af5c410483c6fdb)
@@ -894,7 +896,7 @@ importers:
         version: 3.5.0(patch_hash=171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-image-viewing:
         specifier: 0.2.2
-        version: 0.2.2(patch_hash=b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c)(expo-image@58.0.18(12503aa6a87574a36af5c410483c6fdb))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 0.2.2(patch_hash=b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c)(expo-image@58.0.18(patch_hash=1c6bca5e19eabd0d6dd205fe26f8efb91ada77936fd5b12ae3488b64c1ce4915)(12503aa6a87574a36af5c410483c6fdb))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-keyboard-controller:
         specifier: 1.23.0
         version: 1.23.0(patch_hash=2ed70ef8fcad54320fc4028dc81b1a4f9df88d5c5add79631462bdd4d24ab13b)(75292069050aecec31b4c862300e8d05)
@@ -14350,7 +14352,7 @@ packages:
   react-native-image-viewing@0.2.2:
     resolution: {integrity: sha512-osWieG+p/d2NPbAyonOMubttajtYEYiRGQaJA54slFxZ69j1V4/dCmcrVQry47ktVKy8/qpFwCpW1eT6MH5T2Q==}
     peerDependencies:
-      expo-image: '*'
+      expo-image: 58.0.18
       react: '>=16.11.0'
       react-native: '>=0.61.3'
 
@@ -24374,7 +24376,7 @@ snapshots:
       - react-native-webview
       - react-native-worklets
 
-  expo-image@58.0.18(12503aa6a87574a36af5c410483c6fdb):
+  expo-image@58.0.18(patch_hash=1c6bca5e19eabd0d6dd205fe26f8efb91ada77936fd5b12ae3488b64c1ce4915)(12503aa6a87574a36af5c410483c6fdb):
     dependencies:
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
       react: 19.3.0
@@ -28299,9 +28301,9 @@ snapshots:
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
 
-  react-native-image-viewing@0.2.2(patch_hash=b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c)(expo-image@58.0.18(12503aa6a87574a36af5c410483c6fdb))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
+  react-native-image-viewing@0.2.2(patch_hash=b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c)(expo-image@58.0.18(patch_hash=1c6bca5e19eabd0d6dd205fe26f8efb91ada77936fd5b12ae3488b64c1ce4915)(12503aa6a87574a36af5c410483c6fdb))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
     dependencies:
-      expo-image: 58.0.18(12503aa6a87574a36af5c410483c6fdb)
+      expo-image: 58.0.18(patch_hash=1c6bca5e19eabd0d6dd205fe26f8efb91ada77936fd5b12ae3488b64c1ce4915)(12503aa6a87574a36af5c410483c6fdb)
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
 
