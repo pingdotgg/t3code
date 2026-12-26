@@ -24,33 +24,40 @@ function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean 
   );
 }
 
-// Keep result times in Android delivery history, outside the five-row display payload.
-export function androidAlertRow(state: RelayAgentActivityState): RelayAgentActivityAggregateRow {
+// Keep result times in the delivery history, outside the five-row display payload.
+export function alertHistoryRow(state: RelayAgentActivityState): RelayAgentActivityAggregateRow {
   return sanitizeAgentActivityAggregateRow({
     ...aggregateRowForState(state),
     runCompletedAt: state.runCompletedAt,
   });
 }
 
-export function androidAlertBaseline(
+/** The card's rows plus finished threads it has no room for, so those can alert exactly once. */
+export function activityAlertHistory(
   card: RelayAgentActivityAggregateState,
   states: ReadonlyArray<RelayAgentActivityState>,
   nowMs: number,
-  previousAggregate: TransitionInput["previousAggregate"] = null,
+  previousAggregate: TransitionInput["previousAggregate"],
 ): RelayAgentActivityAggregateState {
   const rows = new Map(card.activities.map((row) => [rowKey(row), row]));
   const previous = new Map(previousAggregate?.activities.map((row) => [rowKey(row), row]));
   for (const state of states) {
     if (!isTerminalPhase(state)) continue;
     const key = rowKey(state);
-    if (!rows.has(key) && !isFreshTerminalNotification(state.updatedAt, nowMs)) continue;
-    // A delayed older result must not roll back the acknowledgement of a later run.
     const prior = previous.get(key);
+    // Keep delivered results past the freshness window: a rename makes them look fresh again.
+    if (
+      !rows.has(key) &&
+      !(prior && isTerminalPhase(prior)) &&
+      !isFreshTerminalNotification(state.updatedAt, nowMs)
+    )
+      continue;
+    // A delayed older result must not roll back the acknowledgement of a later run.
     rows.set(
       key,
       prior?.runCompletedAt && state.runCompletedAt && prior.runCompletedAt > state.runCompletedAt
         ? prior
-        : androidAlertRow(state),
+        : alertHistoryRow(state),
     );
   }
   return { ...card, activities: [...rows.values()] };
@@ -81,11 +88,7 @@ export function reconcileAndroidAlerts(
       continue;
     }
     if (previous && previous.updatedAt > row.updatedAt) continue;
-    if (
-      previous?.updatedAt === row.updatedAt &&
-      (previous.phase === "completed" || previous.phase === "failed")
-    )
-      continue;
+    if (previous?.updatedAt === row.updatedAt && isTerminalPhase(previous)) continue;
     rows.set(key, row);
   }
   return { ...current, activities: [...rows.values()] };
@@ -139,28 +142,20 @@ export function attentionTransitionRows(input: TransitionInput) {
   );
 }
 
-export function terminalTransitionRows(
-  input: TransitionInput & {
-    readonly nowMs: number;
-    readonly includeUnobserved?: boolean;
-    readonly includeNewerResults?: boolean;
-  },
-) {
+export function terminalTransitionRows(input: TransitionInput & { readonly nowMs: number }) {
   if (input.previousAggregate === null) return [];
   const previousRows = new Map(input.previousAggregate.activities.map((row) => [rowKey(row), row]));
   return input.nextAggregate.activities.filter((row) => {
-    if (row.phase !== "completed" && row.phase !== "failed") return false;
+    if (!isTerminalPhase(row)) return false;
     const previous = previousRows.get(rowKey(row));
-    if (!previous && !input.includeUnobserved) return false;
-    if (previous?.phase === "completed" || previous?.phase === "failed") {
-      // Older hosts have no stable result time. Keep phase-only deduplication for them.
-      if (
-        !input.includeNewerResults ||
-        !row.runCompletedAt ||
-        row.runCompletedAt <= (previous.runCompletedAt ?? previous.updatedAt)
-      )
-        return false;
-    }
+    // A full card can hide a restart, so a later result time is a new result. Older hosts
+    // send no result time. Keep phase-only deduplication for them.
+    if (
+      previous &&
+      isTerminalPhase(previous) &&
+      (!row.runCompletedAt || row.runCompletedAt <= (previous.runCompletedAt ?? previous.updatedAt))
+    )
+      return false;
     return (
       alertAllowedForPhase(input.preferences, row.phase) &&
       isFreshTerminalNotification(row.updatedAt, input.nowMs)
@@ -168,22 +163,16 @@ export function terminalTransitionRows(
   });
 }
 
-export function androidAlertDelivery(
+export function activityAlertDelivery(
   input: TransitionInput & {
     readonly nowMs: number;
-    readonly allowedEnvironments: ReadonlySet<string>;
+    readonly allowedEnvironments?: ReadonlySet<string>;
   },
 ) {
   const allowed = (row: RelayAgentActivityAggregateRow) =>
-    input.allowedEnvironments.has(row.environmentId);
+    input.allowedEnvironments?.has(row.environmentId) ?? true;
   const attention = attentionTransitionRows(input).filter(allowed);
-  // A full card can hide a restart before a late acknowledgement lands.
-  // Android alert IDs include the result time, so a newer result can still alert.
-  const results = terminalTransitionRows({
-    ...input,
-    includeUnobserved: true,
-    includeNewerResults: true,
-  }).filter(allowed);
+  const results = terminalTransitionRows(input).filter(allowed);
   if (attention.length === 0) return { rows: results, baseline: input.nextAggregate };
 
   // One push carries one alert. An approval or question takes priority, so
@@ -195,6 +184,22 @@ export function androidAlertDelivery(
       ...input.nextAggregate,
       activities: input.nextAggregate.activities.filter((row) => !pending.has(row)),
     },
+  };
+}
+
+/** What a delivery without an alert acknowledges: never a new result the card does not show. */
+export function silentDeliveryBaseline(
+  input: TransitionInput & {
+    readonly nowMs: number;
+    readonly card: RelayAgentActivityAggregateState;
+  },
+): RelayAgentActivityAggregateState {
+  if (input.preferences?.notificationsEnabled === false) return input.nextAggregate;
+  const shown = new Set(input.card.activities.map(rowKey));
+  const pending = new Set(terminalTransitionRows(input).filter((row) => !shown.has(rowKey(row))));
+  return {
+    ...input.nextAggregate,
+    activities: input.nextAggregate.activities.filter((row) => !pending.has(row)),
   };
 }
 
@@ -212,16 +217,6 @@ export function alertForActivityRows(
   };
 }
 
-export function alertForAttentionTransition(input: TransitionInput): AgentActivityAlert | null {
-  return alertForActivityRows(attentionTransitionRows(input));
-}
-
-export function alertForNewlyTerminal(
-  input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
-): AgentActivityAlert | null {
-  return alertForActivityRows(terminalTransitionRows(input));
-}
-
 /**
  * Without a delivered baseline, only the row that was just published is known to be a new result;
  * the others may have alerted already.
@@ -232,16 +227,17 @@ export function alertForFirstResult(
     readonly isPublished: (row: RelayAgentActivityAggregateRow) => boolean;
   },
 ): AgentActivityAlert | null {
-  return alertForNewlyTerminal({
-    previousAggregate: { activities: [] },
-    nextAggregate: {
-      ...input.nextAggregate,
-      activities: input.nextAggregate.activities.filter(input.isPublished),
-    },
-    preferences: input.preferences,
-    nowMs: input.nowMs,
-    includeUnobserved: true,
-  });
+  return alertForActivityRows(
+    terminalTransitionRows({
+      previousAggregate: { activities: [] },
+      nextAggregate: {
+        ...input.nextAggregate,
+        activities: input.nextAggregate.activities.filter(input.isPublished),
+      },
+      preferences: input.preferences,
+      nowMs: input.nowMs,
+    }),
+  );
 }
 
 export function alertForTerminalAggregate(input: {

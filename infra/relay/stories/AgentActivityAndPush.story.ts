@@ -334,6 +334,68 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     );
   });
 
+  it.effect("alerts once on iPhone and Android for a result the full card cannot show", () => {
+    const alice = Story.User.ref("user_full_card");
+    const box = Story.Host.ref("env-full-card");
+    const phone = Story.Device.ios("ios-full-card", { label: "iPhone", pushToken: "push-full" });
+    const pixel = Story.Device.android("android-full-card", {
+      label: "Pixel",
+      pushToken: "fcm-full",
+    });
+    const publish = (threadId: string, phase: "running" | "completed") => [
+      Story.advance("1 second"),
+      Story.Host.publishActivity(box, threadId, { phase, threadTitle: threadId }),
+      Story.ok(),
+      Story.drainApns(),
+      Story.drainFcm(),
+    ];
+    const expectAlerts = (label: string, expected: ReadonlyArray<string>) =>
+      Story.expect(label, ({ ctx }) => {
+        const cards = ctx.http.apnsRequests.map(
+          (request) =>
+            decodeJson(request.bodyText).aps as {
+              readonly alert?: { readonly title: string };
+              readonly "content-state"?: unknown;
+            },
+        );
+        expect(cards.length).toBeGreaterThan(0);
+        expect(cards.flatMap(({ alert }) => (alert ? [alert.title] : []))).toEqual(expected);
+        expect(JSON.stringify(cards)).not.toContain("runCompletedAt");
+        const messages = ctx.http.fcmRequests.map(
+          (request) =>
+            (
+              decodeJson(request.bodyText) as {
+                readonly message: { readonly data: Record<string, string> };
+              }
+            ).message.data,
+        );
+        expect(messages.length).toBeGreaterThan(0);
+        expect(messages.flatMap((data) => data.alert_title ?? [])).toEqual(expected);
+      });
+
+    return story(
+      Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+      Story.User.registerDevice(alice, phone),
+      Story.ok(),
+      Story.User.registerDevice(alice, pixel),
+      Story.ok(),
+      Story.User.registerLiveActivity(alice, phone, "la-full-card"),
+      Story.ok(),
+      ...["t1", "t2", "t3", "t4", "t5", "t6"].flatMap((id) => publish(id, "running")),
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+
+      ...publish("t1", "completed"),
+      expectAlerts("the hidden result alerts", ["t1"]),
+
+      // A slot opens, so t1 now appears on the card beside the new result.
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+      ...publish("t2", "completed"),
+      expectAlerts("only the new result alerts", ["t2"]),
+    );
+  });
+
   it.effect(
     "applies each publish proof once whatever the host clock does, still delivers retried states, and keeps guarding through window changes, removal, and pruning",
     () => {

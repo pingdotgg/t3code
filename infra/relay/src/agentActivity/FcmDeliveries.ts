@@ -27,11 +27,12 @@ import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayl
 import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
 import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
+  activityAlertDelivery,
+  activityAlertHistory,
   alertForActivityRows,
-  androidAlertBaseline,
-  androidAlertDelivery,
-  androidAlertRow,
+  alertHistoryRow,
   shouldAlertForActivity,
+  silentDeliveryBaseline,
 } from "./agentActivityAlerts.ts";
 
 export const FcmDeliveryJob = Schema.Struct({
@@ -227,8 +228,17 @@ const make = Effect.gen(function* () {
           : null;
       const aggregate =
         displayedAggregate &&
-        androidAlertBaseline(displayedAggregate, states, now.epochMilliseconds, previousAggregate);
-      let baseline = aggregate;
+        activityAlertHistory(displayedAggregate, states, now.epochMilliseconds, previousAggregate);
+      let baseline =
+        displayedAggregate &&
+        aggregate &&
+        silentDeliveryBaseline({
+          previousAggregate,
+          nextAggregate: aggregate,
+          card: displayedAggregate,
+          preferences: preferences.value,
+          nowMs: now.epochMilliseconds,
+        });
       let alertedRows: ReadonlyArray<RelayAgentActivityAggregateRow> = [];
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForRows> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
@@ -280,7 +290,7 @@ const make = Effect.gen(function* () {
               allowedEnvironments.add(environmentId);
             }
           }
-          const delivery = androidAlertDelivery({
+          const delivery = activityAlertDelivery({
             previousAggregate,
             nextAggregate: aggregate,
             allowedEnvironments,
@@ -298,7 +308,7 @@ const make = Effect.gen(function* () {
         ) {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
           if (alert && aggregate) {
-            alertedRows = [androidAlertRow(state)];
+            alertedRows = [alertHistoryRow(state)];
           }
         }
       }
