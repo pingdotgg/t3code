@@ -1480,7 +1480,7 @@
   "84629ebbe25ce4a5": ["Informacje zwrotne agentów · ", ["label"]],
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Szybki checkout worktree",
-  "067782c1b7be5387": "W systemach Windows i Linux przygotowuje worktree nowego wątku podczas pisania. Jeśli nie wyślesz wiadomości, zostanie usunięty po pięciu minutach. Na Macu klonuje nowe worktree z checkoutu w pamięci podręcznej, usuwanego po wyłączeniu tej opcji.",
+  "b326fc50a43eff79": "W systemach Windows i Linux T3 przygotowuje worktree podczas pisania i usuwa je po pięciu minutach, jeśli nie wyślesz wiadomości. W systemach macOS (APFS) i Windows (ReFS) T3 może sklonować checkout z pamięci podręcznej na tym samym woluminie. Wyłączenie tej opcji czyści tę pamięć.",
   "5d4bc25be26e6736": "Usuwaj stare wywołania narzędzi",
   "770555c758a61386": "Trwale usuwa wywołania narzędzi i rozumowanie, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni, oraz długie dane wejściowe i wyjściowe narzędzi sprzed kompaktowania po 2 dniach. Wiadomości i odpowiedzi pozostają. Działa tylko wtedy, gdy baza danych przekracza 1 GiB.",
   "bfe8496c33b2169d": "Kompaktowanie w tle",

@@ -1480,7 +1480,7 @@
   "84629ebbe25ce4a5": ["Feedback dos agentes · ", ["label"]],
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Checkout rápido de worktree",
-  "067782c1b7be5387": "No Windows e no Linux, prepara o worktree de uma nova thread enquanto você digita. Se você não enviar, ele é excluído após cinco minutos. No Mac, clona novos worktrees a partir de um checkout em cache, excluído quando você desativa esta opção.",
+  "b326fc50a43eff79": "No Windows e no Linux, o T3 prepara um worktree enquanto você digita e o exclui após cinco minutos se você não enviar a mensagem. No macOS (APFS) e no Windows (ReFS), o T3 pode clonar um checkout armazenado em cache no mesmo volume. Desativar esta opção limpa esse cache.",
   "5d4bc25be26e6736": "Excluir chamadas de ferramenta antigas",
   "770555c758a61386": "Exclui permanentemente chamadas de ferramenta e raciocínio quando um subagente fica 2 dias inativo ou outra thread fica 30 dias, e as entradas e saídas longas de ferramentas anteriores a uma compactação após 2 dias. Mensagens e respostas permanecem. Só é executado quando o banco de dados passa de 1 GiB.",
   "bfe8496c33b2169d": "Compactação em segundo plano",

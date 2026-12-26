@@ -204,7 +204,7 @@ export interface CreateWorktreeOptions {
   /** Null or omitted defers to the checkout's t3.json. */
   readonly submodules?: WorktreeSubmodules | null;
   readonly worktreesDirectory?: string;
-  /** Clone the checkout from the macOS worktree checkout cache. */
+  /** Clone from the worktree checkout cache when the server volume supports it. */
   readonly fastCheckout?: boolean;
   /** From `prepareWorktreeCheckout`; its scope must stay open until the worktree exists. */
   readonly preparedCheckout?: PreparedCheckout | undefined;
@@ -573,7 +573,7 @@ export class GitVcsDriver extends Context.Service<
       worktreePath: string,
       options?: Pick<CreateWorktreeOptions, "progress" | "submodules">,
     ) => Effect.Effect<void>;
-    /** Deletes the macOS worktree checkout cache in the background. */
+    /** Deletes the worktree checkout cache in the background. */
     readonly clearWorktreeCheckoutCache: Effect.Effect<void>;
     /** Force-updates local `branch` to the primary remote's `ref`. */
     readonly fetchRefIntoBranch: (

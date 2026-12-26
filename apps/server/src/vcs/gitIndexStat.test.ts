@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 
@@ -18,6 +19,7 @@ import {
 } from "./gitIndexStat.ts";
 
 const BOM_FILENAME = "\uFEFFnotes.txt";
+const windows = HostProcess.Platform.defaultValue() === "win32";
 
 const git = (cwd: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) =>
   NodeChildProcess.execFileSync("git", args, {
@@ -41,8 +43,10 @@ const makeCopiedCheckout = Effect.acquireRelease(
     NodeFS.writeFileSync(NodePath.join(repo, BOM_FILENAME), "notes\n");
     NodeFS.writeFileSync(NodePath.join(repo, "nested", "b.txt"), "beta\n");
     NodeFS.writeFileSync(NodePath.join(repo, "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
-    NodeFS.symlinkSync("a.txt", NodePath.join(repo, "link"));
+    if (windows) NodeFS.writeFileSync(NodePath.join(repo, "link"), "a.txt");
+    else NodeFS.symlinkSync("a.txt", NodePath.join(repo, "link"));
     git(repo, ["add", "."]);
+    if (windows) git(repo, ["update-index", "--chmod=+x", "run.sh"]);
     git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
     const tree = git(repo, ["rev-parse", "HEAD^{tree}"]).trim();
     const source = NodePath.join(root, "source");
@@ -64,7 +68,8 @@ const makeCopiedCheckout = Effect.acquireRelease(
       env,
     );
     const copy = NodePath.join(root, "copy");
-    NodeChildProcess.execFileSync("cp", ["-a", source, copy]);
+    if (windows) NodeFS.cpSync(source, copy, { recursive: true });
+    else NodeChildProcess.execFileSync("cp", ["-a", source, copy]);
     // Setup ran the filter itself; only reads after this point count.
     NodeFS.rmSync(NodePath.join(root, "clean-runs"), { force: true });
     return { root, repo, source, sourceIndex, copy };
@@ -75,14 +80,16 @@ const makeCopiedCheckout = Effect.acquireRelease(
 const statAll = (root: string, paths: ReadonlyArray<string>) =>
   paths.map((entryPath) => {
     try {
-      return indexEntryStat(NodeFS.lstatSync(NodePath.join(root, entryPath), { bigint: true }));
+      return indexEntryStat(
+        NodeFS.lstatSync(NodePath.join(root, entryPath), { bigint: true }),
+        windows,
+      );
     } catch {
       return undefined;
     }
   });
 
-// The feature is macOS-only; the fixtures need symlinks.
-describe.skipIf(!symlinksSupported)("restatIndex", () => {
+describe.skipIf(!windows && !symlinksSupported)("restatIndex", () => {
   it.effect("makes Git trust copied files without reading them", () =>
     Effect.gen(function* () {
       const { root, repo, sourceIndex, copy } = yield* makeCopiedCheckout;
@@ -98,7 +105,7 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
         BOM_FILENAME,
       ]);
 
-      const restated = restatIndex(parsed!, statAll(copy, paths), { verify: true });
+      const restated = restatIndex(parsed!, statAll(copy, paths), { verify: true, windows });
       assert.isNotNull(restated);
       const copyIndex = NodePath.join(root, "copy.index");
       NodeFS.writeFileSync(copyIndex, restated!);
@@ -120,8 +127,24 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
       const paths = parsed.entries.map((entry) => entry.path);
       NodeFS.writeFileSync(NodePath.join(copy, "a.txt"), "ALPHA\n");
-      assert.isNull(restatIndex(parsed, statAll(copy, paths), { verify: true }));
-      assert.isNotNull(restatIndex(parsed, statAll(copy, paths), { verify: false }));
+      assert.isNull(restatIndex(parsed, statAll(copy, paths), { verify: true, windows }));
+      assert.isNotNull(restatIndex(parsed, statAll(copy, paths), { verify: false, windows }));
+    }),
+  );
+
+  it.effect("distinguishes ReFS file IDs that differ only above bit 32", () =>
+    Effect.gen(function* () {
+      const { sourceIndex, copy } = yield* makeCopiedCheckout;
+      const parsed = parseIndex(NodeFS.readFileSync(sourceIndex))!;
+      const stats = parsed.entries.map(({ path }, index) => {
+        const stat = NodeFS.lstatSync(NodePath.join(copy, path), { bigint: true });
+        return indexEntryStat({ ...stat, ino: 1n + (BigInt(index) << 32n) }, true);
+      });
+      const two = { ...parsed, entries: parsed.entries.slice(0, 2) };
+      const options = { verify: true, windows: true };
+      assert.isNotNull(restatIndex(two, stats, options));
+      stats[1] = { ...stats[1]!, ino: stats[0]!.ino };
+      assert.isNull(restatIndex(two, stats, options));
     }),
   );
 });

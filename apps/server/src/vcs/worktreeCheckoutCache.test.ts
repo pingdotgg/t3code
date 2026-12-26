@@ -13,12 +13,14 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
+import { cloneRefsCheckout, supportsRefsCloning } from "./windowsCheckoutCloner.ts";
 import { makeWorktreeCheckoutCache, type PreparedCheckout } from "./worktreeCheckoutCache.ts";
 
 // Tests close their own scope first, so background cache builds finish before the temp folder goes.
@@ -26,9 +28,18 @@ const layerTest = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-worktree-checkout-cache-test-",
 }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-// macOS clones for real; elsewhere `cp -a` stands in, keeping mtimes like a clone does.
+const windows = HostProcess.Platform.defaultValue() === "win32";
+
+// Exercise the Windows copy path even on NTFS CI, where CopyFile preserves times but can't share blocks.
 const testCloner = Effect.gen(function* () {
   const native = yield* CheckoutCloner.CheckoutCloner.pipe(Effect.provide(CheckoutCloner.layer));
+  if (windows && !native) {
+    return (source: string, destination: string) =>
+      Effect.tryPromise({
+        try: () => cloneRefsCheckout(source, destination),
+        catch: (cause) => new CheckoutCloner.CheckoutCloneError({ source, destination, cause }),
+      });
+  }
   return (
     native ??
     ((source: string, destination: string) =>
@@ -55,6 +66,7 @@ const setup = Effect.gen(function* () {
   sh(repo, ["init", "-q", "-b", "main"]);
   sh(repo, ["config", "user.name", "Test"]);
   sh(repo, ["config", "user.email", "test@test.com"]);
+  if (windows) sh(repo, ["config", "core.longpaths", "true"]);
   sh(repo, ["config", "filter.probe.smudge", "cat"]);
   sh(repo, ["config", "filter.probe.clean", "cat"]);
   NodeFS.writeFileSync(
@@ -65,14 +77,33 @@ const setup = Effect.gen(function* () {
   NodeFS.writeFileSync(NodePath.join(repo, "run.bat"), "echo hi\r\n");
   NodeFS.mkdirSync(NodePath.join(repo, "src"));
   NodeFS.writeFileSync(NodePath.join(repo, "src", "tool.sh"), "#!/bin/sh\n", { mode: 0o755 });
-  NodeFS.symlinkSync("README.md", NodePath.join(repo, "readme-link"));
+  if (windows) {
+    sh(repo, ["config", "core.symlinks", "false"]);
+    NodeFS.writeFileSync(NodePath.join(repo, "readme-link"), "README.md");
+  } else {
+    NodeFS.symlinkSync("README.md", NodePath.join(repo, "readme-link"));
+  }
   sh(repo, ["add", "."]);
+  if (windows) {
+    const target = sh(repo, ["rev-parse", ":readme-link"]);
+    sh(repo, ["update-index", "--cacheinfo", `120000,${target},readme-link`]);
+    sh(repo, ["update-index", "--chmod=+x", "src/tool.sh"]);
+  }
   sh(repo, ["commit", "-qm", "initial"]);
 
   const spawned: Array<ReadonlyArray<string>> = [];
+  const firstBuild = yield* Deferred.make<string>();
   const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
   const spawner = ChildProcessSpawner.make((command) => {
-    if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
+    if (ChildProcess.isStandardCommand(command)) {
+      const args = command.args.map(String);
+      spawned.push(args);
+      if (args.includes("read-tree") && args.includes("--reset")) {
+        return Deferred.succeed(firstBuild, String(command.options.cwd)).pipe(
+          Effect.andThen(delegate.spawn(command)),
+        );
+      }
+    }
     return delegate.spawn(command);
   });
   const cloner = yield* testCloner;
@@ -120,6 +151,9 @@ const setup = Effect.gen(function* () {
   return {
     root,
     repo,
+    driver,
+    provide,
+    firstBuild,
     create,
     prepare: provide(driver.prepareWorktreeCheckout(repo, "main")),
     cloneHooks,
@@ -152,13 +186,18 @@ const indexMatchesFiles = (worktreePath: string) => {
     const ino = Number(block.match(/ino: (\d+)/)![1]);
     const size = Number(block.match(/size: (\d+)/)![1]);
     const stat = NodeFS.lstatSync(NodePath.join(worktreePath, name), { bigint: true });
-    if (ino !== Number(stat.ino & 0xffff_ffffn) || size !== Number(stat.size)) return false;
+    if (ino !== (windows ? 0 : Number(stat.ino & 0xffff_ffffn)) || size !== Number(stat.size))
+      return false;
   }
   return true;
 };
 
-// The feature is macOS-only; the fixtures need symlinks.
-describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
+it("skips old Windows builds and network paths before opening the volume", async () => {
+  assert.isFalse(await supportsRefsCloning("C:\\nonexistent", "10.0.22631"));
+  assert.isFalse(await supportsRefsCloning("\\\\server.invalid\\share\\cache", "10.0.26100"));
+});
+
+describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () => {
   it.effect.each(["fast"])(
     "clones a cached checkout that matches what git worktree add writes (%s)",
     (branch) =>
@@ -177,6 +216,152 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
         NodeFS.writeFileSync(NodePath.join(fast, "README.md"), "changed\n");
         assert.equal(sh(stock, ["status", "--porcelain"]), "");
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.each([false, true])(
+    "adopts the early worktree and runs the hook once (warm cache %s)",
+    (warm) =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        if (warm) yield* fixture.build(yield* fixture.create("base", "main", false));
+        const log = NodePath.join(fixture.repo, ".git", "hook-log");
+        NodeFS.writeFileSync(
+          NodePath.join(fixture.repo, ".git", "hooks", "post-checkout"),
+          '#!/bin/sh\ngit branch --show-current >> "$(git rev-parse --git-common-dir)/hook-log"\n',
+          { mode: 0o755 },
+        );
+        const ready = yield* Deferred.make<void>();
+        const options = {
+          fastCheckout: true,
+          worktreesDirectory: NodePath.join(fixture.root, "trees"),
+        };
+        const input = { cwd: fixture.repo, refName: "main", path: null };
+        const early = yield* fixture
+          .provide(
+            fixture.driver.createWorktree(
+              { ...input, ahead: true },
+              {
+                ...options,
+                progress: { onWorktreeClaimed: () => Deferred.succeed(ready, undefined) },
+              },
+            ),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(ready);
+        assert.isFalse(NodeFS.existsSync(log));
+        const prepared = yield* fixture.prepare;
+        assert.isNull(yield* prepared);
+        const { worktree } = yield* fixture.provide(
+          fixture.driver.createWorktree({ ...input, newRefName: "topic" }, options),
+        );
+        yield* Fiber.join(early);
+        if (!warm) assert.equal(yield* Deferred.await(fixture.firstBuild), worktree.path);
+        assert.equal(fixture.cloneHooks.count, warm ? 1 : 0);
+        assert.equal(NodeFS.readFileSync(log, "utf8").trim(), "topic");
+        assert.equal(sh(worktree.path, ["status", "--porcelain", "--branch"]), "## topic");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!windows)("stops a cold cache build before removing its worktree", () =>
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const running = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const held = ChildProcessSpawner.make((command) => {
+        if (
+          ChildProcess.isStandardCommand(command) &&
+          command.args.map(String).includes("--reset")
+        ) {
+          return Deferred.succeed(running, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.ensuring(Deferred.succeed(stopped, undefined)),
+          );
+        }
+        return delegate.spawn(command);
+      });
+      const fixture = yield* setup.pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, held),
+      );
+      const path = yield* fixture.create("cold");
+      yield* Deferred.await(running);
+      yield* fixture.provide(
+        fixture.driver.removeWorktree({ cwd: fixture.repo, path, force: true }),
+      );
+      assert.isTrue(yield* Deferred.isDone(stopped));
+      assert.isFalse(NodeFS.existsSync(path));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!windows)("rejects native links before building a private checkout", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const stock = yield* fixture.create("base", "main", false);
+      sh(fixture.repo, ["config", "core.symlinks", "true"]);
+      yield* fixture.build(stock);
+      assert.isFalse(yield* Deferred.isDone(fixture.firstBuild));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!windows)("matches the driver's ordinary checkout beyond Windows MAX_PATH", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const directory = NodePath.join("a".repeat(120), "b".repeat(120));
+      NodeFS.mkdirSync(NodePath.join(fixture.repo, directory), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(fixture.repo, directory, "long-path.txt"), "data");
+      sh(fixture.repo, ["add", "."]);
+      sh(fixture.repo, ["commit", "-qm", "long path"]);
+      // The driver enables long paths for its own Git invocations, even with this setting off.
+      sh(fixture.repo, ["config", "core.longpaths", "false"]);
+      const stock = yield* fixture.create("stock", "main", false);
+      yield* fixture.build(stock);
+      const fast = yield* fixture.create("clone");
+      assert.isTrue(fixture.checkedOutWithGit("stock"));
+      assert.isFalse(fixture.checkedOutWithGit("clone"));
+      assert.deepStrictEqual(snapshot(fast), snapshot(stock));
+      assert.equal(sh(fast, ["-c", "core.longpaths=true", "status", "--porcelain"]), "");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.live.skipIf(!windows)("retries a busy checkout rename and rolls back a persistent lock", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let busy = 0;
+      let denied = 0;
+      const fixture = yield* setup.pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          rename: (from, to) =>
+            Effect.suspend(() => {
+              if (NodePath.basename(from) === "files") {
+                const target = NodePath.basename(to);
+                if (target === "locked") denied++;
+                if (target === "locked" || (target === "retry" && busy++ === 0)) {
+                  return Effect.fail(
+                    PlatformError.systemError({
+                      _tag: target === "locked" ? "PermissionDenied" : "Busy",
+                      module: "FileSystem",
+                      method: "rename",
+                      pathOrDescriptor: from,
+                    }),
+                  );
+                }
+              }
+              return fs.rename(from, to);
+            }),
+        }),
+      );
+      const stock = yield* fixture.create("stock", "main", false);
+      yield* fixture.build(stock);
+      const retried = yield* fixture.create("retry");
+      assert.equal(busy, 2);
+      assert.isFalse(fixture.checkedOutWithGit("retry"));
+      assert.deepStrictEqual(snapshot(retried), snapshot(stock));
+      const fallback = yield* fixture.create("locked");
+      assert.equal(denied, 4);
+      assert.isTrue(fixture.checkedOutWithGit("locked"));
+      assert.deepStrictEqual(snapshot(fallback), snapshot(stock));
+      assert.equal(sh(fallback, ["status", "--porcelain", "--branch"]), "## locked");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect.each(["with", "without"])(
