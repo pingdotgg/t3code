@@ -937,6 +937,9 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         subagentStatuses: ["idle", "pending", "running", "waiting"],
       })
       .pipe(Effect.withTracer(byId.tracer));
+    yield* store
+      .getThreadRecords(threadId, ["subagents"], { subagentRunIds: [found.runs[0]!.id] })
+      .pipe(Effect.withTracer(byId.tracer));
     for (const [table, index] of [
       ...[
         "runs",
@@ -949,6 +952,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       ].map((name) => [name, `sqlite_autoindex_orchestration_v2_projection_${name}_1`] as const),
       ["subagents", "orchestration_v2_projection_subagents_child_thread_idx"],
       ["subagents", "orchestration_v2_projection_subagents_settled_idx (thread_id=? AND status=?)"],
+      ["subagents", "orchestration_v2_projection_subagents_settled_idx (thread_id=?)"],
       ["turn_items", "orchestration_v2_projection_turn_items_node_ordinal_idx"],
     ] as const) {
       const plans = yield* Effect.forEach(
@@ -4838,6 +4842,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const itemId = TurnItemId.make(`item:${key}`);
       const nodeId = NodeId.make(`node:${key}`);
       const providerTurnId = ProviderTurnId.make(`provider-turn:${key}`);
+      const storedItem = sql`
+        SELECT provider_turn_id, node_id, status FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${itemId}
+      `;
 
       const parsedPayloads = yield* Effect.acquireUseRelease(
         Effect.sync(() => vi.spyOn(JSON, "parse")),
@@ -4878,6 +4886,31 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               occurredAt: updatedAt,
               payload: { ...item.payload, providerTurnId, updatedAt },
             });
+            assert.deepStrictEqual(yield* storedItem, [
+              { provider_turn_id: providerTurnId, node_id: null, status: "running" },
+            ]);
+            // Settling keeps the item's IDs, except for a node that arrives late.
+            for (const [step, lateNodeId] of [
+              ["settled", null],
+              ["late-node", nodeId],
+            ] as const) {
+              yield* store.apply({
+                ...item,
+                id: EventId.make(`event:${key}:${step}`),
+                occurredAt: updatedAt,
+                payload: {
+                  ...item.payload,
+                  providerTurnId,
+                  nodeId: lateNodeId,
+                  status: "completed",
+                  completedAt: updatedAt,
+                  updatedAt,
+                },
+              });
+              assert.deepStrictEqual(yield* storedItem, [
+                { provider_turn_id: providerTurnId, node_id: lateNodeId, status: "completed" },
+              ]);
+            }
             return parse.mock.calls
               .filter(([json]) => typeof json === "string" && json.includes(text))
               .map(([json]) => (JSON.parse(json) as { readonly id: string }).id);
@@ -4901,10 +4934,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       assert.deepStrictEqual(
         yield* sql`
-          SELECT updated_at, provider_turn_id FROM orchestration_v2_projection_turn_items
+          SELECT updated_at FROM orchestration_v2_projection_turn_items
           WHERE turn_item_id = ${itemId}
         `,
-        [{ updated_at: DateTime.formatIso(updatedAt), provider_turn_id: providerTurnId }],
+        [{ updated_at: DateTime.formatIso(updatedAt) }],
       );
     }),
   );
@@ -14815,9 +14848,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .join("\n");
         assert.include(awarenessPlan, "orchestration_v2_projection_threads_active_shell_idx");
         assert.lengthOf(
-          awarenessPlan.match(/orchestration_v2_projection_messages_latest_user_idx/g) ?? [],
+          awarenessPlan.match(/orchestration_v2_projection_messages_latest_authored_idx/g) ?? [],
           1,
         );
+        assert.notInclude(awarenessPlan, "orchestration_v2_projection_messages_latest_user_idx");
         const awarenessBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
           `EXPLAIN ${awarenessQuery}`,
         );
@@ -14844,6 +14878,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .map((row) => row.detail)
           .join("\n");
         assert.include(unsettledPlan, "orchestration_v2_projection_threads_active_shell_idx");
+        assert.include(unsettledPlan, "orchestration_v2_projection_messages_latest_user_idx");
+        assert.include(unsettledPlan, "orchestration_v2_projection_messages_latest_authored_idx");
         const unsettledBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
           `EXPLAIN ${unsettledQuery}`,
         );
