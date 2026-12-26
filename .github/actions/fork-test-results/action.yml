@@ -1,0 +1,48 @@
+name: Fork test results
+description: Saves test results on main pushes and restores them for fork pull requests.
+inputs:
+  mode:
+    description: 'Action mode: "restore" before tests, or "save" after tests.'
+    required: true
+  suite:
+    description: Cache key label for the job and shard (for example, server-1).
+    required: true
+runs:
+  using: composite
+  steps:
+    # Fork PRs do not get shared cache credentials, so they would otherwise run every test.
+    # Vite+ validates inputs before reusing an entry, so tests affected by the PR still run.
+    # Same-repo PRs skip this step and read the fresher shared cache.
+    - name: Restore test results from main
+      if: >-
+        inputs.mode == 'restore' && github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name != github.repository
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.vite/task-cache
+        key: test-results-v1-${{ inputs.suite }}-${{ runner.os }}-${{ runner.arch }}-latest
+        restore-keys: test-results-v1-${{ inputs.suite }}-${{ runner.os }}-${{ runner.arch }}-
+
+    # Save at most once per hour: main merges often, and the GitHub Actions cache limit is 25 GB.
+    # Pushes to main never restore this cache, so each entry holds one run and stays bounded.
+    - name: Resolve save key
+      id: save
+      if: inputs.mode == 'save' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      shell: bash
+      run: echo "hour=$(date -u +%Y%m%d%H)" >> "$GITHUB_OUTPUT"
+
+    - name: Check for this hour's save
+      id: saved
+      if: inputs.mode == 'save' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.vite/task-cache
+        key: test-results-v1-${{ inputs.suite }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.save.outputs.hour }}
+        lookup-only: true
+
+    - name: Save test results
+      if: inputs.mode == 'save' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.saved.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: node_modules/.vite/task-cache
+        key: ${{ steps.saved.outputs.cache-primary-key }}
