@@ -7106,6 +7106,38 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       result:
         "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down",
     },
+    {
+      name: "429 long context credits error is not a limit",
+      status: 429,
+      cooldown: "",
+      seconds: 0,
+      proxy: false,
+      sdkResetSeconds: 3600,
+      result:
+        "API Error: Request rejected (429) · Usage credits are required for long context requests. (retry after 2s)",
+    },
+    {
+      name: "429 credits-only model is not a limit",
+      status: 429,
+      cooldown: "",
+      seconds: 0,
+      proxy: false,
+      sdkResetSeconds: 3600,
+      apiError: "model_requires_usage_credits",
+      result: "Fable 5.2 requires usage credits. Switch to another model to continue.",
+    },
+    {
+      name: "429 credits frame keeps an earlier limit",
+      status: 429,
+      cooldown: "",
+      seconds: 3600,
+      proxy: true,
+      modelScoped: false,
+      sdkResetSeconds: 3600,
+      creditsFrame: true,
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later.",
+    },
   ])("recovers wrapped & direct gateway limits: $name", (row) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
@@ -7131,13 +7163,25 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               }),
             ]
           : []),
+        ...("creditsFrame" in row
+          ? [
+              F.rateLimit({
+                status: "rejected",
+                rateLimitType: "five_hour",
+                errorCode: "credits_required",
+              }),
+            ]
+          : []),
         F.assistantError(row.proxy ? "rate_limit" : "server_error", { text: resultText }),
-        F.result({
-          result: resultText,
-          terminalReason: "api_error",
-          isError: true,
-          apiErrorStatus: row.status,
-        }),
+        {
+          ...F.result({
+            result: resultText,
+            terminalReason: "api_error",
+            isError: true,
+            apiErrorStatus: row.status,
+          }),
+          ...("apiError" in row ? { api_error: row.apiError } : {}),
+        },
       ]);
       const terminal = yield* h.awaitTerminal(1);
       assert.equal(terminal.status, "failed");
