@@ -1102,6 +1102,36 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("clears scopes when a removed submodule and an unlisted gitlink are left behind", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, fs, repo, command, addThread } = yield* checkpointCleanupFixture();
+        const source = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-submodule-" });
+        yield* command(source, ["clone", "--no-hardlinks", repo, "."]);
+        for (const name of ["kept", "removed"])
+          yield* command(repo, [
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            source,
+            name,
+          ]);
+        yield* command(repo, ["commit", "-m", "add submodules"]);
+        yield* command(repo, ["rm", "removed"]);
+        yield* command(repo, ["clone", "--no-hardlinks", source, "unlisted"]);
+        yield* command(repo, ["add", "unlisted"]);
+        const [, ref] = yield* addThread("deleted", { deleted: true });
+        yield* command(`${repo}/kept`, ["update-ref", ref!, "HEAD"]);
+        yield* sql`UPDATE orchestration_v2_projection_checkpoint_scopes
+          SET payload_json = ${JSON.stringify({ cwd: repo })}`;
+        yield* service.runNow;
+        expect((yield* command(`${repo}/kept`, ["for-each-ref", "refs/t3/"])).stdout).toBe("");
+        expect(yield* sql`SELECT 1 FROM orchestration_v2_projection_checkpoint_scopes`).toEqual([]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("removes only deleted threads' refs in nested submodules", () =>
     runCleanupTest(
       Effect.gen(function* () {
