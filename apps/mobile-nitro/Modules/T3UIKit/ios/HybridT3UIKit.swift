@@ -1303,6 +1303,20 @@ final class ComposeTab: UIView, UITabBarDelegate {
     NSLayoutConstraint.activate([leading, trailing, bottom])
   }
 
+  /// The selected tab's root list on a compact phone. Hosting the bar there lets a pushed screen
+  /// cover it and a back swipe uncover it with the list, like apps/mobile's WorkspaceRootScreen dock.
+  private func compactRootListView(in controller: UITabBarController) -> UIView? {
+    guard let selected = controller.selectedViewController else { return nil }
+    let nav: UINavigationController?
+    if let split = Self.firstSplitViewController(in: selected) {
+      guard split.isCollapsed else { return nil }
+      nav = split.viewController(for: .compact) as? UINavigationController
+    } else {
+      nav = Self.firstNavigationController(in: selected)
+    }
+    return nav?.viewControllers.first?.viewIfLoaded
+  }
+
   private func isActiveSplitSidebarHidden(in controller: UITabBarController) -> Bool {
     guard let selected = controller.selectedViewController,
       let split = Self.firstSplitViewController(in: selected),
@@ -1319,10 +1333,15 @@ final class ComposeTab: UIView, UITabBarDelegate {
     appliedRail = rail
     let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
     let column = sidebarPlacement == nil ? nil : sidebarColumnView(in: controller)
-    attach(to: column ?? controller.view)
-    // Inside the sidebar column the bar leaves with the sidebar; only the window-level bar fades.
+    let rootList = rail || column != nil ? nil : compactRootListView(in: controller)
+    attach(to: column ?? rootList ?? controller.view)
+    // The screen mounts its content after the bar attaches; keep the bar above it.
+    superview?.bringSubviewToFront(self)
+    // In a column or on the root list the bar leaves with its host; only the window-level bar fades.
     let hidden =
-      rail || (column == nil && (Self.pushed || isActiveSplitSidebarHidden(in: controller)))
+      rail
+      || (column == nil && rootList == nil
+        && (Self.pushed || isActiveSplitSidebarHidden(in: controller)))
     if #available(iOS 18.0, *) {
       if controller.isTabBarHidden != !rail {
         controller.setTabBarHidden(!rail, animated: false)
