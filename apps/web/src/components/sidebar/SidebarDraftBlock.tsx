@@ -54,9 +54,12 @@ function draftProjectLine(layout: SidebarRowLayout) {
 
 /**
  * As tall as a thread card with something for every item on the layout, but never shorter than the
- * draft's own lines.
+ * draft's own lines. A one-line draft fits that line unless the layout keeps every card one height.
  */
 function draftCardHeightRem(layout: SidebarRowLayout): number {
+  const oneLine = draftProjectLine(layout) === null;
+  const ownHeight = (oneLine ? 36 : 60) / 16;
+  if (oneLine && layout.keepLines.length === 0) return ownHeight;
   const titleLine =
     (["top", "middle", "bottom"] as const).find((line) =>
       layout[line].some((token) => token.id === "title"),
@@ -76,7 +79,7 @@ function draftCardHeightRem(layout: SidebarRowLayout): number {
     titleLine,
     reservesWrappedTitle: titleWraps && (titleLine === "top" || layout.keepLines.length > 0),
   });
-  return Math.max(threadCardHeight, (draftProjectLine(layout) === null ? 36 : 60) / 16);
+  return Math.max(threadCardHeight, ownHeight);
 }
 
 const EMPTY_COMPOSER_PARTS = {
