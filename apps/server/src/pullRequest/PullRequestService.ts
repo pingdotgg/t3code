@@ -1255,8 +1255,12 @@ const make = Effect.gen(function* () {
       return Effect.cached(
         readScope().pipe(Effect.tapCause(() => Effect.sync(() => shared.scopes.delete(key)))),
       ).pipe(
-        Effect.tap((cached) => Effect.sync(() => shared.scopes.set(key, cached))),
-        Effect.flatten,
+        Effect.flatMap((cached) => {
+          const winner = shared.scopes.get(key);
+          if (winner !== undefined) return winner;
+          shared.scopes.set(key, cached);
+          return cached;
+        }),
       );
     });
     return scope.pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
