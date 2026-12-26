@@ -7,6 +7,7 @@ import {
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
+  guestShareAccess,
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts/guestShare";
@@ -35,6 +36,7 @@ export const GUEST_FAILURE = {
   used: "This guest link was already used.",
   busy: "Wait for the owner to answer your earlier messages.",
   filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
+  readOnly: "This link lets you watch the thread, not send messages.",
 } as const;
 
 const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>
@@ -122,6 +124,7 @@ export function decideGuestShareCommand(input: {
       }
       return withShare({
         id: command.shareId,
+        ...(command.access === undefined ? {} : { access: command.access }),
         host: command.host,
         createdAt: DateTime.formatIso(now),
         expiresAt: command.expiresAt,
@@ -155,6 +158,7 @@ export function decideGuestShareCommand(input: {
       ) {
         return Result.fail(GUEST_FAILURE.inactive);
       }
+      if (guestShareAccess(share) === "view") return Result.fail(GUEST_FAILURE.readOnly);
       if (
         share.messages.filter((message) => message.status === "pending").length >=
         GUEST_PENDING_MESSAGE_LIMIT
