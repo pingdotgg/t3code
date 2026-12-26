@@ -6992,6 +6992,8 @@
   "f38cfff76578bff1": "Trouver mes projets",
   "1c90379ba4454864": "Afficher aussi mes statistiques d’utilisation de ces agents, ce qui peut lire leur connexion pour vérifier les limites",
   "2b05cda909713662": ["Recherche de projets dans votre historique ", { "i": 1, "v": "v" }, "…"],
+  "65e568c7617ad4b5": "Aucun projet trouvé",
+  "f3598a3dcd26f4ff": "Votre dossier personnel lui-même et les dossiers de Downloads ne sont listés qu’une fois ajoutés comme projets.",
   "987ff891b1715764": ["Depuis votre historique ", { "i": 1, "v": "v" }],
   "0070a15f6b693068": "Utilisez T3 Code sur votre téléphone",
   "37c66042ce1906da": "Scannez avec votre téléphone pour obtenir l’app.",

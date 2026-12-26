@@ -6706,6 +6706,8 @@
   "f38cfff76578bff1": "Hitta mina projekt",
   "1c90379ba4454864": "Visa även min användningsstatistik från dessa agenter, vilket kan läsa deras inloggning för att kontrollera gränser",
   "2b05cda909713662": ["Letar efter projekt i din ", { "i": 1, "v": "v" }, "-historik…"],
+  "65e568c7617ad4b5": "Inga projekt hittades",
+  "f3598a3dcd26f4ff": "Själva hemmappen och mappar i Downloads visas först när du har lagt till dem som projekt.",
   "987ff891b1715764": ["Från din ", { "i": 1, "v": "v" }, "-historik"],
   "0070a15f6b693068": "Använd T3 Code på telefonen",
   "37c66042ce1906da": "Skanna med telefonen för att skaffa appen.",

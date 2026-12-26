@@ -6443,6 +6443,8 @@
   "f38cfff76578bff1": "Find my projects",
   "1c90379ba4454864": "Also show my usage stats from these agents, which can read their sign-in to check limits",
   "2b05cda909713662": ["Looking for projects in your ", { "i": 1, "v": "v" }, " history…"],
+  "65e568c7617ad4b5": "No projects found",
+  "f3598a3dcd26f4ff": "Your home folder itself and folders in Downloads are listed only after you add them as projects.",
   "987ff891b1715764": ["From your ", { "i": 1, "v": "v" }, " history"],
   "0070a15f6b693068": "Use T3 Code on your phone",
   "37c66042ce1906da": "Scan with your phone to get the app.",

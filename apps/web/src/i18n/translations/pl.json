@@ -7524,6 +7524,8 @@
   "f38cfff76578bff1": "Znajdź moje projekty",
   "1c90379ba4454864": "Pokaż też moje statystyki użycia z tych agentów, co może odczytać ich dane logowania w celu sprawdzenia limitów",
   "2b05cda909713662": ["Przeglądanie ", { "i": 1, "v": "v" }, " w poszukiwaniu projektów w Twojej historii…"],
+  "65e568c7617ad4b5": "Nie znaleziono projektów",
+  "f3598a3dcd26f4ff": "Sam katalog domowy i foldery w Downloads pojawiają się na liście dopiero po dodaniu ich jako projekty.",
   "987ff891b1715764": ["Z Twojej historii ", { "i": 1, "v": "v" }, " "],
   "0070a15f6b693068": "Korzystaj z T3 Code na telefonie",
   "37c66042ce1906da": "Zeskanuj telefonem, aby pobrać aplikację.",

@@ -7143,6 +7143,8 @@
   "f38cfff76578bff1": "Meine Projekte finden",
   "1c90379ba4454864": "Auch meine Nutzungsstatistiken dieser Agents anzeigen, wofür ihre Anmeldung gelesen werden kann, um Limits abzufragen",
   "2b05cda909713662": ["Suche nach Projekten in deinem ", { "i": 1, "v": "v" }, "-Verlauf…"],
+  "65e568c7617ad4b5": "Keine Projekte gefunden",
+  "f3598a3dcd26f4ff": "Dein Home-Ordner selbst und Ordner in Downloads werden erst aufgeführt, nachdem du sie als Projekte hinzugefügt hast.",
   "987ff891b1715764": ["Aus deinem ", { "i": 1, "v": "v" }, "-Verlauf"],
   "0070a15f6b693068": "T3 Code auf dem Smartphone nutzen",
   "37c66042ce1906da": "Scanne mit deinem Smartphone, um die App zu holen.",
