@@ -37,6 +37,7 @@ interface FakeCodexInput {
   requireArg?: string;
   forbidArg?: string;
   mcpServers?: ReadonlyArray<{ name: string; enabled: boolean }> | number;
+  mcpListOffline?: boolean;
   requiredCwd?: string;
   requireInstructions?: string;
   requireCanonicalOutputPath?: boolean;
@@ -49,6 +50,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireArg: input.requireArg ?? null,
     forbidArg: input.forbidArg ?? null,
     mcpServers: input.mcpServers ?? [],
+    mcpListOffline: input.mcpListOffline ?? null,
     requiredCwd: input.requiredCwd ?? null,
     requireInstructions: input.requireInstructions ?? null,
     requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
@@ -80,6 +82,8 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
               "}",
             ]),
         "if (isMcpList) {",
+        "  const offline = args.includes('mcp_oauth_credentials_store=\"disabled\"');",
+        "  if (check.mcpListOffline !== null && offline !== check.mcpListOffline) process.exit(1);",
         '  if (typeof check.mcpServers === "number") process.exit(check.mcpServers);',
         "  process.stdout.write(JSON.stringify(check.mcpServers));",
         "  process.exit(0);",
@@ -318,6 +322,30 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             })
             .pipe(Effect.flip);
           expect(error.detail).toContain("could not list its MCP servers");
+        }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "without OAuth probes", mcpListOffline: true },
+    { name: "after a CLI downgrade that rejects the option", mcpListOffline: false },
+  ])("lists MCP servers $name", ({ mcpListOffline }) =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ branch: "remove-default-shapes" }),
+        cliVersion: "0.176.0",
+        mcpListOffline,
+        mcpServers: [{ name: "augmenter", enabled: true }],
+        requireArg: 'exec --config mcp_servers={"augmenter"={enabled=false}}',
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration.generateBranchName({
+            cwd: process.cwd(),
+            message: "Remove default shapes from characters",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          });
+          expect(result.branch).toBe("remove-default-shapes");
         }),
     ),
   );
