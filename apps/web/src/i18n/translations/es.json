@@ -7805,7 +7805,7 @@
   "461ee89588d5a7df": "Coincidir palabra completa",
   "d4e4b2126eba7df0": "Usar expresión regular",
   "fdf7427f8ae3ab9f": ["Buscar en ", ["project"]],
-  "b22081731a91c44d": ["Más de ", ["results"], " resultados", " en ", ["files"], " ", ["fileCount", "plural", { "one": "archivo", "other": "archivos" }]],
+  "b22081731a91c44d": ["Más de ", ["results"], " resultados en ", ["files"], " ", ["fileCount", "plural", { "one": "archivo", "other": "archivos" }]],
   "3a11ba8042e776cd": [["results"], " ", ["resultCount", "plural", { "one": "resultado", "other": "resultados" }], " en ", ["files"], " ", ["fileCount", "plural", { "one": "archivo", "other": "archivos" }]],
   "3f7cc599f76d9a2b": "Comprobando el acceso a los archivos…",
   "1dba319be363366f": "No se encontraron resultados.",

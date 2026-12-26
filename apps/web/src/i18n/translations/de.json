@@ -8046,7 +8046,7 @@
   "461ee89588d5a7df": "Nur ganzes Wort",
   "d4e4b2126eba7df0": "Regulären Ausdruck verwenden",
   "fdf7427f8ae3ab9f": ["In ", ["project"], " suchen"],
-  "b22081731a91c44d": [["results"], "+ Ergebnisse", " in ", ["files"], " ", ["fileCount", "plural", { "one": "Datei", "other": "Dateien" }]],
+  "b22081731a91c44d": [["results"], "+ Ergebnisse in ", ["files"], " ", ["fileCount", "plural", { "one": "Datei", "other": "Dateien" }]],
   "3a11ba8042e776cd": [["results"], " ", ["resultCount", "plural", { "one": "Ergebnis", "other": "Ergebnisse" }], " in ", ["files"], " ", ["fileCount", "plural", { "one": "Datei", "other": "Dateien" }]],
   "3f7cc599f76d9a2b": "Dateizugriff wird geprüft…",
   "1dba319be363366f": "Keine Ergebnisse gefunden.",

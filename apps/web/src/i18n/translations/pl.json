@@ -8437,7 +8437,7 @@
   "461ee89588d5a7df": "Dopasuj całe słowo",
   "d4e4b2126eba7df0": "Użyj wyrażenia regularnego",
   "fdf7427f8ae3ab9f": ["Szukaj w ", ["project"]],
-  "b22081731a91c44d": [["results"], "+ wyników", " w ", ["files"], " ", ["fileCount", "plural", { "one": "pliku", "few": "plikach", "many": "plikach", "other": "pliku" }]],
+  "b22081731a91c44d": [["results"], "+ wyników w ", ["files"], " ", ["fileCount", "plural", { "one": "pliku", "few": "plikach", "many": "plikach", "other": "pliku" }]],
   "3a11ba8042e776cd": [["results"], " ", ["resultCount", "plural", { "one": "wynik", "few": "wyniki", "many": "wyników", "other": "wyniku" }], " w ", ["files"], " ", ["fileCount", "plural", { "one": "pliku", "few": "plikach", "many": "plikach", "other": "pliku" }]],
   "3f7cc599f76d9a2b": "Sprawdzanie dostępu do plików…",
   "1dba319be363366f": "Brak wyników.",
