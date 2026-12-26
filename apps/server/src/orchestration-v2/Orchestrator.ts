@@ -20135,6 +20135,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  const releaseDelayedStartsForUserAction = (command: OrchestrationV2ServerCommand) =>
+    (command.type === "message.dispatch" && command.createdBy === "user") ||
+    command.type === "queue.resume" ||
+    command.type === "queued-run.start" ||
+    command.type === "queued-message.promote-to-steer"
+      ? effectOutbox
+          .releaseDelayedStarts({ threadId: command.threadId })
+          .pipe(mapDispatchError(command))
+      : Effect.void;
+
   const replayCommandReceipt = Effect.fn("orchestrationV2.dispatch.replayReceipt")(function* (
     command: OrchestrationV2ServerCommand,
     receipt: CommandReceiptV2,
@@ -20168,6 +20178,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    yield* releaseDelayedStartsForUserAction(command);
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
@@ -20523,16 +20534,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
     }
-    if (
-      (command.type === "message.dispatch" && command.createdBy === "user") ||
-      command.type === "queue.resume" ||
-      command.type === "queued-run.start" ||
-      command.type === "queued-message.promote-to-steer"
-    ) {
-      yield* effectOutbox
-        .releaseDelayedStarts({ threadId: command.threadId })
-        .pipe(mapDispatchError(command));
-    }
+    yield* releaseDelayedStartsForUserAction(command);
     if (
       command.type === "queue.resume" ||
       command.type === "queued-run.start" ||
