@@ -4,7 +4,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
+import { EventId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -99,6 +100,25 @@ const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.realPath(
     yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-workspace-folders-" }),
+  );
+});
+
+it("keeps a tracked Windows repository once even when discovery uses different casing", () => {
+  const found = { path: "C:\\work\\Api", name: "Api", discovered: true };
+  const tracked = { path: "c:\\work\\api", name: "Backend" };
+  assert.deepEqual(WorkspaceFolders.mergeProjectFolders([found], [tracked]), [found]);
+
+  const others = Array.from({ length: PROJECT_TRACKED_FOLDERS_MAX }, (_, i) => ({
+    path: `C:\\work\\repo${i}`,
+    name: `repo${i}`,
+    discovered: true,
+  }));
+  assert.deepEqual(
+    WorkspaceFolders.mergeProjectFolders(
+      [...others, found],
+      [tracked, { ...found, discovered: false }],
+    ),
+    [...others.slice(0, -1), tracked],
   );
 });
 
@@ -521,6 +541,82 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       assert.deepEqual(
         found.map((folder) => folder.path),
         [path.join(workspaceRoot, "code")],
+      );
+    }),
+  );
+
+  it.effect("skips ignored packages and reads each .gitmodules once per discovery", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const root = path.join(tmp, "project");
+      const gitDir = path.join(tmp, "metadata");
+      for (const folder of [
+        ".git",
+        "apps/web/.git",
+        "packages/big/.git",
+        "packages/small/.git",
+        "vendor/a/.git",
+        "vendor/b",
+        "vendor/c",
+      ]) {
+        yield* fs.makeDirectory(path.join(root, folder), { recursive: true });
+      }
+      for (const entry of ["objects", "refs"]) {
+        yield* fs.makeDirectory(path.join(gitDir, entry), { recursive: true });
+      }
+      yield* fs.writeFileString(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+      const submodules = ["libs/one", "libs/two", "libs/three"];
+      for (const submodule of submodules) {
+        const checkout = path.join(root, submodule);
+        yield* fs.makeDirectory(checkout, { recursive: true });
+        yield* fs.writeFileString(path.join(checkout, ".git"), `gitdir: ${gitDir}\n`);
+      }
+      const gitmodules = path.join(root, ".gitmodules");
+      yield* fs.writeFileString(
+        gitmodules,
+        submodules
+          .map((submodule) => `[submodule "${submodule}"]\n\tpath = ${submodule}\n`)
+          .join(""),
+      );
+      // A link to a file, as agent repos keep for instructions, says nothing about ignored folders.
+      yield* fs.writeFileString(path.join(root, "AGENTS.md"), "");
+      yield* fs.symlink(path.join(root, "AGENTS.md"), path.join(root, "CLAUDE.md"));
+      yield* fs.writeFileString(
+        path.join(root, "t3.json"),
+        JSON.stringify({ ignoreRepositories: ["vendor", "packages/big"] }),
+      );
+      const vendor = path.join(root, "vendor");
+      const big = path.join(root, "packages", "big");
+      let ignoredProbes = 0;
+      let gitmodulesReads = 0;
+      const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) => {
+            if (
+              (isWithin(path, vendor, target) && target !== path.join(vendor, ".git")) ||
+              isWithin(path, big, target)
+            ) {
+              ignoredProbes += 1;
+            }
+            return fs.stat(target);
+          },
+          readFileString: (target, encoding) => {
+            if (target === gitmodules) gitmodulesReads += 1;
+            return fs.readFileString(target, encoding);
+          },
+        }),
+      );
+      assert.deepEqual(
+        found.map((folder) => folder.path),
+        [path.join(root, "apps", "web"), path.join(root, "packages", "small")],
+      );
+      assert.deepEqual(
+        { ignoredProbes, gitmodulesReads },
+        { ignoredProbes: 0, gitmodulesReads: 1 },
+        "discovery probed ignored packages or reread .gitmodules",
       );
     }),
   );

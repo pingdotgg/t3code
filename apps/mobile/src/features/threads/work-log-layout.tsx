@@ -20,8 +20,18 @@ export function WorkLogBlock({
   );
 }
 
-export function WorkLogRows({ children }: { children: ReactNode }) {
-  return <View className="gap-px">{children}</View>;
+export function WorkLogRows({
+  children,
+  onLayout,
+}: {
+  children: ReactNode;
+  onLayout?: ComponentProps<typeof View>["onLayout"];
+}) {
+  return (
+    <View className="gap-px" onLayout={onLayout}>
+      {children}
+    </View>
+  );
 }
 
 export function WorkLogIconSlot({ children }: { children: ReactNode }) {
@@ -61,14 +71,16 @@ export function WorkLogPressable({
 export function WorkLogLabel({
   children,
   tone = "default",
+  wrap = false,
 }: {
   children: ReactNode;
   tone?: "default" | "danger" | "warning";
+  wrap?: boolean;
 }) {
   return (
     <Text
       selectable={false}
-      numberOfLines={1}
+      numberOfLines={wrap ? 0 : 1}
       ellipsizeMode="tail"
       className={cn(
         "min-w-0 flex-1 text-sm text-foreground-muted",

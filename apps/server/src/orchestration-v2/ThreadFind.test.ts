@@ -2,21 +2,28 @@ import { assert, it, describe } from "@effect/vitest";
 import {
   EventId,
   MessageId,
+  NodeId,
   PlanId,
+  ProviderThreadId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadHistoryPage,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -25,6 +32,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Statement from "effect/sql/Statement";
 import * as Tracer from "effect/Tracer";
 
+import { extractedTextPath } from "../attachmentPaths.ts";
+import { createAttachmentId } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -207,6 +217,87 @@ const setup = Effect.gen(function* () {
   return yield* ProjectionStore.ProjectionStoreV2;
 });
 
+const sourceId = ThreadId.make("thread:find-source");
+const sourceRuns = ["completed", "held", "started", "steered", "stopped"] as const;
+type SourceRun = (typeof sourceRuns)[number];
+const sourceRunId = (name: SourceRun) => RunId.make(`run:source:${name}`);
+const sourceRun = (name: SourceRun, status: OrchestrationV2Run["status"]) => {
+  const event = run(sourceId, sourceRunId(name), sourceRuns.indexOf(name) + 1, status);
+  return name === "held" ? { ...event, payload: { ...event.payload, startedAt: null } } : event;
+};
+const sourceItem = (name: SourceRun, part: string, ordinal: number) => ({
+  ...item(`${name}:${part}`, ordinal, "needle", "assistant_message", sourceId),
+  runId: sourceRunId(name),
+});
+
+/** A fork of a thread whose runs were held, cancelled, steered and stopped. */
+const seedForkedHistory = Effect.gen(function* () {
+  const attempt = (
+    name: SourceRun,
+    status: OrchestrationV2RunAttempt["status"],
+  ): OrchestrationV2DomainEvent => ({
+    id: EventId.make(`attempt:${name}`),
+    threadId: sourceId,
+    occurredAt: at(1),
+    type: "run-attempt.created",
+    payload: {
+      id: RunAttemptId.make(`attempt:${name}`),
+      runId: sourceRunId(name),
+      attemptOrdinal: 1,
+      rootNodeId: NodeId.make(`node:${name}`),
+      providerInstanceId,
+      providerThreadId: ProviderThreadId.make("provider-thread:find-source"),
+      providerTurnId: null,
+      reason: "initial",
+      status,
+      startedAt: at(1),
+      completedAt: at(2),
+    },
+  });
+  yield* commit([
+    thread(sourceId, projectId),
+    sourceRun("completed", "completed"),
+    sourceRun("held", "cancelled"),
+    sourceRun("started", "cancelled"),
+    sourceRun("steered", "completed"),
+    sourceRun("stopped", "completed"),
+    attempt("held", "cancelled"),
+    attempt("started", "cancelled"),
+    attempt("steered", "superseded"),
+    attempt("stopped", "superseded"),
+  ]);
+  const interrupt = (name: SourceRun, part: string, ordinal: number) => ({
+    ...sourceItem(name, part, ordinal),
+    nodeId: NodeId.make(`node:${name}`),
+    message: "Stopped",
+  });
+  yield* putItems([
+    ...sourceRuns.map((name, index): OrchestrationV2TurnItem => {
+      const prompt = item(`${name}:prompt`, index * 10 + 1, "needle", "user_message", sourceId);
+      return prompt.type === "user_message"
+        ? { ...prompt, runId: sourceRunId(name), inputIntent: "queued_turn" }
+        : prompt;
+    }),
+    { ...interrupt("steered", "result", 32), type: "run_interrupt_result" },
+    { ...interrupt("stopped", "request", 42), type: "run_interrupt_request" },
+    { ...interrupt("stopped", "result", 43), type: "run_interrupt_result" },
+  ]);
+  const fork = thread(threadId, projectId);
+  if (fork.type !== "thread.created") return;
+  yield* commit([
+    {
+      ...fork,
+      id: EventId.make("find:fork"),
+      type: "thread.metadata-updated",
+      payload: {
+        ...fork.payload,
+        forkedFrom: { type: "run", threadId: sourceId, runId: sourceRunId("stopped") },
+      },
+    },
+  ]);
+  yield* putItems([item("local", 1, "needle")]);
+});
+
 const tracePayloadLoads = () => {
   let batches = 0;
   const tracer = Tracer.make({
@@ -309,27 +400,45 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("searches visible rendered messages and plans in canonical item order", () =>
+  it.effect("searches visible rendered messages, visuals and plans in canonical item order", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const chart = Effect.fn("test.chart")(function* (id: string, ordinal: number, text?: string) {
+        const attachmentId = createAttachmentId(threadId, "html")!;
+        const path = `${config.attachmentsDir}/${attachmentId}.html`;
+        yield* fs.writeFileString(path, "<script>hidden.example</script>Check the build");
+        if (text) yield* fs.writeFileString(extractedTextPath(path), text);
+        return {
+          ...item(id, ordinal, ""),
+          type: "dynamic_tool" as const,
+          toolName: "mcp__t3-code__html_render",
+          input: { html: "hidden.example" },
+          output: { htmlRender: { attachmentId, title: "Report", height: 140 } },
+        };
+      });
       yield* putItems([
         item("user", 1, "Check **the build**", "user_message"),
-        item("assistant", 2, "check the build twice: check the build"),
-        item("plan-item", 3, "# Check the build\nShip it", "proposed_plan"),
-        item("url", 4, "[documentation](https://hidden.example/needle)"),
+        yield* chart("chart", 2, "Check the build. Check the build."),
+        yield* chart("older", 3),
+        item("assistant", 4, "check the build twice: check the build"),
+        item("plan-item", 5, "# Check the build\nShip it", "proposed_plan"),
+        item("url", 6, "[documentation](https://hidden.example/needle)"),
       ]);
       const matches = [];
-      for (let index = 0; index < 4; index++) {
+      for (let index = 0; index < 5; index++) {
         const result = yield* projection.searchThread({
           threadId,
           query: "CHECK THE BUILD",
           index,
         });
-        assert.equal(result.totalMatches, 4);
+        assert.equal(result.totalMatches, 5);
         matches.push(result.match);
       }
       assert.deepEqual(matches, [
         { entryId: "user", runId, occurrence: 0 },
+        { entryId: "chart", runId, occurrence: 0 },
         { entryId: "assistant", runId, occurrence: 0 },
         { entryId: "assistant", runId, occurrence: 1 },
         { entryId: "plan-item", runId, occurrence: 0 },
@@ -340,9 +449,16 @@ describe("V2 thread find", () => {
       );
       assert.equal(
         (yield* projection.searchThread({ threadId, query: "check", index: 99 })).activeIndex,
-        3,
+        4,
       );
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-find-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
   );
 
   it.effect("finds the question and same-run answer shown in an answered question card", () =>
@@ -540,7 +656,10 @@ describe("V2 thread find", () => {
       yield* putItems([
         item("blocks", 3, "décafé\n\ncafé"),
         item("heading", 4, "authentication\n\n# auth\n\nlater"),
+        item("symbols", 5, "red -- green -- blue"),
       ]);
+      // Symbol hits sharing context are skipped when scoring but still numbered.
+      assert.equal((yield* near("symbols", "-", "green ", "- blue")).match?.occurrence, 2);
       assert.equal((yield* near("blocks", "café", "décafé ", "")).match?.occurrence, 1);
       assert.equal(
         (yield* near("heading", "auth", "authentication # ", " later")).match?.occurrence,
@@ -658,6 +777,80 @@ describe("V2 thread find", () => {
           1,
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reuses the timeline index a page already built", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* seedForkedHistory;
+      let indexBuilds = 0;
+      const tracer = Tracer.make({
+        span(options) {
+          if (options.name === "ProjectionStore.readTimelineIndex") indexBuilds++;
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const found = yield* projection
+        .getTimelinePage(threadId, { view: "messages", limit: 10 })
+        .pipe(
+          Effect.andThen(projection.searchThread({ threadId, query: "needle" })),
+          Effect.withTracer(tracer),
+        );
+      assert.isAbove(found.totalMatches, 0);
+      // The page indexes the fork and its source once; Find then builds neither again.
+      assert.equal(indexBuilds, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("shows the canonical projection's rows for held, rolled-back and replaced turns", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* seedForkedHistory;
+      const check = Effect.fnUntraced(function* (owner: ThreadId) {
+        const canonical = yield* projection.getThreadProjection(owner);
+        const matches = canonical.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "user_message" || item.type === "assistant_message" ? [item.messageId] : [],
+        );
+        const found = yield* projection.searchThread({ threadId: owner, query: "needle" });
+        assert.equal(found.totalMatches, matches.length);
+        assert.deepEqual(
+          found.navigation?.map((entry) => entry.entryId),
+          matches,
+        );
+        const page = yield* projection.getTimelinePage(owner, { view: "activity", limit: 100 });
+        assert.deepEqual(page.items, canonical.visibleTurnItems);
+        return canonical.visibleTurnItems.map((row) => String(row.sourceItemId));
+      });
+      const shown = [
+        "completed:prompt",
+        "started:prompt",
+        "steered:prompt",
+        "stopped:prompt",
+        "stopped:request",
+        "stopped:result",
+      ];
+      const marker = `turn-item:fork:${threadId}`;
+      assert.deepEqual(yield* check(sourceId), shown);
+      assert.deepEqual(yield* check(threadId), [...shown, marker, "local"]);
+
+      // The source undoes both cancelled runs. The fork keeps the one that had started.
+      yield* commit(
+        (["held", "started"] as const).map((name) => ({
+          ...sourceRun(name, "rolled_back"),
+          type: "run.updated" as const,
+        })),
+      );
+      assert.deepEqual(
+        yield* check(sourceId),
+        shown.filter((id) => id !== "started:prompt"),
+      );
+      assert.deepEqual(yield* check(threadId), [...shown, marker, "local"]);
+
+      // A late source row reaches a fork whose index Find has cached.
+      yield* putItems([sourceItem("completed", "late", 2)]);
+      const late = shown.toSpliced(1, 0, "completed:late");
+      assert.deepEqual(yield* check(threadId), [...late, marker, "local"]);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("matches inline drive paths as code on a host that cannot open them", () =>

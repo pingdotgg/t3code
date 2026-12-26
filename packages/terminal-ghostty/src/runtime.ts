@@ -23,8 +23,8 @@ const TERMINAL_OPT_WRITE_PTY = 2;
 
 const textDecoder = new TextDecoder();
 
-// core.ts decodes plain cells from GhosttyCellsView with these packed bit positions. Any other
-// build keeps the per-cell iterator.
+// core.ts decodes plain cells and repeated style runs from GhosttyCellsView with these packed bit
+// positions. Any other build keeps the per-cell iterator.
 function supportsRawRowCells(types: unknown, exports: WebAssembly.Exports): boolean {
   const at = (...path: string[]) =>
     path.reduce<unknown>(
@@ -43,15 +43,21 @@ function supportsRawRowCells(types: unknown, exports: WebAssembly.Exports): bool
     bits([...cell, "content_tag"], 0, 2) &&
     at(...cell, "content_tag", "type") === "GhosttyCellContentTag" &&
     at("GhosttyCellContentTag", "values", "CODEPOINT") === 0 &&
+    at("GhosttyCellContentTag", "values", "CODEPOINT_GRAPHEME") === 1 &&
     bits([...cell, "content"], 2, 24) &&
     at(...cell, "content", "tag") === "content_tag" &&
     bits([...cell, "content", "arms", "CODEPOINT", "bits", "codepoint"], 0, 21) &&
+    bits([...cell, "style_id"], 26, 16) &&
+    at(...cell, "style_id", "type") === "GhosttyStyleId" &&
     at("GhosttyCellsView", "fields", "ptr", "offset") === 0 &&
     at("GhosttyCellsView", "fields", "len", "offset") === 4 &&
     at("GhosttyRenderStateRowSelection", "size") === 8 &&
     at("GhosttyRenderStateRowSelection", "fields", "size", "offset") === 0
   );
 }
+
+// Every instance comes from the same module, so the layouts are parsed once.
+let typeLayouts: TypeLayouts | null = null;
 
 export class GhosttyRuntime {
   readonly memory: WebAssembly.Memory;
@@ -74,22 +80,22 @@ export class GhosttyRuntime {
     this.memory = memory;
     this.memoryView = new DataView(memory.buffer);
     this.memoryU8 = new Uint8Array(memory.buffer);
+    this.layouts = typeLayouts ??= this.readTypeLayouts();
+    this.rawRowCells = supportsRawRowCells(this.layouts, instance.exports);
+  }
+
+  private readTypeLayouts(): TypeLayouts {
     const jsonPointer = this.call("ghostty_type_json");
-    const bytes = new Uint8Array(memory.buffer);
-    let end = jsonPointer;
-    while (end < bytes.length && bytes[end] !== 0) end += 1;
+    const bytes = this.memoryBytes();
+    const end = bytes.indexOf(0, jsonPointer);
     const schema = JSON.parse(textDecoder.decode(bytes.subarray(jsonPointer, end))) as {
       readonly types: TypeLayouts;
     };
-    this.layouts = schema.types;
-    this.rawRowCells = supportsRawRowCells(schema.types, instance.exports);
+    return schema.types;
   }
 
   static async load(): Promise<GhosttyRuntime> {
-    const response = await fetch(ghosttyWasmUrl);
-    if (!response.ok) {
-      throw new Error(`Unable to load libghostty-vt (${response.status})`);
-    }
+    const modules = await loadGhosttyModules();
     let instance: WebAssembly.Instance | undefined;
     const imports = {
       env: {
@@ -102,10 +108,9 @@ export class GhosttyRuntime {
         },
       },
     };
-    const result = await WebAssembly.instantiate(await response.arrayBuffer(), imports);
-    instance = result.instance;
-    const runtime = new GhosttyRuntime(result.instance);
-    await runtime.installWritePtyTrampoline();
+    instance = await WebAssembly.instantiate(modules.vt, imports);
+    const runtime = new GhosttyRuntime(instance);
+    await runtime.installWritePtyTrampoline(modules.writePty);
     return runtime;
   }
 
@@ -254,12 +259,8 @@ export class GhosttyRuntime {
     }
   }
 
-  private async installWritePtyTrampoline(): Promise<void> {
-    const response = await fetch(ghosttyWritePtyWasmUrl);
-    if (!response.ok) {
-      throw new Error(`Unable to load the libghostty-vt PTY trampoline (${response.status})`);
-    }
-    const result = await WebAssembly.instantiate(await response.arrayBuffer(), {
+  private async installWritePtyTrampoline(module: WebAssembly.Module): Promise<void> {
+    const instance = await WebAssembly.instantiate(module, {
       env: {
         t3_write_pty: (_terminal: number, userdata: number, pointer: number, length: number) => {
           const writer = this.ptyWriters.get(userdata);
@@ -268,7 +269,7 @@ export class GhosttyRuntime {
         },
       },
     });
-    const trampoline = result.instance.exports.ghostty_write_pty;
+    const trampoline = instance.exports.ghostty_write_pty;
     const table = this.exports.__indirect_function_table;
     if (typeof trampoline !== "function" || !(table instanceof WebAssembly.Table)) {
       throw new Error("libghostty-vt did not expose its callback table");
@@ -281,12 +282,31 @@ export class GhosttyRuntime {
   }
 }
 
-let runtimePromise: Promise<GhosttyRuntime> | null = null;
+interface GhosttyModules {
+  readonly vt: WebAssembly.Module;
+  readonly writePty: WebAssembly.Module;
+}
 
-export function loadGhosttyRuntime(): Promise<GhosttyRuntime> {
-  runtimePromise ??= GhosttyRuntime.load().catch((error) => {
-    runtimePromise = null;
-    throw error;
-  });
-  return runtimePromise;
+async function compileWasm(url: string, name: string): Promise<WebAssembly.Module> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Unable to load ${name} (${response.status})`);
+  }
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+let modulesPromise: Promise<GhosttyModules> | null = null;
+
+function loadGhosttyModules(): Promise<GhosttyModules> {
+  modulesPromise ??= Promise.all([
+    compileWasm(ghosttyWasmUrl, "libghostty-vt"),
+    compileWasm(ghosttyWritePtyWasmUrl, "the libghostty-vt PTY trampoline"),
+  ]).then(
+    ([vt, writePty]) => ({ vt, writePty }),
+    (error) => {
+      modulesPromise = null;
+      throw error;
+    },
+  );
+  return modulesPromise;
 }

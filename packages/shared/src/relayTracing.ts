@@ -6,9 +6,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { OtlpExporter, OtlpSerialization, OtlpTracer } from "effect/observability";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as OtlpExporter from "effect/observability/OtlpExporter";
+import * as OtlpSerialization from "effect/observability/OtlpSerialization";
+import * as OtlpTracer from "effect/observability/OtlpTracer";
+import { scrubErrorTag } from "./telemetryScrub.ts";
 
 export interface RelayClientTracingConfig {
   readonly tracesUrl: string;
@@ -71,10 +76,9 @@ export const withLocalTracing = <A, E, R>(effect: Effect.Effect<A, E, R>): Effec
 
 // Relay exports keep error types. Messages and stacks can contain customer data.
 function traceSafeError(value: unknown, seen = new WeakSet<object>()): Error {
-  const name =
-    typeof value === "object" && value !== null && "name" in value && typeof value.name === "string"
-      ? value.name
-      : "Error";
+  const name = scrubErrorTag(
+    typeof value === "object" && value !== null && "name" in value ? value.name : undefined,
+  );
 
   let cause: Error | undefined;
   if (typeof value === "object" && value !== null && !seen.has(value)) {
@@ -214,22 +218,37 @@ function relayClock(clock: Clock.Clock) {
   };
 }
 
-/** Spans started while `isEnabled` says no stay local instead of being exported. */
-function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.Tracer {
-  return Tracer.make({
-    span: (options) => (isEnabled() ? delegate.span(options) : Tracer.nativeTracer.span(options)),
-    ...(delegate.context ? { context: delegate.context } : {}),
-  });
+/**
+ * Whether relay traces may leave, as numbered intervals. An interval ends for good when consent
+ * is withdrawn, so nothing recorded in it can be sent after consent returns.
+ */
+export interface RelayTracingConsent {
+  /** The current interval, or null while tracing is not allowed. */
+  readonly current: () => number | null;
+  /** Call right after an input of `isAllowed` changes, so a short opt-out is not missed. */
+  readonly update: () => void;
+}
+
+export function makeConsent(isAllowed: () => boolean): RelayTracingConsent {
+  let interval = 0;
+  // Every denied read ends the interval, so an input changed without `update` still counts.
+  const current = () => {
+    if (isAllowed()) return interval;
+    interval += 1;
+    return null;
+  };
+  return { current, update: current };
 }
 
 export function layer(
   config: RelayClientTracingConfig | null,
   resource: RelayClientTracingResource,
-  options?: { readonly isEnabled?: () => boolean },
+  options?: { readonly consent?: RelayTracingConsent },
 ): Layer.Layer<never, never, HttpClient.HttpClient> {
   if (config === null) {
     return Layer.succeed(RelayClientTracer, Option.none());
   }
+  const consent = options?.consent ?? { current: () => 0, update: () => {} };
 
   const makeTracer = OtlpTracer.make({
     url: config.tracesUrl,
@@ -249,31 +268,60 @@ export function layer(
         ...resource.attributes,
       },
     },
-  });
+  }).pipe(
+    // An operator's OTEL_RESOURCE_ATTRIBUTES describe their machines for their own receiver.
+    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({})),
+  );
 
   return Layer.effect(
     RelayClientTracer,
     Effect.gen(function* () {
+      const context = yield* Effect.context<
+        HttpClient.HttpClient | OtlpExporter.Flusher | OtlpSerialization.OtlpSerialization
+      >();
+      const layerScope = yield* Effect.scope;
+      const client = Context.get(context, HttpClient.HttpClient);
       const clock = yield* Clock.Clock;
       const time = relayClock(clock);
-      const client = HttpClient.transform(yield* HttpClient.HttpClient, (send, request) => {
-        // Recheck at flush in case the user opted out while this batch was queued.
-        if (options?.isEnabled && !options.isEnabled()) {
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(request, new Response(null, { status: 202 })),
-          );
-        }
-        const sentMs = clock.currentTimeMillisUnsafe();
-        return Effect.tap(send, (response) => Effect.sync(() => time.observe(response, sentMs)));
-      });
-      const delegate = yield* makeTracer.pipe(Effect.provideService(HttpClient.HttpClient, client));
-      const tracer = nonInterferingTracer(delegate, time);
-      return Option.some(options?.isEnabled ? gatedTracer(tracer, options.isEnabled) : tracer);
+
+      // One exporter per interval. Its queue, sends and retries leave only while its interval
+      // is the current one, so an opt-out drops them even when consent returns before they run.
+      let exporter: { readonly interval: number; readonly tracer: Tracer.Tracer } | undefined;
+      let exporterScope: Scope.Closeable | undefined;
+      const tracerFor = (interval: number) => {
+        if (exporter?.interval === interval) return exporter.tracer;
+        if (exporterScope) Effect.runForkWith(context)(Scope.close(exporterScope, Exit.void));
+        exporterScope = Scope.forkUnsafe(layerScope);
+        const gatedClient = HttpClient.transform(client, (send, request) => {
+          if (consent.current() !== interval) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 202 })),
+            );
+          }
+          const sentMs = clock.currentTimeMillisUnsafe();
+          return Effect.tap(send, (response) => Effect.sync(() => time.observe(response, sentMs)));
+        });
+        const tracer = makeTracer.pipe(
+          Effect.map((delegate) => nonInterferingTracer(delegate, time)),
+          Effect.provideService(Scope.Scope, exporterScope),
+          Effect.provideService(HttpClient.HttpClient, gatedClient),
+          Effect.runSyncWith(context),
+        );
+        exporter = { interval, tracer };
+        return tracer;
+      };
+
+      return Option.some(
+        Tracer.make({
+          // Spans started without consent stay local.
+          span: (spanOptions) => {
+            const interval = consent.current();
+            return interval === null
+              ? Tracer.nativeTracer.span(spanOptions)
+              : tracerFor(interval).span(spanOptions);
+          },
+        }),
+      );
     }),
-  ).pipe(
-    Layer.provide(OtlpExporter.layerFlusher),
-    Layer.provide(OtlpSerialization.layerJson),
-    // An operator's OTEL_RESOURCE_ATTRIBUTES describe their machines for their own receiver.
-    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))),
-  );
+  ).pipe(Layer.provide(Layer.mergeAll(OtlpSerialization.layerJson, OtlpExporter.layerFlusher)));
 }
