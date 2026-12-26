@@ -23,12 +23,12 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { type M, msg, part, plural, type Msg } from "gt-i18n";
+import { msg, part, plural, type Msg } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import { type EnvironmentFormChoice, environmentFormTargets } from "./environmentForm.ts";
 import {
   type EnvironmentWriteOutcome,
-  environmentWriteFailure,
   type MatrixEnvironment,
   type MatrixRow,
   matrixSignInNote,
@@ -44,6 +44,7 @@ import {
   type McpServerDraft,
   type McpServerFormMode,
   saveServerDraft,
+  siblingServers,
   transportHasStoredSecrets,
 } from "./mcpServerForm.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
@@ -58,10 +59,11 @@ import {
   type McpServerFailure,
   mcpServerNote,
   mcpServerNoteCopy,
-  mcpStartupChoice,
+  canSetMcpStartup,
   offersMcpSignIn,
   projectMcpServerConfigs,
   removeMcpServer,
+  saveMcpServerPatch,
 } from "./toolsSettings.ts";
 
 /** A list read from an environment. `failure` is set only while there is no data to show. */
@@ -76,6 +78,8 @@ export interface ToolsEnvironment extends MatrixEnvironment {
   readonly settings: ServerSettings | null;
   readonly policy: ManagedPolicySummary | undefined;
   readonly agentMcpServerUpdates: boolean;
+  /** Takes edits to a project's own server. */
+  readonly projectMcpServerEdits: boolean;
   /** Changing servers and reading other agents' configs both need the providers permission. */
   readonly canManage: boolean;
   readonly canWriteSettings: boolean;
@@ -133,6 +137,7 @@ export function createToolsEnvironmentsAtom(input: {
         settings,
         policy: config?.managedPolicy,
         agentMcpServerUpdates: config?.environment.capabilities.agentMcpServerUpdates === true,
+        projectMcpServerEdits: config?.environment.capabilities.projectMcpServerEdits === true,
         canManage,
         canWriteSettings:
           session !== null &&
@@ -316,6 +321,9 @@ const STATE_RANK: Readonly<Record<MatrixState["kind"], number>> = {
   found: 5,
   none: 6,
   offline: 7,
+  // Only clients have these.
+  waiting: 8,
+  time: 8,
 };
 
 /**
@@ -667,7 +675,7 @@ const scopeLock = (projectSelected: boolean): ToolLock | null =>
     : null;
 
 /** Why T3's config for this cell can't be changed, or null when it can. */
-export function toolCellLock(
+function toolCellLock(
   { environment, project }: ToolCell,
   name: string,
   projectSelected: boolean,
@@ -679,6 +687,40 @@ export function toolCellLock(
       : (managedLock(environment, `projectSettingsOverrides.${project.id}.mcpServers.${name}`) ??
         managedLock(environment, `mcpServers.${name}`)))
   );
+}
+
+/** Whether this cell's config can be edited: a project's own only where the server takes that. */
+const canEditCell = (cell: ToolCell, name: string, projectSelected: boolean) =>
+  cell.config !== undefined &&
+  (cell.project === undefined || cell.environment.projectMcpServerEdits) &&
+  toolCellLock(cell, name, projectSelected) === null;
+
+/** The form that edits a server where this cell has it, or null when it can't. */
+export const toolCellEdit = (
+  cell: ToolCell,
+  name: string,
+): Extract<McpServerFormMode, { kind: "edit" }> | null =>
+  cell.config === undefined
+    ? null
+    : { kind: "edit", name, config: cell.config, projectId: cell.project?.id };
+
+/**
+ * What tapping a definition edits: every environment that runs it that way. Checkouts of a project
+ * each have their own entry, so with several, each is edited from its own row.
+ */
+export function toolDefinitionEdit(
+  { cells }: ToolDefinition,
+  name: string,
+  projectSelected: boolean,
+) {
+  const editable = cells.filter((cell) => canEditCell(cell, name, projectSelected));
+  const mode =
+    editable[0] === undefined || (editable[0].project !== undefined && cells.length > 1)
+      ? null
+      : toolCellEdit(editable[0], name);
+  return mode === null
+    ? null
+    : { mode, environmentIds: editable.map((cell) => cell.environment.environmentId) };
 }
 
 /** Why no server can be added there, or null when one can. */
@@ -698,14 +740,17 @@ const agentLock = (environment: ToolsEnvironment, projectSelected: boolean): Too
   managedLock(environment, "disabledAgentMcpServers");
 
 /**
- * Whether T3 can keep agents from loading their own copy. Only Claude and Codex sessions apply the
- * switch, and Codex splits config keys on every dot, so it can't name a server with one.
+ * Whether T3 can keep agents from loading their own copy. Only Claude, Codex and Copilot sessions
+ * apply the switch, and Codex splits config keys on every dot, so it can't name a server with one.
  */
 const canTurnCopyOff = ({ settings }: ToolsEnvironment, copy: AgentMcpServer) =>
   settings !== null &&
   !isT3McpServer(settings, copy.name) &&
   copy.sources.some(
-    ({ driver }) => driver === "claudeAgent" || (driver === "codex" && !copy.name.includes(".")),
+    ({ driver }) =>
+      driver === "claudeAgent" ||
+      driver === "githubCopilot" ||
+      (driver === "codex" && !copy.name.includes(".")),
   );
 
 export type ToolAction =
@@ -796,12 +841,12 @@ export function toolCellActions(
   }
   const lock = toolCellLock(cell, row.name, projectSelected);
   const editable = lock === null;
-  const own = cell.project !== undefined;
+  const changeable = canEditCell(cell, row.name, projectSelected);
   const primary: ToolAction | null = session
     ? "session-sign-in"
     : environment.canManage && gateway !== undefined && config.enabled && offersMcpSignIn(gateway)
       ? "sign-in"
-      : !config.enabled && editable && !own
+      : !config.enabled && changeable
         ? "turn-on"
         : environment.canManage && config.enabled && gateway?.signIn === "unreachable"
           ? "recheck"
@@ -810,8 +855,8 @@ export function toolCellActions(
     primary,
     menu: [
       ...thread,
-      ...(editable && !own ? (["edit"] as const) : []),
-      ...(editable && !own && config.enabled ? (["turn-off"] as const) : []),
+      ...(changeable ? (["edit"] as const) : []),
+      ...(changeable && config.enabled ? (["turn-off"] as const) : []),
       ...(environment.canManage && gateway?.signIn === "signed-in" ? (["sign-out"] as const) : []),
       ...(addLock === null && toolCopySource(cell) !== null ? (["add-copy"] as const) : []),
       ...(agentAction === null ? [] : [agentAction]),
@@ -959,9 +1004,9 @@ async function writeCell(
   switch (action) {
     case "turn-on":
     case "turn-off":
-      return commands.save({
-        mcpServers: { [name]: { ...config, enabled: action === "turn-on" } },
-      });
+      return commands.save(
+        saveMcpServerPatch(name, { ...config, enabled: action === "turn-on" }, project?.id),
+      );
     case "sign-out":
       return commands.signOut({
         server: name,
@@ -979,6 +1024,20 @@ async function writeCell(
   }
 }
 
+/** Whether `buildToolRows` has nothing left to make the row from once these are removed. */
+export const toolRemovalClearsRow = (row: ToolRow, removed: ReadonlyArray<ToolCell>) =>
+  row.cells.every((cell) => {
+    const { environment, config, project, failures } = cell;
+    if (cell.copies.length > 0 || cell.agentNamesOff.length > 0) return false;
+    if (!removed.includes(cell)) return config === undefined && failures.length === 0;
+    // The server drops the failures of a config that's removed, but not an agent's own.
+    if (failures.some(({ definedBy }) => definedBy === "agent")) return false;
+    if (project !== undefined || environment.settings === null) return true;
+    // `agentNamesOff` leaves out a name for as long as T3 has a server by it.
+    const { [row.name]: _removed, ...mcpServers } = environment.settings.mcpServers;
+    return !isAgentMcpServerOff({ ...environment.settings, mcpServers }, row.name);
+  });
+
 /** The cells "Remove server" clears, and the environments that keep it because they're locked. */
 export function toolRemoval(row: ToolRow, projectSelected: boolean) {
   const added = row.cells.filter((cell) => cell.config !== undefined);
@@ -986,10 +1045,6 @@ export function toolRemoval(row: ToolRow, projectSelected: boolean) {
   return {
     cells,
     kept: added.filter((cell) => !cells.includes(cell)).map((cell) => cell.environment),
-    /** Nothing is left to show once it's done: no agent has a copy, and none is turned off. */
-    clearsRow:
-      cells.length === added.length &&
-      row.cells.every((cell) => cell.copies.length === 0 && cell.agentNamesOff.length === 0),
   };
 }
 
@@ -1079,74 +1134,11 @@ export function toolAddTargets(
     : null;
 }
 
-/** Which environments a form is about, by id, and how its last save went. */
-export interface ToolFormChoice {
-  readonly picked: ReadonlySet<EnvironmentId>;
-  /** Reached by an earlier try, so a retry leaves them alone. */
-  readonly saved: ReadonlySet<EnvironmentId>;
-  readonly saving: ReadonlySet<EnvironmentId>;
-  /** Not reached as far as anyone knows, though a write whose reply was lost may have landed. */
-  readonly doubted: ReadonlySet<EnvironmentId>;
-  readonly attempt: {
-    readonly draft: McpServerDraft;
-    readonly outcome: EnvironmentWriteOutcome<ToolsEnvironment>;
-  } | null;
-}
+/** Which environments the form is about, and how its last save went. */
+export type ToolFormChoice = EnvironmentFormChoice<ToolsEnvironment, McpServerDraft>;
 
-export const toolFormChoice = (opened: ReadonlyArray<EnvironmentId>): ToolFormChoice => ({
-  picked: new Set(opened),
-  saved: new Set(),
-  saving: new Set(),
-  doubted: new Set(),
-  attempt: null,
-});
-
-export const toggleToolFormEnvironment = (
-  choice: ToolFormChoice,
-  environmentId: EnvironmentId,
-): ToolFormChoice => {
-  const picked = new Set(choice.picked);
-  if (!picked.delete(environmentId)) picked.add(environmentId);
-  return { ...choice, picked };
-};
-
-export const startToolFormSave = (
-  choice: ToolFormChoice,
-  environments: ReadonlyArray<ToolsEnvironment>,
-): ToolFormChoice => ({
-  ...choice,
-  saving: new Set(environments.map(({ environmentId }) => environmentId)),
-});
-
-/** Records a save. Environments an earlier try left in doubt stay so until they're reached. */
-export function settleToolFormSave(
-  choice: ToolFormChoice,
-  draft: McpServerDraft,
-  reached: ReadonlySet<EnvironmentId>,
-  outcome: EnvironmentWriteOutcome<ToolsEnvironment>,
-): ToolFormChoice {
-  const saved = new Set([...reached, ...outcome.saved.map(({ environmentId }) => environmentId)]);
-  const failed = new Set(outcome.failed.map(({ environment }) => environment.environmentId));
-  const earlier =
-    choice.attempt !== null && sameSave(draft, choice.attempt.draft)
-      ? choice.attempt.outcome.failed.filter(
-          ({ environment: { environmentId } }) =>
-            !saved.has(environmentId) && !failed.has(environmentId),
-        )
-      : [];
-  return {
-    ...choice,
-    saved,
-    saving: new Set(),
-    doubted: new Set([...choice.doubted, ...failed].filter((id) => !saved.has(id))),
-    attempt: {
-      draft,
-      outcome: { saved: outcome.saved, failed: [...outcome.failed, ...earlier] },
-    },
-  };
-}
-
-const sameSave = (left: McpServerDraft, right: McpServerDraft) =>
+/** Whether two drafts save the same server. */
+export const sameServerDraft = (left: McpServerDraft, right: McpServerDraft) =>
   left.name.trim() === right.name.trim() &&
   JSON.stringify(draftConfig(left)) === JSON.stringify(draftConfig(right));
 
@@ -1160,23 +1152,13 @@ function landedAnyway(
   draft: McpServerDraft,
   attempt: ToolFormChoice["attempt"],
 ): EnvironmentId[] {
-  if (mode.kind === "edit" || attempt === null || !sameSave(draft, attempt.draft)) return [];
+  if (mode.kind === "edit" || attempt === null || !sameServerDraft(draft, attempt.draft)) return [];
   const sent = definitionKey(draftConfig(draft).transport);
   return attempt.outcome.failed.flatMap(({ environment: { environmentId } }) => {
     const now = environments.find((entry) => entry.environmentId === environmentId);
     const config = configOf(now?.settings?.mcpServers ?? {}, draft.name.trim());
     return config !== undefined && definitionKey(config.transport) === sent ? [environmentId] : [];
   });
-}
-
-const NOT_CONNECTED = msg("Not connected");
-
-export interface ToolFormEnvironment {
-  readonly environment: ToolsEnvironment;
-  readonly picked: boolean;
-  readonly saved: boolean;
-  /** Why a save can't go there now. It stays listed, so what's missing is never hidden. */
-  readonly blocked: ToolLock | null;
 }
 
 /**
@@ -1190,129 +1172,50 @@ export function toolFormTargets(
   draft: McpServerDraft,
   choice: ToolFormChoice,
 ) {
-  const { picked, saving, attempt } = choice;
-  const landed = landedAnyway(mode, environments, draft, attempt);
-  const reached: ReadonlySet<EnvironmentId> = new Set([...choice.saved, ...landed]);
   const has = ({ settings }: ToolsEnvironment) =>
-    mode.kind !== "add" && configOf(settings?.mcpServers ?? {}, mode.name) !== undefined;
-  // Connected again, its settings tell whether the write landed.
-  const inDoubt = ({ environmentId, settings }: ToolsEnvironment) =>
-    settings === null && choice.doubted.has(environmentId);
-  const blockedBy = (environment: ToolsEnvironment): ToolLock | null =>
-    environment.settings === null
-      ? inDoubt(environment)
-        ? msg("Not connected. The last save may have reached it.")
-        : NOT_CONNECTED
-      : (toolAddLock(environment, false) ??
-        (mode.kind === "edit" ? managedLock(environment, `mcpServers.${mode.name}`) : null));
-  const listed = environments.flatMap((environment): ToolFormEnvironment[] => {
-    const id = environment.environmentId;
-    const saved = reached.has(id);
-    const blocked = saved || saving.has(id) ? null : blockedBy(environment);
-    const belongs =
-      mode.kind === "edit"
-        ? opened.includes(id) && (environment.settings === null || has(environment))
-        : opened.includes(id) ||
-          picked.has(id) ||
-          inDoubt(environment) ||
-          (blocked === null && !has(environment));
-    return saved || saving.has(id) || belongs
-      ? [{ environment, picked: picked.has(id), saved, blocked }]
-      : [];
+    mode.kind !== "add" && configOf(siblingServers(settings, mode), mode.name) !== undefined;
+  const targets = environmentFormTargets({
+    environments,
+    choice,
+    landed: landedAnyway(mode, environments, draft, choice.attempt),
+    ready: ({ settings }) => settings !== null,
+    lock: (environment) =>
+      toolAddLock(environment, false) ??
+      (mode.kind === "edit"
+        ? ((mode.projectId === undefined
+            ? null
+            : managedLock(
+                environment,
+                `projectSettingsOverrides.${mode.projectId}.mcpServers.${mode.name}`,
+              )) ?? managedLock(environment, `mcpServers.${mode.name}`))
+        : null),
+    lists: (environment, { usable, doubted }) => {
+      const wasOpened = opened.includes(environment.environmentId);
+      return mode.kind === "edit"
+        ? wasOpened && (environment.settings === null || has(environment))
+        : wasOpened ||
+            choice.picked.has(environment.environmentId) ||
+            doubted ||
+            (usable && !has(environment));
+    },
   });
-  const missing = listed.filter(
-    (entry) => entry.picked && !entry.saved && !saving.has(entry.environment.environmentId),
-  );
-  const chosen = missing.flatMap(({ blocked, environment }) =>
-    blocked === null ? [environment] : [],
-  );
-  const startups = (
+  const { listed } = targets;
+  const canSetStartup = (
     listed.some((entry) => entry.picked) ? listed.filter((entry) => entry.picked) : listed
-  ).map(({ environment }) => mcpStartupChoice(environment.policy));
-  const failed = (attempt?.outcome.failed ?? []).filter(
-    ({ environment: { environmentId } }) =>
-      picked.has(environmentId) && !reached.has(environmentId),
-  );
-  const doubtful = missing.some(({ environment }) => inDoubt(environment));
+  ).every(({ environment }) => canSetMcpStartup(environment.policy));
   return {
-    listed,
-    chosen,
-    reached,
-    doubtful,
-    /** Chosen, but nothing can be sent there now. */
-    waiting: missing.filter(({ blocked }) => blocked !== null),
-    /** An earlier save reached every environment that is still chosen. */
-    complete: attempt !== null && saving.size === 0 && missing.length === 0 && reached.size > 0,
-    /** The last one arrived without another save, so the form can close by itself. */
-    landed: landed.length > 0,
-    /** Some environments have this draft, or may, so a changed one would leave them different. */
-    fixed: saving.size > 0 || reached.size > 0 || doubtful,
-    failure:
-      failed.length === 0 || saving.size > 0
-        ? null
-        : {
-            failed,
-            saved: listed.flatMap(({ saved, environment }) => (saved ? [environment] : [])),
-          },
-    /** Null while no picked environment lets the user choose how a command starts. */
-    startup: startups.every((startup) => startup === null)
-      ? null
-      : startups.includes("locked")
-        ? ("locked" as const)
-        : ("editable" as const),
+    ...targets,
+    /** Whether no policy on a picked environment decides how a command starts. */
+    canSetStartup,
     // An environment that is only disconnected may still have the server.
     removed:
       mode.kind === "edit" &&
-      reached.size === 0 &&
+      targets.reached.size === 0 &&
       opened.every((id) => {
         const environment = environments.find(({ environmentId }) => environmentId === id);
         return environment === undefined || (environment.settings !== null && !has(environment));
       }),
   };
-}
-
-export type ToolFormTargets = ReturnType<typeof toolFormTargets>;
-
-/** Why the form's fields no longer change, once an environment has what they say. */
-export const toolFormFixedNote = ({ reached, listed, doubtful }: ToolFormTargets): string | null =>
-  listed.length < 2
-    ? null
-    : reached.size > 0
-      ? msg(
-          "The details stay the same until every chosen environment has them. Edit them afterwards.",
-        )
-      : doubtful
-        ? msg(
-            "The last save may have reached an environment that isn't connected. Untick it to change the details.",
-          )
-        : null;
-
-/** What keeps the form from saving where it was meant to, or what the last save missed. */
-export function toolFormEnvironmentProblem(
-  { listed, chosen, waiting, complete, failure }: ToolFormTargets,
-  attempted: boolean,
-  resolve: M,
-): string | undefined {
-  const several = listed.length > 1;
-  if (chosen.length === 0 && waiting.length > 0) {
-    return resolve(
-      several
-        ? msg`Can't save yet on: ${{
-            environments: labels(waiting.map(({ environment }) => environment)),
-          }}`
-        : waiting[0]!.blocked === NOT_CONNECTED
-          ? msg("The environment is not connected.")
-          : waiting[0]!.blocked!,
-    );
-  }
-  if (failure !== null) {
-    const copy = environmentWriteFailure(failure, resolve)!;
-    return several ? `${copy.title}\n${copy.message}` : copy.message;
-  }
-  if (!attempted || chosen.length > 0 || complete) return undefined;
-  return resolve(
-    several ? msg("Choose at least one environment.") : msg("The environment is not connected."),
-  );
 }
 
 /** The draft a form opens with. A startup switch reads on only when every environment has it on. */
@@ -1321,14 +1224,13 @@ export function toolFormDraft(
   environments: ReadonlyArray<ToolsEnvironment>,
   opened: ReadonlyArray<EnvironmentId>,
 ): McpServerDraft {
-  const eager = environments
+  const drafts = environments
     .filter(({ environmentId }) => opened.includes(environmentId))
-    .map(({ settings }) => settings?.eagerMcpServers ?? []);
-  const draft = initialDraft(
-    mode,
-    (eager[0] ?? []).filter((name) => eager.every((names) => names.includes(name))),
-  );
-  return mode.kind === "edit" ? { ...draft, openedEager: draft.eager } : draft;
+    .map(({ settings }) => initialDraft(mode, settings));
+  const draft = drafts[0] ?? initialDraft(mode, null);
+  if (mode.kind !== "edit") return draft;
+  const eager = drafts.length > 0 && drafts.every((entry) => entry.eager);
+  return { ...draft, eager, openedEager: eager };
 }
 
 /** The names a draft can't take on any of the chosen environments. */
@@ -1344,19 +1246,21 @@ export function saveServerDraftTo(
   mode: McpServerFormMode,
   draft: McpServerDraft,
   commandsFor: EnvironmentCommands,
-  /** The environment's config now, not when the form last rendered. */
-  currentConfig: (environmentId: EnvironmentId, name: string) => McpServerConfig | undefined,
+  /** The environment's settings now, not when the form last rendered. */
+  currentSettings: (environmentId: EnvironmentId) => ServerSettings | null,
 ): Promise<EnvironmentWriteOutcome<ToolsEnvironment>> {
   return writeToEnvironments(environments, async ({ environmentId, policy }) => {
-    const config = mode.kind === "edit" ? currentConfig(environmentId, mode.name) : undefined;
+    const current = (name: string) =>
+      configOf(siblingServers(currentSettings(environmentId), mode), name);
+    const config = mode.kind === "edit" ? current(mode.name) : undefined;
     if (mode.kind === "edit" && config === undefined) return GONE;
     const { result } = await saveServerDraft(
       mode.kind === "edit" && config !== undefined ? { ...mode, config } : mode,
       draft,
       {
         ...commandsFor(environmentId),
-        hasServer: (name) => currentConfig(environmentId, name) !== undefined,
-        canSetStartup: draft.eager !== draft.openedEager && mcpStartupChoice(policy) === "editable",
+        hasServer: (name) => current(name) !== undefined,
+        canSetStartup: canSetMcpStartup(policy),
       },
     );
     return result ?? GONE;
@@ -1427,7 +1331,7 @@ export const toolAgentsCopy = (row: ToolRow, projectSelected: boolean): Readonly
   )
     ? [
         msg(
-          "Turning it off for an environment stops Claude and Codex from loading it there. Other agents still do.",
+          "Turning it off for an environment stops Claude, Codex and GitHub Copilot from loading it there. Other agents still do.",
         ),
       ]
     : []),

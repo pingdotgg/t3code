@@ -21,6 +21,10 @@ export type MatrixState =
   /** `text` replaces the usual word for it. */
   | { readonly kind: "on" | "off" | "none"; readonly text?: string | Msg }
   | { readonly kind: "offline" | "sign-in" }
+  /** When a client last connected; `now` while it is. */
+  | { readonly kind: "time"; readonly text: string | Msg; readonly now: boolean }
+  /** Asks for access there. */
+  | { readonly kind: "waiting" }
   /** Not read yet, or the read failed. Never shown as "Not added". */
   | { readonly kind: "unknown"; readonly failed: boolean }
   /** `text` says what failed, when more is known than that it failed to start. */
@@ -36,11 +40,21 @@ export interface MatrixRow {
   readonly name: string;
   /** A second line that tells it from a row with the same name, such as its project. */
   readonly detail?: string | undefined;
+  readonly detailTone?: "warning";
+  /** Replaces a plain row's trailing text; null for none. */
+  readonly count?: string | Msg | null;
   /** The name and second line for the grid, whose first column is narrow, when they differ. */
   readonly grid?: { readonly name: string; readonly detail: string } | undefined;
   readonly states: ReadonlyMap<EnvironmentId, MatrixState>;
   /** The environments that have it, on or off. */
   readonly added: ReadonlySet<EnvironmentId>;
+}
+
+/** Small text right after a plain row's name, such as a version. */
+export interface MatrixAside {
+  readonly text: string;
+  /** Marks a version that can or should be replaced. */
+  readonly notice: { readonly tone: "warning" | "muted"; readonly text: string } | null;
 }
 
 /** The environments the filter counts, offline ones included and ones switched off left out. */
@@ -62,7 +76,7 @@ export const matrixState = (
   environment.online ? (row.states.get(environment.environmentId) ?? NONE) : OFFLINE;
 
 export const needsAttention = (state: MatrixState) =>
-  state.kind === "failed" || state.kind === "sign-in";
+  state.kind === "failed" || state.kind === "sign-in" || state.kind === "waiting";
 
 /** Rows that need something come first, then by name. */
 export function sortMatrixRows<Row extends MatrixRow>(rows: ReadonlyArray<Row>): Row[] {
@@ -73,6 +87,46 @@ export function sortMatrixRows<Row extends MatrixRow>(rows: ReadonlyArray<Row>):
       left.name.localeCompare(right.name) ||
       (left.detail ?? "").localeCompare(right.detail ?? ""),
   );
+}
+
+/** What a row's own page remembers of it. */
+export interface MatrixPage {
+  readonly key: string;
+  /** Its first environment and ID, once it was found. */
+  readonly place: string;
+  /** Kept for the title while the page slides away after Remove. */
+  readonly name: string;
+}
+
+export const matrixPage = (key: string): MatrixPage => ({ key, place: "", name: "" });
+
+/**
+ * The row a page shows, and what to remember of it, which is `page` itself while nothing changed.
+ * An edit changes the row's key, so the page then follows it by its place.
+ */
+export function followMatrixRow<
+  Row extends MatrixRow & {
+    readonly cells: ReadonlyArray<{
+      readonly environment: MatrixEnvironment;
+      readonly id: string;
+    }>;
+  },
+>(
+  rows: ReadonlyArray<Row>,
+  page: MatrixPage,
+): { readonly row: Row | undefined; readonly page: MatrixPage } {
+  const placeOf = ({ environment, id }: Row["cells"][number]) =>
+    `${environment.environmentId}:${id}`;
+  const row =
+    rows.find(({ key }) => key === page.key) ??
+    rows.find(({ cells }) => cells.some((cell) => placeOf(cell) === page.place));
+  if (row === undefined) return { row, page };
+  const next = { key: row.key, place: placeOf(row.cells[0]!), name: row.name };
+  return {
+    row,
+    page:
+      next.key === page.key && next.place === page.place && next.name === page.name ? page : next,
+  };
 }
 
 /** A row's environments for its page: what needs you first, offline ones last. */
@@ -93,6 +147,10 @@ export function matrixStateLabel(state: MatrixState): string | Msg {
       return state.text ?? msg({ context: "state on one environment" })`Off`;
     case "none":
       return state.text ?? msg("Not added");
+    case "time":
+      return state.text;
+    case "waiting":
+      return msg("Wants access");
     case "offline":
       return msg({ context: "state of an environment" })`Offline`;
     case "sign-in":
@@ -140,9 +198,10 @@ export function matrixColumnWidth(
   const scale = Math.max(1, fontScale);
   const available = cardWidth - CARD_PADDING;
   const widest = Math.floor((available - MIN_NAME * scale) / columns);
-  if (widest < LABEL_COLUMN * scale) return null;
+  const narrowest = Math.ceil(LABEL_COLUMN * scale);
+  if (widest < narrowest) return null;
   const roomy = Math.floor((available - ROOMY_NAME * scale) / columns);
-  return Math.min(widest, MAX_COLUMN, Math.max(LABEL_COLUMN, roomy));
+  return Math.max(narrowest, Math.min(MAX_COLUMN, roomy));
 }
 
 /** "Maya's MacBook Pro" reads as "MacBook Pro" while that stays unique. */
@@ -160,6 +219,7 @@ export function matrixCount(
   row: MatrixRow,
   environments: ReadonlyArray<MatrixEnvironment>,
 ): string | Msg | undefined {
+  if (row.count !== undefined) return row.count ?? undefined;
   if (row.detail !== undefined) return row.detail;
   const online = environments.filter((environment) => environment.online);
   const states = online.map((environment) => matrixState(row, environment));
@@ -199,7 +259,11 @@ export interface EnvironmentWriteOutcome<Environment extends MatrixEnvironment> 
   readonly saved: ReadonlyArray<Environment>;
   readonly failed: ReadonlyArray<{
     readonly environment: Environment;
+    /** Absent for a write that was refused or interrupted. */
+    readonly error?: unknown;
     readonly reason: (resolve: M) => string;
+    /** Nothing was sent. */
+    readonly refused?: true;
   }>;
 }
 
@@ -220,7 +284,11 @@ export async function writeToEnvironments<Environment extends MatrixEnvironment>
   const failed: Array<EnvironmentWriteOutcome<Environment>["failed"][number]> = [];
   for (const { environment, result } of results) {
     if ("refused" in result) {
-      failed.push({ environment, reason: (resolve) => resolve(result.refused) });
+      failed.push({
+        environment,
+        reason: (resolve) => resolve(result.refused),
+        refused: true,
+      });
     } else if (result._tag === "Success") {
       saved.push(environment);
     } else {
@@ -229,6 +297,7 @@ export async function writeToEnvironments<Environment extends MatrixEnvironment>
       const error = interrupted ? null : squashAtomCommandFailure(result);
       failed.push({
         environment,
+        ...(interrupted ? {} : { error }),
         reason: (resolve) =>
           interrupted
             ? resolve(msg("The connection dropped before this finished."))

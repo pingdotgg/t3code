@@ -18,6 +18,7 @@ const LANGUAGE_FILLER_WORDS: Readonly<Record<string, readonly string[]>> = {
   en: ["um", "ah", "eh"],
   de: ["äh", "ähm"],
   fr: ["euh"],
+  pl: ["yyy", "yyyy", "eee", "eeee"],
 };
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

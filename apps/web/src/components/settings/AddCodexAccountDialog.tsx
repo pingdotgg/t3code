@@ -1,25 +1,27 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { newChatGptAccount, newChatGptAccountId } from "@t3tools/client-runtime/new-provider";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { T, useGT, useMessages } from "gt-react";
+import { useRef, useState, type ReactNode } from "react";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 
-import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { randomUUID } from "../../lib/utils";
-import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { providersIgnoringCheckedAtAtom } from "../../state/server";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Spinner } from "../ui/spinner";
+import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
-import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { SettingsRow } from "./settingsLayout";
-
-const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 
 export function AddCodexAccountDialog({
   environmentId,
@@ -37,14 +39,22 @@ export function AddCodexAccountDialog({
 }) {
   const gt = useGT();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-  const settings = useEnvironmentSettings(environmentId);
-  const update = useAtomCommand(serverEnvironment.updateSettings, "Add ChatGPT account");
+  const m = useMessages();
+  const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const [name, setName] = useState(
     () => gt({ context: "default name for a ChatGPT account" })`Personal`,
   );
-  const displayName = `ChatGPT - ${name.trim()}`;
+  const account = newChatGptAccount(name);
+  const displayName = account.displayName!;
   const [instanceId, setInstanceId] = useState<ProviderInstanceId | null>(null);
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Closing doesn't stop a save on its way, so its failure then goes to a toast.
+  const closed = useRef(false);
+  const close = () => {
+    closed.current = true;
+    onClose();
+  };
   const provider = useAtomValue(providersIgnoringCheckedAtAtom(environmentId), (providers) =>
     providers.find((candidate) => candidate.instanceId === instanceId),
   );
@@ -56,26 +66,31 @@ export function AddCodexAccountDialog({
     if (pending || !name.trim() || !readEnvironmentScope(environmentId, AuthProvidersManageScope))
       return;
     setPending(true);
-    const id = ProviderInstanceId.make(`codex_${randomUUID()}`);
-    const result = await update({
-      environmentId,
-      input: {
-        patch: {
-          providerInstances: {
-            ...settings.providerInstances,
-            [id]: {
-              driver: CODEX_DRIVER_KIND,
-              displayName,
-              enabled: true,
-              config: { enabled: true, setupMode: "managed" },
-            },
-          },
-        },
-      },
+    setError(null);
+    const id = newChatGptAccountId(randomUUID());
+    const result = await persistProviderInstance({
+      operation: "create",
+      instanceId: id,
+      instance: account,
     });
     if (result._tag === "Success") {
       onAccountCreated?.(id, displayName);
       setInstanceId(id);
+    } else {
+      const failure = squashAtomCommandFailure(result);
+      const message =
+        failure instanceof Error
+          ? (thrownErrorMessage(failure, m) ?? failure.message)
+          : gt`The settings update failed.`;
+      if (closed.current) {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not add ${{ provider: displayName }}`,
+          description: message,
+        });
+      } else {
+        setError(message);
+      }
     }
     setPending(false);
   };
@@ -84,7 +99,7 @@ export function AddCodexAccountDialog({
     <Dialog
       open={!connected}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) close();
       }}
       onOpenChangeComplete={(open) => {
         if (!open && connected) onClose();
@@ -93,14 +108,14 @@ export function AddCodexAccountDialog({
       <WizardPopup size="wide">
         <WizardHeader
           title={instanceId ? displayName : gt`Add ChatGPT account`}
-          description={gt`Each account has its own Codex instance and sign-in. Choose the other account on the sign-in page.`}
+          description={gt`T3 Code installs its own copy of Codex, then signs in with your browser.`}
         />
         <WizardPanel>
           {instanceId ? (
             provider?.setup ? (
               renderSetup(instanceId, provider)
             ) : (
-              <SettingsRow title={gt`Codex runtime`} description={gt`Preparing managed setup.`} />
+              <SettingsRow title={gt`ChatGPT account`} description={gt`Preparing sign-in.`} />
             )
           ) : (
             <form
@@ -117,6 +132,8 @@ export function AddCodexAccountDialog({
                 control={
                   <Input
                     aria-label={gt`Account name`}
+                    size="sm"
+                    autoFocus
                     value={name}
                     disabled={pending}
                     onChange={(event) => setName(event.target.value)}
@@ -124,26 +141,45 @@ export function AddCodexAccountDialog({
                   />
                 }
               />
-              <MultipleAccountsNote environmentId={environmentId} driver={CODEX_DRIVER_KIND} />
+              {canManageProviders ? null : (
+                <Alert variant="info" role="note">
+                  <AlertDescription>
+                    {gt`This session can view providers but can't change their settings.`}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {error ? (
+                <Alert variant="error">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              ) : null}
             </form>
           )}
         </WizardPanel>
         <WizardFooter>
           {instanceId ? (
-            <Button variant="outline" onClick={onClose}>
+            <Button size="sm" variant="ghost" onClick={close}>
               <T>Finish later</T>
             </Button>
           ) : (
             <>
-              <Button variant="outline" disabled={pending} onClick={onClose}>
+              <Button size="sm" variant="ghost" onClick={close}>
                 <T>Cancel</T>
               </Button>
               <Button
+                size="sm"
                 type="submit"
                 form="add-codex-account"
                 disabled={pending || !name.trim() || !canManageProviders}
               >
-                {pending ? gt`Adding account…` : gt`Continue`}
+                {pending ? (
+                  <>
+                    <Spinner aria-hidden />
+                    <T>Adding…</T>
+                  </>
+                ) : (
+                  <T>Add provider</T>
+                )}
               </Button>
             </>
           )}
