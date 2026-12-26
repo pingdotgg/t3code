@@ -109,6 +109,7 @@ export class PinnedRuntimePreflightBlockedError extends Schema.TaggedError<Pinne
   {
     version: Schema.String,
     reason: Schema.String,
+    untilRestart: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   override get message(): string {

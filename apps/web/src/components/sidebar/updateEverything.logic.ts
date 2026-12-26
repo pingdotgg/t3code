@@ -33,7 +33,7 @@ export interface UpdateEverythingMachine {
     readonly environment: ServerConfig["environment"];
     readonly settings: Pick<ServerConfig["settings"], "continueThreadsAfterServerUpdate">;
     readonly managedPolicy?: ServerConfig["managedPolicy"];
-    readonly refusedUpdate?: NonNullable<ServerConfig["refusedUpdate"]>;
+    readonly refusedUpdates?: NonNullable<ServerConfig["refusedUpdates"]>;
   } | null;
   readonly connected: boolean;
   /** Why the connection is down, when it says, in the active language. */
@@ -78,8 +78,6 @@ export interface SkippedMachine {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly reason: string;
-  /** The server itself refused this release, so nothing else tells the user it is behind. */
-  readonly refused?: true;
 }
 
 // Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
@@ -109,9 +107,12 @@ export function collectServerUpdateTargets(
 ): {
   readonly targets: ServerUpdateTarget[];
   readonly skipped: SkippedMachine[];
+  /** A server refused this release itself, so nothing else tells the user it is behind. */
+  readonly hasRefusal: boolean;
 } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
+  let hasRefusal = false;
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
@@ -159,12 +160,8 @@ export function collectServerUpdateTargets(
     }
     const refusal = refusedUpdateReason(config, targetVersion);
     if (refusal !== null) {
-      skipped.push({
-        environmentId: machine.environmentId,
-        label: machine.label,
-        reason: refusal,
-        refused: true,
-      });
+      skip(refusal);
+      hasRefusal = true;
       continue;
     }
     const target: ServerUpdateTarget = {
@@ -177,7 +174,7 @@ export function collectServerUpdateTargets(
     };
     targets.push(target);
   }
-  return { targets, skipped };
+  return { targets, skipped, hasRefusal };
 }
 
 function unavailableReason(

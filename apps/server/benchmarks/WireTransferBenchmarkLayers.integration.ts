@@ -322,7 +322,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       }),
     ),
     Layer.succeed(TerminalManager.TerminalManager, input.terminalManager),
-    ServerSelfUpdate.layerRefusedUpdate,
+    ServerSelfUpdate.layerRefusedUpdates,
     Layer.succeed(
       HostResources.HostResources,
       HostResources.HostResources.of({

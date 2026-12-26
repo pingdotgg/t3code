@@ -436,7 +436,7 @@ const makeLayerConfigSources = () => {
   );
   const platform = Layer.mergeAll(
     FeatureFlags.layer,
-    ServerSelfUpdate.layerRefusedUpdate,
+    ServerSelfUpdate.layerRefusedUpdates,
     McpProviderSessions.layer,
     EventLoopMonitor.layer,
     Keybindings.layer,
@@ -516,7 +516,7 @@ const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics(
           label: id,
           platform: { os: "linux", arch: "x64" },
           serverVersion: "1.0.0",
-          capabilities: { repositoryIdentity: false },
+          capabilities: { repositoryIdentity: false, serverUpdateStaging: true },
         }),
       }),
     ),
@@ -2195,11 +2195,13 @@ it.effect(
       assert.isFalse(recovered.config.observability.relayTracingAllowed);
       yield* acknowledge;
 
-      const refusal = { targetVersion: "1.1.0", reason: "old launcher" };
-      yield* SubscriptionRef.set(yield* ServerSelfUpdate.RefusedUpdate, refusal);
-      const refused = yield* Queue.take(responses);
-      if (refused.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
-      assert.deepEqual(refused.config, { ...recovered.config, refusedUpdate: refusal });
+      const refusedUpdates = [{ targetVersion: "1.1.0", reason: "old launcher" }];
+      yield* SubscriptionRef.set(yield* ServerSelfUpdate.RefusedUpdates, refusedUpdates);
+      assert.deepEqual(yield* Queue.take(responses), {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: { refusedUpdates },
+      });
       yield* acknowledge;
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });

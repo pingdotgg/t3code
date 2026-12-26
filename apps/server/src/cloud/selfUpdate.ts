@@ -85,15 +85,19 @@ export class ServerSelfUpdate extends Context.Service<
   }
 >()("t3/cloud/selfUpdate/ServerSelfUpdate") {}
 
-/** The release background staging last refused, and why. Client configs carry it. */
-export class RefusedUpdate extends Context.Service<
-  RefusedUpdate,
-  SubscriptionRef.SubscriptionRef<ServerUpdateRefusal | null>
->()("t3/cloud/selfUpdate/RefusedUpdate") {}
+// Nightlies ship several times a day, and every client config carries the list.
+const MAX_REFUSED_UPDATES = 20;
 
-export const layerRefusedUpdate = Layer.effect(
-  RefusedUpdate,
-  SubscriptionRef.make<ServerUpdateRefusal | null>(null),
+/** Releases background staging refused until a restart. Clients can offer an older one than the
+ * newest, so each is kept. Client configs carry them. */
+export class RefusedUpdates extends Context.Service<
+  RefusedUpdates,
+  SubscriptionRef.SubscriptionRef<ReadonlyArray<ServerUpdateRefusal>>
+>()("t3/cloud/selfUpdate/RefusedUpdates") {}
+
+export const layerRefusedUpdates = Layer.effect(
+  RefusedUpdates,
+  SubscriptionRef.make<ReadonlyArray<ServerUpdateRefusal>>([]),
 );
 
 /**
@@ -181,7 +185,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     Option.getOrUndefined(yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option));
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const installing = yield* Ref.make(false);
-  const refusedUpdate = yield* RefusedUpdate;
+  const refusedUpdates = yield* RefusedUpdates;
 
   yield* pruneRuntimes({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
     Effect.forkScoped,
@@ -291,9 +295,6 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         }),
       );
 
-      yield* SubscriptionRef.update(refusedUpdate, (refused) =>
-        refused?.targetVersion === targetVersion ? null : refused,
-      );
       if (stageOnly) {
         return { targetVersion, method: "boot-service" as const };
       }
@@ -337,6 +338,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
     let staged: string | undefined;
+    // A refused runtime is deleted, so staging it again would download it every hour.
+    let refused: string | undefined;
     const stageLatest = Effect.fn("cloud.server_self_update.stage_latest")(function* () {
       if ((yield* readAlwaysOn(secrets)) !== true) return;
       if (yield* Ref.get(installing)) return;
@@ -345,17 +348,20 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         : resolveMirrorVersion(mirror, channel);
       if (
         !isExactServiceVersion(targetVersion) ||
-        // A refused runtime is deleted, so staging it again would download it every hour.
-        targetVersion === (yield* SubscriptionRef.get(refusedUpdate))?.targetVersion ||
+        targetVersion === refused ||
         compareExactServiceVersions(targetVersion, staged ?? packageJson.version) <= 0
       )
         return;
       yield* update({ targetVersion, stageOnly: true }).pipe(
-        Effect.tapError((error) =>
-          isPreflightBlocked(error.cause)
-            ? SubscriptionRef.set(refusedUpdate, { targetVersion, reason: error.reason })
-            : Effect.void,
-        ),
+        Effect.tapError((error) => {
+          if (!isPreflightBlocked(error.cause)) return Effect.void;
+          refused = targetVersion;
+          return error.cause.untilRestart
+            ? SubscriptionRef.update(refusedUpdates, (refusals) =>
+                [...refusals, { targetVersion, reason: error.reason }].slice(-MAX_REFUSED_UPDATES),
+              )
+            : Effect.void;
+        }),
       );
       staged = targetVersion;
       yield* Effect.logInfo("Server update ready to install.", { targetVersion });

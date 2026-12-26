@@ -65,12 +65,18 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
   };
 }
 
-function refusing(base: UpdateEverythingMachine, targetVersion: string): UpdateEverythingMachine {
+function refusing(
+  base: UpdateEverythingMachine,
+  ...targetVersions: string[]
+): UpdateEverythingMachine {
   return {
     ...base,
     serverConfig: {
       ...base.serverConfig!,
-      refusedUpdate: { targetVersion, reason: "old launcher" },
+      refusedUpdates: targetVersions.map((targetVersion) => ({
+        targetVersion,
+        reason: "old launcher",
+      })),
     },
   };
 }
@@ -110,7 +116,7 @@ describe("collectServerUpdateTargets", () => {
         machine("current-offline", "0.0.50", "boot-service", { connected: false }),
         machine("manual", "0.0.40", undefined),
         withoutDesktopControl(machine("wsl-backend", "0.0.40", "desktop-managed")),
-        refusing(machine("refused", "0.0.40", "boot-service"), "0.0.50"),
+        refusing(machine("refused", "0.0.40", "boot-service"), "0.0.50", "0.0.51"),
         refusing(machine("refused-other-release", "0.0.40", "boot-service"), "0.0.49"),
       ],
       "0.0.50",
