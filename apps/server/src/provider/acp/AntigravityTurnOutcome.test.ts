@@ -761,75 +761,88 @@ describe("watchAntigravityPromptOutcome", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("does not treat an unfinished planner response as having reached the model", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const profileDirectory = yield* fs.makeTempDirectoryScoped();
-      const sessionId = "6e391b74-9c42-4f88-a5b7-08c5c4b141a1";
-      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
-      yield* fs.makeDirectory(conversations, { recursive: true });
-      let nextIndex = 0;
-      const turnWithStatus = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) =>
-        Effect.gen(function* () {
-          const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-          const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
-          try {
-            database.exec(
-              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+  it.effect(
+    "requires a completed planner response for 401 without blocking EOF, 404, or cut-off tool calls",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const sessionId = "6e391b74-9c42-4f88-a5b7-08c5c4b141a1";
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        let nextIndex = 0;
+        const turnWithStatus = (steps: ReadonlyArray<readonly [number, number, Uint8Array]>) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const database = new NodeSqlite.DatabaseSync(
+              path.join(conversations, `${sessionId}.db`),
             );
-            const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
-            for (const [type, status, payload] of steps) {
-              insert.run(nextIndex++, type, status, payload);
+            try {
+              database.exec(
+                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+              );
+              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+              for (const [type, status, payload] of steps) {
+                insert.run(nextIndex++, type, status, payload);
+              }
+            } finally {
+              database.close();
             }
-          } finally {
-            database.close();
-          }
-          return failureOf(yield* check({ stopReason: "end_turn" }));
-        });
-      const input = Buffer.from("Run the fixture.");
-      const reply = Buffer.from("FIXTURE_OK");
-      const empty = new Uint8Array();
-      const expiredToken = {
-        class: "provider_error",
-        message: "Request had invalid authentication credentials.",
-        code: "UNAUTHENTICATED",
-      } as const;
+            return failureOf(yield* check({ stopReason: "end_turn" }));
+          });
+        const input = Buffer.from("Run the fixture.");
+        const reply = Buffer.from("FIXTURE_OK");
+        const empty = new Uint8Array();
+        const expiredToken = {
+          class: "provider_error",
+          message: "Request had invalid authentication credentials.",
+          code: "UNAUTHENTICATED",
+        } as const;
 
-      // An unfinished PLANNER_RESPONSE (status 2) before a 401 or 404 is a sign-in or model error,
-      // not a mid-turn expiry.
-      assert.deepEqual(
-        yield* turnWithStatus([
-          [USER_INPUT, 3, input],
-          [PLANNER_RESPONSE, 2, empty],
-          [ERROR_MESSAGE, 3, EXPIRED_TOKEN_ERROR],
-        ]),
-        reusable({ ...expiredToken, retryable: false }),
-      );
-      assert.equal(
-        (yield* turnWithStatus([
-          [USER_INPUT, 3, input],
-          [PLANNER_RESPONSE, 2, empty],
-          [ERROR_MESSAGE, 3, STATUS_NOT_FOUND_ERROR],
-        ]))?.failure.retryable,
-        false,
-      );
-      // Once an earlier DONE planner response exists in the turn, a later unfinished step followed
-      // by a 401 still resumes after token renewal.
-      assert.deepEqual(
-        yield* turnWithStatus([
-          [USER_INPUT, 3, input],
-          [PLANNER_RESPONSE, 3, reply],
-          [TOOL, 3, reply],
-          [PLANNER_RESPONSE, 2, empty],
-          [ERROR_MESSAGE, 3, EXPIRED_TOKEN_ERROR],
-        ]),
-        {
-          ...reusable({ ...expiredToken, retryable: true }),
-          resumeWith: "continue",
-          resumeAfter: "1 minute",
-        },
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
+        // An unfinished PLANNER_RESPONSE (status 2) before a 401 is a sign-in error, not a
+        // mid-turn token expiry.
+        assert.deepEqual(
+          yield* turnWithStatus([
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 2, empty],
+            [ERROR_MESSAGE, 3, EXPIRED_TOKEN_ERROR],
+          ]),
+          reusable({ ...expiredToken, retryable: false }),
+        );
+        // Unfinished or errored first replies (status 2 or 6) still auto-resume on transport
+        // drops, 404s, and cut-off tool calls.
+        for (const [status, error] of [
+          [2, REQUEST_EOF_ERROR],
+          [2, STATUS_NOT_FOUND_ERROR],
+          [2, INCOMPLETE_TOOL_CALL_ERROR],
+          [6, INCOMPLETE_TOOL_CALL_ERROR],
+        ] as const) {
+          assert.equal(
+            (yield* turnWithStatus([
+              [USER_INPUT, 3, input],
+              [PLANNER_RESPONSE, status, empty],
+              [ERROR_MESSAGE, 3, error],
+            ]))?.resumeWith,
+            "continue",
+          );
+        }
+        // Once an earlier DONE planner response exists in the turn, a later unfinished step
+        // followed by a 401 still resumes after token renewal.
+        assert.deepEqual(
+          yield* turnWithStatus([
+            [USER_INPUT, 3, input],
+            [PLANNER_RESPONSE, 3, reply],
+            [TOOL, 3, reply],
+            [PLANNER_RESPONSE, 2, empty],
+            [ERROR_MESSAGE, 3, EXPIRED_TOKEN_ERROR],
+          ]),
+          {
+            ...reusable({ ...expiredToken, retryable: true }),
+            resumeWith: "continue",
+            resumeAfter: "1 minute",
+          },
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

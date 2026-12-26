@@ -129,6 +129,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly completedPlannerResponse: boolean;
   readonly plannerFinal: boolean;
 }
 
@@ -212,20 +213,23 @@ const lastStepAfter =
           antigravityPlannerStepHasToolCalls(full.payload) === false;
       }
     }
-    // Only a completed planner response proves the model answered; an unfinished row can already
-    // exist when sign-in or model lookup fails before any reply.
-    const reachedModel = hasStatus
+    const reachedModel =
+      database
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+        .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    // Only a completed planner response proves the access token worked in this turn; an unfinished
+    // row can already exist when sign-in fails before any reply.
+    const completedPlannerResponse = hasStatus
       ? database
           .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? AND status = ? LIMIT 1")
           .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE, DONE_STEP_STATUS) !== undefined
-      : database
-          .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-          .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+      : reachedModel;
     return {
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
+      completedPlannerResponse,
       plannerFinal,
     };
   };
@@ -427,7 +431,11 @@ function turnFailure(
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
   // Before the model answered, a 404 is an unknown or unentitled model and a 401 a missing login.
   // After, a 404 is a transient edge error, and a 401 means the hourly access token ran out.
-  const transient = step?.reachedModel === true && (httpStatus === "404" || httpStatus === "401");
+  // Require a completed planner response for 401 so an unfinished step before a sign-in failure is
+  // not delayed for a minute, while broken-off replies still resume on transport errors and 404s.
+  const transient =
+    (httpStatus === "404" && step?.reachedModel === true) ||
+    (httpStatus === "401" && step?.completedPlannerResponse === true);
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),
