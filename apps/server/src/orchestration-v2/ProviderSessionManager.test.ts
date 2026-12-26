@@ -6,9 +6,7 @@ import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t3tools/co
 import {
   EnvironmentId,
   EventId,
-  NodeId,
   ProjectId,
-  ProviderTurnId,
   ThreadId,
   type ProviderSessionId,
 } from "@t3tools/contracts/baseSchemas";
@@ -2695,66 +2693,6 @@ it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", ()
   }),
 );
 
-it.effect("detaching a thread interrupts its running turn without reading finished ones", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const sql = yield* SqlClient.SqlClient;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-detach-running-turn");
-      const providerSessionId = idAllocator.derive.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-      });
-      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-      yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-      });
-      yield* open;
-      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
-      yield* eventSink.write({
-        events: [
-          {
-            id: yield* idAllocator.allocate.event({ threadId }),
-            type: "provider-thread.updated",
-            threadId,
-            driver: CODEX_DRIVER,
-            occurredAt: now,
-            payload: providerThread,
-          },
-          {
-            id: yield* idAllocator.allocate.event({ threadId }),
-            type: "provider-turn.updated",
-            threadId,
-            driver: CODEX_DRIVER,
-            occurredAt: now,
-            payload: {
-              id: ProviderTurnId.make("provider-turn-running"),
-              providerThreadId: providerThread.id,
-              nodeId: NodeId.make("node-running"),
-              runAttemptId: null,
-              nativeTurnRef: null,
-              ordinal: 100_000,
-              status: "running",
-              startedAt: now,
-              completedAt: null,
-            },
-          },
-        ],
-      });
-      // Reading this finished turn fails, and a detach that cannot read its turns interrupts none.
-      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
-        (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
-        VALUES ('obsolete-turn', ${threadId}, ${providerThread.id}, 'old-node', 1, 'completed',
-          '{"obsolete":true}')`;
-      yield* manager.detach({ providerSessionId, threadId });
-      assert.equal((yield* Ref.get(state)).interruptCount, 1);
-    }).pipe(Effect.provide(Layer.merge(layerTest({ state }), layerTestDatabase)));
-  }),
-);
-
 it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP credential", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -2812,6 +2750,7 @@ it.effect.each([
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const sql = yield* SqlClient.SqlClient;
         const now = yield* DateTime.now;
         const projectId = yield* idAllocator.allocate.project({
           fixtureName: "provider-session-manager-shared-runtime",
@@ -3057,6 +2996,11 @@ it.effect.each([
           assert.equal((yield* Ref.get(state)).resumeCount, before + 1, `${name} did not reload`);
         }
 
+        // Undecodable, so a detach that reads finished turns fails to interrupt the running one.
+        yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+          (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, payload_json)
+          VALUES ('finished-turn', ${firstThreadId}, ${firstProviderThread.id}, 'finished-node', 0,
+            'completed', '{}')`;
         yield* manager.detach({ providerSessionId, threadId: firstThreadId });
         assert.isTrue(Option.isSome(yield* manager.get(providerSessionId)));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
@@ -3070,16 +3014,19 @@ it.effect.each([
 
       yield* effect.pipe(
         Effect.provide(
-          layerTest({
-            state,
-            ...(normalizeThreadLoadModelSelection === undefined
-              ? {}
-              : { normalizeThreadLoadModelSelection }),
-            portDiscoveryLayer: PortScanner.layerTestWith({
-              hasAgentServerForThreads: () => Ref.get(listening),
+          Layer.merge(
+            layerTest({
+              state,
+              ...(normalizeThreadLoadModelSelection === undefined
+                ? {}
+                : { normalizeThreadLoadModelSelection }),
+              portDiscoveryLayer: PortScanner.layerTestWith({
+                hasAgentServerForThreads: () => Ref.get(listening),
+              }),
+              serverSettingsLayer: ServerSettings.layerTest(),
             }),
-            serverSettingsLayer: ServerSettings.layerTest(),
-          }),
+            layerTestDatabase,
+          ),
         ),
       );
     }),
