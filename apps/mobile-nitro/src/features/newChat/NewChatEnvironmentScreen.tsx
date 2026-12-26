@@ -60,7 +60,6 @@ function EnvironmentRow(props: {
     <View>
       <View layout={{ flexDirection: "row", alignItems: "center" }}>
         <Pressable
-          disabled={!props.selected && connection?.phase !== "connected"}
           onPress={props.onPress}
           layout={{
             flex: 1,
