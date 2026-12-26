@@ -2373,6 +2373,45 @@ it.effect(
 );
 
 it.effect.each([
+  { leave: "release", stalled: false },
+  { leave: "disconnect", stalled: false },
+  { leave: "release", stalled: true },
+] as const)(
+  "an agent's tab drops the viewer's size on $leave, with the resize stalled: $stalled",
+  ({ leave, stalled }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const page = contexts[0]!.page;
+        const before = page.viewportSize();
+        const viewerScope = yield* Scope.fork(yield* Effect.scope);
+        const viewer = yield* browser
+          .attachViewer(viewerInput(tabId, true))
+          .pipe(Scope.provide(viewerScope));
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "resize", width: 390, height: 844 });
+        expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+
+        // Chromium answers a resize only once an open dialog or a busy script is done.
+        const answer = Promise.withResolvers<void>();
+        yield* Effect.addFinalizer(() => Effect.sync(() => answer.resolve()));
+        if (stalled) {
+          const resize = page.setViewportSize.getMockImplementation()!;
+          page.setViewportSize.mockImplementationOnce(async (size) => {
+            await resize(size);
+            await answer.promise;
+          });
+        }
+        if (leave === "release") yield* viewer.input({ type: "releaseControl" });
+        else yield* Scope.close(viewerScope, Exit.void);
+
+        expect(page.viewportSize()).toEqual(before);
+        yield* broker.invoke({ scope, tabId, operation: "evaluate", input: { expression: "1" } });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
   { kind: "viewer", lateAnswer: false },
   { kind: "viewer", lateAnswer: true },
   { kind: "recording", lateAnswer: true },
