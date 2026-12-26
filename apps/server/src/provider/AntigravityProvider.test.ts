@@ -154,6 +154,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly savingRuntimeModes?: Effect.Effect<void>;
+    readonly clearUsage?: Effect.Effect<void>;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -174,7 +176,11 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
-      rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
+      ...(options.clearUsage ? { clearUsage: options.clearUsage } : {}),
+      rememberRuntimeModes: (modes) =>
+        (options.savingRuntimeModes ?? Effect.void).pipe(
+          Effect.andThen(Ref.update(savedRuntimeModes, (saved) => [...saved, modes])),
+        ),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
@@ -415,6 +421,133 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       expect(yield* Ref.get(harness.probeCalls)).toBe(1);
     }),
+  );
+
+  it.effect("a failed launch cannot discard a sibling session during sign-in (#55911)", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let pause = false;
+      const h = yield* makeHarness({
+        readAccountEmail: Effect.gen(function* () {
+          if (pause) {
+            yield* Deferred.succeed(reading, undefined);
+            yield* Deferred.await(release);
+          }
+          return undefined;
+        }),
+      });
+      yield* h.initialize;
+      expect((yield* h.provider.snapshot.getSnapshot).auth.status).toBe("unknown");
+      pause = true;
+      const sibling = yield* h.provider.onSessionStarted(started).pipe(Effect.forkChild);
+      yield* Deferred.await(reading);
+      yield* h.provider.confirmSessionSignOut(Effect.succeed(true));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(sibling);
+      expect((yield* h.provider.snapshot.getSnapshot).auth.status).toBe("authenticated");
+
+      const checking = yield* Deferred.make<void>();
+      const result = yield* Deferred.make<boolean>();
+      const late = yield* h.provider
+        .confirmSessionSignOut(
+          Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(result))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(checking);
+      yield* h.provider.onSessionStarted(started);
+      yield* Deferred.succeed(result, true);
+      yield* Fiber.join(late);
+      expect((yield* h.provider.snapshot.getSnapshot).auth.status).toBe("authenticated");
+    }),
+  );
+
+  it.effect("keeps what a session caches while a sign-out is still being saved", () =>
+    Effect.gen(function* () {
+      const saving = yield* Deferred.make<void>();
+      const saved = yield* Deferred.make<void>();
+      const h = yield* makeHarness({
+        // Signing out then changes the offered modes, so it has something to save.
+        rememberedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
+        savingRuntimeModes: Deferred.succeed(saving, undefined).pipe(
+          Effect.andThen(Deferred.await(saved)),
+        ),
+      });
+      yield* h.initialize;
+      const signOut = yield* h.provider
+        .confirmSessionSignOut(Effect.succeed(true))
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(saving);
+      yield* h.provider.onSessionStarted(started);
+      yield* Deferred.succeed(saved, undefined);
+      yield* Fiber.join(signOut);
+
+      // A live update takes the default model from what the session start cached.
+      yield* h.provider.onConfigOptionsUpdated([
+        { ...modelConfig, currentValue: "gemini-3.8-flash-high" },
+      ]);
+      const { models } = yield* h.provider.snapshot.getSnapshot;
+      expect(models.find((model) => model.isDefault)?.slug).toBe("gemini-3.7-flash-high");
+    }),
+  );
+
+  it.effect.each([
+    { winner: "session", expectedReads: 3 },
+    { winner: "sign-out", expectedReads: 2 },
+  ] as const)(
+    "after a $winner beats a confirmed sign-out, rereads the quota only while signed in",
+    (scenario) =>
+      Effect.gen(function* () {
+        const limits = (usedPercent: number) =>
+          ({
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            windows: [
+              { id: "gemini-weekly", kind: "weekly", label: "Gemini · Weekly", usedPercent },
+            ],
+          }) satisfies ServerProviderUsageLimits;
+        const reads = yield* Ref.make(0);
+        const reading = yield* Deferred.make<void>();
+        const clearing = yield* Deferred.make<void>();
+        const cleared = yield* Deferred.make<void>();
+        let pauseClear = false;
+        const h = yield* makeHarness({
+          // The second read stays pending until the sign-out cancels it.
+          probeUsage: Ref.updateAndGet(reads, (count) => count + 1).pipe(
+            Effect.flatMap((count) =>
+              count === 2
+                ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.succeed(limits(count)),
+            ),
+          ),
+          clearUsage: Effect.suspend(() => {
+            if (!pauseClear) return Effect.void;
+            pauseClear = false;
+            return Deferred.succeed(clearing, undefined).pipe(
+              Effect.andThen(Deferred.await(cleared)),
+            );
+          }),
+        });
+        const published = yield* h.nextPublish((snapshot) => !!snapshot.usageLimits);
+        yield* h.initialize;
+        expect((yield* published)?.usageLimits).toEqual(limits(1));
+        yield* h.provider.onSessionStarted(started);
+        yield* h.provider.snapshot.refreshUsage!({ fresh: true });
+        yield* Deferred.await(reading);
+
+        pauseClear = true;
+        const signOut = yield* h.provider
+          .confirmSessionSignOut(Effect.succeed(true))
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(clearing);
+        // Either one changes the account state before the confirmed sign-out commits.
+        yield* scenario.winner === "session"
+          ? h.provider.onSessionStarted(started)
+          : h.provider.onSignedOut;
+        yield* Deferred.succeed(cleared, undefined);
+        yield* Fiber.join(signOut);
+        yield* TestClock.adjust(0);
+        expect(yield* Ref.get(reads)).toBe(scenario.expectedReads);
+      }),
   );
 
   it.effect("clears all account metadata on authentication failure", () =>

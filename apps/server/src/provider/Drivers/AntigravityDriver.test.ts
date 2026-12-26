@@ -172,6 +172,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     name: string,
     options: {
       readonly loginRequired?: boolean;
+      readonly noBrowser?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
@@ -190,6 +191,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         usageStdout === undefined
           ? `if [ "$3" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
           : `if [ "$3" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
+        ...(options.noBrowser ? ["export T3_ACP_ANTIGRAVITY_NO_BROWSER=1"] : []),
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -221,6 +223,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const signedOut = yield* makeExecutable("runtime signed-out", { loginRequired: true });
   const controls: {
     selected: AntigravityInstallation.AntigravityExecutable;
+    next?: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
     spawnErrorCode: string | undefined;
   } = {
@@ -286,7 +289,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
             detail: "Fixture resolution failed.",
           });
         }
-        const selected = controls.selected;
+        const selected = controls.next ?? controls.selected;
+        delete controls.next;
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             releases.push(selected.version);
@@ -783,6 +787,71 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           const methods = (yield* h.readRequests).map((request) => request.method);
           expect(methods).toContain("initialize");
           expect(methods).not.toContain("session/new");
+          yield* h.assertClosed;
+        }),
+    );
+  }
+
+  for (const profile of [
+    { name: "Google account", config: {}, environment: [] },
+    // agy 1.5.29 stopped advertising `oauth-business`, so this profile signs in through Google.
+    {
+      name: "Gemini Enterprise",
+      config: {
+        authMethod: "oauth-business",
+        gcpProject: "test-project",
+        gcpLocation: "us-central1",
+      },
+      environment: [{ name: "T3_ACP_AUTH_METHOD_ID", value: "oauth-personal" }],
+    },
+  ] as const) {
+    it.effect.skipIf(windowsHost)(
+      `checks a headless session failure against the ${profile.name} profile before signing out (#55911)`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness(profile);
+          yield* h.refresh();
+          const before = yield* h.instance.snapshot.getSnapshot;
+          const noBrowser = yield* h.makeExecutable("no browser", { noBrowser: true });
+          const open = (id: string) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const threadId = ThreadId.make(id);
+                const modelSelection = {
+                  instanceId: h.instance.instanceId,
+                  model: "gemini-test-low",
+                };
+                const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+                  runtimeMode: "approval-required",
+                  interactionMode: "default",
+                  cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-headless-" }),
+                });
+                const session = yield* h.instance.orchestrationAdapter.openSession({
+                  threadId,
+                  providerSessionId: ProviderSessionId.make(id),
+                  modelSelection,
+                  runtimePolicy,
+                });
+                yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+              }),
+            );
+
+          h.controls.next = noBrowser;
+          yield* open("one-failed-session").pipe(Effect.flip);
+          const kept = yield* h.instance.snapshot.getSnapshot;
+          expect(kept.auth.status).toBe("authenticated");
+          expect(kept.models).toEqual(before.models);
+          expect((yield* h.readRequests).slice(-2).map((request) => request.method)).toEqual([
+            "initialize",
+            "auth/login",
+          ]);
+
+          h.controls.selected = noBrowser;
+          yield* open("confirmed-sign-out").pipe(Effect.flip);
+          const cleared = yield* h.instance.snapshot.getSnapshot;
+          expect(cleared.auth.status).toBe("unauthenticated");
+          expect(cleared.models).toEqual([]);
+          expect(h.acquisitions).toHaveLength(5);
           yield* h.assertClosed;
         }),
     );
