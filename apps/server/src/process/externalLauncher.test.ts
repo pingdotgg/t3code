@@ -277,7 +277,11 @@ it.effect.skipIf(windowsHost)(
       yield* Effect.gen(function* () {
         const launcher = yield* ExternalLauncher.ExternalLauncher;
         yield* launcher.launchBrowser("https://example.com");
-        yield* launcher.launchEditor({ editor: "vscode", cwd: "/workspace" });
+        yield* launcher.launchEditor({
+          editor: "vscode",
+          cwd: "/workspace",
+          activationToken: "click-token",
+        });
       }).pipe(
         Effect.provide(
           layerTest({
@@ -299,11 +303,14 @@ it.effect.skipIf(windowsHost)(
           env: command.options.env,
           extendEnv: command.options.extendEnv,
         })),
-        ["xdg-open", "code"].map((command) => ({
-          command,
-          env: { PATH: binDir, DISPLAY: ":0" },
-          extendEnv: false,
-        })),
+        [
+          { command: "xdg-open", env: { PATH: binDir, DISPLAY: ":0" }, extendEnv: false },
+          {
+            command: "code",
+            env: { PATH: binDir, DISPLAY: ":0", XDG_ACTIVATION_TOKEN: "click-token" },
+            extendEnv: false,
+          },
+        ],
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -1168,7 +1175,12 @@ for (const wsl of [false, true]) {
         const spawnedCommands: ChildProcess.StandardCommand[] = [];
         yield* Effect.gen(function* () {
           const launcher = yield* ExternalLauncher.ExternalLauncher;
-          yield* launcher.launchEditor({ editor: "file-manager", cwd: target, reveal: true });
+          yield* launcher.launchEditor({
+            editor: "file-manager",
+            cwd: target,
+            reveal: true,
+            ...(wsl ? {} : { activationToken: "click-token" }),
+          });
         }).pipe(
           Effect.provide(
             layerTest({
@@ -1202,7 +1214,7 @@ for (const wsl of [false, true]) {
           "--method",
           "org.freedesktop.FileManager1.ShowItems",
           "[\"file:///workspace/media/a%20'quoted'%20%22clip%22%20%23100%25%20%3F%20%C3%A9%5Cname.mp4\"]",
-          "",
+          wsl ? "" : '"click-token"',
         ]);
         assert.deepEqual(
           spawnedCommands.filter((command) => command.command !== "xdg-mime"),
