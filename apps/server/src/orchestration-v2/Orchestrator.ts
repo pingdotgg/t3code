@@ -524,9 +524,13 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
-type DispatchCommand =
+type DispatchCommand = (
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
-  | RunInterruptCommand;
+  | RunInterruptCommand
+) & {
+  /** The project's folder in the command's `worktreePath`, read from disk before the decision. */
+  readonly workingDirectory?: string | undefined;
+};
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -2121,18 +2125,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runtimePolicy
       .resolve({ thread, modelSelection, includeWorkspace: false })
       .pipe(Effect.map((policy) => policy.cwd));
-  // Decided when a thread gets its worktree and kept, so a conversation never changes folder.
-  const workingDirectoryIn = Effect.fn("orchestrationV2.workingDirectoryIn")(
-    function* (projectId: ProjectId, worktreePath: string | null) {
-      if (worktreePath === null) return undefined;
-      const project = Option.getOrUndefined(yield* projects.get(projectId));
-      if (project === undefined) return undefined;
-      const { workspaceRoot: projectRoot } = project;
-      return (yield* worktreeWorkingDirectory({ projectRoot, worktreePath })).path;
-    },
-    Effect.provideService(FileSystem.FileSystem, fileSystem),
-    Effect.provideService(Path.Path, path),
-  );
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   // Usage snapshots repeat the running turn. Once the queue is empty, only parking
@@ -5162,7 +5154,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
+    command: Extract<DispatchCommand, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     yield* Effect.annotateCurrentSpan({
@@ -5189,10 +5181,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
-    const workingDirectory = yield* workingDirectoryIn(
-      command.projectId,
-      command.worktreePath,
-    ).pipe(mapDispatchError(command));
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5206,7 +5194,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
-      ...(workingDirectory === undefined ? {} : { workingDirectory }),
+      ...(command.workingDirectory === undefined
+        ? {}
+        : { workingDirectory: command.workingDirectory }),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
@@ -5627,7 +5617,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
-      OrchestrationV2ServerCommand,
+      DispatchCommand,
       {
         readonly type:
           | "thread.archive"
@@ -6114,16 +6104,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
     }
-    const movedTo =
-      workspaceChanged &&
-      (command.type === "thread.workspace.move" || command.type === "thread.metadata.update")
-        ? {
-            workingDirectory: yield* workingDirectoryIn(
-              command.type === "thread.workspace.move" ? command.projectId : thread.projectId,
-              command.worktreePath ?? null,
-            ).pipe(mapDispatchError(command)),
-          }
-        : {};
+    const movedTo = workspaceChanged ? { workingDirectory: command.workingDirectory } : {};
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
     const toolOverridesChanged =
@@ -20603,8 +20584,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // Decided when a thread gets its worktree and kept, so a conversation never changes folder.
+  const withWorkingDirectory = Effect.fn("Orchestrator.withWorkingDirectory")(
+    function* (command: DispatchCommand) {
+      if (
+        (command.type !== "thread.create" &&
+          command.type !== "thread.workspace.move" &&
+          command.type !== "thread.metadata.update") ||
+        command.worktreePath == null
+      ) {
+        return command;
+      }
+      const projectId =
+        command.type === "thread.metadata.update"
+          ? (yield* findThread(command.threadId))?.projectId
+          : command.projectId;
+      if (projectId === undefined) return command;
+      const project = yield* projects.get(projectId).pipe(mapDispatchError(command));
+      if (Option.isNone(project)) return command;
+      const { path: workingDirectory } = yield* worktreeWorkingDirectory({
+        projectRoot: project.value.workspaceRoot,
+        worktreePath: command.worktreePath,
+      });
+      return { ...command, workingDirectory };
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+  const dispatchWithReceipt = Effect.fnUntraced(function* (requested: DispatchCommand) {
+    const command = yield* withWorkingDirectory(requested);
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
