@@ -2619,6 +2619,63 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #66532 an unloaded thread keeps its cached MCP session, which kept its warning too
+  it.effect("a healthy thread clears an unloaded thread's MCP startup failure", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "mcp-startup-failed-unloaded",
+        client: {
+          onRequest: (method, params, ctrl, fallback) =>
+            method === "thread/unsubscribe"
+              ? ctrl
+                  .schedule(
+                    ctrl.emitNotification("thread/closed", {
+                      threadId: (params as { readonly threadId: string }).threadId,
+                    }),
+                  )
+                  .pipe(Effect.as({ status: "unsubscribed" }))
+              : fallback(),
+        },
+      });
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const healthy = yield* harness.ensureThread({ threadId: ThreadId.make("thread-healthy") });
+      const report = (threadId: string, status: "failed" | "ready") =>
+        controller.emitNotification("mcpServer/startupStatus/updated", {
+          threadId,
+          name: "example_mcp",
+          status,
+          error: null,
+          failureReason: null,
+        });
+      const failedServers = sessions.startupFailures.pipe(
+        Effect.map((failures) => failures.map(({ name }) => name)),
+      );
+
+      yield* report(nativeThreadId(), "failed");
+      const [failure] = yield* sessions.startupFailures;
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId: thread.threadId,
+        providerSessionId: "mcp-credential",
+        providerInstanceId: failure!.instanceId,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+      });
+      const healthyNativeId = healthy.currentProviderThread().nativeThreadRef!.nativeId!;
+      yield* report(healthyNativeId, "ready");
+      assert.deepEqual(yield* failedServers, ["example_mcp"]);
+
+      yield* harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        awaitClosed: true,
+      });
+      assert.deepEqual(yield* failedServers, ["example_mcp"]);
+      yield* report(healthyNativeId, "ready");
+      assert.deepEqual(yield* failedServers, []);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops asking for commands the user allowed for the session", () =>
     Effect.gen(function* () {
       const decisions: Array<[string, unknown]> = [];
