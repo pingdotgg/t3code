@@ -10,6 +10,7 @@ import type {
 } from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
@@ -73,7 +74,10 @@ import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  knownProviderFailureMessage,
+  makeProviderFailure,
+} from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
   isProviderNativeImageAttachment,
@@ -294,6 +298,20 @@ class CursorModelUnavailableError extends Schema.TaggedError<CursorModelUnavaila
 ) {
   override get message(): string {
     return `Grok Build cannot run the model "${this.model}". Choose a model available in your Grok Build account, or use OpenCode for OpenRouter and other API-key models.`;
+  }
+}
+
+/** A compaction that could not start on the model a background shell kept. */
+class CursorCompactionKeptModelError extends Schema.TaggedError<CursorCompactionKeptModelError>()(
+  "CursorCompactionKeptModelError",
+  {
+    keptModel: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    const known = knownProviderFailureMessage(this.cause);
+    return known === undefined ? this.keptModel : `${this.keptModel} ${known}`;
   }
 }
 
@@ -998,6 +1016,8 @@ interface ActiveCursorTurn {
   readonly prompt: string | undefined;
   readonly message: string | SDKUserMessage;
   readonly runtimeInstructions: string | undefined;
+  /** Opens the failure of a compaction that a background shell kept off the selected model. */
+  readonly keptModel: string | undefined;
   compacted: boolean;
   interrupted: boolean;
   finalized: boolean;
@@ -1095,10 +1115,15 @@ const addCursorTurnUsage = (
   };
 };
 
+const isCompressCommand = (message: ProviderAdapter.ProviderAdapterTurnMessage) =>
+  message.text.trim() === "/compress" && message.attachments.length === 0;
+
 interface CursorLiveAgent {
   readonly nativeThreadId: string;
   readonly storeCwd: string;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
+  /** The SDK's own model for this agent: from opening it, then from each send. */
+  readonly modelSelection: ModelSelection;
 }
 
 export interface CursorAdapterOptions {
@@ -2858,6 +2883,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             updatedAt: completedAt,
           });
           const threadDisposition = input.threadDisposition ?? "reusable";
+          const { keptModel } = input.context;
+          const failure = input.failure ?? makeProviderFailure({ class: "provider_error" });
           yield* emitProviderEvent(
             input.status === "failed"
               ? {
@@ -2871,7 +2898,15 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     `terminal-failure:${input.context.providerTurnId}`,
                   ),
                   status: input.status,
-                  failure: input.failure ?? makeProviderFailure({ class: "provider_error" }),
+                  failure:
+                    keptModel === undefined
+                      ? failure
+                      : {
+                          ...failure,
+                          message: makeProviderFailure({
+                            message: `${keptModel} ${failure.message}`,
+                          }).message,
+                        },
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 }
@@ -2974,6 +3009,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly agentId?: string;
           readonly storeCwd?: string | undefined;
           readonly reportLaunch?: boolean;
+          readonly summarize?: boolean;
         }) {
           const existing = yield* Ref.get(liveAgent);
           const cwd = openInput.runtimePolicy.cwd ?? process.cwd();
@@ -2989,13 +3025,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             existing !== null &&
             openInput.operation === "resume" &&
             existing.nativeThreadId === openInput.agentId &&
-            existing.session.isAlive?.() !== false
+            existing.session.isAlive?.() !== false &&
+            // agent.summarize() takes no model and runs on the agent's own, so a switched model
+            // needs a reopened agent. Closing one stops its background shells, so those keep it.
+            (openInput.summarize !== true ||
+              backgroundShells.size > 0 ||
+              modelSelectionsEqual(existing.modelSelection, openInput.modelSelection))
           ) {
             return existing;
-          }
-          if (existing !== null) {
-            yield* existing.session.close.pipe(Effect.ignore);
-            yield* Ref.set(liveAgent, null);
           }
           const options = makeCursorAgentOptions({
             ...(apiKey === undefined ? {} : { apiKey }),
@@ -3020,34 +3057,46 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           if (openInput.reportLaunch === true) {
             yield* emitStartupPhase("launch");
           }
-          const sdkSession = yield* runner
-            .open({
-              operation: openInput.operation,
-              ...(openInput.agentId === undefined ? {} : { agentId: openInput.agentId }),
-              storeCwd,
-              options,
-              threadId: openInput.threadId,
-              providerSessionId: input.providerSessionId,
-            })
-            .pipe(
-              // The SDK session lives until this session closes it, not until the caller's scope ends.
-              Scope.provide(sessionScope),
-              Effect.mapError(classifyCursorRejection(openInput.modelSelection, platform)),
-              Effect.onError(() => emitStartupPhase(undefined)),
-            );
-          const next = {
-            nativeThreadId: sdkSession.agentId,
-            storeCwd,
-            session: sdkSession,
-          } satisfies CursorLiveAgent;
-          yield* Ref.set(liveAgent, next);
-          if (sdkSession.ended !== undefined) {
-            yield* sdkSession.ended.pipe(
-              Effect.andThen(reportAgentGone),
-              Effect.forkIn(sessionScope),
-            );
-          }
-          return next;
+          // Only the open can be interrupted. Later, the new agent or the old one would never be
+          // closed and would keep the shared worker running.
+          return yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const sdkSession = yield* restore(
+                runner
+                  .open({
+                    operation: openInput.operation,
+                    ...(openInput.agentId === undefined ? {} : { agentId: openInput.agentId }),
+                    storeCwd,
+                    options,
+                    threadId: openInput.threadId,
+                    providerSessionId: input.providerSessionId,
+                  })
+                  .pipe(
+                    // The SDK session lives until this session closes it, not until the caller's scope ends.
+                    Scope.provide(sessionScope),
+                    Effect.mapError(classifyCursorRejection(openInput.modelSelection, platform)),
+                    Effect.onError(() => emitStartupPhase(undefined)),
+                  ),
+              );
+              const next = {
+                nativeThreadId: sdkSession.agentId,
+                storeCwd,
+                session: sdkSession,
+                modelSelection: openInput.modelSelection,
+              } satisfies CursorLiveAgent;
+              yield* Ref.set(liveAgent, next);
+              // Closed only now: the last agent to close ends the shared worker, and with it any detached
+              // server the agent started, which nothing reports.
+              if (existing !== null) yield* existing.session.close.pipe(Effect.ignore);
+              if (sdkSession.ended !== undefined) {
+                yield* sdkSession.ended.pipe(
+                  Effect.andThen(reportAgentGone),
+                  Effect.forkIn(sessionScope),
+                );
+              }
+              return next;
+            }),
+          );
         });
 
         // Coalesce bursts of steers without keeping stale plugin permissions for the whole session.
@@ -3106,7 +3155,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           interrupted: string | undefined,
         ) {
           const rawText = turnInput.message.text;
-          if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
+          if (isCompressCommand(turnInput.message)) {
             return { message: "/compress", prompt: undefined, runtimeInstructions: undefined };
           }
           const newText = t3OrchestrationPrompt({
@@ -3209,6 +3258,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               modelSelection: turnInput.modelSelection,
               runtimePolicy: turnInput.runtimePolicy,
               reportLaunch: true,
+              summarize: isCompressCommand(turnInput.message),
             });
             const mcpSession = yield* McpProviderSession.withCommandsOnFirstUse(
               yield* mcpSessions.read(turnInput.threadId),
@@ -3258,6 +3308,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 providerThreadId: turnInput.providerThread.id,
               });
             }
+            const keptModel =
+              resume !== undefined ||
+              !isCompressCommand(turnInput.message) ||
+              agent.modelSelection.model === turnInput.modelSelection.model
+                ? undefined
+                : `Compaction used "${agent.modelSelection.model}", not "${turnInput.modelSelection.model}", because a background shell was still running. Once the shell ends, send /compact again.`;
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
@@ -3333,7 +3389,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     ? {}
                     : { onPromptReady: turnInput.onPromptOffer }),
                 })
-                .pipe(Effect.mapError(classifyCursorRejection(turnInput.modelSelection, platform)));
+                .pipe(
+                  Effect.mapError(
+                    classifyCursorRejection(
+                      compacted ? agent.modelSelection : turnInput.modelSelection,
+                      platform,
+                    ),
+                  ),
+                );
               return {
                 sdkRun,
                 mcpServers,
@@ -3379,6 +3442,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   ),
                 );
               }),
+              Effect.mapError((cause) =>
+                keptModel === undefined
+                  ? cause
+                  : new CursorCompactionKeptModelError({ keptModel, cause }),
+              ),
               Effect.ensuring(
                 Effect.suspend(() => {
                   starting = false;
@@ -3397,6 +3465,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   !compacted && (delivered.backgroundWait || mcpServers !== undefined),
                 runtime: compacted ? undefined : delivered.runtime,
               });
+            }
+            if (!compacted) {
+              yield* Ref.update(liveAgent, (live) =>
+                live?.session === agent.session
+                  ? { ...live, modelSelection: turnInput.modelSelection }
+                  : live,
+              );
             }
             if (!compacted && resume !== "native") {
               yield* Ref.set(interruptedPrompt, null);
@@ -3431,6 +3506,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               prompt,
               message,
               runtimeInstructions,
+              keptModel,
               compacted,
               interrupted: false,
               finalized: false,

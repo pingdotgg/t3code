@@ -460,14 +460,24 @@ function isCodexActiveWriterError(error: unknown): boolean {
   );
 }
 
-// How a Codex without goals answers a goal request: the feature is off, or the method is unknown.
-function isCodexGoalsUnsupportedError(error: unknown): boolean {
+// Codex reports a method it does not have as an unknown variant, not as -32601. A setting value it
+// does not know reads the same, so the message has to name the method.
+function isCodexUnknownMethodError(error: unknown): boolean {
   return (
     isCodexAppServerRequestError(error) &&
     (error.code === -32601 ||
       (error.code === -32600 &&
-        (error.errorMessage === "goals feature is disabled" ||
-          error.errorMessage.startsWith("Invalid request: unknown variant"))))
+        error.errorMessage.startsWith(`Invalid request: unknown variant \`${error.method}\``)))
+  );
+}
+
+// How a Codex without goals answers a goal request: the feature is off, or the method is unknown.
+function isCodexGoalsUnsupportedError(error: unknown): boolean {
+  return (
+    isCodexUnknownMethodError(error) ||
+    (isCodexAppServerRequestError(error) &&
+      error.code === -32600 &&
+      error.errorMessage === "goals feature is disabled")
   );
 }
 
@@ -977,16 +987,25 @@ function codexCyberAccess(
 }
 
 // Without an explicit effort Codex falls back to config.toml, which may name one the model rejects.
+/** What an option nobody picked shows as: the user's Codex config, else the catalog default. */
+function codexOptionDefault(
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string,
+  id: "reasoningEffort" | "serviceTier",
+): string | undefined {
+  const descriptor = models
+    .find((candidate) => candidate.slug === model)
+    ?.capabilities?.optionDescriptors?.find((candidate) => candidate.id === id);
+  return descriptor?.type === "select" ? descriptor.currentValue : undefined;
+}
+
 function codexReasoningEffort(
   models: ReadonlyArray<ServerProviderModel>,
   modelSelection: ModelSelection,
 ): string | undefined {
-  const descriptor = models
-    .find((candidate) => candidate.slug === modelSelection.model)
-    ?.capabilities?.optionDescriptors?.find((candidate) => candidate.id === "reasoningEffort");
   return (
     getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
-    (descriptor?.type === "select" ? descriptor.currentValue : undefined) ??
+    codexOptionDefault(models, modelSelection.model, "reasoningEffort") ??
     codexDefaultReasoningEffortOverride(modelSelection.model)
   );
 }
@@ -10395,6 +10414,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           compactThread: Effect.fn("CodexAdapter.compactThread")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
+              const { modelSelection } = turnInput;
+              const models =
+                adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
+              const effort = codexReasoningEffort(models, modelSelection);
+              // ChatGPT subscription sharing rejects service tiers. Codex keeps the thread's last
+              // speed when none is sent, and null would also drop the one in the user's config.
+              const serviceTier =
+                adapterOptions.resolveRuntime === undefined
+                  ? (getCodexServiceTierOptionValue(modelSelection) ??
+                    codexOptionDefault(models, modelSelection.model, "serviceTier"))
+                  : undefined;
+              // thread/compact/start takes no model: Codex would compact with the last turn's, which
+              // may be one the user switched away from. A Codex without this request still does.
+              yield* client
+                .request("thread/settings/update", {
+                  threadId,
+                  model: modelSelection.model,
+                  ...(effort === undefined ? {} : { effort }),
+                  ...(serviceTier === undefined ? {} : { serviceTier }),
+                })
+                .pipe(
+                  Effect.catchIf(isCodexUnknownMethodError, (cause) =>
+                    Effect.logWarning("orchestration-v2.codex-compaction-model-update-failed", {
+                      cause,
+                    }),
+                  ),
+                  withAppServerDeadline("thread/settings/update"),
+                );
               yield* Ref.update(pendingRootTurns, (current) =>
                 new Map(current).set(threadId, { turnInput }),
               );

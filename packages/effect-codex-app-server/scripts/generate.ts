@@ -62,6 +62,8 @@ const ManualSchemas: Record<string, Schema.Json> = {
       serviceTier: {
         anyOf: [{ type: "string" }, { type: "null" }],
       },
+      model: { type: "string" },
+      effort: { type: "string" },
     },
     required: ["threadId"],
   },
