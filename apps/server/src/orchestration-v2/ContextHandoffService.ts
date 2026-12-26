@@ -567,6 +567,24 @@ export function attachedContext(
   };
 }
 
+const hasAttachedContext = (item: OrchestrationV2TurnItem) =>
+  item.type === "user_message" &&
+  item.context?.records.some((record) => record.kind in ATTACHED_KINDS) === true;
+
+/** History without attached context passes nothing, so selecting it does what it always did. */
+const attachedFrom = (
+  commented: ReadonlyMap<string, OrchestrationV2TurnItem>,
+  excerptChars: number,
+): Pick<Parameters<typeof selectHistory>[0], "attached"> =>
+  commented.size === 0
+    ? {}
+    : {
+        attached: (_, message) => {
+          const item = commented.get(message.itemId);
+          return item === undefined ? undefined : attachedContext(item, excerptChars);
+        },
+      };
+
 export function pastedTextSources(
   item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
   attachmentsDir: string,
@@ -623,15 +641,15 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             ),
           );
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
-        const sources: Array<OrchestrationV2TurnItem> = [];
+        const commented = new Map<string, OrchestrationV2TurnItem>();
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
             const message = historicalMessage(limitCommandOutput(item));
             if (message === null) return [];
-            sources.push(item);
+            if (hasAttachedContext(item)) commented.set(item.id, item);
             return [message];
           }),
-          attached: (index) => attachedContext(sources[index]!, excerptChars),
+          ...attachedFrom(commented, excerptChars),
           coverage,
           budget: historyBudget,
         });
@@ -698,17 +716,17 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coveredRunOrdinals: input.coveredRunOrdinals,
           items: input.deltaItems,
         });
-        const sources: Array<OrchestrationV2TurnItem> = [];
+        const commented = new Map<string, OrchestrationV2TurnItem>();
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
             const message = historicalMessage(
               limitCommandOutput(withContextSources(item, attachmentsDir)),
             );
             if (message === null) return [];
-            sources.push(item);
+            if (hasAttachedContext(item)) commented.set(item.id, item);
             return [message];
           }),
-          attached: (index) => attachedContext(sources[index]!, excerptChars),
+          ...attachedFrom(commented, excerptChars),
           coverage,
           budget: historyBudget,
         });
@@ -782,7 +800,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         unread.flatMap((item) => (item.runId === null ? [] : [[item.runId, item.ordinal]])),
       );
       const coverage = handoffCoverage(input);
-      const sources: Array<OrchestrationV2TurnItem> = [];
+      const commented = new Map<string, OrchestrationV2TurnItem>();
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item || "unread" in item) return [];
@@ -790,7 +808,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             limitCommandOutput(withContextSources(item, attachmentsDir)),
           );
           if (message === null) return [];
-          sources.push(item);
+          if (hasAttachedContext(item)) commented.set(item.id, item);
           const run = item.runId === null ? undefined : runsById.get(item.runId);
           if (!run) return [message];
           const usageLimitResume =
@@ -805,7 +823,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             },
           ];
         }),
-        attached: (index) => attachedContext(sources[index]!, excerptChars),
+        ...attachedFrom(commented, excerptChars),
         coverage,
         omittedItems: unread.length,
         budget: historyBudget,

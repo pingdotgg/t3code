@@ -305,7 +305,10 @@ export function selectHistory(input: {
   readonly omittedItemIds?: ReadonlyArray<string>;
   readonly budget: number;
   /** Comments and excerpts for the message at an index, asked only of messages that were selected. */
-  readonly attached?: (index: number) => HistoricalAttachedContext | undefined;
+  readonly attached?: (
+    index: number,
+    message: OrchestrationV2HistoricalMessage,
+  ) => HistoricalAttachedContext | undefined;
 }) {
   const messages = input.messages;
   const selected = new Set<number>();
@@ -351,6 +354,30 @@ export function selectHistory(input: {
     if (cost > remaining) return;
     selected.add(index);
     remaining -= cost;
+    if (input.attached !== undefined) unasked.push(index);
+  };
+  const expanded = new Map<number, OrchestrationV2HistoricalMessage>();
+  const expand = (index: number, context: HistoricalAttachedContext, added: string) => {
+    // Both delivery forms escape the added text the same way, so its own size is the whole cost.
+    const extra = jsonByteLength(`\n${added}`) - 2;
+    if (extra > remaining) return false;
+    expanded.set(index, { ...(expanded.get(index) ?? messages[index]!), ...context });
+    remaining -= extra;
+    return true;
+  };
+  const unasked: Array<number> = [];
+  const excerpts: Array<readonly [index: number, attachedExcerpts: string]> = [];
+  // Comments are the user's words, so they go in before tool activity can take their room. They
+  // are added to a message that already has its place, never weighed with it.
+  const addComments = () => {
+    for (const index of unasked.splice(0)) {
+      const { attachedComments, attachedExcerpts } =
+        input.attached?.(index, messages[index]!) ?? {};
+      // An excerpt is no use without the comment made on it.
+      if (attachedComments !== undefined && !expand(index, { attachedComments }, attachedComments))
+        continue;
+      if (attachedExcerpts !== undefined) excerpts.push([index, attachedExcerpts]);
+    }
   };
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
@@ -366,43 +393,27 @@ export function selectHistory(input: {
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
   );
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
+  addComments();
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }
+  addComments();
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
-  // Attached context takes only the room the messages left, so it never costs a message its place.
-  // Comments go to every selected message, in the order selected, before any excerpt does.
-  let expanded: Array<OrchestrationV2HistoricalMessage> | undefined;
-  const expand = (index: number, context: HistoricalAttachedContext) => {
-    const current = (expanded ?? messages)[index]!;
-    const next = { ...current, ...context };
-    const extra = costOf(next) - costOf(current);
-    if (extra > remaining) return;
-    (expanded ??= [...messages])[index] = next;
-    remaining -= extra;
-  };
-  if (input.attached !== undefined) {
-    const attached = Array.from(selected, (index) => [index, input.attached!(index)] as const);
-    for (const [index, context] of attached) {
-      const comments = context?.attachedComments;
-      if (comments !== undefined) expand(index, { attachedComments: comments });
-    }
-    for (const [index, context] of attached) {
-      const excerpts = context?.attachedExcerpts;
-      // An excerpt is no use without the comment made on it.
-      if (
-        excerpts !== undefined &&
-        (expanded ?? messages)[index]!.attachedComments === context?.attachedComments
-      )
-        expand(index, { attachedExcerpts: excerpts });
-    }
+  addComments();
+  for (const [index, attachedExcerpts] of excerpts) {
+    expand(index, { attachedExcerpts }, attachedExcerpts);
   }
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
     .map((message) => message.itemId);
   const omittedItems = maxOmitted - selected.size;
   return {
-    messages: (expanded ?? messages).filter((_, index) => selected.has(index)),
+    messages:
+      expanded.size === 0
+        ? messages.filter((_, index) => selected.has(index))
+        : Array.from(selected)
+            .sort((a, b) => a - b)
+            .map((index) => expanded.get(index) ?? messages[index]!),
     omittedItemIds,
     context: contextFor(selected.size, omittedItems, [...priorOmittedIds, ...omittedItemIds]),
     omittedItems,

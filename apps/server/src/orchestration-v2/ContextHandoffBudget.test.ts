@@ -423,7 +423,7 @@ describe("handoff budget", () => {
     });
   });
 
-  it("adds attached context only to selected messages, and only into the room they left", () => {
+  it("asks only selected messages for attached context and never drops a message for it", () => {
     const history = [
       message("item:old", "user", `Keep these constraints. ${"word ".repeat(400)}`),
       message("item:big", "assistant", "x".repeat(8_000)),
@@ -476,6 +476,50 @@ describe("handoff budget", () => {
     const full = select({ 0: { attachedComments: "c".repeat(4_000), attachedExcerpts: "e" } });
     assert.deepEqual(full.messages, [history[0]!, history[2]!]);
     assert.equal(full.context, baseline.context);
+  });
+
+  it("keeps the user's comments ahead of tool activity when history is over budget", () => {
+    const comment = `[Review comment c]\ncomment:\n  ${"Please rename this to grandTotal73. ".repeat(10)}`;
+    const history = [
+      message("item:first", "user", "Build the cart."),
+      ...Array.from({ length: 200 }, (_, index) => ({
+        ...message(
+          `item:tool-${index}`,
+          "assistant",
+          "Tool call: Read (arguments and result not included)",
+        ),
+        kind: "dynamic_tool",
+      })),
+      message("item:reply", "assistant", "Done."),
+      message("item:new", "user", "Fix this."),
+    ];
+    const commented = { ...history.at(-1)!, attachedComments: comment };
+    const select = (budget: number, messages: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
+      selectHistory({
+        messages: messages.map(({ attachedComments: _, attachedExcerpts: __, ...item }) => item),
+        coverage: "coverage",
+        budget,
+        attached: (index) => {
+          const { attachedComments, attachedExcerpts } = messages[index]!;
+          return {
+            ...(attachedComments === undefined ? {} : { attachedComments }),
+            ...(attachedExcerpts === undefined ? {} : { attachedExcerpts }),
+          };
+        },
+      });
+    const prepared = select(8_192, [
+      ...history.slice(0, -1),
+      { ...commented, attachedExcerpts: "+x\n".repeat(200) },
+    ]);
+    assert.isAbove(prepared.omittedItems, 0);
+    assert.equal(prepared.messages.at(-1)?.attachedComments, comment);
+    // The excerpt waits until tool activity has taken its room.
+    assert.isUndefined(prepared.messages.at(-1)?.attachedExcerpts);
+    assert.isAtMost(historyCost(prepared.messages, prepared.context), 8_192);
+    // Delivery selects again from what preparation stored, under a smaller budget.
+    const delivered = select(4_096, prepared.messages);
+    assert.deepEqual(delivered.messages.at(-1), commented);
+    assert.isAtMost(historyCost(delivered.messages, delivered.context), 4_096);
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
