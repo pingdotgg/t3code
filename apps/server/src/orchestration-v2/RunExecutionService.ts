@@ -2397,14 +2397,16 @@ export const layer: Layer.Layer<
               const closeSession =
                 input.session.closeSessionOnStop === true &&
                 (yield* input.loadRunInterruptReason?.() ?? Effect.undefined) !== undefined;
-              yield* Ref.get(latestProviderThread).pipe(
-                Effect.flatMap((providerThread) =>
-                  input.session.interruptTurn({
-                    providerThread,
-                    providerTurnId: startedRootTurn.id,
-                    ...(closeSession ? { requestRuntimeRestart: true } : {}),
-                  }),
-                ),
+              yield* Effect.gen(function* () {
+                if ((yield* Ref.get(terminalEvent)) !== null) return;
+                yield* input.session.interruptTurn({
+                  providerThread: yield* Ref.get(latestProviderThread),
+                  providerTurnId: startedRootTurn.id,
+                  ...(closeSession ? { requestRuntimeRestart: true } : {}),
+                });
+              }).pipe(
+                // The run is already settled, so another Stop cannot reach this turn.
+                Effect.retry({ times: 2, schedule: Schedule.spaced("15 seconds") }),
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
