@@ -1,4 +1,5 @@
 import { type DesktopBridge } from "@t3tools/contracts/ipc";
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
@@ -189,7 +190,18 @@ export interface PlayAppOptions {
   readonly connectAccountId?: string;
   /** A build with T3 Connect whose sign-in never loads, as when Clerk's script is blocked. */
   readonly connectSignInNeverLoads?: boolean;
+  /**
+   * The hosted app (app.t3.codes): the page is served from the hosted origin and has no primary
+   * server, so it runs on the machines in `saved` alone.
+   */
+  readonly hosted?: boolean;
 }
+
+/** Where the page is served from: the hosted app's origin, or its primary server's. */
+const pageOrigin = (options: PlayAppOptions) =>
+  options.hosted === true
+    ? new URL(DEFAULT_HOSTED_APP_URL).origin
+    : (options.primary?.origin ?? `http://${PRIMARY_ENVIRONMENT_ID}.test`);
 
 const originOf = (url: string) => {
   const parsed = new URL(url);
@@ -289,16 +301,19 @@ const servers = (options: PlayAppOptions) =>
     const platform = yield* makeFakePlatform({
       ...cloudAccount,
       storage,
-      initialPlatformRegistrations: [
-        new PrimaryConnectionRegistration({
-          target: new PrimaryConnectionTarget({
-            environmentId: primary.host.environmentId,
-            label: primary.host.descriptor.label,
-            httpBaseUrl: primary.host.httpBaseUrl,
-            wsBaseUrl: primary.host.wsBaseUrl,
-          }),
-        }),
-      ],
+      initialPlatformRegistrations:
+        options.hosted === true
+          ? []
+          : [
+              new PrimaryConnectionRegistration({
+                target: new PrimaryConnectionTarget({
+                  environmentId: primary.host.environmentId,
+                  label: primary.host.descriptor.label,
+                  httpBaseUrl: primary.host.httpBaseUrl,
+                  wsBaseUrl: primary.host.wsBaseUrl,
+                }),
+              }),
+            ],
     });
     const remoteHttp = layerRemoteHttpClient(fetch);
     const signer = makeFakeDpopSigner();
@@ -310,8 +325,8 @@ const servers = (options: PlayAppOptions) =>
       Layer.succeed(Socket.WebSocketConstructor, webSocket),
       Layer.succeed(ClientCapabilities.AnalyticsDevice, analyticsDevice),
       Layer.succeed(PageLocation, {
-        origin: primary.host.httpBaseUrl,
-        href: Effect.succeed(new URL(options.url ?? "/", primary.host.httpBaseUrl).href),
+        origin: pageOrigin(options),
+        href: Effect.succeed(new URL(options.url ?? "/", pageOrigin(options)).href),
       }),
     );
     const environments = Environments.layerOnPlatform(
@@ -430,13 +445,7 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
 export const playAppHost = (options: PlayAppOptions = {}) =>
   Layer.mergeAll(
     testHost,
-    layerWindow(
-      new URL(
-        options.url ?? "/",
-        options.primary?.origin ?? `http://${PRIMARY_ENVIRONMENT_ID}.test`,
-      ).href,
-      options.storage,
-    ),
+    layerWindow(new URL(options.url ?? "/", pageOrigin(options)).href, options.storage),
     layerStartTime,
     layerWindowReferences,
     desktopOf(options),

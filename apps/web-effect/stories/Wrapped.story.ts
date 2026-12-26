@@ -490,3 +490,43 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "on the hosted app with no machine yet, Connect all adds the account's machines and their years",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(button("Start")).toBeAbsent();
+      yield* play.click(button("Connect all"));
+      yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+      yield* play.expect(Locator.text("Studio", { exact: true })).toExist();
+      yield* play.expect(button("Connect all")).toBeAbsent();
+      yield* play.click(button("Start"));
+      yield* play.expect(heading(/^56 prompts since /)).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            hosted: true,
+            connectAccountId: "account-1",
+            saved: [
+              {
+                environmentId: EnvironmentId.make("build-box"),
+                label: "Build box",
+                via: "account",
+                wrapped: { history: WRAPPED_HISTORY },
+              },
+              {
+                environmentId: EnvironmentId.make("studio"),
+                label: "Studio",
+                via: "account",
+                wrapped: { history: { ...WRAPPED_HISTORY, threads: ["thread-studio"] } },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
