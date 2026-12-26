@@ -172,6 +172,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     name: string,
     options: {
       readonly loginRequired?: boolean;
+      readonly omitModels?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
@@ -190,6 +191,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         usageStdout === undefined
           ? `if [ "$3" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
           : `if [ "$3" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
+        ...(options.omitModels ? ["export T3_ACP_OMIT_MODEL_OPTIONS=1"] : []),
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -1147,6 +1149,22 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }),
     );
   }
+
+  it.effect.skipIf(windowsHost)("keeps the last list when a model refresh returns no choices", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      yield* h.refresh();
+      const before = yield* h.instance.snapshot.getSnapshot;
+      expect(before.models).toHaveLength(2);
+      h.controls.selected = yield* h.makeExecutable("runtime offline", { omitModels: true });
+      const refresh = yield* h.refresh().pipe(Effect.exit);
+      const after = yield* h.instance.snapshot.getSnapshot;
+      expect(after.models).toEqual(before.models);
+      expect(after.auth).toEqual(before.auth);
+      expect(Exit.isFailure(refresh)).toBe(true);
+      yield* h.assertClosed;
+    }),
+  );
 
   it.effect.skipIf(windowsHost)("keeps the previous catalog when executable resolution fails", () =>
     Effect.gen(function* () {
