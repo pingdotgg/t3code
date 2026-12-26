@@ -5584,6 +5584,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           insertions: 3,
           deletions: 1,
         });
+
+        yield* git(cwd, ["add", "committed"]);
+        yield* git(cwd, ["commit", "-m", "track nested repository"]);
+        yield* git(cwd, ["rm", "--cached", "committed"]);
+        const removed = yield* driver.getReviewDiffPreview({ cwd, metadataOnly: true });
+        const files = removed.sources.find((source) => source.kind === "working-tree")?.files;
+        assert.equal(files?.find((file) => file.path === "committed")?.changeType, "deleted");
       }),
     );
 
@@ -6368,6 +6375,37 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.deepStrictEqual(
           sourceFiles(staged, "branch-range")?.map((file) => file.path),
           ["README.md", "later.txt", "new.txt"],
+        );
+        // Git accepts a .git file with a CRLF ending, and its index must still be found.
+        yield* git(cwd, ["init", "--separate-git-dir", yield* makeTmpDir()]);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const gitFile = NodePath.join(cwd, ".git");
+        const pointer = yield* fileSystem.readFileString(gitFile);
+        // Git hides this file on Windows, where a hidden file cannot be overwritten.
+        yield* fileSystem.remove(gitFile);
+        yield* fileSystem.writeFileString(gitFile, pointer.replace(/\n$/, "\r\n"));
+        const linked = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+        assert.deepStrictEqual(
+          sourceFiles(linked, "branch-range"),
+          sourceFiles(staged, "branch-range"),
+        );
+        // The same path is now both a staged deletion and an untracked file.
+        yield* git(cwd, ["rm", "--cached", "README.md"]);
+        const removed = yield* driver.getReviewDiffPreview({ cwd, metadataOnly: true });
+        assert.equal(
+          sourceFiles(removed, "working-tree")?.find((file) => file.path === "README.md")
+            ?.changeType,
+          "deleted",
+        );
+        // With no other untracked file, nothing is left to add to the review index.
+        yield* fileSystem.remove(NodePath.join(cwd, "later.txt"));
+        const only = yield* driver.getReviewDiffPreview({ cwd, metadataOnly: true });
+        assert.deepStrictEqual(
+          sourceFiles(only, "working-tree")?.map((file) => [file.path, file.changeType]),
+          [
+            ["README.md", "deleted"],
+            ["new.txt", "new"],
+          ],
         );
       }),
     );
