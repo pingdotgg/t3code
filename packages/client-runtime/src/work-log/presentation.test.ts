@@ -192,6 +192,17 @@ describe("resolveWorkEntryToolPresentation", () => {
       })?.displayName;
     expect(watchCall({ watching: true })).toBe("Watching PR #12");
     expect(watchCall({ watching: false, state })).not.toMatch(/^Watching/);
+    const group = summarizeToolGroup([
+      {
+        id: "watch",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        label: "mcp__t3-code__watch_pull_request",
+        tone: "tool",
+        toolLifecycleStatus: "completed",
+        toolData: { input, output: { watching: false, state } },
+      },
+    ]);
+    expect(group.summary).toBe("Did not watch 1 pull request");
   });
   it.each(["mcp__t3-code__preview_click", "T3-code.preview_click"])(
     "recognizes browser tool names across providers: %s",
