@@ -726,6 +726,7 @@ export const PullRequestDetail = Schema.Struct({
   changedFiles: NonNegativeInt,
   headBranch: GitRefName,
   headRepositoryNameWithOwner: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  checkoutCli: Schema.optional(TrimmedNonEmptyString),
   headSha: Schema.optional(TrimmedNonEmptyString),
   baseBranch: GitRefName,
   createdAt: IsoDateTime,

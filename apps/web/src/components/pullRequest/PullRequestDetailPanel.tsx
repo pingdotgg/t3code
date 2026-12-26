@@ -794,13 +794,7 @@ export function PullRequestDetailPanel({
       ? hostClient.authorProfileUrl(detail.author, repositoryUrl)
       : null;
   const checkoutCommand = handoffSummary
-    ? pullRequestCheckoutCommand(
-        handoffSummary.provider,
-        handoffSummary.number,
-        handoffSummary.headBranch,
-        detail?.headRepositoryNameWithOwner,
-        sourceControlClients.parseChangeRequestUrl(handoffSummary.url)?.link.repositoryUrl ?? null,
-      )
+    ? pullRequestCheckoutCommand(handoffSummary)
     : loadingCheckoutCommand;
   const branchRefsQuery = useEnvironmentQuery(
     detail === null

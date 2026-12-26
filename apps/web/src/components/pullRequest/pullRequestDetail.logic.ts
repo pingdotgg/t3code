@@ -61,7 +61,6 @@ import {
   type PullRequestState,
   type PullRequestUpdateMethod,
 } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -149,15 +148,18 @@ export function resolvePullRequestPrimaryControl(input: {
 }
 
 export function pullRequestCheckoutCommand(
-  provider: SourceControlProviderKind,
-  number: number,
-  headBranch: string,
-  headRepositoryNameWithOwner?: string | null,
-  repositoryUrl?: string | null,
+  pr: Pick<
+    PullRequestDetailView,
+    "provider" | "number" | "headBranch" | "headRepositoryNameWithOwner" | "url" | "checkoutCli"
+  >,
 ): string | null {
-  return sourceControlClients
-    .get(provider)
-    .checkoutCommand({ number, headBranch, headRepositoryNameWithOwner, repositoryUrl });
+  return sourceControlClients.get(pr.provider).checkoutCommand({
+    number: pr.number,
+    headBranch: pr.headBranch,
+    headRepositoryNameWithOwner: pr.headRepositoryNameWithOwner,
+    checkoutCli: pr.checkoutCli,
+    repositoryUrl: sourceControlClients.parseChangeRequestUrl(pr.url)?.link.repositoryUrl ?? null,
+  });
 }
 
 export function loadingPullRequestCheckoutCommand(

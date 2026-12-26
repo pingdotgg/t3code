@@ -221,7 +221,10 @@ export class ForgejoCli extends Context.Service<
     ) => Effect.Effect<ForgejoRepository, ForgejoCliError>;
     readonly api: (
       input: ForgejoApiInput,
-    ) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, ForgejoCliError>;
+    ) => Effect.Effect<
+      SourceControlHost.SourceControlProcessOutput & Pick<ForgejoRepository, "command">,
+      ForgejoCliError
+    >;
   }
 >()("@t3tools/source-control-forgejo/server/ForgejoCli") {}
 
@@ -589,6 +592,7 @@ export const make = Effect.gen(function* () {
         });
       }
       return {
+        command: "fj" as const,
         exitCode: ChildProcessSpawner.ExitCode(0),
         stdout: body.text,
         stderr: `HTTP/1.1 ${status}\n${response.headers.link ? `link: ${response.headers.link}\n` : ""}${response.headers["x-total-count"] ? `x-total-count: ${response.headers["x-total-count"]}\n` : ""}`,
@@ -958,7 +962,7 @@ export const make = Effect.gen(function* () {
         reason: "invalid-response",
         detail: "Forgejo API response exceeded the output size limit.",
       });
-    return result;
+    return { ...result, command: "gt" as const };
   });
   return ForgejoCli.of({ execute, listLogins, getAccount, resolveRepository, api });
 });

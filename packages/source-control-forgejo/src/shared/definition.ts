@@ -43,8 +43,6 @@ function isForgejoHost(hostname: string): boolean {
   );
 }
 
-const changeRequestHeadRef = (number: number) => `refs/pull/${number}/head`;
-
 /**
  * The repository's browser URL the server resolved from the signed-in account, which is the
  * only place a Forgejo mounted below a path says so.
@@ -129,11 +127,8 @@ export const definition = defineSourceControl({
     "enable-auto-merge",
     "disable-auto-merge",
   ] as const),
-  // `fj` does not check out by number, so the command is one any clone can run.
-  checkoutCommand: ({ number, repositoryUrl }) =>
-    repositoryUrl
-      ? `git fetch '${repositoryUrl.replaceAll("'", "'\\''")}' ${changeRequestHeadRef(number)} && git checkout -B pulls/${number} FETCH_HEAD`
-      : null,
+  checkoutCommand: ({ number, checkoutCli }) =>
+    checkoutCli === "fj" || checkoutCli === "gt" ? `${checkoutCli} pr checkout ${number}` : null,
   // The archived tea also took `pull` for `pulls` and `m` for `merge`.
   changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls?)|(?:fj|gt)\s+pr)\s+(?:merge|m|close)\b/u,
   authorProfileUrl: () => null,
@@ -144,7 +139,7 @@ export const definition = defineSourceControl({
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: () => null,
-  changeRequestHeadRef,
+  changeRequestHeadRef: (number) => `refs/pull/${number}/head`,
   recognizeRemote: ({ remoteUrl, host, hostname }) =>
     isForgejoHost(hostname)
       ? {
