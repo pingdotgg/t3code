@@ -26,7 +26,7 @@ const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/(?:commits|pull-requests\/\d+\/commits)\
 const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/[^/]/u;
 // Cloud has no context path, so a repository is two segments; a workspace lists its own pull requests.
 const CLOUD_PAGE_PATH =
-  /^\/(?![^/]+\/workspace\/pull-requests\/?$)([^/]+\/[^/]+)\/(?:src|pull-requests|commits|branch|branches|pipelines)(?:\/|$)/u;
+  /^\/(?![^/]+\/workspace\/pull-requests\/?$)([^/]+\/[^/]+)\/(?:(?:src|pull-requests|commits|branch|branches|pipelines)(?:\/|$)|downloads\/?$)/u;
 
 const KIND = SourceControlProviderKind.make("bitbucket");
 
