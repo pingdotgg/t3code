@@ -2,9 +2,10 @@ import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+import { normalizeTerminalOutput, terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 
-import { makeDynamicToolItem } from "../../testkit/PersistenceFixtures.ts";
+import { makeDynamicToolItem, makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 import { capToolItemForStorage } from "./toolItemStorage.ts";
 
 const tool = (input: unknown, output: unknown): OrchestrationV2TurnItem =>
@@ -27,6 +28,33 @@ describe("capToolItemForStorage", () => {
     // Every later update of the item passes through here again.
     expect(capToolItemForStorage(capped)).toBe(capped);
     expect(JSON.stringify({ ...capped, output: null }).length).toBeLessThan(140_000);
+  });
+
+  it("keeps command output concealed or shown across the cut as it was before it", () => {
+    const shown = (output: string) => {
+      const item = makeTurnItem(
+        ThreadId.make("thread"),
+        TurnItemId.make("item"),
+        DateTime.makeUnsafe(0),
+        { type: "command_execution", input: "run", output },
+      );
+      const capped = capToolItemForStorage(item);
+      expect(capToolItemForStorage(capped)).toBe(capped);
+      const stored = capped.type === "command_execution" ? (capped.output ?? "") : "";
+      return terminalOutputPlainText(normalizeTerminalOutput(stored).text);
+    };
+    // The cut ends inside SECRET and drops the escape that reveals the rest.
+    const revealed = shown(
+      `${"a".repeat(65_496)}\u001b[8mSECRET\u001b[28m${"y".repeat(70_000)}PASS`,
+    );
+    expect(revealed).toMatch(/characters removed\]\ny+PASS$/u);
+    expect(revealed).not.toContain("SECRET");
+    // The cut drops the escape that conceals SECRET.
+    const concealed = shown(
+      `${"a".repeat(70_000)}\u001b[8m${"x".repeat(70_000)}SECRET\u001b[28mOK`,
+    );
+    expect(concealed).toMatch(/ OK$/u);
+    expect(concealed).not.toContain("SECRET");
   });
 
   it("keeps a long thread read parseable, because its row shows that thread's title", () => {

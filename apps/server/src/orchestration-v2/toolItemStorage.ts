@@ -6,6 +6,7 @@ import {
   compactDynamicToolOutput,
   readToolOutputImage,
 } from "@t3tools/shared/toolOutput";
+import { terminalOutputConcealedAt } from "@t3tools/shared/terminalOutput";
 import * as Predicate from "effect/Predicate";
 
 type ToolItem = Extract<
@@ -19,13 +20,18 @@ const MAX_EXPIRED_INPUT_LENGTH = 4 * 1024;
 const REMOVED_MARKER_LENGTH = 64;
 const MAX_DEPTH = 32;
 
-/** Keeps both ends: a command's verdict is last. The result fits `max`, so capping twice is a no-op. */
-function keepEnds(text: string, max: number): string {
+/** Keeps both ends: a command's verdict is last. The result fits `max`, so capping twice is a no-op.
+ * Terminal output stays concealed (SGR 8) or shown across the cut as it was in the whole text. */
+function keepEnds(text: string, max: number, terminal = false): string {
   if (text.length <= max) return text;
   const side = Math.floor((max - REMOVED_MARKER_LENGTH) / 2);
   const head = text.slice(0, side).replace(/[\uD800-\uDBFF]$/u, "");
   const tail = text.slice(-side).replace(/^[\uDC00-\uDFFF]/u, "");
-  return `${head}\n[${text.length - head.length - tail.length} characters removed]\n${tail}`;
+  const reveal = terminal && terminalOutputConcealedAt(head) ? "\u001b[28m" : "";
+  const conceal =
+    terminal && terminalOutputConcealedAt(text, text.length - tail.length) ? "\u001b[8m" : "";
+  const removed = text.length - head.length - tail.length;
+  return `${head}${reveal}\n[${removed} characters removed]\n${conceal}${tail}`;
 }
 
 /** Caps each string inside a tool value and keeps its JSON shape. Half an image is useless, so images stay whole. */
@@ -50,7 +56,7 @@ export function capToolItemForStorage(item: OrchestrationV2TurnItem): Orchestrat
     case "command_execution": {
       const input = keepEnds(item.input, MAX_STORED_TEXT_LENGTH);
       const output =
-        item.output === undefined ? undefined : keepEnds(item.output, MAX_STORED_TEXT_LENGTH);
+        item.output === undefined ? undefined : keepEnds(item.output, MAX_STORED_TEXT_LENGTH, true);
       return input === item.input && output === item.output
         ? item
         : { ...item, input, ...(output === undefined ? {} : { output }) };

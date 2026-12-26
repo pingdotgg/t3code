@@ -84,6 +84,11 @@ describe("appendTerminalOutput", () => {
     expect(terminalOutputPlainText(state.text)).toMatch(/^[ \n]+ ok$/u);
   });
 
+  it("keeps a line shown when the tail cuts off the concealed start of the style it began in", () => {
+    const state = feed(["\u001b[8mhid\n\u001b[0m" + "x".repeat(100), "more", "\nDONE\n"], 40);
+    expect(terminalOutputPlainText(state.text)).toMatch(/x+more\nDONE\n$/u);
+  });
+
   it("does not hold a long unfinished escape", () => {
     const state = feed(["a\u001b]1337;File=", "x".repeat(200_000)]);
     expect(state.pending.length).toBeLessThan(10);

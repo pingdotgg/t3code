@@ -23,6 +23,9 @@ export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
 
 const ESC = "\u001b";
 const SGR = new RegExp(`${ESC}\\[[\\d;:]*m`, "gu");
+const SGR_AT = new RegExp(SGR.source, "uy");
+// Codes 0, 8 and 28; a colour's own 8 passes too and is told apart by `applySgr`.
+const CONCEAL_CODE = /[[;](?:0*8|28|0*)[;m]/u;
 
 // A new line or escape ends a control string (OSC, DCS, SOS, PM, APC) that never terminates, and
 // any character outside its grammar ends an escape, so broken output cannot hide what follows.
@@ -44,6 +47,7 @@ const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
 const CURSOR_MOVE = new RegExp(`[\\r\\b]|${ESC}\\[\\d*[CDGK]`, "u");
 const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b]|[^\\r\\b${ESC}]+`, "gu");
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
+const CONCEALABLE = /[^\t ]/gu;
 /** How far past a line's end the cursor can move. */
 const MAX_COLUMN = 256;
 
@@ -63,7 +67,18 @@ function foldLine(line: string, linePen: Pen) {
       concealed ||= pen.conceal;
     }
     if (!concealed) return { text: line, cursor: "", pen };
+    // Concealed text (SGR 8) keeps its width; its escape stays so a later append stays hidden.
     pen = linePen;
+    let text = "";
+    let cursor = 0;
+    for (const match of line.matchAll(SGR)) {
+      const run = line.slice(cursor, match.index);
+      text += (pen.conceal ? run.replace(CONCEALABLE, " ") : run) + match[0];
+      cursor = match.index + match[0].length;
+      pen = applySgr(pen, match[0]);
+    }
+    const rest = line.slice(cursor);
+    return { text: text + (pen.conceal ? rest.replace(CONCEALABLE, " ") : rest), cursor: "", pen };
   }
   const plain = penSgr({});
   const characters: Array<string> = [];
@@ -94,7 +109,6 @@ function foldLine(line: string, linePen: Pen) {
         styles[blank] = plain;
       }
       for (const character of token) {
-        // Concealed text (SGR 8) keeps its width; its escape stays so a later append stays hidden.
         characters[column] = pen.conceal && character !== "\t" ? " " : character;
         styles[column] = style;
         column += 1;
@@ -171,7 +185,8 @@ export function appendTerminalOutput(
   return {
     text,
     pending: folded.pending,
-    linePen: folded.linePen,
+    // A cut inside the last line leaves it starting with its own style, not the line's.
+    linePen: text !== full && !text.includes("\n") ? {} : folded.linePen,
     truncated: state.truncated || text.length < full.length,
   };
 }
@@ -182,6 +197,36 @@ export function normalizeTerminalOutput(
 ): { readonly text: string; readonly truncated: boolean } {
   const state = appendTerminalOutput(EMPTY_TERMINAL_OUTPUT, text, maxChars);
   return { text: state.text, truncated: state.truncated };
+}
+
+/** Whether an SGR sequence leaves text concealed (SGR 8) or shown; undefined when it keeps what was. */
+function concealAfter(sequence: string): boolean | undefined {
+  if (!CONCEAL_CODE.test(sequence)) return undefined;
+  if (sequence.length <= 4) return sequence[2] === "8";
+  const concealed = applySgr({ conceal: true }, sequence).conceal === true;
+  return concealed === (applySgr({}, sequence).conceal === true) ? concealed : undefined;
+}
+
+/** Whether raw output hides any of its text with SGR 8. */
+export function terminalOutputConceals(text: string): boolean {
+  for (const [sequence] of text.matchAll(SGR)) {
+    if (concealAfter(sequence)) return true;
+  }
+  return false;
+}
+
+/** Whether raw output is concealed at `end`, read back from there to the escape that decides it. */
+export function terminalOutputConcealedAt(text: string, end: number = text.length): boolean {
+  let index = text.lastIndexOf(`${ESC}[`, end - 1);
+  while (index !== -1) {
+    SGR_AT.lastIndex = index;
+    const sequence = SGR_AT.exec(text)?.[0];
+    const concealed =
+      sequence === undefined || index + sequence.length > end ? undefined : concealAfter(sequence);
+    if (concealed !== undefined) return concealed;
+    index = index === 0 ? -1 : text.lastIndexOf(`${ESC}[`, index - 1);
+  }
+  return false;
 }
 
 export function terminalOutputPlainText(text: string): string {

@@ -20,6 +20,7 @@ import {
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import { terminalOutputConceals, terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
@@ -655,13 +656,21 @@ export function fileSearchFailureText(
     : preview;
 }
 
+const commandOutputTexts = new WeakMap<OrchestrationV2TurnItem, string | null>();
+
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "notification":
       return item.detail?.trim() || null;
     case "command_execution": {
-      const output = commandItemOutput(item);
-      return output?.trim() ? output : null;
+      const cached = commandOutputTexts.get(item);
+      if (cached !== undefined) return cached;
+      const raw = commandItemOutput(item);
+      // These rows print the stored bytes, so text a command hid (SGR 8) is blanked first.
+      const output = raw && terminalOutputConceals(raw) ? terminalOutputPlainText(raw) : raw;
+      const text = output?.trim() ? output : null;
+      commandOutputTexts.set(item, text);
+      return text;
     }
     case "dynamic_tool":
       return item.outputOmitted === true ? null : dynamicToolOutputText(item);

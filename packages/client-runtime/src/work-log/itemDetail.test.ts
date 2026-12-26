@@ -83,6 +83,21 @@ function toolItem(output: unknown): Extract<OrchestrationV2TurnItem, { type: "dy
   };
 }
 
+it("blanks text a command concealed in a settled row's output and leaves other output as stored", () => {
+  const { toolName: _toolName, output: _output, ...base } = toolItem(null);
+  const command = (output: string): OrchestrationV2TurnItem => ({
+    ...base,
+    type: "command_execution",
+    input: "printf",
+    output,
+  });
+  expect(
+    turnItemOutputText(command("a\u001b[8mSECRET\u001b[28m b\u001b[38;5;8mgray\u001b[0m")),
+  ).toBe("a       bgray");
+  const coloured = "\u001b[38;5;8mgray\u001b[0m ok";
+  expect(turnItemOutputText(command(coloured))).toBe(coloured);
+});
+
 describe("fileReadExcerpt", () => {
   const path = "/repo/src/main.ts";
   const excerpt = { path, startLine: 21, lines: ["  const rows = [", "", "\t];"] };
