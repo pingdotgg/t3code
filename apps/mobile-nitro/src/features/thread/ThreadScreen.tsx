@@ -64,7 +64,10 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { runFoldsAfterLatestRunChange } from "@t3tools/client-runtime/work-log/run-folds";
+import {
+  latestRunEnded,
+  runFoldsAfterLatestRunChange,
+} from "@t3tools/client-runtime/work-log/run-folds";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
@@ -1772,7 +1775,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         ? foldExpansion.updateFolds((folds) =>
             runFoldsAfterLatestRunChange(folds, previousRun, latestRun, {
               followsEnd: followsEndRef.current,
-              endedRunFoldIds: runFoldIds(feed, previousRun.runId, latestRun),
+              endedRunFoldIds:
+                !followsEndRef.current && latestRunEnded(previousRun, latestRun)
+                  ? runFoldIds(feed, previousRun.runId, latestRun)
+                  : [],
             }),
           ).runFolds
         : runFolds;

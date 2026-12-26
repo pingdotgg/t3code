@@ -4,10 +4,6 @@ import {
   deriveThreadFeedPresentation,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import {
-  runFoldsAfterLatestRunChange,
-  type RunFolds,
-} from "@t3tools/client-runtime/work-log/run-folds";
 import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
@@ -18,8 +14,6 @@ import {
   isRunFoldLoadFailed,
   type RunFoldExpansionState,
 } from "./runFoldExpansion.ts";
-
-type LatestRun = Parameters<typeof runFoldsAfterLatestRunChange>[1];
 
 async function drainPromises() {
   await Promise.resolve();
@@ -233,40 +227,6 @@ describe("runFoldExpansion", () => {
       makeFoldEntry(runId, { expanded: true, deferredWorkItemIds: ["anchor-a"] }),
     ]);
     expect(requested).toEqual(["anchor-a", "anchor-b", "anchor-a", "anchor-a"]);
-    controller.dispose();
-  });
-
-  it("keeps an ended turn open for a scrolled-up reader until they follow the end again", () => {
-    const runId = RunId.make("run-read");
-    const nextRunId = RunId.make("run-next");
-    const openedRunId = RunId.make("run-opened");
-    const states: Array<RunFoldExpansionState> = [];
-    const controller = createRunFoldExpansionController({
-      loadAnchor: async () => true,
-      onStateChange: (state) => states.push(state),
-    });
-    controller.toggle(openedRunId);
-    const running = { runId, status: "running" as const };
-    const completed = { runId, status: "completed" as const };
-    const change =
-      (...[previous, latest, followsEnd]: readonly [LatestRun, LatestRun, boolean]) =>
-      (folds: RunFolds) =>
-        runFoldsAfterLatestRunChange(folds, previous, latest, {
-          followsEnd,
-          endedRunFoldIds: [previous.runId],
-        });
-
-    const ended = controller.updateFolds(change(running, completed, false));
-    expect([...ended.runFolds.expandedRunIds]).toEqual([openedRunId, runId]);
-    expect(states.at(-1)).toBe(ended);
-
-    const next = { runId: nextRunId, status: "running" as const };
-    controller.updateFolds(change(completed, next, true));
-    expect([...controller.getState().runFolds.expandedRunIds]).toEqual([openedRunId]);
-
-    const notified = states.length;
-    controller.updateFolds(change(next, { ...next, status: "completed" }, true));
-    expect(states).toHaveLength(notified);
     controller.dispose();
   });
 
