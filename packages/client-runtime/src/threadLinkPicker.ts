@@ -1,14 +1,26 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizeSearchText } from "@t3tools/shared/searchRanking";
+import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 
-/** Matches a thread link picker's query in the reader's locale, or with accents folded away. */
+import { threadTitleMatchesQuery } from "./state/threadSearch.ts";
+
+/**
+ * Matches a thread link picker's query word by word like the server search, or as a whole phrase in
+ * the reader's locale or with accents folded away. 2 for the phrase, 1 for its words only, else 0.
+ */
 export function threadLinkMatcher(query: string, locale?: string) {
   const localQuery = query.trim().toLocaleLowerCase(locale);
-  if (localQuery === "") return () => true;
+  if (localQuery === "") return () => 2;
   const foldedQuery = normalizeSearchText(query);
+  // Cut like the server's query: the word match folds a longer one again for every title.
+  const wordQuery = normalizeThreadSearchQuery(query);
+  // Only a query without words, such as a lone quotation mark, matches an empty title, and then all.
+  const hasWords = !threadTitleMatchesQuery("", wordQuery);
   return (text: string) =>
     text.toLocaleLowerCase(locale).includes(localQuery) ||
-    normalizeSearchText(text).includes(foldedQuery);
+    normalizeSearchText(text).includes(foldedQuery)
+      ? 2
+      : Number(hasWords && threadTitleMatchesQuery(text, wordQuery));
 }
 
 /** The link is stored on `environmentId`, so a thread on another environment is never a candidate. */
@@ -18,16 +30,19 @@ export function threadLinkCandidates<
     readonly archivedAt?: string | null | undefined;
     readonly updatedAt: string;
   },
->(threads: readonly Thread[], environmentId: EnvironmentId, matches: (thread: Thread) => boolean) {
-  const isActiveMatch = (thread: Thread) => (thread.archivedAt ?? null) === null && matches(thread);
+>(threads: readonly Thread[], environmentId: EnvironmentId, rank: (thread: Thread) => number) {
+  const activeRank = (thread: Thread) => ((thread.archivedAt ?? null) === null ? rank(thread) : 0);
   const candidates = threads
-    .filter((thread) => thread.environmentId === environmentId && isActiveMatch(thread))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    .filter((thread) => thread.environmentId === environmentId)
+    .map((thread) => ({ thread, rank: activeRank(thread) }))
+    .filter((match) => match.rank > 0)
+    .sort((a, b) => b.rank - a.rank || b.thread.updatedAt.localeCompare(a.thread.updatedAt))
+    .map((match) => match.thread);
   return {
     candidates,
     matchesElsewhere:
       candidates.length === 0 &&
-      threads.some((thread) => thread.environmentId !== environmentId && isActiveMatch(thread)),
+      threads.some((thread) => thread.environmentId !== environmentId && activeRank(thread) > 0),
   };
 }
 
