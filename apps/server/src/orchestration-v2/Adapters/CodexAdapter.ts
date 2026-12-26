@@ -45,6 +45,7 @@ import {
   mergeCodexRateLimits,
   codexMessageResetAt,
   codexTimeZone,
+  codexCreditsRanOut,
   codexUsageLimitResetAt,
   activeCodexUsageLimit,
   type CodexRateLimitSnapshot,
@@ -1573,7 +1574,7 @@ function failureResetAt(
   // Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
   if (classifyCodexManagedError(failure.code)?.usageLimit) return null;
   return (
-    activeCodexUsageLimit(snapshot, text?.failedAt)?.resetAt ??
+    codexUsageLimitResetAt(snapshot, text?.failedAt) ??
     (text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone))
   );
 }
@@ -2537,6 +2538,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
   hooks: Pick<
     CodexAdapterOptions,
     | "onUsageLimits"
+    | "refreshUsage"
     | "usageLogin"
     | "resolveRuntime"
     | "compatibility"
@@ -2607,6 +2609,7 @@ export interface CodexAdapterOptions {
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+  readonly refreshUsage?: ManagedServerProvider["refreshUsage"];
   readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
@@ -6460,6 +6463,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.orDie),
         );
 
+        const refreshSharedUsage = Effect.suspend(
+          () => adapterOptions.refreshUsage?.() ?? Effect.void,
+        ).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope, { startImmediately: true }));
+
         yield* client.handleServerNotification("account/rateLimits/updated", (payload) =>
           Effect.gen(function* () {
             const previous = yield* Ref.getAndUpdate(rateLimitSnapshot, (previous) =>
@@ -6489,6 +6496,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const checkedAt = DateTime.formatIso(yield* DateTime.now);
               yield* adapterOptions.onUsageLimits({ ...update, checkedAt });
             }
+            // Only a full check may withdraw credit cover, so ask for one when credits run out.
+            if (
+              codexCreditsRanOut(snapshot) &&
+              !codexCreditsRanOut(previous) &&
+              isUsageLoginCurrent()
+            ) {
+              yield* refreshSharedUsage;
+            }
           }).pipe(Effect.orDie),
         );
 
@@ -6501,7 +6516,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const read = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
           // A notification that landed during the read is newer than it.
           yield* Ref.update(rateLimitSnapshot, (current) =>
-            current === sent ? mergeCodexRateLimits(current, read) : current,
+            current === sent
+              ? mergeCodexRateLimits(
+                  // Unlike a notification, a full read that omits a credit field has none to report.
+                  current && {
+                    ...current,
+                    credits: null,
+                    spendControlReached: null,
+                    rateLimitReachedType: null,
+                    individualLimit: null,
+                  },
+                  read,
+                )
+              : current,
           );
         }).pipe(
           // The terminal waits on this read, so no failure may skip it; interruption ends both.
@@ -8227,6 +8254,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             };
           }
           yield* emitProviderEvent(current);
+          if (
+            context.latestProviderFailure?.needsQuotaCheck &&
+            current.status === "failed" &&
+            current.failure.class !== "usage_limit"
+          ) {
+            // Other work may still be held on the limit this check ruled out.
+            yield* refreshSharedUsage;
+          }
           if (current.status === "failed" && current.failure.class === "usage_limit") {
             const item = makeProviderFailureTurnItem({
               ...(current.failureItemId === undefined ? {} : { id: current.failureItemId }),
@@ -8252,11 +8287,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           let awaitsReset = false;
           if (event.status === "failed" && context.latestProviderFailure?.needsQuotaCheck) {
-            const limit = activeCodexUsageLimit(
-              yield* Ref.get(rateLimitSnapshot),
-              yield* DateTime.now,
-            );
-            awaitsReset = limit?.resetAt == null;
+            const snapshot = yield* Ref.get(rateLimitSnapshot);
+            const limit = activeCodexUsageLimit(snapshot, yield* DateTime.now);
+            // Notifications omit spend control, so only an account read can say whether credits pay.
+            const { hasCredits, unlimited } = snapshot?.credits ?? {};
+            awaitsReset = limit?.resetAt == null || hasCredits === true || unlimited === true;
           } else if (event.status === "failed" && event.failure.class === "usage_limit") {
             // The account read only reports the ordinary allowance, never a sharing cap's reset.
             awaitsReset =

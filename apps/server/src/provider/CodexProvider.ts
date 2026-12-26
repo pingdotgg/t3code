@@ -1436,6 +1436,10 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
 // signed-out instances update from turns, auth watches and explicit refreshes instead.
 export const shouldRefreshCodexProviderOnInterval = (snapshot: ServerProvider): boolean =>
   snapshot.auth.status !== "unauthenticated" &&
-  (snapshot.status !== "ready" || snapshot.usageLimits?.unavailable?.reason === "probeFailed");
+  (snapshot.status !== "ready" ||
+    snapshot.usageLimits?.unavailable?.reason === "probeFailed" ||
+    // Credits can run out or be blocked with no update that says so.
+    (snapshot.usageLimits?.continuesOnCredits === true &&
+      snapshot.usageLimits.windows.some((window) => (window.usedPercent ?? 0) >= 100)));
 
 export { makePendingCodexProvider };

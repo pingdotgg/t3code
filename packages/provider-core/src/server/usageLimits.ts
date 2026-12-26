@@ -136,6 +136,7 @@ export function applyUsageLimitsUpdate(input: {
     ...limits,
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...(previous?.continuesOnCredits ? { continuesOnCredits: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }
@@ -201,7 +202,14 @@ export function resolveUsageLimitsAfterProbe(input: {
       probes.set(windows, probed);
       return { ...probed, checkedAt: published.checkedAt, windows };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    // The published probe read the account later, so its credit answer is the newer one.
+    const { continuesOnCredits: _, ...metadata } = probed;
+    return {
+      ...metadata,
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+      ...(published.continuesOnCredits ? { continuesOnCredits: true } : {}),
+    };
   }
   return probed;
 }
