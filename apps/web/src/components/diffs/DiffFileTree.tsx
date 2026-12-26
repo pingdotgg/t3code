@@ -1,4 +1,4 @@
-import type { GitStatusEntry } from "@pierre/trees";
+import type { FileTreeDirectoryHandle, GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { T, useGT } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
@@ -15,6 +15,7 @@ import {
 
 import {
   areAllDirectoriesExpanded,
+  batchDirectoryChanges,
   setAllDirectoriesExpanded,
   subscribeOncePerTask,
 } from "../files/fileTreeExpansion";
@@ -32,7 +33,7 @@ export type { DiffFileTreeEntry } from "./diffFileTree.logic";
 
 // Session-only: a remounted tree with the same expansionKey collapses the folders it left collapsed,
 // including folders from later diff pages once they load again.
-const collapsedDirectoriesByExpansionKey = new Map<string, ReadonlyArray<string>>();
+const collapsedDirectoriesByExpansionKey = new Map<string, ReadonlySet<string>>();
 
 interface DiffFileTreeProps {
   readonly entries: ReadonlyArray<DiffFileTreeEntry>;
@@ -89,7 +90,7 @@ export function DiffFileTree({
   const handleSelectionChange = useStableCallback((selectedPaths: ReadonlyArray<string>) => {
     if (syncingSelectionRef.current) return;
     const modelPath = selectedPaths.at(-1);
-    if (modelPath && modelPaths.includes(modelPath)) {
+    if (modelPath && !modelPath.endsWith("/") && positions.has(modelPath)) {
       onSelectFile(presented.selectionPath(modelPath));
     }
   });
@@ -118,7 +119,7 @@ export function DiffFileTree({
       if (directory.isExpanded()) collapsed.delete(path);
       else collapsed.add(path);
     }
-    collapsedDirectoriesByExpansionKey.set(expansionKey, [...collapsed]);
+    collapsedDirectoriesByExpansionKey.set(expansionKey, collapsed);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records folder collapses from the imperative Pierre file tree model
   useEffect(
@@ -155,7 +156,7 @@ export function DiffFileTree({
       const selectedPaths = model
         .getSelectedPaths()
         .map((path) => presented.modelPath(mounted.selectionPath(path)))
-        .filter((path) => path.endsWith("/") || modelPaths.includes(path));
+        .filter((path) => path.endsWith("/") || positions.has(path));
       const collapsedDirectories = directoryPaths.filter((path) => {
         const directory = model.getItem(path);
         return directory !== null && "isExpanded" in directory && !directory.isExpanded();
@@ -167,31 +168,43 @@ export function DiffFileTree({
       queueMicrotask(() => {
         syncingSelectionRef.current = false;
       });
-      for (const path of collapsedDirectories) {
-        const directory = model.getItem(path);
-        if (directory !== null && "collapse" in directory) directory.collapse();
+      if (collapsedDirectories.length > 0) {
+        batchDirectoryChanges(model, () => {
+          for (const path of collapsedDirectories) {
+            const directory = model.getItem(path);
+            if (directory !== null && "collapse" in directory) directory.collapse();
+          }
+        });
       }
-      if (
-        nextFocusedPath !== null &&
-        (modelPaths.includes(nextFocusedPath) || directoryPaths.includes(nextFocusedPath))
-      ) {
+      if (nextFocusedPath !== null && positions.has(nextFocusedPath)) {
         model.focusPath(nextFocusedPath);
       }
     }
     if (expansionKey !== undefined) {
       const applied = appliedDirectories.current;
       const shown = applied?.key === expansionKey ? applied.paths : new Set<string>();
-      const collapsed = new Set(collapsedDirectoriesByExpansionKey.get(expansionKey));
+      const collapsed = collapsedDirectoriesByExpansionKey.get(expansionKey);
+      const toExpand: FileTreeDirectoryHandle[] = [];
+      const toCollapse: FileTreeDirectoryHandle[] = [];
+      let hasExpandedCollapseTarget = false;
       for (const path of directoryPaths) {
-        if (shown.has(path) || collapsed.has(path)) continue;
         const directory = model.getItem(path);
-        if (directory !== null && "expand" in directory) directory.expand();
+        if (directory === null || !("expand" in directory)) continue;
+        if (collapsed?.has(path)) {
+          toCollapse.push(directory);
+          if (directory.isExpanded()) hasExpandedCollapseTarget = true;
+        } else if (!shown.has(path) && !directory.isExpanded()) {
+          toExpand.push(directory);
+        }
       }
-      // Expanding a folder also expands its parents, so collapse afterwards.
-      for (const path of directoryPaths) {
-        if (!collapsed.has(path)) continue;
-        const directory = model.getItem(path);
-        if (directory !== null && "collapse" in directory) directory.collapse();
+      if (toExpand.length > 0 || hasExpandedCollapseTarget) {
+        batchDirectoryChanges(model, () => {
+          // Expanding a folder also opens its ancestors, so collapses come last.
+          for (const directory of toExpand) directory.expand();
+          for (const directory of toCollapse) {
+            if (directory.isExpanded()) directory.collapse();
+          }
+        });
       }
       appliedDirectories.current = { key: expansionKey, paths: new Set(directoryPaths) };
     }
@@ -285,7 +298,7 @@ export function DiffFileTree({
           // Pierre emits no change for its sole selected row; read before the click to avoid double reveals.
           const selected = model.getSelectedPaths();
           const path = selected.length === 1 ? selected[0] : undefined;
-          if (!path || !modelPaths.includes(path)) return;
+          if (!path || path.endsWith("/") || !positions.has(path)) return;
           const clickedSelectedRow = event.nativeEvent
             .composedPath()
             .some(
