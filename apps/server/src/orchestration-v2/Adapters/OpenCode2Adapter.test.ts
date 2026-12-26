@@ -1444,7 +1444,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     (scenario) =>
       Effect.gen(function* () {
         const id = "sh_report";
-        const managed = scenario === "missing output";
+        const retried = scenario !== "reported";
         const info = shellInfo(id, { status: "exited", exit: 7 });
         const { harness, thread, session } = yield* openResumed(
           [
@@ -1476,32 +1476,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 delivery: "steer",
               },
             }),
-            ...(scenario === "missing exit"
-              ? req("shell.get", { id }, { status: 503, body: {} })
-              : []),
-            ...(managed
+            ...(scenario === "missing output"
               ? req("shell.output", "<any>", { status: 503, body: {} })
               : shellOut("build failed", 12)),
             delivered("msg_report"),
             execOk(),
-            ...(managed
-              ? []
+            ...(retried
+              ? [...req("shell.get", { id }, dirResp(info)), ...shellOut("build failed", 12)]
               : reqData(
                   "session.get",
                   { sessionID: SESSION },
                   sessionInfo({ permissions: externalT3Rules }),
                 )),
-            ...(scenario === "missing exit" ? reqData("job.list", { kind: "shell" }, []) : []),
-            ...(scenario === "reported"
-              ? []
-              : [...req("shell.get", { id }, dirResp(info)), ...shellOut("build failed", 12)]),
           ],
-          { version: "2.2.6", external: !managed },
+          { version: "2.2.6", external: true },
         );
         yield* thread.turn("hi");
         const providerThread = thread.currentProviderThread();
         assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
-        if (managed) yield* TestClock.adjust("4 seconds");
+        if (retried) yield* TestClock.adjust("4 seconds");
         else yield* session.resumeThread({ providerThread });
         const { turnItem } = yield* harness.awaitEventOf(
           "turn_item.updated",
@@ -1605,15 +1598,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["job", "shell"])(
-    "finds a live shell in the requested folder on cold resume with %s inventory",
+  it.effect.each(["job", "job in native folder", "shell", "slow shell"] as const)(
+    "finds a live shell on cold resume into another folder with %s inventory",
     (inventory) =>
       Effect.gen(function* () {
         const id = "sh_live";
         const directory = "/work/original";
-        const target = { id, "location[directory]": directory };
-        const info = shellInfo(id, { cwd: directory });
-        const found = { location: { directory }, data: info };
+        const launchedIn = inventory === "job in native folder" ? WORK : directory;
+        const target = { id, "location[directory]": launchedIn };
+        const info = shellInfo(id, { cwd: launchedIn });
+        const found = { location: { directory: launchedIn }, data: info };
+        const jobs = inventory === "job" || inventory === "job in native folder";
+        const gate = makeProviderReplayGate(["listing"]);
         const harness = yield* openHarness(
           [
             ...opening,
@@ -1622,7 +1618,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...openRequests(),
             ...activeSeq(),
             ...req("rpc.call", "<any>", { output: null }),
-            ...(inventory === "job"
+            ...(jobs
               ? [
                   ...reqData("job.list", { kind: "shell" }, [
                     {
@@ -1633,34 +1629,46 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                       status: "running",
                     },
                   ]),
-                  ...req(
-                    "shell.get",
-                    { id, "location[directory]": WORK },
-                    { status: 404, body: {} },
-                  ),
+                  ...(inventory === "job in native folder"
+                    ? req(
+                        "shell.get",
+                        { id, "location[directory]": directory },
+                        { status: 404, body: {} },
+                      )
+                    : []),
                 ]
               : [
                   ...req("job.list", { kind: "shell" }, { status: 404, body: {} }),
                   ...req("shell.list", { "location[directory]": WORK }, { status: 503, body: {} }),
-                  ...req(
-                    "shell.list",
-                    { "location[directory]": directory },
-                    { location: { directory }, data: [info] },
-                  ),
+                  out("shell.list", { "location[directory]": directory }),
+                  ...(inventory === "slow shell"
+                    ? [ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "listing")]
+                    : []),
+                  reply("shell.list", { location: { directory }, data: [info] }),
                 ]),
             ...req("shell.get", target, found),
             ...shellOut("ready", 5, 5, target),
             ...req("session.move", { sessionID: SESSION, directory }),
+            // The poll that came due during the slow listing reads before Stop does.
+            ...(inventory === "slow shell" ? shellOut("", 5, 5, { ...target, cursor: "5" }) : []),
             ...shellOut("", 5, 5, { ...target, cursor: "5" }),
             ...req("shell.remove", target),
           ],
-          { version: "2.2.6" },
+          { version: "2.2.6", replayGate: gate },
         );
         const { session } = harness;
-        const providerThread = yield* session.resumeThread({
-          providerThread: baseProviderThread(yield* DateTime.now),
-          runtimePolicy: policy("full-access", directory),
-        });
+        const resume = yield* session
+          .resumeThread({
+            providerThread: baseProviderThread(yield* DateTime.now),
+            runtimePolicy: policy("full-access", directory),
+          })
+          .pipe(Effect.forkScoped);
+        if (inventory === "slow shell") {
+          yield* Effect.promise(() => gate.waitForReached("listing"));
+          yield* TestClock.adjust("3 seconds");
+          gate.release("listing");
+        }
+        const providerThread = yield* Fiber.join(resume);
         assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
         yield* session.stopTask!({ providerThread, taskId: id });
         assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
