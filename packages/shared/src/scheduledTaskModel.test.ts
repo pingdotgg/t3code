@@ -96,7 +96,7 @@ describe("scheduledTaskDefaultModel", () => {
   });
 
   it("skips a saved default the user hid, unless it is a custom model", () => {
-    const withSavedDefault = (isCustom: boolean) =>
+    const withSavedDefault = (isCustom: boolean, isLegacy = false) =>
       ({
         settings: {
           ...DEFAULT_SERVER_SETTINGS,
@@ -106,13 +106,14 @@ describe("scheduledTaskDefaultModel", () => {
         providers: [
           provider(claude, [{ slug: "other-provider", isDefault: true }]),
           provider(codex, [
-            { slug: "hidden", isCustom },
+            { slug: "hidden", isCustom, isLegacy },
             { slug: "listed", isDefault: true },
           ]),
         ],
       }) as unknown as ServerConfig;
     expect(scheduledTaskDefaultModel(withSavedDefault(true), null)?.model).toBe("hidden");
     expect(scheduledTaskDefaultModel(withSavedDefault(false), null)?.model).toBe("listed");
+    expect(scheduledTaskDefaultModel(withSavedDefault(false, true), null)?.model).toBe("listed");
   });
 });
 

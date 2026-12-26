@@ -83,11 +83,11 @@ export function scheduledTaskDefaultModel(
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     if (!provider || !runnable(provider)) continue;
     const model = findModel(provider, selection.model);
-    if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
     if (isHiddenSelection(settings, provider, selection)) {
       hiddenDefaultInstanceId ??= provider.instanceId;
       continue;
     }
+    if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
     return normalizeSelectionOptions(selection, provider.driver, model?.capabilities);
   }
 
