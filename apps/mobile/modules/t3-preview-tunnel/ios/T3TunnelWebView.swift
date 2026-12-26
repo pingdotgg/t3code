@@ -250,11 +250,11 @@ private final class T3EnvironmentProxy {
 
   static func forEnvironment(_ environmentId: String) -> T3EnvironmentProxy {
     if let proxy = proxies[environmentId] { return proxy }
-    // A real device can drop listening sockets while the app is suspended; the simulator never does.
+    // iOS can drop the listening socket during suspension while NWListener still reports ready.
     foregroundObserver = foregroundObserver ?? NotificationCenter.default.addObserver(
       forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
     ) { _ in
-      for proxy in proxies.values { proxy.ensureListening { _ in } }
+      for proxy in proxies.values { proxy.ensureListening(rebind: true) { _ in } }
     }
     let proxy = T3EnvironmentProxy()
     proxies[environmentId] = proxy
@@ -287,16 +287,15 @@ private final class T3EnvironmentProxy {
   }
 
   /// Starts the listener, or restarts it on its port if iOS tore it down.
-  func ensureListening(_ onReady: @escaping (UInt16) -> Void) {
-    if let port, listener?.isListening == true { return onReady(port) }
+  func ensureListening(rebind: Bool = false, _ onReady: @escaping (UInt16) -> Void) {
+    if !rebind, waiting.isEmpty, let port, listener?.isListening == true { return onReady(port) }
     waiting.append(onReady)
     guard waiting.count == 1 else { return }
     startListener(attempt: 0)
   }
 
   private func startListener(attempt: Int) {
-    listener?.stop()
-    let listener = T3SocksListener { [weak self] completion in
+    let listener = self.listener ?? T3SocksListener { [weak self] completion in
       T3TunnelAccess.shared.request(
         ask: { requestId in
           DispatchQueue.main.async {
@@ -312,22 +311,21 @@ private final class T3EnvironmentProxy {
     self.listener = listener
     listener.start(
       port: port,
-      onReady: { [weak self] port in DispatchQueue.main.async { self?.ready(port) } },
+      onReady: { [weak self] port in self?.ready(port) },
       onFailed: { [weak self, weak listener] in
-        DispatchQueue.main.async {
-          guard let self, let listener, self.listener === listener else { return }
-          if self.waiting.isEmpty { return self.ensureListening { _ in } }
-          // Startup failed before it was ready: try again shortly, then give the waiters up so
-          // a later reload starts over instead of queueing behind a listener that never came.
-          guard attempt < 4 else {
-            self.listener = nil
-            self.waiting = []
-            return
-          }
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            guard self.listener === listener, !self.waiting.isEmpty else { return }
-            self.startListener(attempt: attempt + 1)
-          }
+        guard let self, let listener, self.listener === listener else { return }
+        if self.waiting.isEmpty { return self.ensureListening { _ in } }
+        // Startup failed before it was ready: try again shortly, then give the waiters up so
+        // a later reload starts over instead of queueing behind a listener that never came.
+        guard attempt < 4 else {
+          listener.stop()
+          self.listener = nil
+          self.waiting = []
+          return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+          guard self.listener === listener, !self.waiting.isEmpty else { return }
+          self.startListener(attempt: attempt + 1)
         }
       }
     )
