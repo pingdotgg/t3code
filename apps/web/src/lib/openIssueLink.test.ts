@@ -2,12 +2,15 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ openIssue: vi.fn() }));
+const state = vi.hoisted(() => ({ openIssue: vi.fn(), openInApp: true }));
 const environmentId = EnvironmentId.make("env");
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../components/issue/issueListPreferences", () => ({
   readIssueListPreferences: () => ({}),
+}));
+vi.mock("../hooks/useSettings", () => ({
+  getClientSettings: () => ({ pullRequestLinksOpenInApp: state.openInApp }),
 }));
 vi.mock("../rightPanelStore", () => ({
   ISSUES_PANEL_REF: { environmentId: "issues", threadId: "issues" },
@@ -45,6 +48,7 @@ const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 
 function setup() {
   state.openIssue.mockReset();
+  state.openInApp = true;
 }
 
 function click(modifiers: { altKey?: boolean; shiftKey?: boolean } = {}) {
@@ -67,5 +71,14 @@ describe("useOpenIssueLink", () => {
       threadRef,
       expect.objectContaining({ tracker: "github", scope: "owner/repo", key: "1" }),
     );
+  });
+
+  it("leaves the click to the caller when links should not open in the app", () => {
+    setup();
+    state.openInApp = false;
+    const event = click();
+    expect(useOpenIssueLink(threadRef)(event, url)).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(state.openIssue).not.toHaveBeenCalled();
   });
 });

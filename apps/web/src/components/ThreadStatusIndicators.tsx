@@ -774,7 +774,7 @@ export function ThreadLinkedIssueBadgeControl({
   /** When false, the badge renders from `issues` without the live state lookup. */
   liveStatus?: boolean | undefined;
   onOpenList: () => void;
-  /** Runs after a row click already opened the issue panel; the sidebar activates its thread then. */
+  /** Runs after a row click opened the issue in its thread's panel; the sidebar activates it then. */
   onActivate?: (() => void) | undefined;
   side?: ThreadLinkBadgeSide | undefined;
 }) {
