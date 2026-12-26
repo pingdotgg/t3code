@@ -42,6 +42,7 @@ import {
 } from "./updateEverything.logic";
 import {
   clearSavedUpdateEverythingResult,
+  saveLocalUpdateResult,
   saveUpdateEverythingResult,
   setUpdateEverythingRun,
   settleUpdateRunMachine,
@@ -167,6 +168,7 @@ export function useUpdateEverything(
       ) => Promise<LocalInstallOutcome>;
     }) => {
       const localFailures: Array<string> = [];
+      let waitingVersion: string | null = null;
       const reportLocalError: ReportLocalUpdateError = (title, description) => {
         localFailures.push(`${title}: ${description}`);
       };
@@ -321,6 +323,7 @@ export function useUpdateEverything(
             const installed = await installLocal(reportLocalError, version, localWaits);
             if (installed === "restarting") return;
             if (installed === "failed") clearSavedUpdateEverythingResult();
+            else waitingVersion = version;
           }
         }
         setUpdateEverythingRun(
@@ -333,7 +336,10 @@ export function useUpdateEverything(
               localVersion: null,
             }),
         );
-        showUpdateEverythingResult(result(await Promise.all(outcome.servers)), await getMessages());
+        const finalResult = result(await Promise.all(outcome.servers));
+        // Told here, so the window that opens after the restart tells only about this app.
+        if (waitingVersion !== null) saveLocalUpdateResult(waitingVersion);
+        showUpdateEverythingResult(finalResult, await getMessages());
       } catch (error) {
         setUpdateEverythingRun(() => null);
         throw error;

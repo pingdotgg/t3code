@@ -1879,3 +1879,13 @@ export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateEr
     return `Server update failed: ${this.reason}`;
   }
 }
+
+/** Too late to call off an update, or to ask for another. */
+export class ServerRestartingError extends Schema.TaggedError<ServerRestartingError>()(
+  "ServerRestartingError",
+  {},
+) {
+  override get message(): string {
+    return "This server is already restarting to update.";
+  }
+}

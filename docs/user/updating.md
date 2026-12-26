@@ -27,7 +27,7 @@ These hold the restart:
 
 Scheduled tasks that come due during the restart, and webhooks that arrive right before it, run afterwards. A task with a fixed time is skipped if the restart takes more than ten minutes. Commands you run yourself in a T3 Code terminal do not hold the restart. If you stop the server before the update installs, start the update again.
 
-A machine still on a version without this restarts right away, and so does `t3 update` when you accept its restart. Retrying an update that did not apply in the desktop app also restarts right away. A Windows app that also runs a WSL server does not wait for the WSL server's threads.
+A machine still on a version without this restarts right away, and so does `t3 update` when you accept its restart. Retrying an update that did not apply in the desktop app also restarts right away, and so does **Restart** after **Check for Updates** in the desktop app's menu; its dialog says so first. A Windows app that also runs a WSL server does not wait for the WSL server's threads.
 
 ## Switch between Stable and Nightly
 

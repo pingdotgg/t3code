@@ -1,17 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scheduledUpdateText } from "@t3tools/client-runtime/state/scheduled-update";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerScheduledUpdate } from "@t3tools/contracts/server";
-import { T, useMessages } from "gt-react";
+import { msg, T, useMessages } from "gt-react";
 
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
-import { canUpdateServer, useServerUpdate } from "./ServerUpdateAction";
+import {
+  canUpdateServer,
+  ServerUpdateErrorText,
+  serverUpdateErrorToast,
+  updateFailureMessage,
+  useServerUpdate,
+} from "./ServerUpdateAction";
 import { Button } from "./ui/button";
+import { toastManager } from "./ui/toast";
 
 interface ScheduledServerUpdateProps {
   readonly environmentId: EnvironmentId;
@@ -24,14 +35,14 @@ export function ScheduledServerUpdateText({
   scheduled,
 }: Pick<ScheduledServerUpdateProps, "scheduled">) {
   const text = scheduledUpdateText(scheduled, useMessages());
-  const failed = scheduled.failure !== undefined;
+  const { failure } = scheduled;
   return (
     <span
       dir={textDirection(text)}
-      className={failed ? "min-w-0 break-words text-destructive" : "min-w-0"}
-      {...(failed ? { role: "alert" } : {})}
+      className={failure === undefined ? "min-w-0" : "min-w-0 break-words text-destructive"}
+      {...(failure === undefined ? {} : { role: "alert" })}
     >
-      {text}
+      {failure === undefined ? text : <ServerUpdateErrorText message={failure} />}
     </span>
   );
 }
@@ -42,7 +53,10 @@ export function ScheduledServerUpdateActions({
   scheduled,
 }: ScheduledServerUpdateProps) {
   const update = useServerUpdate();
-  const cancel = useAtomCommand(serverEnvironment.cancelScheduledUpdate);
+  const m = useMessages();
+  const cancelUpdate = useAtomCommand(serverEnvironment.cancelScheduledUpdate, {
+    reportFailure: false,
+  });
   const canUpdate = useAtomValue(
     environmentSession.sessionStateAtom(environmentId),
     canUpdateServer,
@@ -50,6 +64,16 @@ export function ScheduledServerUpdateActions({
   const denied = managedUpdatesDenial(useManagedPolicy(environmentId)) !== undefined;
   if (!canUpdate) return null;
   const failed = scheduled.failure !== undefined;
+  const cancel = async () => {
+    const result = await cancelUpdate({ environmentId, input: {} });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    toastManager.add(
+      serverUpdateErrorToast(
+        m(msg("Could not cancel update")),
+        updateFailureMessage(squashAtomCommandFailure(result), m),
+      ),
+    );
+  };
   return (
     <span className="flex shrink-0 gap-1">
       {denied ? null : (
@@ -69,7 +93,7 @@ export function ScheduledServerUpdateActions({
           {failed ? <T>Retry</T> : <T>Restart now</T>}
         </Button>
       )}
-      <Button size="xs" variant="ghost" onClick={() => void cancel({ environmentId, input: {} })}>
+      <Button size="xs" variant="ghost" onClick={() => void cancel()}>
         {failed ? <T>Dismiss</T> : <T>Cancel</T>}
       </Button>
     </span>

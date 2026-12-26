@@ -417,6 +417,7 @@ import {
   ServerProviderUpdatedPayload,
   ProviderRuntimeModeLimitsInput,
   ProviderRuntimeModeLimitsResult,
+  ServerRestartingError,
   ServerScheduledUpdate,
   ServerSelfUpdateError,
   ServerNpmRelease,
@@ -1045,7 +1046,7 @@ const WsServerGetScheduledUpdateRpc = Rpc.make(WS_METHODS.serverGetScheduledUpda
 
 const WsServerCancelScheduledUpdateRpc = Rpc.make(WS_METHODS.serverCancelScheduledUpdate, {
   payload: Schema.Struct({}),
-  error: EnvironmentAuthorizationError,
+  error: Schema.Union([ServerRestartingError, EnvironmentAuthorizationError]),
 });
 
 const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {

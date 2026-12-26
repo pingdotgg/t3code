@@ -325,7 +325,9 @@ export function ServerUpdateSection(props: {
         ? m(msg("Installing update…"))
         : m(msg("Downloading update…"))
     : scheduled !== null
-      ? scheduledUpdateText(scheduled, m)
+      ? scheduled.failure === undefined
+        ? scheduledUpdateText(scheduled, m)
+        : null
       : props.outdated && release === null
         ? m(msg`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`)
         : release === null
@@ -337,8 +339,13 @@ export function ServerUpdateSection(props: {
   const refusal =
     release?.targetVersion != null ? refusedUpdateReason(config, release.targetVersion) : null;
   const failureMessage =
-    error ?? (state.status === "failed" ? serverUpdateFailureText(state, m) : refusal);
-  const failure = failureMessage === null ? null : splitMoreInfoLink(failureMessage);
+    error ??
+    (scheduled !== null
+      ? scheduled.failure
+      : state.status === "failed"
+        ? serverUpdateFailureText(state, m)
+        : refusal);
+  const failure = failureMessage ? splitMoreInfoLink(failureMessage) : null;
 
   return (
     <GroupedSection title="T3 Code">

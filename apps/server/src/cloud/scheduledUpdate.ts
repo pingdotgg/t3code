@@ -1,4 +1,5 @@
 import {
+  ServerRestartingError,
   ServerSelfUpdateError,
   type ServerScheduledUpdate,
   type ServerSelfUpdateInput,
@@ -44,7 +45,8 @@ export class ScheduledServerUpdate extends Context.Service<
     ) => ReturnType<Update>;
     /** The update waiting to restart this server, or whose restart failed. */
     readonly scheduled: Stream.Stream<ServerScheduledUpdate | null>;
-    readonly cancel: Effect.Effect<void>;
+    /** Fails once the server is restarting. */
+    readonly cancel: Effect.Effect<void, ServerRestartingError>;
   }
 >()("t3/cloud/scheduledUpdate/ScheduledServerUpdate") {}
 
@@ -188,25 +190,22 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
       ),
   );
 
-  /** False once it is too late: nothing may interrupt a restart halfway. */
-  const clear = Effect.suspend(() => {
-    if (restarting) return Effect.succeed(false);
-    wanted = null;
-    return FiberHandle.clear(waiter).pipe(
-      Effect.andThen(SubscriptionRef.set(scheduled, null)),
-      Effect.as(true),
-    );
+  const waitForWork = Effect.fnUntraced(function* (update: ServerScheduledUpdate) {
+    wanted = update.request;
+    yield* SubscriptionRef.set(scheduled, update);
+    yield* FiberHandle.run(waiter, installWhenIdle(update.request));
   });
 
-  const requestRestart: ScheduledServerUpdate["Service"]["update"] = Effect.fn(
-    "ScheduledServerUpdate.requestRestart",
+  /** Fails once it is too late: nothing may interrupt a restart halfway. */
+  const clear = Effect.suspend(() => {
+    if (restarting) return Effect.fail(new ServerRestartingError());
+    wanted = null;
+    return FiberHandle.clear(waiter).pipe(Effect.andThen(SubscriptionRef.set(scheduled, null)));
+  });
+
+  const prepareRestart: ScheduledServerUpdate["Service"]["update"] = Effect.fn(
+    "ScheduledServerUpdate.prepareRestart",
   )(function* (input, reportProgress = () => Effect.void) {
-    // Asking again replaces the update that waits; without `waitForWork` that is "restart now".
-    if (!(yield* clear)) {
-      return yield* new ServerSelfUpdateError({
-        reason: "This server is already restarting to update.",
-      });
-    }
     if (input.waitForWork !== true) return yield* selfUpdate.update(input, reportProgress);
     const { waitForWork: _, ...request } = input;
     wanted = request;
@@ -226,10 +225,25 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
       blockers = installed;
     }
     const { targetVersion } = prepared;
-    yield* SubscriptionRef.set(scheduled, { request, targetVersion, ...blockers });
-    yield* FiberHandle.run(waiter, installWhenIdle(request));
+    yield* waitForWork({ request, targetVersion, ...blockers });
     yield* Effect.logInfo("Server update restarts once idle.", { targetVersion, ...blockers });
     return { ...prepared, scheduled: true };
+  });
+
+  // Asking again replaces the update that waits; without `waitForWork` that is "restart now".
+  const requestRestart: ScheduledServerUpdate["Service"]["update"] = Effect.fnUntraced(function* (
+    input,
+    reportProgress,
+  ) {
+    const replaced = yield* SubscriptionRef.get(scheduled);
+    yield* clear.pipe(
+      Effect.mapError(({ message }) => new ServerSelfUpdateError({ reason: message })),
+    );
+    return yield* prepareRestart(input, reportProgress).pipe(
+      Effect.tapError(() =>
+        replaced === null || replaced.failure !== undefined ? Effect.void : waitForWork(replaced),
+      ),
+    );
   }, requests.withPermits(1));
 
   // A client that goes away must not interrupt a restart, or calling one off, halfway.
@@ -244,7 +258,6 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
     ),
     scheduled: SubscriptionRef.changes(scheduled).pipe(Stream.changes),
     cancel: outliveClient(clear.pipe(requests.withPermits(1))).pipe(
-      Effect.asVoid,
       Effect.withSpan("ScheduledServerUpdate.cancel"),
     ),
   });

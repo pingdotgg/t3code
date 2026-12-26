@@ -283,6 +283,17 @@ export function saveUpdateEverythingResult(result: UpdateEverythingResult): void
   } catch {}
 }
 
+/** Leaves only this app's update for the window that opens after the restart to report. */
+export function saveLocalUpdateResult(localVersion: string): void {
+  saveUpdateEverythingResult({
+    localVersion,
+    updatedServers: 0,
+    updatedProviders: 0,
+    failures: [],
+    restarting: [],
+  });
+}
+
 export function clearSavedUpdateEverythingResult(): void {
   try {
     window.localStorage.removeItem(SAVED_RESULT_KEY);

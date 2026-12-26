@@ -73,7 +73,7 @@ import {
 } from "./updateEverything.logic";
 import {
   clearSavedUpdateEverythingResult,
-  saveUpdateEverythingResult,
+  saveLocalUpdateResult,
   useUpdateEverythingRun,
 } from "./updateEverythingRun";
 import { type ReportLocalUpdateError, useUpdateEverything } from "./useUpdateEverything";
@@ -622,13 +622,7 @@ function SidebarUpdateControl() {
             window.desktopBridge
               ? {
                   onRestart: async () => {
-                    saveUpdateEverythingResult({
-                      localVersion: localUpdateVersion,
-                      updatedServers: 0,
-                      updatedProviders: 0,
-                      failures: [],
-                      restarting: [],
-                    });
+                    saveLocalUpdateResult(localUpdateVersion);
                     const outcome = await installLocalUpdate(
                       window.desktopBridge!,
                       localUpdateVersion,

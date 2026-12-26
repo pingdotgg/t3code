@@ -94,7 +94,7 @@ function CrossTrackNote() {
   );
 }
 
-function updateFailureMessage(error: unknown, m: M): string {
+export function updateFailureMessage(error: unknown, m: M): string {
   return thrownErrorMessage(error, m) ?? m(msg("Server update failed."));
 }
 
@@ -121,7 +121,7 @@ export function ServerUpdateErrorText({ message }: { readonly message: string })
   );
 }
 
-function serverUpdateErrorToast(title: string, message: string) {
+export function serverUpdateErrorToast(title: string, message: string) {
   const { moreInfoUrl } = splitMoreInfoLink(message);
   return {
     type: "error" as const,

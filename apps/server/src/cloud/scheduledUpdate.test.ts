@@ -45,7 +45,7 @@ const makeHarness = Effect.fn("test.makeScheduledUpdateHarness")(function* (
   const mode = options.mode ?? "web";
   const handoffs = yield* Queue.unbounded<"handoff">();
   // Runs between the download and the restart, where a person can still send a message.
-  let duringPrepare: Effect.Effect<void> = Effect.void;
+  let duringPrepare: Effect.Effect<void, ServerSelfUpdateError> = Effect.void;
   const gate = RestartGate.make();
   const launcherGone = yield* Deferred.make<void>();
   const released: string[] = [];
@@ -163,7 +163,7 @@ const makeHarness = Effect.fn("test.makeScheduledUpdateHarness")(function* (
       yield* gate.admit(Deferred.await(done)).pipe(Effect.forkScoped({ startImmediately: true }));
       return Deferred.succeed(done, undefined);
     }),
-    onPrepare: (effect: Effect.Effect<void>) => {
+    onPrepare: (effect: typeof duringPrepare) => {
       duringPrepare = effect;
     },
   };
@@ -195,10 +195,9 @@ it.effect("restarts by itself once the running turn ends, and starts no turn mea
     yield* TestClock.adjust("1 minute");
     expect(held.pollUnsafe()).toBeUndefined();
     // Too late to call off or ask again: the restart is under way, and keeps saying so.
-    yield* service.cancel;
-    expect((yield* service.update(request).pipe(Effect.flip)).reason).toBe(
-      "This server is already restarting to update.",
-    );
+    const tooLate = "This server is already restarting to update.";
+    expect((yield* service.cancel.pipe(Effect.flip)).message).toBe(tooLate);
+    expect((yield* service.update(request).pipe(Effect.flip)).reason).toBe(tooLate);
     expect(held.pollUnsafe()).toBeUndefined();
     expect(yield* Queue.size(handoffs)).toBe(0);
     // The launcher may copy a large database first. Only its death gives the server back.
@@ -285,7 +284,7 @@ it.effect("a busy gate keeps an idle update waiting where Cancel and Restart now
 
 it.effect("cancel drops the waiting update, and updating without waiting restarts now", () =>
   Effect.gen(function* () {
-    const { service, states, handoffs, setRun } = yield* makeHarness();
+    const { service, states, handoffs, setRun, onPrepare } = yield* makeHarness();
     yield* setRun("thread-1", "running");
     yield* service.update(whenIdle);
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
@@ -298,6 +297,13 @@ it.effect("cancel drops the waiting update, and updating without waiting restart
     yield* setRun("thread-1", "running");
     yield* service.update(whenIdle);
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
+    // A request that fails leaves the update that waits.
+    onPrepare(Effect.fail(new ServerSelfUpdateError({ reason: "No network." })));
+    yield* service.update({ targetVersion: "1.2.0" }).pipe(Effect.flip);
+    expect(yield* Queue.take(states)).toBeNull();
+    expect(yield* Queue.take(states)).toMatchObject({ ...request, threads: 1 });
+
+    onPrepare(Effect.void);
     expect((yield* service.update(request)).updateId).toBe("update-1");
     expect(yield* Queue.take(states)).toBeNull();
     yield* Queue.take(handoffs);
