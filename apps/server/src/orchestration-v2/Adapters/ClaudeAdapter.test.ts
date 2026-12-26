@@ -2003,6 +2003,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       const prompt =
         approval.turnItem.type === "approval_request" ? approval.turnItem.prompt : undefined;
       assert.isDefined(prompt);
+      assert.isAtMost(prompt.length, 32_768);
       for (const line of row.expected) assert.include(prompt, line);
       // Open diff on the waiting row shows the same change.
       const fileChange = h.harness

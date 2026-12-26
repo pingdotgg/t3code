@@ -5198,7 +5198,7 @@ function boundProposedFileChange(text: string, summary = ""): string {
   const half = Math.floor(
     (MAX_PROPOSED_FILE_CHANGE_LENGTH -
       notice.length -
-      frame(countOf(text.length, "character")).length -
+      frame(`${countOf(text.length, "character")} are`).length -
       1) /
       2,
   );
