@@ -1300,6 +1300,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           result(3),
           planner(4, "edit_file", { Edits: cutEdits }),
           result(5),
+          planner(6, "write_file", { Content: '""' }),
+          result(7),
         ]),
       );
 
@@ -1333,7 +1335,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         },
       ];
       const written = [{ type: "diff", path: "/project/app.ts", newText: fullContent }];
-      expect(yield* poll).toEqual([batch, omitted, omitted]);
+      expect(yield* poll).toEqual([batch, omitted, omitted, omitted]);
 
       const fullPath = path.join(logsDir, "transcript_full.jsonl");
       // A line too long to index comes first, and the last step is only half written.
@@ -1344,14 +1346,14 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       ]);
       const rest = jsonl([planner(4, "edit_file", { Edits: edits })]);
       yield* fs.writeFileString(fullPath, start + rest.slice(0, 40));
-      expect(yield* poll).toEqual([batch, written, omitted]);
+      expect(yield* poll).toEqual([batch, written, omitted, omitted]);
 
       yield* fs.writeFileString(fullPath, start + rest);
-      expect(yield* poll).toEqual([batch, written, batch]);
+      expect(yield* poll).toEqual([batch, written, batch, omitted]);
 
       // Recovered diffs are kept, so a later poll does not need the file again.
       yield* fs.remove(fullPath);
-      expect(yield* poll).toEqual([batch, written, batch]);
+      expect(yield* poll).toEqual([batch, written, batch, omitted]);
     }),
   );
 

@@ -559,6 +559,8 @@ function truncatedEditSteps(contents: string): ReadonlyArray<TranscriptStep> {
 }
 
 function editDiffEntry(path: string, oldText: string | undefined, newText: string) {
+  // An empty new file has no lines to show.
+  if (oldText === undefined && newText === "") return undefined;
   const entry = {
     type: "diff" as const,
     path,
