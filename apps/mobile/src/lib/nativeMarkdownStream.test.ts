@@ -103,6 +103,7 @@ describe("the native parser", () => {
   it.each([
     ["$$ with a lone =", "$$\nx_a\n=\ny_b + z_c\n$$"],
     ["$$ with a lone -", "$$\nx_a\n-\ny_b + z_c\n$$"],
+    ["$$ with a lone = and + lines", "$$\nL_a\n=\nL_b\n+ L_c\n+ L_d\n$$"],
     ["\\[ with a lone =", "\\[ x_a\n=\ny_b + z_c \\]"],
   ])("keeps a math block whole: %s", async (_name, reply) => {
     const parserUrl = new URL(

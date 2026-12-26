@@ -2,18 +2,26 @@ import { visitMarkdownLines } from "./markdownLinks.ts";
 
 const QUOTE_PREFIX = /^[ \t]*(?:>[ \t]*)*/;
 const OPENING_LINE = /^[ \t]*(?:>[ \t]*)*((?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(\$\$(?!\$)|\\\[)/;
-const UNDERLINE = /^(?:=+|-+)[ \t\r]*$/;
-const HAS_UNDERLINE = /^[ \t>]*(?:=+|-+)[ \t]*$/m;
-const FENCE = /^(?:`{3}|~{3})/;
+// Longer runs are left alone: people underline headings with them, and TeX has no use for them.
+const OPERATOR = /^[-=][ \t\r]*$/;
+const HAS_OPERATOR = /^[ \t>]*[-=][ \t]*$/m;
+const BULLET = /^[-+*][ \t]+[^ \t\r]/;
 // The other lines that end a paragraph, and with it any inline math still open.
-const BLOCK_START = /^(?:[-+*][ \t]+[^ \t\r]|1[.)][ \t]+[^ \t\r]|#{1,6}(?:[ \t\r]|$)|[ \t\r]*$)/;
+const BLOCK_START = /^(?:`{3}|~{3}|1[.)][ \t]+[^ \t\r]|#{1,6}(?:[ \t\r]|$)|(?:=+|-+)?[ \t\r]*$)/;
+const FENCE = /^(?:`{3}|~{3})/;
 const TEX_COMMENT = /(?<!\\)(?:\\\\)*%/;
 
 const quoteDepth = (prefix: string) => prefix.split(">").length - 1;
 
-function closes(text: string, closer: string): boolean {
-  for (const [token] of text.matchAll(/\\.|\$+/g)) if (token === closer) return true;
-  return false;
+/** Whether `text` closes the equation, or shows that the pair around it is another one. */
+function delimiterIn(text: string, closer: string): "closer" | "other" | null {
+  let dollars = 0;
+  for (const [token] of text.matchAll(/\\.|\$+/g)) {
+    if (closer === "$$") dollars += token === closer ? 1 : 0;
+    else if (token === closer) return "closer";
+    else if (token === "\\[") return "other";
+  }
+  return dollars === 0 ? null : dollars % 2 === 1 ? "closer" : "other";
 }
 
 interface Join {
@@ -29,6 +37,7 @@ interface Equation {
   /** Where the content of the list item holding the equation starts. */
   readonly indent: number;
   joins: Join[];
+  hasOperator: boolean;
   /** Left as written: the parser reads it whole already, or never will. */
   keeps: boolean;
 }
@@ -42,35 +51,38 @@ function splitEquations(markdown: string, readsMathBlocks: boolean): Equation[] 
     const prefix = QUOTE_PREFIX.exec(line)![0];
     const content = line.slice(prefix.length);
     const quotes = quoteDepth(prefix);
-    const isUnderline = UNDERLINE.test(content);
+    const isOperator = OPERATOR.test(content);
     if (open !== null) {
+      const isSplit = isOperator || BULLET.test(content);
       // Joined to a comment, the line would become part of it.
-      const joins = isUnderline && prefix.length >= open.indent && !TEX_COMMENT.test(previous);
+      const joins = isSplit && prefix.length >= open.indent && !TEX_COMMENT.test(previous);
       if (FENCE.test(content)) open = null;
-      else if (quotes !== open.quotes || (isUnderline ? !joins : BLOCK_START.test(content))) {
+      else if (quotes !== open.quotes || (isSplit ? !joins : BLOCK_START.test(content))) {
         // The next `$$` still closes this one rather than opening another.
         if (open.closer === "$$") open.keeps = true;
         else open = null;
       } else if (joins) {
+        // Bullets alone are a list, in which a lone `-` is an empty item.
+        open.hasOperator ||= isOperator && (content[0] === "=" || open.joins.length === 0);
         open.joins.push({
           start: start - (previous.endsWith("\r") ? 2 : 1),
           end: start + prefix.length,
         });
       }
     }
-    if (open !== null) {
-      if (closes(line, open.closer)) {
-        open.end = start + line.length;
-        if (!open.keeps && open.joins.length > 0) equations.push(open);
-        open = null;
-      }
-    } else {
+    const delimiter = open === null ? null : delimiterIn(line, open.closer);
+    if (open !== null && delimiter !== null) {
+      open.end = start + line.length;
+      if (delimiter === "closer" && open.hasOperator && !open.keeps) equations.push(open);
+      open = null;
+    }
+    if (open === null && delimiter !== "closer") {
       const opening = OPENING_LINE.exec(line);
       if (opening) {
-        const [{ length }, listMarkers, delimiter] = opening;
-        const closer = delimiter === "$$" ? "$$" : "\\]";
+        const [{ length }, listMarkers, opener] = opening;
+        const closer = opener === "$$" ? "$$" : "\\]";
         const rest = line.slice(length);
-        if (!closes(rest, closer)) {
+        if (delimiterIn(rest, closer) === null) {
           open = {
             start,
             end: start,
@@ -78,6 +90,7 @@ function splitEquations(markdown: string, readsMathBlocks: boolean): Equation[] 
             quotes,
             indent: listMarkers ? length - 2 : 0,
             joins: [],
+            hasOperator: false,
             keeps: readsMathBlocks && (closer === "$$" || rest.trim() === ""),
           };
         }
@@ -89,13 +102,13 @@ function splitEquations(markdown: string, readsMathBlocks: boolean): Equation[] 
   return equations;
 }
 
-// Parsers that read display math as inline text split it at a setext underline first. TeX reads a
-// line break as a space, so such a line joins the one before it, keeping every offset.
-// `readsMathBlocks`: the parser has block math, and splits only equations with text after `\[`.
+// Parsers that read display math as inline text split it at a lone `=` or `-` first. TeX reads a
+// line break as a space, so such a line, and any bullet beside it, joins the one before it,
+// keeping every offset. `readsMathBlocks`: the parser splits only equations with text after `\[`.
 export function markdownWithWholeMathBlocks(markdown: string, readsMathBlocks = false): string {
   if (
     !((!readsMathBlocks && markdown.includes("$$")) || markdown.includes("\\[")) ||
-    !HAS_UNDERLINE.test(markdown)
+    !HAS_OPERATOR.test(markdown)
   ) {
     return markdown;
   }
