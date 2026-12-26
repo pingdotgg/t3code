@@ -889,23 +889,28 @@ describe("evaluatePullRequestWatch", () => {
   });
 
   it.each([
-    ["reports", "no author", "github", null],
-    ["reports", "GitHub's deleted account", "github", "ghost"],
-    ["reports", "Forgejo's deleted account", "forgejo", "Ghost"],
-    ["skips", "a GitLab user named ghost", "gitlab", "ghost"],
-  ])("%s the author's remark when the viewer is unknown: %s", (outcome, _, provider, login) => {
-    const author = login === null ? null : { login, name: null, avatarUrl: null };
-    const comment = { ...remark("ghost", "2026-10-02T12:05:00Z"), author };
-    const report = evaluatePullRequestWatch(
-      watch(),
-      detail({ provider: SourceControlProviderKind.make(provider), viewer: undefined, author }),
-      [comment],
-    );
-    assert.deepEqual(
-      report.changes.filter((change) => change.kind === "remarks"),
-      outcome === "reports" ? [{ kind: "remarks", remarks: [comment] }] : [],
-    );
-  });
+    ["reports", "no author", "github", null, null],
+    ["reports", "GitHub's deleted account", "github", "ghost", null],
+    ["reports", "Forgejo's deleted account", "forgejo", "Ghost", null],
+    ["reports", "GitLab's deleted account", "gitlab", "ghost", "Ghost"],
+    ["reports", "GitLab.com's deleted account", "gitlab", "ghost1", "Ghost User"],
+    ["skips", "a GitLab user named ghost", "gitlab", "ghost", "ghost"],
+  ])(
+    "%s the author's remark when the viewer is unknown: %s",
+    (outcome, _, provider, login, name) => {
+      const author = login === null ? null : { login, name, avatarUrl: null };
+      const comment = { ...remark("ghost", "2026-10-02T12:05:00Z"), author };
+      const report = evaluatePullRequestWatch(
+        watch(),
+        detail({ provider: SourceControlProviderKind.make(provider), viewer: undefined, author }),
+        [comment],
+      );
+      assert.deepEqual(
+        report.changes.filter((change) => change.kind === "remarks"),
+        outcome === "reports" ? [{ kind: "remarks", remarks: [comment] }] : [],
+      );
+    },
+  );
 
   it("records Codex progress without waking the agent and reports findings and the edited result", () => {
     const codexSummary = (

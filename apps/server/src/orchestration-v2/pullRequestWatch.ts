@@ -138,6 +138,20 @@ function isReviewAcknowledgement(
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
+/** Whether the author is the one account the host gives everything deleted users wrote. */
+function isDeletedAccount({ provider, author }: Pick<PullRequestDetail, "provider" | "author">) {
+  if (author === null) return false;
+  if (provider === "github" || provider === "forgejo")
+    return author.login.toLowerCase() === "ghost";
+  // GitLab does not reserve the login and numbers its own account when a user has it, so only the
+  // exact display name, "Ghost User" on older instances, tells the two apart.
+  return (
+    provider === "gitlab" &&
+    /^ghost\d*$/.test(author.login) &&
+    (author.name === "Ghost" || author.name === "Ghost User")
+  );
+}
+
 /** The host has shown checks running, not just none yet. */
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
   watch.checksPending === true && watch.checksAwaitedSince == null;
@@ -351,12 +365,10 @@ export function evaluatePullRequestWatch(
     checksPending = true;
   }
 
-  const author = detail.author?.login.toLowerCase();
-  // The author stands in for an unknown viewer. GitHub and Forgejo reserve `ghost` for all deleted
-  // accounts; elsewhere it can be a real user.
-  const deleted =
-    author === "ghost" && (detail.provider === "github" || detail.provider === "forgejo");
-  const own = detail.viewer?.toLowerCase() ?? (deleted ? undefined : author);
+  // The author stands in for an unknown viewer, unless that is the account deleted users share.
+  const own = (
+    detail.viewer ?? (isDeletedAccount(detail) ? undefined : detail.author?.login)
+  )?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
