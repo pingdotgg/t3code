@@ -1505,6 +1505,13 @@ function MarkdownCode({
   );
 }
 
+// Chinese, Japanese and Korean text can break between any two characters, so a tight table would
+// split a short label over two lines. Longer runs still break: whole, one would widen its column.
+const LONG_UNBROKEN_RUN = /\S{9}/u;
+function tableCellWordBreak(node: HastElement | undefined): string | undefined {
+  return LONG_UNBROKEN_RUN.test(hastPlainTextDeep(node, "\n")) ? undefined : "break-keep";
+}
+
 const CHAT_MARKDOWN_COMPONENTS = {
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
@@ -1574,18 +1581,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
       </li>
     );
   },
-  th: function MarkdownTableHeaderCell({ node: _node, children, ...props }) {
+  th: function MarkdownTableHeaderCell({ node, children, className, ...props }) {
     const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     return (
-      <th {...props}>
+      <th {...props} className={cn(className, tableCellWordBreak(node))}>
         {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </th>
     );
   },
-  td: function MarkdownTableCell({ node: _node, children, ...props }) {
+  td: function MarkdownTableCell({ node, children, className, ...props }) {
     const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     return (
-      <td {...props}>
+      <td {...props} className={cn(className, tableCellWordBreak(node))}>
         {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
       </td>
     );
