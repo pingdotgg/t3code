@@ -2367,6 +2367,66 @@ code {
   display: inline;
 }
 
+/* Thread links stay inline-level for the same reason. The label keeps its own clip, so a
+   right-to-left title still loses its end. The composer keeps the flex layout. Hiding overflow
+   puts a wrapped icon's baseline at its bottom edge, like a bare one's. */
+.chat-markdown [data-line-selectable] {
+  display: inline-block;
+  overflow-x: clip;
+  white-space: nowrap;
+}
+
+.chat-markdown [data-line-selectable] > :not([data-slot="context-chip-label"]) {
+  display: inline-block;
+  margin-inline-end: 0.2em;
+  overflow: hidden;
+  text-align: center;
+  vertical-align: -0.125em;
+}
+
+.chat-markdown [data-line-selectable] > span:not([data-slot="context-chip-label"]) > * {
+  display: inline;
+  line-height: 1.25;
+  vertical-align: top;
+}
+
+.chat-markdown [data-line-selectable] > [data-slot="context-chip-label"] {
+  display: inline-block;
+  /* The icon and its gap; the half pixel keeps rounding from cutting a title that fits. */
+  max-width: calc(100% - 1.2em + 0.5px);
+}
+
+/* SVG text is a block to Chromium, so here the letters are generated content instead, sized as
+   in the SVG. The empty box puts their baseline at the SVG's height in any font. */
+.chat-markdown [data-line-selectable] > [data-slot="project-monogram"] {
+  border-radius: 25%;
+  background-color: color-mix(in srgb, currentcolor 14%, transparent);
+  line-height: 0;
+
+  & > svg {
+    display: none;
+  }
+
+  &::before {
+    content: attr(data-monogram);
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.516em;
+    font-weight: 700;
+    transform: scaleX(1.21);
+  }
+
+  &[data-monogram-wide]::before {
+    transform: scaleX(0.727);
+  }
+
+  &::after {
+    content: "";
+    display: inline-block;
+    height: 0.675em;
+  }
+}
+
 /* File links and context chips own their color and focus ring. */
 .chat-markdown a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
   color: var(--info-foreground);

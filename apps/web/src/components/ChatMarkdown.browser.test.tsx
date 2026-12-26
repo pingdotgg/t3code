@@ -150,10 +150,30 @@ vi.mock(import("../localApi"), async (original) => {
   };
 });
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+const linkedThread = vi.hoisted(() => ({ id: "linked-thread", projectId: "linked-project" }));
+vi.mock(import("../state/threads"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const shell = Atom.make({ title: "Linked thread", projectId: linkedThread.projectId });
+  return {
+    ...actual,
+    environmentThreadShells: {
+      ...actual.environmentThreadShells,
+      quietThreadShellAtom: ((ref: { threadId: string }) =>
+        ref.threadId === linkedThread.id
+          ? shell
+          : actual.environmentThreadShells.quietThreadShellAtom(ref as never)) as never,
+    },
+  };
+});
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    useProject: ((ref: { projectId: string } | null) =>
+      ref?.projectId === linkedThread.projectId
+        ? { projectIcon: { kind: "monogram", text: "LP", color: "blue" } }
+        : actual.useProject(ref as never)) as never,
     readThreadShell: ((ref: { threadId: string }) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
@@ -1095,11 +1115,18 @@ describe("ChatMarkdown model mentions", () => {
 });
 
 describe("ChatMarkdown inline code selection", () => {
-  it("selects the whole line on triple-click beside a favicon link or a file chip", async () => {
+  it("selects the whole line on triple-click beside a favicon, file or thread link", async () => {
     setup();
     await using screen = await renderText(
-      "Before [docs](https://example.com/docs) after words\n\nBefore [App.tsx](/tmp/project/src/App.tsx) after words",
+      [
+        "Before [docs](https://example.com/docs) after words",
+        "Before [App.tsx](/tmp/project/src/App.tsx) after words",
+        `Before [Linked](https://app.t3.codes/threads/workspace/${linkedThread.id}) after words`,
+      ].join("\n\n"),
+      { environmentId: EnvironmentId.make("workspace") },
     );
+    // Its project's letters are the icon that can end the selection.
+    expect(screen.container.querySelector('p [data-slot="project-monogram"]')).not.toBeNull();
     const tripleClickWord = async (paragraph: HTMLElement, word: string) => {
       const text = [...paragraph.childNodes].find((node) => node.textContent?.includes(word))!;
       const range = document.createRange();
@@ -1118,11 +1145,11 @@ describe("ChatMarkdown inline code selection", () => {
     };
 
     const paragraphs = screen.container.querySelectorAll("p");
-    expect(paragraphs).toHaveLength(2);
+    expect(paragraphs).toHaveLength(3);
     const selections = [];
     const lines = [];
     for (const paragraph of paragraphs) {
-      lines.push(paragraph.textContent?.trim(), paragraph.textContent?.trim());
+      lines.push(paragraph.innerText.trim(), paragraph.innerText.trim());
       selections.push(
         await tripleClickWord(paragraph, "Before"),
         await tripleClickWord(paragraph, "after"),
