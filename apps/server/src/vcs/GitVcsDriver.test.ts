@@ -157,6 +157,44 @@ it.effect("reclaims index refresh files a crashed server left behind", () =>
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("reclaims only abandoned index refresh files beside a linked worktree's index", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-stale-refresh-linked-" });
+    const repository = path.join(root, "repository");
+    const cwd = path.join(root, "linked");
+    yield* fileSystem.makeDirectory(repository);
+    yield* runGit(repository, ["init"]);
+    yield* runGit(repository, ["config", "user.email", "test@test.com"]);
+    yield* runGit(repository, ["config", "user.name", "Test"]);
+    yield* runGit(repository, ["commit", "--allow-empty", "-m", "initial"]);
+    yield* runGit(repository, ["worktree", "add", "--detach", cwd]);
+    const now = 1_800_000_000;
+    yield* TestClock.setTime(now * 1000);
+    const adminDir = path.join(repository, ".git", "worktrees", "linked");
+    // A copy in use has the index's old mtime, so only its name says that it is new.
+    const inUse = `index.t3-refresh-${now * 1000 - 1000}-1-1`;
+    const crashed = `index.t3-refresh-${(now - 48 * 3600) * 1000}-1-1`;
+    for (const name of [inUse, crashed, `${crashed}.lock`, "index.t3-refresh"]) {
+      const file = path.join(adminDir, name);
+      yield* fileSystem.writeFileString(file, "");
+      yield* fileSystem.utimes(file, now - 48 * 3600, now - 48 * 3600);
+    }
+
+    yield* (yield* GitVcsDriver.makeVcsDriverShape()).checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: CheckpointRef.make("refs/t3/checkpoints/stale-refresh-linked/turn/1"),
+    });
+
+    const names = yield* fileSystem.readDirectory(adminDir);
+    assert.deepStrictEqual(
+      names.filter((name) => name.includes("t3-refresh")),
+      [inUse],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("repository detection waits as long as any other Git command for a slow Git", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
