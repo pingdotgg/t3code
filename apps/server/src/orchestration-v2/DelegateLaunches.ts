@@ -251,7 +251,7 @@ function reconcileQuota(
     if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
     const reset = Date.parse(window?.resetsAt ?? "");
-    if (!window || window.usedPercent < 100 || reset <= now) {
+    if (!window || window.overageAllowed || window.usedPercent < 100 || reset <= now) {
       if (confirmed) next = undefined;
       continue;
     }
@@ -310,19 +310,20 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
-  return (
-    model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
-  );
+function modelResetAt({ modelResets }: Account, model: string | undefined) {
+  if (!model || !modelResets.size) return 0;
+  let reset = 0;
+  for (const [key, hold] of modelResets) {
+    const window = hold.model;
+    if (
+      key === model ||
+      (typeof window === "object" &&
+        (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)))
+    ) {
+      reset = Math.max(reset, hold.reset);
+    }
+  }
+  return reset;
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -331,7 +332,7 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelBlocked(account, job.model)) continue;
+    if (modelResetAt(account, job.model)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -350,6 +351,10 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
 export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
+    readonly quotaBlock: (
+      instanceId: ProviderInstanceId,
+      model: string,
+    ) => Effect.Effect<{ scope: "account" | "model"; resetAt: string } | undefined>;
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
@@ -575,7 +580,8 @@ const make = Effect.gen(function* () {
       const { usageLimits } = provider;
       if (!usageLimits) continue;
       for (const window of usageLimits.windows) {
-        if (window.usedPercent < 100 || modelResets.has(window.id)) continue;
+        if (window.overageAllowed || window.usedPercent < 100 || modelResets.has(window.id))
+          continue;
         const budget = provider.driver === "opencode" && (window.modelIds || window.providerIds);
         if (!budget && windowLimitsModel(window, null)) continue;
         // Claude can publish a rejected window before the terminal identifies
@@ -743,6 +749,21 @@ const make = Effect.gen(function* () {
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
   return DelegateLaunches.of({
+    // Only a known quota deadline precludes new work. Startup probes and retry
+    // backoff still go through normal admission, as do previously accepted tasks.
+    quotaBlock: Effect.fn("DelegateLaunches.quotaBlock")(function* (instanceId, model) {
+      const { key, provider } = yield* accountKey(instanceId);
+      const account = accounts.get(launchKey(key, model));
+      if (!account) return;
+      if (provider) updateLogin(account, provider);
+      const accountReset = account.quota?.reset ?? 0;
+      const reset = Math.max(accountReset, modelResetAt(account, model));
+      if (reset <= (yield* Clock.currentTimeMillis)) return;
+      return {
+        scope: reset === accountReset ? "account" : "model",
+        resetAt: DateTime.formatIso(DateTime.makeUnsafe(reset)),
+      } as const;
+    }),
     quotaBlocks: Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const blocked: [ProviderInstanceId, string | null][] = [];
@@ -760,7 +781,7 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
+            if (pool && (quotaDeadline(pool.quota) > now || modelResetAt(pool, model)))
               blocked.push([instanceId, model]);
           }
       }
@@ -830,7 +851,7 @@ const make = Effect.gen(function* () {
             !launch ||
             launch.phase === "stale" ||
             account.quota?.reset ||
-            modelBlocked(account, model)
+            modelResetAt(account, model)
           )
             return false;
           if (launch.phase === "starting") return true;

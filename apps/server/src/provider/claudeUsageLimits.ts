@@ -148,24 +148,56 @@ function makeWindow(
   };
 }
 
+export function claudeOverageAllowed(info: {
+  readonly overageStatus?: string;
+  readonly isUsingOverage?: boolean;
+  readonly overageInUse?: boolean;
+}): boolean {
+  return (
+    info.overageStatus === "allowed" ||
+    info.overageStatus === "allowed_warning" ||
+    info.isUsingOverage === true ||
+    info.overageInUse === true
+  );
+}
+
+// The CLI can send all buckets together with no utilization on the outer event.
+// Decode each independently so a new or malformed bucket cannot hide the others.
+const decodeStreamWindow = Schema.decodeUnknownOption(
+  Schema.Struct({ utilization: Schema.Finite, resetsAt: Schema.optionalKey(Schema.Finite) }),
+);
+
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
 ): ProviderUsageLimitsUpdate | undefined {
-  const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
-    return undefined;
+  const unified = "unifiedWindows" in info ? info.unifiedWindows : undefined;
+  const windows: ServerProviderUsageWindow[] = [];
+  for (const id of [...Object.keys(WINDOWS), OVERAGE_INCLUDED_EVENT_TYPE]) {
+    const nested =
+      typeof unified === "object" && unified !== null
+        ? Option.getOrUndefined(decodeStreamWindow(Reflect.get(unified, id)))
+        : undefined;
+    const primary = info.rateLimitType === id ? info : undefined;
+    // The event can be fresher than its accompanying snapshot.
+    const utilization = primary?.utilization ?? nested?.utilization;
+    if (utilization === undefined || !Number.isFinite(utilization)) continue;
+    const resetsAt = isoFromEpochSeconds(primary?.resetsAt ?? nested?.resetsAt);
+    const window =
+      id !== OVERAGE_INCLUDED_EVENT_TYPE
+        ? makeWindow(id, utilization * 100, resetsAt)
+        : names.overageIncluded
+          ? scopedWindow(names.overageIncluded, utilization * 100, resetsAt)
+          : undefined;
+    if (!window) continue;
+    windows.push(
+      window.usedPercent === 100 && claudeOverageAllowed(info)
+        ? { ...window, overageAllowed: true }
+        : window,
+    );
   }
-  const usedPercent = info.utilization * 100;
-  const resetsAt = isoFromEpochSeconds(info.resetsAt);
-  if (type in WINDOWS) {
-    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
-  }
-  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
-  }
-  return undefined;
+  return windows.length ? { windows } : undefined;
 }
 
 /** get_usage percentages are already 0-100. */

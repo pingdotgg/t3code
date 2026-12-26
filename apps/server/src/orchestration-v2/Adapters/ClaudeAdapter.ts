@@ -272,6 +272,7 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  claudeOverageAllowed,
   claudeRateLimitEventToUpdate,
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
@@ -13594,11 +13595,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
               return;
             }
-            const overageAllowed =
-              rateLimitInfo.overageStatus === "allowed" ||
-              rateLimitInfo.overageStatus === "allowed_warning" ||
-              rateLimitInfo.isUsingOverage === true ||
-              rateLimitInfo.overageInUse === true;
+            const overageAllowed = claudeOverageAllowed(rateLimitInfo);
             const blocked =
               rateLimitInfo.status === "rejected" &&
               !overageAllowed &&
@@ -14289,11 +14286,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
-                const overageAllowed =
-                  info.overageStatus === "allowed" ||
-                  info.overageStatus === "allowed_warning" ||
-                  info.isUsingOverage === true ||
-                  info.overageInUse === true;
+                const overageAllowed = claudeOverageAllowed(info);
                 if (isClaudeNonResettingRateLimit(info)) context.latestAssistantRateLimit = null;
                 else if (!overageAllowed) {
                   context.latestAssistantRateLimit = {
