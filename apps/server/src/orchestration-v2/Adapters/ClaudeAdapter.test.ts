@@ -4394,28 +4394,28 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.equal(h.claude.offers()[1]?.priority, "next");
 
         const cite = (comment: string) =>
-          serializeAssistantCitation({
-            version: 1,
-            environmentId: EnvironmentId.make("environment-1"),
-            threadId: ThreadId.make("thread-1"),
-            messageId: MessageId.make("message-1"),
-            text: "My attempt to invoke $review was blocked.",
-            start: 0,
-            end: 41,
-            prefix: "Use $review now. ",
-            suffix: " Then $review again.",
-            comment,
-          });
+          expandAssistantCitationsForProvider(
+            serializeAssistantCitation({
+              version: 1,
+              environmentId: EnvironmentId.make("environment-1"),
+              threadId: ThreadId.make("thread-1"),
+              messageId: MessageId.make("message-1"),
+              text: "My attempt to invoke $review was blocked.",
+              start: 0,
+              end: 41,
+              prefix: "Use $review now. ",
+              suffix: " Then $review again.",
+              comment,
+            }),
+          );
         const invoking = cite("then run $full-send on it");
         assert.isTrue(yield* needsOwnTurn(invoking));
-        const declinedComment = yield* h
-          .steerTurn(turn, expandAssistantCitationsForProvider(invoking))
-          .pipe(Effect.flip);
+        const declinedComment = yield* h.steerTurn(turn, invoking).pipe(Effect.flip);
         assert.equal(declinedComment._tag, "ProviderAdapterSteerDeclinedError");
 
         const quoting = cite("Why was it blocked?");
         assert.isFalse(yield* needsOwnTurn(quoting));
-        yield* h.steerTurn(turn, expandAssistantCitationsForProvider(quoting));
+        yield* h.steerTurn(turn, quoting);
         assert.lengthOf(h.claude.offers(), 3);
       }).pipe(Effect.provide(layerAdapterTest)),
   );

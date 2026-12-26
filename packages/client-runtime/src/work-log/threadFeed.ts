@@ -25,6 +25,7 @@ import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
+import { nodesKeepAttempts } from "./attemptNodes.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
@@ -3328,16 +3329,27 @@ function appendToolGroupRows(
     id: `work-details:${groupId}`,
     createdAt: activities[0]!.createdAt,
     runId: activities[0]!.runId,
-    activities: activities.map((activity) => ({
-      ...activity,
-      groupedToolDetail: true,
-      live:
+    activities: activities.map((activity) =>
+      groupedDetailActivity(
+        activity,
         isWorking &&
-        activity.id === latestActivity.id &&
-        activity.lifecycleStatus === "inProgress" &&
-        activity.runId === activeRunId,
-    })),
+          activity.id === latestActivity.id &&
+          activity.lifecycleStatus === "inProgress" &&
+          activity.runId === activeRunId,
+      ),
+    ),
   });
+}
+
+// Rows are memoized on their activity, so an unchanged one keeps its copy between updates.
+const groupedDetailActivities = new WeakMap<ThreadFeedActivity, ThreadFeedActivity>();
+
+function groupedDetailActivity(activity: ThreadFeedActivity, live: boolean): ThreadFeedActivity {
+  const known = groupedDetailActivities.get(activity);
+  if (known?.live === live) return known;
+  const detail = { ...activity, groupedToolDetail: true, live };
+  groupedDetailActivities.set(activity, detail);
+  return detail;
 }
 
 function liveToolActivitySummary(
@@ -3553,7 +3565,7 @@ export function buildThreadFeed(
     anchoredMessages.length === 0 &&
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
-    previous.nodes === options?.nodes &&
+    nodesKeepAttempts(previous.nodes, options?.nodes, previous.rows) &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
@@ -3566,7 +3578,10 @@ export function buildThreadFeed(
     }
   }
   // Unchanged rows rebuild the same feed; returning it keeps the screen's props equal.
-  if (restartIndex !== -1 && previous!.rows === visibleTurnItems) return previous!.feed;
+  if (restartIndex !== -1 && previous!.rows === visibleTurnItems) {
+    cache!.feedBuild = { ...previous!, nodes: options?.nodes };
+    return previous!.feed;
+  }
   const restart = restartIndex === -1 ? null : previous!.restarts[restartIndex]!;
   const prefix = restart === null ? [] : previous!.feed.slice(0, restart.feedLength);
   const restarts = restart === null ? [] : previous!.restarts.slice(0, restartIndex + 1);
