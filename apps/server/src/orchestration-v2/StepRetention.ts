@@ -46,10 +46,17 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
     WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
       AND target.deleted_at IS NULL
     UNION
-    SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+    SELECT CASE WHEN json_valid(fork.payload_json)
+      THEN CASE WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+        THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
+      -- A damaged fork row no longer names its source, but the transfer that made the fork does.
+      ELSE (
+        SELECT transfer.source_thread_id
+        FROM orchestration_v2_projection_context_transfers AS transfer
+        WHERE transfer.type = 'fork' AND transfer.target_thread_id = fork.thread_id
+      ) END
     FROM shown
     JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-    WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
   )`;
 
 /**
@@ -61,7 +68,9 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   // Both rules check this again in their write, since a pass runs for hours beside new forks.
   const protectedThread = sql`(
     -- Restoring files checks a side chat's steps to learn whether it touched them.
-    json_extract(thread.payload_json, '$.lineage.sideChat') IS 1
+    -- A damaged row may be a side chat.
+    CASE WHEN json_valid(thread.payload_json)
+      THEN json_extract(thread.payload_json, '$.lineage.sideChat') IS 1 ELSE 1 END
     OR thread.thread_id IN (
       WITH RECURSIVE ${shownThreads(sql)}
       SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
@@ -86,7 +95,9 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   const unread = sql`status IN ('completed', 'interrupted', 'cancelled')
     AND inline_work_output = 0
     AND NOT (type = 'dynamic_tool'
-      AND COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop')`;
+      AND CASE WHEN json_valid(payload_json)
+        THEN COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop'
+        ELSE 1 END)`;
 
   const deleteIdleSteps = Effect.fnUntraced(function* (
     now: DateTime.Utc,
@@ -104,8 +115,9 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
         SELECT thread.rowid AS row_id, thread.thread_id, thread.updated_at,
           thread.deleted_at IS NULL
             AND thread.updated_at <= CASE
-              WHEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                OR json_type(thread.payload_json, '$.delegatedFrom') = 'object'
+              WHEN CASE WHEN json_valid(thread.payload_json)
+                THEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                  OR json_type(thread.payload_json, '$.delegatedFrom') = 'object' END
               THEN ${idleSince(SUBAGENT_IDLE_DAYS)} ELSE ${idleSince(THREAD_IDLE_DAYS)}
             END
             AND NOT ${protectedThread} AND NOT ${working} AS idle
