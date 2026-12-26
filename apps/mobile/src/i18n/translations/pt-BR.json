@@ -4348,6 +4348,8 @@
   "e6f8df86f9a695b1": "Compactação do contexto interrompida",
   "652d49a870f94e28": ["Contexto compactado de ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Contexto compactado",
+  "933d413abaa2277d": "O provedor bloqueou esta solicitação. Edite sua mensagem e envie novamente.",
+  "3c74362dc348557a": "Bloqueado pela política de segurança da OpenAI",
   "5ef0f0c490befdec": ["Recusado · ", ["label"]],
   "dd7a0e610bf902ea": ["Interrompido · ", ["label"]],
   "9853fc48123a72bc": ["Falha · ", ["label"]],

@@ -1294,6 +1294,8 @@
   "9993eae2878cea04": "Compactage du contexte",
   "652d49a870f94e28": ["Contexte compacté de ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Contexte compacté",
+  "933d413abaa2277d": "Le fournisseur a bloqué cette requête. Modifiez votre message et renvoyez-le.",
+  "3c74362dc348557a": "Bloqué par la politique de sécurité d’OpenAI",
   "5ef0f0c490befdec": ["Refusé · ", ["label"]],
   "dd7a0e610bf902ea": ["Arrêté · ", ["label"]],
   "9853fc48123a72bc": ["Échec · ", ["label"]],

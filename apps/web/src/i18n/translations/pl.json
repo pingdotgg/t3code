@@ -1651,6 +1651,8 @@
   "9993eae2878cea04": "Kompaktowanie kontekstu",
   "652d49a870f94e28": ["Kompaktowanie kontekstu: ", ["before"], " → ", ["after"], " tokenów"],
   "16c02d4e869171fd": "Kontekst skompaktowany",
+  "933d413abaa2277d": "Dostawca zablokował to żądanie. Edytuj wiadomość i wyślij ją ponownie.",
+  "3c74362dc348557a": "Zablokowane przez zasady bezpieczeństwa OpenAI",
   "5ef0f0c490befdec": ["Odrzucono · ", ["label"]],
   "dd7a0e610bf902ea": ["Zatrzymano · ", ["label"]],
   "9853fc48123a72bc": ["Niepowodzenie · ", ["label"]],

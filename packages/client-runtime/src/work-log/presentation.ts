@@ -103,11 +103,20 @@ export function contextCompactionLabel(
     : resolve(msg("Context compacted"));
 }
 
+/** Codex's error code for a turn OpenAI's cybersecurity safeguards stopped. */
+const CODEX_CYBER_POLICY_CODE = "cyberPolicy";
+
 export function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   resolve: M = mSource,
   locale?: string,
 ): { readonly label: string; readonly detail: string } {
+  if (item.status === "failed" && item.failure.code === CODEX_CYBER_POLICY_CODE) {
+    return {
+      label: resolve(msg("Blocked by OpenAI's safety policy")),
+      detail: `${item.failure.message}\n\n${resolve(msg("The provider blocked this request. Edit your message and send it again."))}`,
+    };
+  }
   if (item.retry === undefined) {
     return {
       label:

@@ -46,6 +46,7 @@ import {
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
+  providerErrorPresentation,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
@@ -1563,7 +1564,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
       </View>
       {warning ? null : (
         <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 26 }}>
-          {item.failure.message}
+          {providerErrorPresentation(item, m).detail}
         </Text>
       )}
     </Pressable>

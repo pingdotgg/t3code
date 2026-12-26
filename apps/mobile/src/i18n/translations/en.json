@@ -4308,6 +4308,8 @@
   "e6f8df86f9a695b1": "Context compaction stopped",
   "652d49a870f94e28": ["Context compacted ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Context compacted",
+  "933d413abaa2277d": "The provider blocked this request. Edit your message and send it again.",
+  "3c74362dc348557a": "Blocked by OpenAI's safety policy",
   "5ef0f0c490befdec": ["Declined · ", ["label"]],
   "dd7a0e610bf902ea": ["Stopped · ", ["label"]],
   "9853fc48123a72bc": ["Failed · ", ["label"]],

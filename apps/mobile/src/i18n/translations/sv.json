@@ -4347,6 +4347,8 @@
   "e6f8df86f9a695b1": "Kontextkomprimeringen stoppades",
   "652d49a870f94e28": ["Kontexten komprimerades ", ["before"], " → ", ["after"], " token"],
   "16c02d4e869171fd": "Kontexten komprimerades",
+  "933d413abaa2277d": "Leverantören blockerade den här begäran. Redigera meddelandet och skicka det igen.",
+  "3c74362dc348557a": "Blockerat av OpenAI:s säkerhetspolicy",
   "5ef0f0c490befdec": ["Nekad · ", ["label"]],
   "dd7a0e610bf902ea": ["Stoppad · ", ["label"]],
   "9853fc48123a72bc": ["Misslyckades · ", ["label"]],

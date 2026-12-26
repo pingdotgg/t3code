@@ -4334,6 +4334,8 @@
   "e6f8df86f9a695b1": "Se detuvo la compactación del contexto",
   "652d49a870f94e28": ["Contexto compactado de ", ["before"], " → ", ["after"], " tokens"],
   "16c02d4e869171fd": "Contexto compactado",
+  "933d413abaa2277d": "El proveedor bloqueó esta solicitud. Edita tu mensaje y vuelve a enviarlo.",
+  "3c74362dc348557a": "Bloqueado por la política de seguridad de OpenAI",
   "5ef0f0c490befdec": ["Rechazado · ", ["label"]],
   "dd7a0e610bf902ea": ["Detenido · ", ["label"]],
   "9853fc48123a72bc": ["Error · ", ["label"]],
