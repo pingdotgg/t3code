@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import {
   STANDARD_THEME_PREVIEW_COLORS as SHARED_STANDARD_THEME_PREVIEW_COLORS,
   THEME_PREVIEW_RENDER_SPECS,
+  type ThemePreviewColors,
 } from "@t3tools/shared/themePreview";
 import { HORIZON_PLANET_THEME } from "../../horizonTheme";
 import { cn } from "../../lib/utils";
@@ -97,10 +98,7 @@ export function getThemeCardDefinition(theme: ThemeDefinition): ThemeCardDefinit
   };
 }
 
-function getThemePreviewStyle(
-  colors: ThemeCardPreviewColors,
-  mode: ThemeAppearance,
-): CSSProperties {
+function getThemePreviewStyle(colors: ThemePreviewColors, mode: ThemeAppearance): CSSProperties {
   const spec = THEME_PREVIEW_RENDER_SPECS[mode];
   const modeBase = `color-mix(in oklab, ${colors.canvas} ${spec.baseWeight * 100}%, ${spec.baseTarget})`;
   const accentPosition = `${spec.accent.center[0] * 100}% ${spec.accent.center[1] * 100}%`;
@@ -130,7 +128,7 @@ export function ThemePreviewCircle({
   planet = false,
   className,
 }: {
-  colors: ThemeCardPreviewColors;
+  colors: ThemePreviewColors;
   mode: ThemeAppearance;
   planet?: boolean | undefined;
   className?: string;

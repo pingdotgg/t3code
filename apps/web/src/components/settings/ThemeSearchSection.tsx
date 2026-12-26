@@ -3,7 +3,13 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { Globe2Icon, PaletteIcon, SearchIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
+  FEATURED_OPEN_VSX_THEMES,
+  type FeaturedOpenVsxTheme,
+} from "@t3tools/shared/featuredOpenVsxThemes";
+import {
   importOpenVsxThemeExtension,
+  loadOpenVsxTheme,
+  openVsxCollectionId,
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
   type OpenVsxThemeSort,
@@ -30,11 +36,12 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
 import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsListIntro } from "./SettingsListIntro";
 import { SettingsNote } from "./SettingsNote";
+import { ThemePreviewCircle } from "./ThemePreviewCircles";
 import { getMessages, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 
-const SUGGESTED_SEARCHES = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
 const SORT_OPTIONS: ReadonlyArray<{ value: OpenVsxThemeSort; label: string }> = [
   { value: "downloadCount", label: msg("Most downloaded") },
   { value: "rating", label: msg("Best rated") },
@@ -156,7 +163,6 @@ export function createThemeSearch(
     shownKey = null;
     handledKey = null;
     view.setResults(null);
-    view.setError(null);
     view.setIsSearching(false);
   };
 
@@ -192,7 +198,10 @@ export function createThemeSearch(
       query = trimmed;
       cancelDebounce();
       if (trimmed === "") {
-        if (install === null) clear();
+        if (install === null) {
+          clear();
+          view.setError(null);
+        }
         return;
       }
       debounce = setTimeout(() => {
@@ -233,6 +242,66 @@ export function createThemeSearch(
   };
 }
 
+interface ThemeToInstall {
+  readonly id: string;
+  readonly collectionId: string;
+  readonly name: string;
+  /** Missing for a featured theme, whose current version is read first. */
+  readonly details?: OpenVsxThemeExtension;
+}
+
+function InstallButton({
+  name,
+  installing,
+  installed,
+  disabled,
+  onClick,
+}: {
+  readonly name: string;
+  readonly installing: boolean;
+  readonly installed: boolean;
+  readonly disabled: boolean;
+  readonly onClick: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Button
+      aria-label={
+        installed
+          ? installing
+            ? gt`Updating ${{ name }}`
+            : gt`Update ${{ name }}`
+          : installing
+            ? gt`Installing ${{ name }}`
+            : gt`Install ${{ name }}`
+      }
+      disabled={disabled}
+      size="sm"
+      variant="outline"
+      onClick={onClick}
+    >
+      {installing ? <Spinner /> : null}
+      {installed ? gt`Update` : gt`Install`}
+    </Button>
+  );
+}
+
+function FeaturedThemeCircles({ theme }: { readonly theme: FeaturedOpenVsxTheme }) {
+  return (
+    <span className="flex w-14 shrink-0 justify-center -space-x-3">
+      {(["light", "dark"] as const).map((mode) => {
+        const colors = theme.previews[mode];
+        return colors ? (
+          <ThemePreviewCircle key={mode} className="size-9" colors={colors} mode={mode} />
+        ) : null;
+      })}
+    </span>
+  );
+}
+
+const isInstalledCollection = (collectionId: string) =>
+  getCustomThemes().some((theme) => theme.collection?.id === collectionId);
+
 export function ThemeSearchSection({
   signal,
   onInstalled,
@@ -252,7 +321,7 @@ export function ThemeSearchSection({
   const [error, setError] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
-  const [pendingUpdate, setPendingUpdate] = useState<OpenVsxThemeExtension | null>(null);
+  const [pendingUpdate, setPendingUpdate] = useState<ThemeToInstall | null>(null);
   const [themeSearch] = useState(() =>
     createThemeSearch({ setResults, setError, setIsSearching }, signal),
   );
@@ -269,7 +338,7 @@ export function ThemeSearchSection({
     themeSearch.setSortBy(nextSort);
   };
 
-  const handleInstall = async (extension: OpenVsxThemeExtension, allowUpdate: boolean) => {
+  const handleInstall = async (extension: ThemeToInstall, allowUpdate: boolean) => {
     setError(null);
     let installedCollection: ReadonlyArray<ThemeDefinition>;
     try {
@@ -291,7 +360,11 @@ export function ThemeSearchSection({
     const installSignal = themeSearch.beginInstall();
     setInstallingId(extension.id);
     try {
-      const themes = await importOpenVsxThemeExtension(extension, installSignal, messages);
+      const themes = await importOpenVsxThemeExtension(
+        extension.details ?? (await loadOpenVsxTheme(extension.id, installSignal, messages)),
+        installSignal,
+        messages,
+      );
       if (!installSignal.aborted) {
         const imported = replaceCustomThemeCollection(extension.collectionId, themes, {
           expectedCollection: installedCollection,
@@ -311,11 +384,18 @@ export function ThemeSearchSection({
     if (themeSearch.endInstall(installSignal)) setInstallingId(null);
   };
 
+  const showsFeatured = results === null && !isSearching && (query.trim() === "" || error === null);
+
   return (
     <section className="space-y-3" aria-labelledby="theme-search-heading">
       <h3 className="sr-only" id="theme-search-heading">
         <T>Open VSX library</T>
       </h3>
+      <SettingsListIntro
+        icon={<PaletteIcon />}
+        title={gt`Find a theme you like`}
+        description={gt`Pick a popular one, or search every VS Code theme on Open VSX.`}
+      />
       <InputGroup>
         <InputGroupAddon>
           {isSearching ? <Spinner aria-hidden /> : <SearchIcon aria-hidden />}
@@ -343,22 +423,9 @@ export function ThemeSearchSection({
       </InputGroup>
 
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          {SUGGESTED_SEARCHES.map((suggestion) => (
-            <Button
-              key={suggestion}
-              disabled={installingId !== null}
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                if (query.trim() === suggestion) themeSearch.searchNow();
-                else changeQuery(suggestion);
-              }}
-            >
-              {suggestion}
-            </Button>
-          ))}
-        </div>
+        <h4 className="text-xs font-medium text-muted-foreground">
+          {showsFeatured ? gt`Popular themes` : gt`Search results`}
+        </h4>
         {results && results.length > 0 ? (
           <Select disabled={installingId !== null} value={sortBy} onValueChange={handleSortChange}>
             <SelectTrigger size="xs" variant="ghost" aria-label={gt`Sort themes`}>
@@ -393,6 +460,34 @@ export function ThemeSearchSection({
 
       {error ? <SettingsNote tone="danger">{error}</SettingsNote> : null}
 
+      {showsFeatured ? (
+        <ul className="grid gap-x-8 sm:grid-cols-2">
+          {FEATURED_OPEN_VSX_THEMES.map((theme) => {
+            const collectionId = openVsxCollectionId(theme.id);
+            return (
+              <li key={theme.id} className="flex min-w-0 items-center gap-3 py-2">
+                <FeaturedThemeCircles theme={theme} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{theme.name}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {messages(theme.description)}
+                  </p>
+                </div>
+                <InstallButton
+                  name={theme.name}
+                  installing={installingId === theme.id}
+                  installed={isInstalledCollection(collectionId)}
+                  disabled={installingId !== null}
+                  onClick={() =>
+                    void handleInstall({ id: theme.id, collectionId, name: theme.name }, false)
+                  }
+                />
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+
       {isSearching && results === null ? (
         <div aria-hidden className="divide-y divide-border/60">
           {[0, 1, 2, 3].map((row) => (
@@ -416,10 +511,6 @@ export function ThemeSearchSection({
       {results && results.length > 0 ? (
         <div className="divide-y divide-border/60">
           {results.map((extension) => {
-            const isInstalling = installingId === extension.id;
-            const isInstalled = getCustomThemes().some(
-              (theme) => theme.collection?.id === extension.collectionId,
-            );
             return (
               <article className="flex min-w-0 items-center gap-3 py-2.5" key={extension.id}>
                 <ThemeExtensionIcon key={extension.iconUrl} extension={extension} />
@@ -453,24 +544,13 @@ export function ThemeSearchSection({
                     {sourceLinkIcon(extension.sourceUrl)}
                   </Button>
                 ) : null}
-                <Button
-                  aria-label={
-                    isInstalled
-                      ? isInstalling
-                        ? gt`Updating ${{ name: extension.name }}`
-                        : gt`Update ${{ name: extension.name }}`
-                      : isInstalling
-                        ? gt`Installing ${{ name: extension.name }}`
-                        : gt`Install ${{ name: extension.name }}`
-                  }
+                <InstallButton
+                  name={extension.name}
+                  installing={installingId === extension.id}
+                  installed={isInstalledCollection(extension.collectionId)}
                   disabled={installingId !== null}
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handleInstall(extension, false)}
-                >
-                  {isInstalling ? <Spinner /> : null}
-                  {isInstalled ? gt`Update` : gt`Install`}
-                </Button>
+                  onClick={() => void handleInstall({ ...extension, details: extension }, false)}
+                />
               </article>
             );
           })}

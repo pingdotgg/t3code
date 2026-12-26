@@ -19,7 +19,8 @@ const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 vi.mock("../../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
-vi.mock("@t3tools/shared/openVsxThemes", () => ({
+vi.mock(import("@t3tools/shared/openVsxThemes"), async (original) => ({
+  ...(await original()),
   searchOpenVsxThemes,
   importOpenVsxThemeExtension: vi.fn(),
 }));

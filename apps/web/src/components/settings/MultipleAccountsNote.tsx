@@ -6,11 +6,11 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { T, Var } from "gt-react";
+import { InfoIcon } from "lucide-react";
 
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { InlineButton } from "../ui/button";
 import { providerClients } from "./providerDriverMeta";
-import { SettingsNote } from "./SettingsNote";
 
 /** Shown while adding a Claude or Codex account when the environment already has one signed in. */
 export function MultipleAccountsNote({
@@ -25,8 +25,9 @@ export function MultipleAccountsNote({
   );
   if (!show) return null;
   return (
-    <SettingsNote>
-      <p>
+    <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+      <InfoIcon aria-hidden className="mt-px size-3.5 shrink-0" />
+      <span>
         <T>
           We do not recommend managing multiple{" "}
           <Var>{providerClients.get(driver)?.label ?? driver}</Var> accounts in T3 Code.{" "}
@@ -36,7 +37,7 @@ export function MultipleAccountsNote({
             More info
           </InlineButton>
         </T>
-      </p>
-    </SettingsNote>
+      </span>
+    </p>
   );
 }

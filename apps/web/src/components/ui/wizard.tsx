@@ -14,8 +14,8 @@ export function WizardPopup({
   ...props
 }: Omit<ComponentProps<typeof DialogPopup>, "className" | "style"> & {
   readonly size?: "default" | "wide";
-  /** Keeps one height while a step changes, and the panel scrolls. "short" suits a step with little in it. */
-  readonly fixedHeight?: boolean | "short";
+  /** Keeps one height while a step changes, and the panel scrolls. "medium" and "short" suit steps with less in them. */
+  readonly fixedHeight?: boolean | "medium" | "short";
 }) {
   return (
     <DialogPopup {...props} className={size === "wide" ? "max-w-3xl" : "max-w-xl"}>
@@ -24,7 +24,9 @@ export function WizardPopup({
           "flex min-h-0 flex-col overflow-x-clip",
           fixedHeight &&
             "max-h-full transition-[height] duration-200 ease-out motion-reduce:transition-none",
-          fixedHeight === "short" ? "h-[30rem]" : fixedHeight && "h-[40rem]",
+          fixedHeight === true && "h-[40rem]",
+          fixedHeight === "medium" && "h-[36rem]",
+          fixedHeight === "short" && "h-[30rem]",
         )}
       >
         {children}
@@ -62,7 +64,7 @@ export function WizardFooter({
   readonly leading?: ReactNode;
 }) {
   return (
-    <DialogFooter variant="bare" className={leading ? "sm:justify-between" : undefined}>
+    <DialogFooter className={leading ? "sm:justify-between" : undefined}>
       {leading}
       {leading ? (
         <div className="flex flex-col-reverse gap-2 sm:flex-row">{children}</div>
@@ -158,12 +160,9 @@ export function WizardPanel({
   readonly className?: string;
 }) {
   return (
-    <div
-      data-slot="dialog-panel"
-      className="flex min-h-0 min-w-0 grow flex-col bg-background/80 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5"
-    >
-      <ScrollArea observeContent>
-        <div className={cn("px-6 py-5", className)}>
+    <div data-slot="dialog-panel" className="flex min-h-0 min-w-0 grow flex-col">
+      <ScrollArea observeContent scrollFade>
+        <div className={cn("px-6 pt-2 pb-5", className)}>
           <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
         </div>
       </ScrollArea>

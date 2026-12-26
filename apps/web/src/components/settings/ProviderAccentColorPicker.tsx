@@ -264,7 +264,7 @@ export function ProviderAccentColorPicker(props: {
           onClick={() => commit("")}
           className={cn(
             SWATCH_CLASS_NAME,
-            "border border-border text-muted-foreground focus-visible:ring-ring",
+            "border border-foreground/25 text-muted-foreground focus-visible:ring-ring",
           )}
         >
           {shown === undefined ? (

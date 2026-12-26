@@ -13,7 +13,7 @@ import { normalizeProviderAccentColor, providerInstanceEntriesFor } from "../../
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
-const NEIGHBORS_SHOWN = 4;
+const NEIGHBORS_SHOWN = 3;
 const SAMPLE_MODEL_WIDTHS = ["w-3/5", "w-2/5", "w-1/2"] as const;
 
 /** The model picker as it will look with the new account in it, among the ones already there. */
@@ -72,7 +72,7 @@ export function NewProviderPreview({
   );
   return (
     <figure aria-hidden className="flex min-w-0 flex-col gap-2">
-      <div className="flex min-h-52 flex-1 overflow-hidden rounded-xl border border-border/70 bg-popover shadow-sm">
+      <div className="flex min-h-44 flex-1 overflow-hidden rounded-xl border border-border/70 bg-foreground/[0.025]">
         <div className="flex w-12 shrink-0 flex-col items-center gap-1 border-e border-border/60 bg-muted/40 py-2">
           <span className="grid size-9 place-items-center rounded-lg bg-foreground/8">
             {icon(added)}
@@ -103,7 +103,7 @@ export function NewProviderPreview({
           </div>
         </div>
       </div>
-      <figcaption className="text-center text-xs text-muted-foreground">
+      <figcaption className="text-xs text-muted-foreground">
         <T>How it looks in the model picker</T>
       </figcaption>
     </figure>
