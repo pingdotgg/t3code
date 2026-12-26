@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
+import type { DesktopHostServicePairing } from "@t3tools/contracts/ipc";
 
 import type { BackendStartupFailure } from "../backend/DesktopBackendManager.ts";
 
@@ -17,6 +18,7 @@ export class DesktopState extends Context.Service<
   DesktopState,
   {
     readonly backendReady: Ref.Ref<boolean>;
+    readonly hostServicePairing: Ref.Ref<DesktopHostServicePairing | null>;
     readonly quitting: Ref.Ref<boolean>;
     // A plain quit destroyed every window and waits on shutdown; no restart or install owns the exit.
     readonly quitClosedWindows: Ref.Ref<boolean>;
@@ -31,6 +33,7 @@ export class DesktopState extends Context.Service<
 
 const make = Effect.all({
   backendReady: Ref.make(false),
+  hostServicePairing: Ref.make<DesktopHostServicePairing | null>(null),
   quitting: Ref.make(false),
   quitClosedWindows: Ref.make(false),
   canInstallUpdates: Ref.make(false),

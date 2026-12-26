@@ -1016,6 +1016,13 @@ export const DesktopPreviewNavigateInputSchema = Schema.Struct({
   url: Schema.String,
 });
 
+export const DesktopHostServicePairing = Schema.Struct({
+  environmentId: EnvironmentId,
+  host: Schema.String,
+  pairingCode: TrimmedNonEmptyString,
+});
+export type DesktopHostServicePairing = typeof DesktopHostServicePairing.Type;
+
 export const DesktopPreviewConfigInputSchema = Schema.Struct({
   environmentId: EnvironmentId,
   /** Main must derive the partition to ensure its session has UA rewrites and permission handlers. */
@@ -1210,6 +1217,8 @@ export interface DesktopBridge {
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
   /** The environment ID recorded in this app's T3 home, such as its own machine's background service. */
   getHostEnvironmentId?: () => Promise<string | null>;
+  /** Single-use pairing prepared at startup for the service holding this app's home. */
+  takeHostServicePairing?: () => Promise<DesktopHostServicePairing | null>;
   /** `rejectedToken` is one the local server refused: it is replaced, never returned again. */
   getLocalEnvironmentBearerToken: (rejectedToken?: string) => Promise<string>;
   getClientSettings: () => Promise<ClientSettings | null>;

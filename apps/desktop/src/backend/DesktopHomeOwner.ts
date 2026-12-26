@@ -3,6 +3,10 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 
+import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
+import { ConnectionCatalogDocument } from "@t3tools/client-runtime/platform";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -10,12 +14,15 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Electron from "electron";
 import { msg } from "gt-i18n";
 
+import * as DesktopConnectionCatalogStore from "../app/DesktopConnectionCatalogStore.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopState from "../app/DesktopState.ts";
 import { m } from "../i18n/messages.ts";
 import { BACKEND_QUIT_STOP_TIMEOUT } from "./DesktopBackendManager.ts";
 
@@ -23,6 +30,8 @@ import { BACKEND_QUIT_STOP_TIMEOUT } from "./DesktopBackendManager.ts";
 const HomeOwnerRuntimeState = Schema.Struct({
   pid: Schema.Int,
   port: Schema.Int,
+  origin: Schema.optional(Schema.String),
+  devUrl: Schema.optional(Schema.String),
   serviceManaged: Schema.optional(Schema.Boolean),
   serverVersion: Schema.optional(Schema.String),
 });
@@ -98,6 +107,105 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
     Option.filter((owner) => isProcessAlive(owner.pid)),
   );
 });
+
+const decodeCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(ConnectionCatalogDocument));
+const decodePairing = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ credential: Schema.NonEmptyString })),
+);
+
+export function serviceLoopbackOrigin(owner: HomeOwner): string | null {
+  if (!owner.serviceManaged || owner.devUrl !== undefined || owner.port < 1 || owner.port > 65535) {
+    return null;
+  }
+  const ipv4 = `http://127.0.0.1:${owner.port}`;
+  if (owner.origin === ipv4 || owner.origin === `http://localhost:${owner.port}`) return ipv4;
+  return owner.origin === `http://[::1]:${owner.port}` ? owner.origin : null;
+}
+
+/** Only the main process can prepare a credential, and only for the live owner of this home. */
+export const prepareServicePairing = Effect.fn("DesktopHomeOwner.prepareServicePairing")(
+  function* (localEnabled: boolean) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (environment.isDevelopment || !(yield* isHomeOwnershipLocked())) return false;
+    const owner = Option.getOrNull(yield* readLiveHomeOwner());
+    if (!owner) return false;
+    const host = serviceLoopbackOrigin(owner);
+    if (!host) return false;
+    const catalog = yield* (yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore).get;
+    // A client-only install with a catalog has already chosen its connections. Respect removal.
+    if (!localEnabled && Option.isSome(catalog)) return false;
+    const fs = yield* FileSystem.FileSystem;
+    const id = (yield* fs.readFileString(
+      environment.path.join(environment.stateDir, "environment-id"),
+    )).trim();
+    if (!id) return false;
+    const descriptor = yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl: host });
+    if (
+      descriptor.environmentId !== id ||
+      descriptor.orchestrationProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION
+    )
+      return false;
+    if (
+      Option.isSome(catalog) &&
+      (yield* decodeCatalog(catalog.value)).targets.some((target) => target.environmentId === id)
+    )
+      return true;
+    // The bundled CLI opens the local auth store. Never run a different build's migrations here.
+    if (
+      descriptor.serverVersion !== environment.appVersion ||
+      owner.serverVersion !== descriptor.serverVersion
+    )
+      return false;
+    const env = yield* HostProcess.Environment;
+    const issued = yield* Effect.tryPromise({
+      try: (signal) =>
+        execFile(
+          process.execPath,
+          [
+            environment.backendEntryPath,
+            "auth",
+            "pairing",
+            "create",
+            "--json",
+            "--base-dir",
+            environment.baseDir,
+            "--ttl",
+            "2m",
+            "--label",
+            "T3 Code Desktop",
+          ],
+          {
+            cwd: environment.backendCwd,
+            env: {
+              ...env,
+              ELECTRON_RUN_AS_NODE: "1",
+              T3CODE_HOME: environment.baseDir,
+              VITE_DEV_SERVER_URL: undefined,
+              T3CODE_DEV_URL: undefined,
+              T3CODE_BOOTSTRAP_FD: undefined,
+            },
+            signal,
+            windowsHide: true,
+          },
+        ),
+      catch: () => "Pairing unavailable" as const,
+    });
+    const pairing = decodePairing(issued.stdout);
+    if (Option.isNone(pairing) || !(yield* isHomeOwnershipLocked())) return false;
+    const current = Option.getOrNull(yield* readLiveHomeOwner());
+    if (!current || current.pid !== owner.pid || serviceLoopbackOrigin(current) !== host)
+      return false;
+    const state = yield* DesktopState.DesktopState;
+    yield* Ref.set(state.hostServicePairing, {
+      environmentId: descriptor.environmentId,
+      host,
+      pairingCode: pairing.value.credential,
+    });
+    return true;
+  },
+  Effect.timeout("10 seconds"),
+  Effect.orElseSucceed(() => false),
+);
 
 const SSH_LAUNCH_LOCK_WAIT = Duration.seconds(10);
 const SSH_LAUNCH_LOCK_HOLD = Duration.minutes(2);
@@ -214,6 +322,7 @@ export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable
   const deadline =
     (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
   while (yield* isHomeOwnershipLocked()) {
+    if (Option.getOrNull(yield* readLiveHomeOwner())?.serviceManaged) return false;
     if (yield* reclaimHomeFromSshServer()) return true;
     if ((yield* Clock.currentTimeMillis) >= deadline) return false;
     yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);

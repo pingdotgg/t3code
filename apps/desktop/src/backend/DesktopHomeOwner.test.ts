@@ -4,6 +4,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -11,10 +12,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
+import * as DesktopConnectionCatalogStore from "../app/DesktopConnectionCatalogStore.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopState from "../app/DesktopState.ts";
+import { takeHostServicePairing } from "../ipc/methods/localEnvironment.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
 
 const withTempHome = <A, E>(
@@ -50,6 +56,91 @@ const withTempHome = <A, E>(
       ),
     );
   }).pipe(Effect.provide(NodeServices.layer));
+
+describe("local service discovery", () => {
+  it("accepts only loopback origins for the recorded service port", () => {
+    const service = { pid: 1, port: 3773, serviceManaged: true, origin: "http://127.0.0.1:3773" };
+    assert.equal(DesktopHomeOwner.serviceLoopbackOrigin(service), service.origin);
+    for (const changes of [
+      { serviceManaged: false },
+      { port: 4773 },
+      { origin: "http://127.0.0.1@other.test:3773" },
+      { origin: "https://pc.example.ts.net" },
+      { devUrl: "http://localhost:5173" },
+    ]) {
+      assert.isNull(DesktopHomeOwner.serviceLoopbackOrigin({ ...service, ...changes }));
+    }
+  });
+
+  it.live("pairs a matching locked home once and never issues for another environment", () =>
+    withTempHome((userdata) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const env = yield* DesktopEnvironment.DesktopEnvironment;
+        const runtime = {
+          pid: process.pid,
+          port: 3773,
+          serviceManaged: true,
+          origin: "http://127.0.0.1:3773",
+          serverVersion: env.appVersion,
+        };
+        yield* fs.writeFileString(`${userdata}/server-runtime.json`, JSON.stringify(runtime));
+        yield* fs.writeFileString(`${userdata}/environment-id`, "home");
+        const entry = `${userdata}/test-cli.mjs`;
+        yield* fs.writeFileString(
+          entry,
+          `if (process.argv.slice(2, 5).join(" ") === "auth pairing create" && process.argv.includes(process.env.T3CODE_HOME)) console.log(JSON.stringify({credential:"once"}))`,
+        );
+        const lock = new NodeSqlite.DatabaseSync(`${userdata}/server-owner.sqlite`);
+        try {
+          lock.exec("BEGIN EXCLUSIVE;");
+          let reportedId = "different";
+          const attempt = DesktopHomeOwner.prepareServicePairing(true).pipe(
+            Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
+              ...env,
+              backendEntryPath: entry,
+              backendCwd: userdata,
+            }),
+            Effect.provideService(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    Response.json({
+                      environmentId: reportedId,
+                      label: "Local service",
+                      platform: { os: "linux", arch: "x64" },
+                      serverVersion: env.appVersion,
+                      orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                      capabilities: {},
+                    }),
+                  ),
+                ),
+              ),
+            ),
+            Effect.provideService(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {
+              get: Effect.succeedNone,
+              set: () => Effect.succeed(false),
+            }),
+          );
+          assert.isFalse(yield* attempt);
+          assert.isNull(yield* takeHostServicePairing.handler(undefined));
+          reportedId = "home";
+          assert.isTrue(yield* attempt);
+          assert.deepEqual(yield* takeHostServicePairing.handler(undefined), {
+            environmentId: "home",
+            host: runtime.origin,
+            pairingCode: "once",
+          });
+          assert.isNull(yield* takeHostServicePairing.handler(undefined));
+        } finally {
+          lock.close();
+        }
+      }).pipe(Effect.provide(DesktopState.layer)),
+    ),
+  );
+});
 
 describe("DesktopHomeOwner.awaitHomeOwnershipRelease", () => {
   it.effect("waits for a shutting-down owner to release the lock, then gives up", () =>

@@ -230,6 +230,7 @@ const startLocalBackend = Effect.gen(function* () {
   );
 
   if (!settings.localEnvironmentEnabled) {
+    if (!settings.wslOnly) yield* DesktopHomeOwner.prepareServicePairing(false);
     yield* logBootstrapInfo("bootstrap skipping local environment (disabled in settings)");
     return false;
   }
@@ -256,6 +257,11 @@ const startLocalBackend = Effect.gen(function* () {
     yield* (yield* DesktopApplicationMenu.DesktopApplicationMenu).applySavedLanguage;
     const dialog = yield* ElectronDialog.ElectronDialog;
     if (Option.isSome(owner) && owner.value.serviceManaged) {
+      if (yield* DesktopHomeOwner.prepareServicePairing(true)) {
+        yield* desktopSettings.setLocalEnvironmentEnabled(false);
+        yield* logBootstrapInfo("bootstrap using the running service as a saved environment");
+        return false;
+      }
       const { response } = yield* dialog.showMessageBox(DesktopHomeOwner.serviceOwnedHomePrompt());
       if (response === DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
         // bootstrap reads the setting again and opens the window without a local backend.

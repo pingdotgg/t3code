@@ -126,6 +126,24 @@ export function DesktopWebLinkCoordinator() {
       }),
     );
 
+  const attachHostService = useEffectEvent(async () => {
+    if (!localEnvironmentDisabled) return;
+    try {
+      const pairing = await window.desktopBridge?.takeHostServicePairing?.();
+      if (!pairing) return;
+      const result = await connectPairingEnvironment({
+        host: pairing.host,
+        pairingCode: pairing.pairingCode,
+        expectedEnvironmentId: pairing.environmentId,
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        reportPairingFailure(squashAtomCommandFailure(result));
+      }
+    } catch (error) {
+      reportPairingFailure(error);
+    }
+  });
+
   // Any page can open a pairing link, so the user confirms the host before its one-time token is spent.
   const pairFromLink = async (pairingUrl: string) => {
     // A repeated click would only ask again and then fail on the spent one-time token.
@@ -271,7 +289,9 @@ export function DesktopWebLinkCoordinator() {
     if (!ready || webLinks === undefined) return;
     let subscribed = true;
     const unsubscribe = webLinks.onOpen(receiveLink);
-    queueMicrotask(() => {
+    queueMicrotask(async () => {
+      if (!subscribed) return;
+      await attachHostService();
       if (subscribed) void webLinks.setReady(true).catch(() => undefined);
     });
     return () => {

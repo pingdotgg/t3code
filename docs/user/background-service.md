@@ -17,12 +17,13 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 | Stop and remove from startup            | `t3 service uninstall`                                    |
 | Remove service, launcher, and downloads | `t3 uninstall` (keeps `~/.t3/userdata` and `service.env`) |
 
-- Pairing codes are never written to logs; run `t3 pair` or `t3 up` on the host to connect a device.
 - `t3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `t3 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
 ## Use the desktop app on the same computer
 
-Only one server can use a T3 home at a time. If the service is already running when you open the desktop app, choose **Turn off and open**. This turns off **Settings → Environments → Local environment** and leaves the service running.
+Only one server can use a T3 home at a time. When you open the desktop app, it can connect to a running background service that shares its T3 home. For a new pairing, the service must be accessible on loopback and match the app version. The app saves the connection and turns off **Settings → Environments → Local environment**. Quitting the app leaves the service running.
+
+If the app cannot verify the service, choose **Turn off and open** to pair manually. An app already configured as a client keeps its saved connections, including your decision to remove one.
 
 If your projects don't appear, sign in to T3 Connect, or run `t3 pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `t3 service uninstall`, then turn **Local environment** back on.
 
