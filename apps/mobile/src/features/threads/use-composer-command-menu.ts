@@ -67,6 +67,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  isProviderSlashCommandInline,
   providerSkillSearchText,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -196,9 +197,8 @@ export function buildComposerSlashCommandItems(
     });
   }
 
-  // Only the model picker and /secret work inside a message.
-  if (!input.atMessageStart) return items;
-  if (input.offersSideChat) {
+  // Only the model picker, /secret and a provider's inline commands work inside a message.
+  if (input.atMessageStart && input.offersSideChat) {
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],
       ["btw", resolve(msg("Same as /side"))],
@@ -213,7 +213,7 @@ export function buildComposerSlashCommandItems(
       });
     }
   }
-  if (input.offersFork && "fork".includes(query)) {
+  if (input.atMessageStart && input.offersFork && "fork".includes(query)) {
     items.push({
       id: "cmd:fork",
       type: "slash-command",
@@ -222,7 +222,7 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Fork from the last response")),
     });
   }
-  if (input.offersFreshSession && "clear".includes(query)) {
+  if (input.atMessageStart && input.offersFreshSession && "clear".includes(query)) {
     items.push({
       id: "cmd:clear",
       type: "slash-command",
@@ -232,6 +232,12 @@ export function buildComposerSlashCommandItems(
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
+    if (
+      !input.atMessageStart &&
+      !isProviderSlashCommandInline(input.selectedProviderStatus?.driver, command)
+    ) {
+      continue;
+    }
     if (!foldSearchText(command.name).includes(query)) continue;
     if (command.name.toLowerCase() === "fork") continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
@@ -778,7 +784,8 @@ export function useComposerCommandMenu({
         return;
       active = mapped;
       if (
-        (item.type === "provider-slash-command" ||
+        ((item.type === "provider-slash-command" &&
+          !isProviderSlashCommandInline(selectedProviderStatus?.driver, item.command)) ||
           (item.type === "slash-command" &&
             item.command !== "model" &&
             item.command !== "secret")) &&

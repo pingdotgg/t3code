@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectReadFileResult } from "@t3tools/contracts/project";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
@@ -109,6 +109,13 @@ export function dedupeSlashMenuItems<
     }
   }
   return items.filter((item) => !item.skill || !commands.has(skillNameKey(item.skill)));
+}
+
+export function isProviderSlashCommandInline(
+  driver: ProviderDriverKind | null | undefined,
+  command: Pick<ServerProviderSlashCommand, "name">,
+): boolean {
+  return getProviderClient(driver)?.inlineSlashCommands?.includes(command.name) ?? false;
 }
 
 export function resolveProviderSkillSourceKind(

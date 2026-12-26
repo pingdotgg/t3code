@@ -54,6 +54,8 @@ export interface ProviderClientDefinition {
   readonly acpRegistryAgentIds?: ReadonlyArray<string>;
   /** `true` when a command sharing a skill's name runs natively, so composers offer it over the skill. */
   readonly nativeCommandsShadowSkills?: boolean;
+  /** Advertised commands the model can still run when they come after other text in a message. */
+  readonly inlineSlashCommands?: ReadonlyArray<string>;
 }
 
 export function defineProviderClient<const Definition extends ProviderClientDefinition>(

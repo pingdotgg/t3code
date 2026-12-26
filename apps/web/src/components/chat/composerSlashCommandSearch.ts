@@ -1,3 +1,4 @@
+import { isProviderSlashCommandInline } from "@t3tools/client-runtime/providerSkills";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   insertRankedSearchResult,
@@ -13,7 +14,7 @@ type SlashSearchItem = Extract<
   { type: "slash-command" | "provider-slash-command" | "skill" }
 >;
 
-/** Only skills, the model picker and /secret work inside a message. */
+/** Only skills, the model picker, /secret and a provider's inline commands work inside a message. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,
@@ -24,7 +25,9 @@ export function slashCommandItemsForPromptPosition(
   return items.filter(
     (item) =>
       item.type === "skill" ||
-      (item.type === "slash-command" && (item.command === "model" || item.command === "secret")),
+      (item.type === "slash-command" && (item.command === "model" || item.command === "secret")) ||
+      (item.type === "provider-slash-command" &&
+        isProviderSlashCommandInline(item.provider, item.command)),
   );
 }
 
