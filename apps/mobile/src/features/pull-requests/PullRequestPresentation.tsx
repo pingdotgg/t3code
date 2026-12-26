@@ -19,9 +19,8 @@ export function PullRequestReadStatus(props: {
   readonly onOpenSettings?: () => void;
 }) {
   const gt = useGT();
-  return props.pending ? (
-    <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
-  ) : props.error ? (
+  // A retry is pending with its last error still set; keep showing the error.
+  return props.error ? (
     <EmptyState
       title={gt`Couldn't load this ${select(
         { term: changeRequestTermKind(props.terminology) },
@@ -37,6 +36,8 @@ export function PullRequestReadStatus(props: {
         : { actionLabel: gt`Open settings`, onAction: props.onOpenSettings })}
       variant="plain"
     />
+  ) : props.pending ? (
+    <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
   ) : null;
 }
 

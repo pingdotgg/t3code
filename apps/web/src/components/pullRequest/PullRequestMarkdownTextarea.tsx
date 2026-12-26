@@ -90,7 +90,7 @@ function useCompletions(
   const completions = pullRequestCompletions(trigger, hosted, COMPLETION_SUGGESTION_LIMIT);
   return {
     completions,
-    isPending: hosted.isPending || sentKey !== key,
+    isPending: hosted.awaitingFirstAnswer || sentKey !== key,
     failed: hosted.error !== null,
   };
 }

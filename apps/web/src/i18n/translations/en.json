@@ -6865,6 +6865,7 @@
   "6c14b6f2efbf820c": "Check the review guide model in Settings → Source control & issues.",
   "0ca61af04ea4ec60": "Reading the change...",
   "8ef41b4800721c82": "Writing a review guide",
+  "d3e3e788c7026a20": "Could not load the review guide",
   "0c73e4c861a65a24": "No review guide yet",
   "da5fce0e699f036b": "Could not write a review guide",
   "62130ebf52fc7259": "An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.",

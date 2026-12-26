@@ -720,6 +720,8 @@ export interface MergedIssueCandidates {
   readonly assignees: ReadonlyArray<IssueAssigneeCandidate>;
   readonly failure: Cause.Cause<unknown> | null;
   readonly isPending: boolean;
+  /** A target is reading and has not failed; a retry after a failure is pending but not this. */
+  readonly awaitingFirstAnswer: boolean;
   readonly truncated: boolean;
   /** The scopes whose tracker can search people past the listed ones, such as by email. */
   readonly assigneeSearch: ReadonlyArray<IssueCandidatesTarget>;
@@ -730,6 +732,7 @@ const NO_ISSUE_CANDIDATES: MergedIssueCandidates = {
   assignees: [],
   failure: null,
   isPending: false,
+  awaitingFirstAnswer: false,
   truncated: false,
   assigneeSearch: [],
 };
@@ -750,11 +753,13 @@ export function createMergedIssueCandidatesAtoms<E>(
       const assignees = new Map<string, IssueAssigneeCandidate>();
       let failure: Cause.Cause<unknown> | null = null;
       let isPending = false;
+      let awaitingFirstAnswer = false;
       let truncated = false;
       const assigneeSearch: Array<IssueCandidatesTarget> = [];
       for (const target of JSON.parse(key) as ReadonlyArray<IssueCandidatesTarget>) {
         const result = get(candidates(target));
         isPending ||= result.waiting;
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result._tag === "Failure" && failure === null) failure = result.cause;
         const value = Option.getOrNull(AsyncResult.value(result));
         if (value === null) continue;
@@ -770,6 +775,7 @@ export function createMergedIssueCandidatesAtoms<E>(
         assignees: [...assignees.values()].sort((a, b) => a.login.localeCompare(b.login)),
         failure,
         isPending,
+        awaitingFirstAnswer,
         truncated,
         assigneeSearch,
       };

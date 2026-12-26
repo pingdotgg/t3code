@@ -100,7 +100,8 @@ export function usePullRequestCompletions(input: {
   return {
     kind: trigger?.kind ?? null,
     candidates,
-    isLoading: result.waiting || result._tag === "Initial" || sentKey !== key,
+    isLoading:
+      result._tag === "Initial" || (result.waiting && result._tag !== "Failure") || sentKey !== key,
     failed: result._tag === "Failure",
     inputProps: {
       ref,

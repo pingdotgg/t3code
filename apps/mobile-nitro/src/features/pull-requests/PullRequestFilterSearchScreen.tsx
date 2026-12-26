@@ -36,7 +36,9 @@ const optionsFamily = Atom.family((key: string) => {
     const results = targets.map((target) => get(pullRequests.filterOptions(target)));
     return {
       values: results.flatMap((result) => Option.toArray(AsyncResult.value(result))),
-      waiting: results.some((result) => result.waiting),
+      awaitingFirstAnswer: results.some(
+        (result) => result.waiting && !AsyncResult.isFailure(result),
+      ),
       failed: results.some(AsyncResult.isFailure),
     };
   });
@@ -172,7 +174,7 @@ export function PullRequestFilterSearchScreen() {
               />
             ))}
           </GroupedSection>
-        ) : hosted.waiting ? (
+        ) : hosted.awaitingFirstAnswer ? (
           <ListMessage key="waiting" icon="magnifyingglass" title={m(msg("Searching…"))} />
         ) : (
           <ListMessage

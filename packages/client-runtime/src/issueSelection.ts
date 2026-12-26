@@ -54,7 +54,11 @@ export function issueAssigneeSearchView(input: {
   );
   return {
     candidates,
-    pending: searching && (!current || input.search.isPending) && candidates.length === 0,
+    // A retried search is pending with its last error still set; the error stays up.
+    pending:
+      searching &&
+      (!current || (input.search.isPending && input.search.error === null)) &&
+      candidates.length === 0,
     error: current && candidates.length === 0 ? input.search.error : null,
   };
 }

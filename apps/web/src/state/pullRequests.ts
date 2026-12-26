@@ -1199,5 +1199,6 @@ export function usePullRequestFilterOptions(
     references: query.values.flatMap(([, options]) => options.references),
     error: query.error,
     isPending: query.isPending,
+    awaitingFirstAnswer: query.awaitingFirstAnswer,
   };
 }

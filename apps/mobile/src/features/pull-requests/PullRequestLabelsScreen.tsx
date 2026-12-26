@@ -153,7 +153,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
             />
           )}
           ListEmptyComponent={
-            result.isPending && !result.data ? (
+            result.isPending && !result.data && !result.error ? (
               <AppActivityIndicator className="my-8" />
             ) : (
               <View>
@@ -173,7 +173,9 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
                   }
                   variant="plain"
                 />
-                {result.error ? <Button label={gt`Retry`} onPress={result.refresh} /> : null}
+                {result.error ? (
+                  <Button label={gt`Retry`} loading={result.isPending} onPress={result.refresh} />
+                ) : null}
               </View>
             )
           }

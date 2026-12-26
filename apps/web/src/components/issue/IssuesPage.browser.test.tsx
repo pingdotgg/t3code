@@ -120,6 +120,7 @@ vi.mock(import("~/state/issues"), async (original) => {
       ],
       error: null,
       isPending: false,
+      awaitingFirstAnswer: false,
       truncated: false,
       assigneeSearch: [],
     }),

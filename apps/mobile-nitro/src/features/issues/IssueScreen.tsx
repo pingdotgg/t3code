@@ -793,7 +793,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   useEffect(() => {
     if (detail === null) {
       rows.replaceData([
-        detailError && !detailResult.waiting
+        detailError
           ? {
               type: "message",
               key: "message",
@@ -867,7 +867,6 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     comments,
     detail,
     detailError,
-    detailResult.waiting,
     loadingOlder,
     m,
     nextCursor,

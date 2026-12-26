@@ -99,6 +99,8 @@ export function PullRequestGuideTab({
   const stale = guide !== null && currentHeadSha !== null && currentHeadSha !== guide.headSha;
   const failure =
     runState?._tag === "Failed" && runState.headSha === currentHeadSha ? runState.detail : null;
+  // Until a read answers, whether a guide exists is unknown.
+  const unread = data === null && query.error !== null;
   const guideSettings = {
     to: "/settings/source-control",
     search: { machine: environmentId },
@@ -107,14 +109,19 @@ export function PullRequestGuideTab({
   } as const;
   const writeButton = (label: string, size: "sm" | "xs") =>
     canWrite ? (
-      <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
+      <Button
+        size={size}
+        variant="outline"
+        disabled={running || (unread && query.isPending)}
+        onClick={() => void write()}
+      >
         {running ? <Spinner /> : <ScrollTextIcon aria-hidden className="size-3.5" />}
         {running ? gt`Reading the change...` : label}
       </Button>
     ) : null;
 
   if (guide === null) {
-    if (query.isPending && data === null) {
+    if (query.isPending && data === null && query.error === null) {
       return (
         <div
           tabIndex={-1}
@@ -134,9 +141,11 @@ export function PullRequestGuideTab({
         <p className="text-sm font-medium text-foreground">
           {running
             ? gt`Writing a review guide`
-            : failure === null
-              ? gt`No review guide yet`
-              : gt`Could not write a review guide`}
+            : unread
+              ? gt`Could not load the review guide`
+              : failure === null
+                ? gt`No review guide yet`
+                : gt`Could not write a review guide`}
         </p>
         <p className="max-w-md text-xs text-muted-foreground">
           {running ? (

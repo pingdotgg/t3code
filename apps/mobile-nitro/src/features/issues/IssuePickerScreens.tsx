@@ -72,6 +72,7 @@ export function IssueLabelsScreen() {
       }
       pending={picker.candidatesPending && picker.candidates === null}
       loadError={picker.candidates ? null : picker.candidatesError}
+      retrying={picker.candidatesRetrying}
       onRetry={picker.retry}
       truncated={picker.candidates?.truncated === true}
       onToggle={(name) => {
@@ -132,6 +133,7 @@ export function IssueAssigneesScreen() {
       }
       pending={picker.candidatesPending && picker.candidates === null}
       loadError={picker.candidates ? null : picker.candidatesError}
+      retrying={picker.candidatesRetrying}
       onRetry={picker.retry}
       truncated={picker.candidates?.truncated === true}
       onToggle={(id) => {

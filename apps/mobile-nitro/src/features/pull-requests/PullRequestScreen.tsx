@@ -343,7 +343,11 @@ function HtmlArtifact({
   return (
     <View layout={{ padding: 16, gap: 12 }}>
       {html === undefined || source === null ? (
-        <Text>{result.waiting ? m(msg("Loading…")) : m(msg("Could not load artifacts"))}</Text>
+        <Text>
+          {result.waiting && result._tag !== "Failure"
+            ? m(msg("Loading…"))
+            : m(msg("Could not load artifacts"))}
+        </Text>
       ) : (
         <>
           <SegmentedControl

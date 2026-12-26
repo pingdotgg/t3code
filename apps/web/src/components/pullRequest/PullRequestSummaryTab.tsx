@@ -1328,15 +1328,16 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           </div>
         }
       >
-        {activityPending ? (
-          <PullRequestConversationGhost terminology={terminology} />
-        ) : activityError ? (
+        {activityError ? (
           <PullRequestActivityUnavailableState
             compact
             error={activityError}
             term={changeRequestTermKind(terminology)}
+            refreshing={activityPending}
             onRetry={onRefresh}
           />
+        ) : activityPending ? (
+          <PullRequestConversationGhost terminology={terminology} />
         ) : (
           <>
             {detail.commentsTruncated ? (
