@@ -147,6 +147,7 @@ ipcRenderer.on(RECORDING_POINTER_CHANNEL, (_event, point: unknown) => {
 });
 
 type AnnotationTool = "select" | "marquee" | "draw" | "erase";
+type PanelPosition = { left: number; top: number };
 
 interface SelectedElement {
   id: string;
@@ -169,6 +170,7 @@ interface AnnotationSession {
 
 let activeSession: AnnotationSession | null = null;
 let annotationTheme: DesktopPreviewAnnotationTheme | null = null;
+let toolbarPosition: PanelPosition | null = null;
 
 const applyAnnotationTheme = (
   host: HTMLElement,
@@ -537,6 +539,42 @@ function createButton(label: string, title: string): HTMLButtonElement {
   return button;
 }
 
+function createDragHandle(
+  panel: HTMLElement,
+  label: string,
+  move: (position: PanelPosition) => void,
+): HTMLButtonElement {
+  const handle = document.createElement("button");
+  handle.type = "button";
+  handle.textContent = "⠿";
+  handle.title = `${label} (or use arrow keys)`;
+  handle.setAttribute("aria-label", label);
+  handle.className =
+    "h-8 w-6 shrink-0 cursor-grab touch-none select-none border-0 bg-transparent p-0 font-sans text-lg font-bold leading-5 text-muted-foreground active:cursor-grabbing";
+
+  let offsetX = 0;
+  let offsetY = 0;
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    const rect = panel.getBoundingClientRect();
+    offsetX = event.clientX - rect.left;
+    offsetY = event.clientY - rect.top;
+    handle.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (!event.isPrimary || !handle.hasPointerCapture(event.pointerId)) return;
+    move({ left: event.clientX - offsetX, top: event.clientY - offsetY });
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  for (const type of ["pointerup", "pointercancel", "click"]) {
+    handle.addEventListener(type, (event) => event.stopPropagation());
+  }
+  return handle;
+}
+
 function styleControl(input: HTMLInputElement | HTMLSelectElement): void {
   input.setAttribute("aria-label", input.getAttribute("aria-label") ?? "Style value");
   input.className =
@@ -637,8 +675,10 @@ function startAnnotation(
   const toolbar = document.createElement("div");
   toolbar.setAttribute(OVERLAY_ATTRIBUTE, "");
   toolbar.className =
-    "pointer-events-auto fixed top-2.5 left-1/2 flex -translate-x-1/2 gap-0.5 rounded-lg border border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl";
+    "pointer-events-auto fixed top-2.5 left-1/2 flex w-max max-w-[calc(100%-16px)] -translate-x-1/2 flex-wrap gap-0.5 rounded-lg border border-border bg-popover/95 p-1 text-popover-foreground shadow-lg backdrop-blur-xl";
   toolbar.style.zIndex = String(CHROME_LAYER_Z_INDEX);
+  const toolbarHandle = createDragHandle(toolbar, "Drag annotation toolbar", applyToolbarPosition);
+  toolbar.appendChild(toolbarHandle);
   root.appendChild(toolbar);
 
   const editor = document.createElement("div");
@@ -972,13 +1012,9 @@ function startAnnotation(
     }
   };
 
-  const dragHandle = document.createElement("button");
-  dragHandle.type = "button";
-  dragHandle.textContent = "⠿";
-  dragHandle.title = "Drag annotation editor";
-  dragHandle.className =
-    "hidden h-8 w-6 shrink-0 cursor-grab select-none border-0 bg-transparent p-0 font-sans text-lg font-bold leading-5 text-muted-foreground";
-  composerRow.appendChild(dragHandle);
+  const editorHandle = createDragHandle(editor, "Drag annotation editor", applyEditorPosition);
+  editorHandle.hidden = true;
+  composerRow.appendChild(editorHandle);
 
   const submit = createButton("Attach", "Attach annotation and screenshot (Enter)");
   const updateSendHint = () => {
@@ -1024,8 +1060,7 @@ function startAnnotation(
   let pendingCapture = false;
   let editorExpanded = false;
   let editorWasShown = false;
-  let editorPosition: { left: number; top: number } | null = null;
-  let editorDrag: { pointerId: number; offsetX: number; offsetY: number } | null = null;
+  let editorPosition: PanelPosition | null = null;
   let editorLayoutFrame: number | null = null;
 
   const resizeComment = (): void => {
@@ -1421,29 +1456,25 @@ function startAnnotation(
     toolbar.appendChild(button);
   }
 
-  const clampEditorPosition = (left: number, top: number): { left: number; top: number } => {
+  function positionPanel(panel: HTMLElement, position: PanelPosition): PanelPosition {
     const margin = 8;
-    const rect = editor.getBoundingClientRect();
-    return {
-      left: Math.min(
-        Math.max(margin, left),
-        Math.max(margin, window.innerWidth - rect.width - margin),
-      ),
-      top: Math.min(
-        Math.max(margin, top),
-        Math.max(margin, window.innerHeight - rect.height - margin),
-      ),
-    };
-  };
+    const { width, height } = panel.getBoundingClientRect();
+    const left = Math.max(margin, Math.min(position.left, root.clientWidth - width - margin));
+    const top = Math.max(margin, Math.min(position.top, root.clientHeight - height - margin));
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+    panel.style.translate = "none";
+    return { left, top };
+  }
 
-  const applyEditorPosition = (position: { left: number; top: number }): void => {
-    const clamped = clampEditorPosition(position.left, position.top);
-    editor.style.left = `${clamped.left}px`;
-    editor.style.top = `${clamped.top}px`;
-    editor.style.right = "auto";
-    editor.style.bottom = "auto";
+  function applyToolbarPosition(position: PanelPosition): void {
+    toolbarPosition = positionPanel(toolbar, position);
+  }
+
+  function applyEditorPosition(position: PanelPosition): void {
+    const clamped = positionPanel(editor, position);
     if (editorExpanded) editorPosition = clamped;
-  };
+  }
 
   const getAnnotationBounds = (): PreviewAnnotationRect | null =>
     unionRects(
@@ -1474,7 +1505,7 @@ function startAnnotation(
         top: bounds.y - editorRect.height - gap,
       },
     ];
-    const overflow = (position: { left: number; top: number }): number =>
+    const overflow = (position: PanelPosition): number =>
       Math.max(0, -position.left) +
       Math.max(0, -position.top) +
       Math.max(0, position.left + editorRect.width - window.innerWidth) +
@@ -1502,7 +1533,7 @@ function startAnnotation(
       editorExpanded = true;
       editorPosition = { left: rect.left, top: rect.top };
       stylePanel.style.display = selected.size > 0 ? "grid" : "none";
-      dragHandle.style.display = "block";
+      editorHandle.hidden = false;
       adjust.setAttribute("aria-expanded", "true");
       adjust.title = "Collapse annotation editor";
       adjust.setAttribute("aria-label", "Collapse annotation editor");
@@ -1511,51 +1542,13 @@ function startAnnotation(
       editorExpanded = false;
       editorPosition = null;
       stylePanel.style.display = "none";
-      dragHandle.style.display = "none";
+      editorHandle.hidden = true;
       adjust.setAttribute("aria-expanded", "false");
       adjust.title = "Expand annotation editor";
       adjust.setAttribute("aria-label", "Expand annotation editor");
     }
     queueEditorLayout();
   });
-
-  const onEditorPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0 || !editorExpanded) return;
-    const rect = editor.getBoundingClientRect();
-    editorDrag = {
-      pointerId: event.pointerId,
-      offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top,
-    };
-    dragHandle.setPointerCapture(event.pointerId);
-    dragHandle.style.cursor = "grabbing";
-    event.preventDefault();
-    event.stopPropagation();
-  };
-
-  const onEditorPointerMove = (event: PointerEvent): void => {
-    if (!editorDrag || editorDrag.pointerId !== event.pointerId) return;
-    applyEditorPosition({
-      left: event.clientX - editorDrag.offsetX,
-      top: event.clientY - editorDrag.offsetY,
-    });
-    event.preventDefault();
-    event.stopPropagation();
-  };
-
-  const onEditorPointerUp = (event: PointerEvent): void => {
-    if (!editorDrag || editorDrag.pointerId !== event.pointerId) return;
-    editorDrag = null;
-    dragHandle.style.cursor = "grab";
-    if (dragHandle.hasPointerCapture(event.pointerId))
-      dragHandle.releasePointerCapture(event.pointerId);
-    event.preventDefault();
-    event.stopPropagation();
-  };
-  dragHandle.addEventListener("pointerdown", onEditorPointerDown);
-  dragHandle.addEventListener("pointermove", onEditorPointerMove);
-  dragHandle.addEventListener("pointerup", onEditorPointerUp);
-  dragHandle.addEventListener("pointercancel", onEditorPointerUp);
 
   // A scroll moves the page under a still pointer without a pointermove.
   const paintHoverOutline = (): void => {
@@ -1577,7 +1570,11 @@ function startAnnotation(
     repaint();
   };
   // A scrollbar appearing narrows the viewport without a window resize.
-  const rootResizeObserver = new ResizeObserver(repaint);
+  const rootResizeObserver = new ResizeObserver(() => {
+    // Clamps only what is drawn, so the toolbar returns when a narrowed preview widens again.
+    if (toolbarPosition) positionPanel(toolbar, toolbarPosition);
+    repaint();
+  });
 
   const removeTargetAtPoint = (x: number, y: number): boolean => {
     for (const target of Array.from(selected.values()).toReversed()) {
@@ -1834,10 +1831,6 @@ function startAnnotation(
     window.removeEventListener("keyup", onVoiceKeyUp, true);
     window.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("resize", repaint);
-    dragHandle.removeEventListener("pointerdown", onEditorPointerDown);
-    dragHandle.removeEventListener("pointermove", onEditorPointerMove);
-    dragHandle.removeEventListener("pointerup", onEditorPointerUp);
-    dragHandle.removeEventListener("pointercancel", onEditorPointerUp);
     for (const type of PAGE_ISOLATED_EVENTS) host.removeEventListener(type, stopAtOverlay);
     window.removeEventListener("toggle", onPageToggle, true);
     detachObserver.disconnect();
@@ -1993,8 +1986,21 @@ function startAnnotation(
     if (event.type !== "keydown") return;
     onKeyDown(event);
     if (event.cancelBubble) return;
-    const submission =
-      shadowRoot.activeElement === comment ? resolveAnnotationSubmission(event, sendEnabled) : null;
+    const focused = shadowRoot.activeElement;
+    if (focused === toolbarHandle || focused === editorHandle) {
+      const panel = focused === toolbarHandle ? toolbar : editor;
+      let { left, top } = panel.getBoundingClientRect();
+      if (event.key === "ArrowLeft") left -= 10;
+      else if (event.key === "ArrowRight") left += 10;
+      else if (event.key === "ArrowUp") top -= 10;
+      else if (event.key === "ArrowDown") top += 10;
+      else return;
+      event.preventDefault();
+      if (panel === toolbar) applyToolbarPosition({ left, top });
+      else applyEditorPosition({ left, top });
+      return;
+    }
+    const submission = focused === comment ? resolveAnnotationSubmission(event, sendEnabled) : null;
     if (!submission) return;
     event.preventDefault();
     submitAnnotation(submission);
@@ -2026,6 +2032,8 @@ function startAnnotation(
   window.addEventListener("toggle", onPageToggle, true);
   detachObserver.observe(document.documentElement, { childList: true, subtree: true });
   rootResizeObserver.observe(document.documentElement);
+  rootResizeObserver.observe(root);
+  rootResizeObserver.observe(toolbar);
   refreshToolButtons();
   updateStatus();
   sendVoice(document.hasFocus() ? "focus" : "sync");
