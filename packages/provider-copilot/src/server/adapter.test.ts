@@ -9,6 +9,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -18,6 +20,7 @@ import {
   makeFakeCopilotAdapter,
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
+import { copilotProviderModels } from "./models.ts";
 import {
   CopilotSdk,
   copilotEnvironmentProvider,
@@ -953,6 +956,64 @@ describe("CopilotAdapter", () => {
           assert.equal(current, "gateway/team/large");
           yield* Effect.promise(() => opened.switchModel("gateway/small", {}));
           assert.equal(current, "gateway/small");
+        }),
+      ),
+    );
+
+    it.effect("offers the reasoning levels providers.json gives a saved model", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const model = { provider: "azure", id: "gpt-6-luna", maxPromptTokens: 922_000 };
+          const provider = { name: "azure", baseUrl: "https://gateway.test/v1" };
+          const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+          yield* (yield* FileSystem.FileSystem).writeFileString(
+            (yield* Path.Path).join(home, "providers.json"),
+            JSON.stringify({
+              providers: [provider],
+              models: [
+                {
+                  ...model,
+                  capabilities: { supports: { vision: true, reasoning_effort: ["low", "high"] } },
+                },
+              ],
+            }),
+          );
+          // Copilot CLI 1.0.129 leaves `reasoning_effort` out of what it reads back.
+          const read = {
+            providers: [{ provider }],
+            models: [{ ...model, capabilities: { supports: { vision: true } } }],
+          };
+          const client = CopilotClient.prototype;
+          const spies = [
+            vi.spyOn(client, "start").mockResolvedValue(undefined),
+            vi.spyOn(client, "stop").mockResolvedValue(undefined as never),
+            vi
+              .spyOn(client, "rpc", "get")
+              .mockReturnValue({ providers: { config: { read: async () => read } } } as never),
+          ];
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              for (const spy of spies) spy.mockRestore();
+            }),
+          );
+
+          const copilot = yield* (yield* CopilotSdk).open({
+            binaryPath: process.execPath,
+            environment: { COPILOT_HOME: home },
+            cwd: CWD,
+          });
+          const [listed] = copilotProviderModels(
+            yield* Effect.promise(() => copilot.ownModels()),
+            [],
+          );
+          assert.equal(listed?.slug, "azure/gpt-6-luna");
+          const reasoning = listed?.capabilities?.optionDescriptors?.find(
+            ({ id }) => id === "reasoningEffort",
+          );
+          assert.deepEqual(
+            reasoning?.type === "select" ? reasoning.options.map(({ id }) => id) : [],
+            ["low", "high"],
+          );
         }),
       ),
     );
