@@ -3,28 +3,33 @@ import { T, useGT, useMessages } from "gt-react";
 import { useState, type SetStateAction } from "react";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
+import {
+  type CustomModelDraft,
+  definitionFromDraft,
+  type DescriptorPreset,
+  draftFromDefinition,
+  type EditorChoice,
+  type EditorDescriptor,
+  emptyEditorChoice,
+  optionPresets,
+  optionSources,
+  unusedOptionPresets,
+  validateDraft,
+  withChoice,
+  withCopiedOptions,
+  withNewOption,
+  withOption,
+  withOptionPreset,
+  withoutOption,
+} from "@t3tools/client-runtime/custom-model-editor";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 
-import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
-import {
-  DESCRIPTOR_PRESETS_BY_KIND,
-  type CustomModelDraft,
-  type EditorChoice,
-  type EditorDescriptor,
-  choiceFromPreset,
-  definitionFromDraft,
-  descriptorFromPreset,
-  resolveDescriptorPreset,
-  descriptorsFromCapabilities,
-  draftFromDefinition,
-  emptyEditorChoice,
-  emptyEditorDescriptor,
-  validateDraft,
-} from "./customModelEditor.logic";
 
 const CUSTOM_ID_VALUE = "__custom__";
 const START_FROM_NONE = "__none__";
@@ -34,7 +39,8 @@ interface CustomModelEditorProps {
   readonly driverKind: ProviderDriverKind | null;
   readonly entry: CustomModelDefinition;
   readonly builtInModels: ReadonlyArray<ServerProviderModel>;
-  readonly onSave: (next: CustomModelDefinition) => void;
+  /** Settles once the save has landed or failed. */
+  readonly onSave: (next: CustomModelDefinition) => Promise<void>;
   readonly onCancel: () => void;
   readonly onDraftChange: () => void;
 }
@@ -52,101 +58,57 @@ export function CustomModelEditor({
   const m = useMessages();
   const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry));
   const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const updateDraft = (next: SetStateAction<CustomModelDraft>) => {
     onDraftChange();
     setDraft(next);
   };
-  const presets = (driverKind ? (DESCRIPTOR_PRESETS_BY_KIND[driverKind] ?? []) : []).map((preset) =>
-    resolveDescriptorPreset(preset, m),
-  );
-  const startFromCandidates = builtInModels.filter(
-    (model) => (model.capabilities?.optionDescriptors?.length ?? 0) > 0,
-  );
+  const updateOptions = (next: (draft: CustomModelDraft) => CustomModelDraft) => {
+    setError(null);
+    updateDraft(next);
+  };
+  const presets = optionPresets(driverKind, m);
+  const startFromCandidates = optionSources(builtInModels);
   const domId = (suffix: string) => `provider-instance-${instanceId}-custom-model-${suffix}`;
 
-  const updateDescriptor = (key: string, patch: Partial<EditorDescriptor>) => {
-    setError(null);
-    updateDraft((current) => ({
-      ...current,
-      descriptors: current.descriptors.map((descriptor) =>
-        descriptor.key === key ? { ...descriptor, ...patch } : descriptor,
-      ),
-    }));
-  };
-
-  const updateChoice = (descriptorKey: string, choiceKey: string, patch: Partial<EditorChoice>) => {
-    setError(null);
-    updateDraft((current) => ({
-      ...current,
-      descriptors: current.descriptors.map((descriptor) => {
-        if (descriptor.key !== descriptorKey) return descriptor;
-        return {
-          ...descriptor,
-          choices: descriptor.choices.map((choice) => {
-            if (choice.key === choiceKey) return { ...choice, ...patch };
-            return patch.isDefault ? { ...choice, isDefault: false } : choice;
-          }),
-        };
-      }),
-    }));
-  };
-
-  const removeDescriptor = (key: string) => {
-    setError(null);
-    updateDraft((current) => ({
-      ...current,
-      descriptors: current.descriptors.filter((descriptor) => descriptor.key !== key),
-    }));
-  };
-
-  const addDescriptor = (descriptor: EditorDescriptor) => {
-    setError(null);
-    updateDraft((current) => ({ ...current, descriptors: [...current.descriptors, descriptor] }));
-  };
+  const updateDescriptor = (key: string, patch: Partial<EditorDescriptor>) =>
+    updateOptions((current) => withOption(current, key, patch));
+  const updateChoice = (descriptorKey: string, choiceKey: string, patch: Partial<EditorChoice>) =>
+    updateOptions((current) => withChoice(current, descriptorKey, choiceKey, patch));
+  const removeDescriptor = (key: string) => updateOptions((current) => withoutOption(current, key));
+  const addDescriptor = (preset: DescriptorPreset | null) =>
+    updateOptions((current) => withNewOption(current, preset).draft);
 
   const applyPresetId = (descriptor: EditorDescriptor, value: string | null) => {
     if (value === null) return;
-    if (value === CUSTOM_ID_VALUE) {
-      updateDescriptor(descriptor.key, { id: "" });
-      return;
-    }
     const preset = presets.find((candidate) => candidate.id === value);
-    if (!preset) return;
-    updateDescriptor(descriptor.key, {
-      id: preset.id,
-      label: preset.label,
-      type: preset.type,
-      choices: (preset.choices ?? []).map(choiceFromPreset),
-      currentBooleanValue: undefined,
-      description: undefined,
-    });
+    if (preset === undefined && value !== CUSTOM_ID_VALUE) return;
+    updateOptions((current) => withOptionPreset(current, descriptor.key, preset ?? null));
   };
 
   const handleStartFrom = (slug: string | null) => {
     if (slug === null || slug === START_FROM_NONE) return;
     const model = startFromCandidates.find((candidate) => candidate.slug === slug);
-    if (!model) return;
-    setError(null);
-    updateDraft((current) => ({
-      ...current,
-      descriptors: descriptorsFromCapabilities(model.capabilities, driverKind),
-    }));
+    if (model) updateOptions((current) => withCopiedOptions(current, model, driverKind));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (isSaving) return;
     const problem = validateDraft(draft, m);
     if (problem) {
       setError(problem);
       return;
     }
-    onSave(definitionFromDraft(draft));
+    setIsSaving(true);
+    await onSave(definitionFromDraft(draft));
+    setIsSaving(false);
   };
 
   const idSelectValue = (descriptor: EditorDescriptor) =>
     presets.some((preset) => preset.id === descriptor.id) ? descriptor.id : CUSTOM_ID_VALUE;
 
   const renderChoice = (descriptor: EditorDescriptor, choice: EditorChoice) => (
-    <div key={choice.key} className="flex items-center gap-2">
+    <div key={choice.key} className="flex flex-wrap items-center gap-2">
       <Input
         size="compact"
         value={choice.id}
@@ -164,7 +126,7 @@ export function CustomModelEditor({
           updateChoice(descriptor.key, choice.key, { label: event.target.value })
         }
         placeholder={gt({ context: "noun, display name" })`Label`}
-        className="min-w-0 flex-1"
+        className="min-w-24 flex-1"
         aria-label={gt`Choice label`}
       />
       <label className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
@@ -178,18 +140,23 @@ export function CustomModelEditor({
         />
         {gt({ context: "marks the default choice" })`Default`}
       </label>
-      <Button
-        size="icon-micro"
-        variant="ghost-muted"
-        aria-label={gt`Remove choice`}
-        onClick={() =>
-          updateDescriptor(descriptor.key, {
-            choices: descriptor.choices.filter((candidate) => candidate.key !== choice.key),
-          })
+      <SharedTooltipTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt`Remove choice`}
+            onClick={() =>
+              updateDescriptor(descriptor.key, {
+                choices: descriptor.choices.filter((candidate) => candidate.key !== choice.key),
+              })
+            }
+          />
         }
+        label={gt`Remove choice`}
       >
-        <XIcon className="size-3" />
-      </Button>
+        <XIcon />
+      </SharedTooltipTrigger>
     </div>
   );
 
@@ -244,7 +211,7 @@ export function CustomModelEditor({
           value={descriptor.label}
           onChange={(event) => updateDescriptor(descriptor.key, { label: event.target.value })}
           placeholder={gt({ context: "noun, display name" })`Label`}
-          className="min-w-0 flex-1"
+          className="min-w-24 flex-1"
           aria-label={gt`Option label`}
         />
         <Select
@@ -269,30 +236,35 @@ export function CustomModelEditor({
             </SelectItem>
           </SelectPopup>
         </Select>
-        <Button
-          size="icon-micro"
-          variant="ghost-muted"
-          aria-label={gt`Remove option ${{ number: index + 1 }}`}
-          onClick={() => removeDescriptor(descriptor.key)}
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt`Remove option ${{ number: index + 1 }}`}
+              onClick={() => removeDescriptor(descriptor.key)}
+            />
+          }
+          label={gt`Remove option`}
         >
-          <XIcon className="size-3" />
-        </Button>
+          <XIcon />
+        </SharedTooltipTrigger>
       </div>
       {descriptor.type === "select" ? (
-        <div className="flex flex-col gap-1.5 pl-16">
+        <div className="flex flex-col gap-1.5 sm:pl-16">
           {descriptor.choices.map((choice) => renderChoice(descriptor, choice))}
           <Button
             type="button"
             size="xs"
-            variant="ghost-muted"
-            className="-ml-2 self-start"
+            variant="outline"
+            className="self-start"
             onClick={() =>
               updateDescriptor(descriptor.key, {
                 choices: [...descriptor.choices, emptyEditorChoice()],
               })
             }
           >
-            <PlusIcon className="size-3" />
+            <PlusIcon />
             <T>Add choice</T>
           </Button>
         </div>
@@ -313,7 +285,7 @@ export function CustomModelEditor({
         if (event.key !== "Enter" || event.repeat) return;
         if (!(event.target instanceof HTMLInputElement) || event.target.type !== "text") return;
         event.preventDefault();
-        handleSave();
+        void handleSave();
       }}
     >
       <div className="flex flex-col gap-1">
@@ -359,36 +331,26 @@ export function CustomModelEditor({
           ) : null}
         </div>
         {draft.descriptors.length === 0 ? (
-          <p className="text-xs text-muted-foreground/70">
+          <p className="text-xs text-muted-foreground">
             <T>No custom options. The composer uses the provider's default options.</T>
           </p>
         ) : null}
         {draft.descriptors.map(renderDescriptor)}
-        <div className="flex flex-wrap gap-1">
-          {presets
-            .filter(
-              (preset) => !draft.descriptors.some((descriptor) => descriptor.id === preset.id),
-            )
-            .map((preset) => (
-              <Button
-                key={preset.id}
-                type="button"
-                size="xs"
-                variant="ghost-muted"
-                className={cn("-ml-2 first:ml-0")}
-                onClick={() => addDescriptor(descriptorFromPreset(preset))}
-              >
-                <PlusIcon className="size-3" />
-                {preset.label}
-              </Button>
-            ))}
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost-muted"
-            onClick={() => addDescriptor(emptyEditorDescriptor())}
-          >
-            <PlusIcon className="size-3" />
+        <div className="flex flex-wrap gap-2">
+          {unusedOptionPresets(draft, presets).map((preset) => (
+            <Button
+              key={preset.id}
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => addDescriptor(preset)}
+            >
+              <PlusIcon />
+              {preset.label}
+            </Button>
+          ))}
+          <Button type="button" size="xs" variant="outline" onClick={() => addDescriptor(null)}>
+            <PlusIcon />
             <T>Custom option</T>
           </Button>
         </div>
@@ -401,7 +363,8 @@ export function CustomModelEditor({
       ) : null}
 
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={handleSave}>
+        <Button size="sm" disabled={isSaving} onClick={handleSave}>
+          {isSaving ? <Spinner aria-hidden /> : null}
           {gt({ context: "verb" })`Save`}
         </Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>

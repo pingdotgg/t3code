@@ -1,5 +1,4 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type {
   EnvironmentTheme,
   ServerConfig,
@@ -14,7 +13,6 @@ import {
   presentConnectionState,
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
-import { providerUpdateCheckFailed } from "@t3tools/client-runtime/provider-update";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
@@ -31,9 +29,10 @@ import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvir
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 import {
-  reuseProviderUpdateCandidates,
   type ProviderUpdateCandidate,
-} from "../components/ProviderUpdateLaunchNotification.logic";
+  uncheckedProviderNames,
+} from "@t3tools/client-runtime/provider-update-all";
+import { reuseProviderUpdateCandidates } from "../components/ProviderUpdateLaunchNotification.logic";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
@@ -300,17 +299,11 @@ export const providerUpdateCandidatesByEnvironmentAtom = Atom.make((get) => {
 
 // A string per environment, so usage, model and progress pushes do not re-render its readers.
 const environmentUncheckedProvidersAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): string => {
-    const names = (get(serverEnvironment.providersValueAtom(environmentId)) ?? [])
-      .filter(
-        (provider) =>
-          provider.enabled &&
-          provider.versionAdvisory?.canUpdate === true &&
-          providerUpdateCheckFailed(provider.versionAdvisory, provider.compatibilityAdvisory),
-      )
-      .map((provider) => PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver);
-    return Array.from(new Set(names)).join(", ");
-  }).pipe(Atom.withLabel(`web-unchecked-providers:${environmentId}`)),
+  Atom.make((get): string =>
+    uncheckedProviderNames(
+      get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+    ),
+  ).pipe(Atom.withLabel(`web-unchecked-providers:${environmentId}`)),
 );
 
 /** Providers T3 Code could update, by environment, whose latest version it could not look up. */

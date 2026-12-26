@@ -110,16 +110,31 @@ describe("TanStack Source definition", () => {
 
   it("reads repository URLs from page routes with or without an @ owner marker", () => {
     const repoUrl = (url: string) => definition.repositoryUrlFromPage?.(new URL(url)) ?? null;
-    expect(repoUrl("https://source.tanstack.com/TanStack/router/blob/main/README.md")).toBe(
-      "https://source.tanstack.com/TanStack/router",
-    );
-    expect(repoUrl("https://source.tanstack.com/%40TanStack/router/pull/3")).toBe(
-      "https://source.tanstack.com/@TanStack/router",
-    );
+    for (const [pageUrl, expected] of [
+      [
+        "https://source.tanstack.com/TanStack/router/blob/main/README.md",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/%40TanStack/router/pull/3",
+        "https://source.tanstack.com/@TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/@TanStack/router/releases",
+        "https://source.tanstack.com/@TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/commits/main",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+    ] as const) {
+      expect(repoUrl(pageUrl), pageUrl).toBe(expected);
+    }
     for (const pageUrl of [
       "https://source.tanstack.com/TanStack/router/settings",
       "https://source.tanstack.com/@/router/tree/main",
       "https://source.tanstack.com/%41TanStack/router/tree/main",
+      "https://source.tanstack.com/SETTINGS/tokens/releases",
     ]) {
       expect(repoUrl(pageUrl), pageUrl).toBeNull();
     }

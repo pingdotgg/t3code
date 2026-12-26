@@ -22,7 +22,9 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import {
   getProviderUpdateRunToastView,
   type ProviderUpdateRun,
-} from "./ProviderUpdateLaunchNotification.logic";
+  uncheckedProvidersNote,
+  updateProvidersOn,
+} from "@t3tools/client-runtime/provider-update-all";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -99,11 +101,13 @@ export function useProviderUpdates() {
     (environment) =>
       environment.connection.phase === "connected" && manageableIds.has(environment.environmentId),
   );
-  /** Machines whose version lookup failed, so they may be missing from `machines`. */
-  const unchecked = reachable.flatMap(({ environmentId, label }) => {
-    const providers = uncheckedByEnvironment.get(environmentId);
-    return providers === undefined ? [] : [`${label} (${providers})`];
-  });
+  const uncheckedNote = uncheckedProvidersNote(
+    reachable.map(({ environmentId, label }) => ({
+      label,
+      names: uncheckedByEnvironment.get(environmentId) ?? "",
+    })),
+    m,
+  );
   const machines = reachable.flatMap((environment) => {
     const candidates = candidatesByEnvironment.get(environment.environmentId) ?? [];
     return candidates.length > 0
@@ -121,25 +125,7 @@ export function useProviderUpdates() {
       runs: readonly ProviderUpdateRun[],
     ) => void;
   } = {}) => {
-    const batches = await Promise.all(
-      machines.map(async ({ environmentId, label, candidates }) => {
-        const runs = await Promise.all(
-          candidates.map(async (candidate): Promise<ProviderUpdateRun> => ({
-            environmentId,
-            machineLabel: label,
-            driver: candidate.driver,
-            instanceId: candidate.instanceId,
-            result: await updateProvider({
-              environmentId,
-              input: { provider: candidate.driver, instanceId: candidate.instanceId },
-            }),
-          })),
-        );
-        onMachineFinished?.(environmentId, runs);
-        return runs;
-      }),
-    );
-    const runs = batches.flat();
+    const runs = await updateProvidersOn(machines, updateProvider, onMachineFinished);
     const view = quiet ? null : getProviderUpdateRunToastView(runs, m);
     if (view) {
       toastManager.add(
@@ -152,7 +138,7 @@ export function useProviderUpdates() {
     return runs;
   };
 
-  return { machines, unchecked, updateAll };
+  return { machines, uncheckedNote, updateAll };
 }
 
 export function ProviderUpdatesAction() {
