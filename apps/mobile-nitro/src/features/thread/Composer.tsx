@@ -213,7 +213,7 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
-import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
+import { PendingUserInputCard } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
@@ -621,14 +621,13 @@ export const Composer = memo(function Composer(props: {
   readonly onFocusChange?: (focused: boolean) => void;
   /** Runs on each edit of the message. */
   readonly onEdit?: () => void;
-  /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
+  /** An existing thread's run: the send-mode menu, approvals a send declines, and active question stop. */
   readonly run?: {
     readonly controls: ThreadRunControls;
     readonly userInput: ThreadPendingUserInput | null;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
-    readonly onResume: () => Promise<void>;
     /** Background work refused a send, whose error says to press Stop. */
     readonly onBackgroundWorkRefusal: () => void;
     /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
@@ -694,7 +693,6 @@ export const Composer = memo(function Composer(props: {
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
-  const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
@@ -1210,18 +1208,13 @@ export const Composer = memo(function Composer(props: {
     },
     m,
   );
-  const empty = !hasContent;
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
-  const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
-  const showResume =
-    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&
       props.onSend === undefined &&
       connected &&
       queuedEdit === null &&
-      !showResume &&
       !(freshSession && local.offersFreshSession),
     selection: picks.selection,
     config: picks.config,
@@ -1567,13 +1560,6 @@ export const Composer = memo(function Composer(props: {
     }
   }, [dictation.sendReady, sendOpen, importsPending, attachments, draftKey]);
 
-  const resume = async () => {
-    if (resuming || props.run === undefined) return;
-    setResuming(true);
-    await props.run.onResume();
-    setResuming(false);
-  };
-
   const placeholder = redirectsApproval
     ? props.run?.approvals[0]?.supportsFeedback
       ? m(msg("Send feedback to decline this request"))
@@ -1830,26 +1816,6 @@ export const Composer = memo(function Composer(props: {
           busy={dictation.sendQueued}
           onSend={sendDictation}
         />
-      ) : showStop ? (
-        <RoundButton
-          icon="stop.fill"
-          title={m(msg("Stop agent"))}
-          onPress={onStop}
-          enabled={canOperate}
-          filled
-          large={usesLargeControls}
-          tone="danger"
-          menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
-        />
-      ) : showResume ? (
-        <RoundButton
-          icon="play"
-          title={m(msg("Resume thread"))}
-          onPress={() => void resume()}
-          filled
-          large={usesLargeControls}
-          enabled={!resuming}
-        />
       ) : (
         <SendButton
           presentation={presentation}
@@ -1933,7 +1899,7 @@ export const Composer = memo(function Composer(props: {
           request={props.run.userInput}
           canOperate={canOperate}
           onStop={onStop}
-          composerShowsStop={showStop}
+          composerShowsStop={false}
         />
       ) : null}
       {queuedEdit === null ? null : (
