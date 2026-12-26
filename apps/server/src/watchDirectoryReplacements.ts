@@ -96,13 +96,13 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
       // Windows reports changes to the folder for writes inside it. Collapse bursts while
       // a slow stat is in flight, but never lose a notification with no filename.
       const changes = yield* Queue.sliding<void, PlatformError.PlatformError | Cause.Done>(1);
-      let unknown = false;
+      let unnamed = false;
       yield* Effect.acquireRelease(
         Effect.try({
           try: () => {
             const watcher = backend.watch(directory, (_, filename) => {
               if (filename !== null && filename !== name) return;
-              if (filename === null) unknown = true;
+              if (filename === null) unnamed = true;
               Queue.offerUnsafe(changes, undefined);
             });
             watcher.on("error", (error) =>
@@ -120,8 +120,8 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
       return Stream.fromQueue(changes).pipe(
         Stream.filterEffect(() =>
           Effect.gen(function* () {
-            const force = unknown;
-            unknown = false;
+            const force = unnamed;
+            unnamed = false;
             const current = yield* backend.statIdentity(path);
             const replaced = current !== watched;
             watched = current;

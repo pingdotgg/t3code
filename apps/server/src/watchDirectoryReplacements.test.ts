@@ -178,7 +178,7 @@ it.effect.each([
     } else {
       yield* fs.chmod(entry, 0o700);
     }
-    const listener = listeners.get(path.dirname(entry));
+    const listener = listeners.get(root);
     assert.isDefined(listener);
     listener("rename", "codex-home");
     yield* Queue.take(checks);
