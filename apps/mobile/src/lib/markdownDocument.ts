@@ -709,7 +709,11 @@ function markdownWithWindowsPathDestinations(markdown: string): string {
     const angled = source[start - 1] === "<";
     // micromark ends `C:\app\(group)\a.ts` at the `)` after `group`, where web keeps the path.
     const grouped = angled ? null : bareMarkdownLinkDestinationEnd(source, start);
-    const end = Math.max(token.end.offset, grouped ?? 0);
+    // Text that ends inside the group, as a streaming reply does, keeps the link's own `)`.
+    const end =
+      grouped !== null && grouped < source.length
+        ? Math.max(token.end.offset, grouped)
+        : token.end.offset;
     const authored = source.slice(start, end);
     if (!isWindowsAbsolutePath(authored) || !authored.includes("\\") || /[<>]/.test(authored))
       return;

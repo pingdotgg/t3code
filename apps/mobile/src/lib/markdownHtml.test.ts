@@ -298,6 +298,13 @@ describe("Windows paths in native Markdown", () => {
       htmlAmpLeaf,
       htmlLeadingNewlineAmp,
     ]);
+    // A streaming reply can stop right after the group, before the rest of the path.
+    expect(
+      markdownForNativeRendering(
+        String.raw`[page](C:\app\(group)`,
+        ENRICHED_INLINE_FILE_LINK_REGEX,
+      ),
+    ).toBe(String.raw`[page](<C:\\app\\(group>)`);
   });
 });
 
