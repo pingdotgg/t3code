@@ -143,6 +143,7 @@ function transition(
 export interface LaunchSlot {
   readonly release: Effect.Effect<unknown>;
   readonly capacity: number;
+  readonly reportQuotaWait?: (resetAt: string) => Effect.Effect<void>;
   readonly setResendWaiting?: (waiting: boolean) => Effect.Effect<void, EffectOutboxError>;
 }
 
@@ -157,6 +158,7 @@ interface Job {
   readonly arrival: number;
   parentTurn: number;
   grantOrder?: number;
+  reportedReset?: number;
   ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
@@ -312,19 +314,18 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
-  return (
-    model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
-  );
+function modelReset({ modelResets }: Account, model: string | undefined) {
+  if (!model || !modelResets.size) return 0;
+  let reset = modelResets.get(model)?.reset ?? 0;
+  for (const hold of modelResets.values()) {
+    const window = hold.model;
+    if (
+      typeof window === "object" &&
+      (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))
+    )
+      reset = Math.max(reset, hold.reset);
+  }
+  return reset;
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -333,7 +334,7 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelBlocked(account, job.model)) continue;
+    if (modelReset(account, job.model)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -679,6 +680,23 @@ const make = Effect.gen(function* () {
         }
       }
       const blockedUntil = quotaDeadline(account.quota);
+      if (blockedUntil > now || account.modelResets.size) {
+        for (const job of pending) {
+          const reset = Math.max(account.quota?.reset ?? 0, modelReset(account, job.model));
+          if (reset <= now || job.reportedReset === reset) continue;
+          const resetAt = DateTime.formatIso(DateTime.makeUnsafe(reset));
+          if (!job.reportedReset) {
+            yield* Effect.logInfo("Delegated launch waiting for usage limit reset", {
+              attemptId: job.attemptId,
+              instanceId: job.instanceId,
+              model: job.model,
+              resetAt,
+            });
+          }
+          job.reportedReset = reset;
+          if (job.slot.reportQuotaWait) yield* Effect.forkChild(job.slot.reportQuotaWait(resetAt));
+        }
+      }
       if (blockedUntil > now) {
         deadline = Math.min(deadline, blockedUntil);
         continue;
@@ -762,7 +780,7 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
+            if (pool && (quotaDeadline(pool.quota) > now || modelReset(pool, model)))
               blocked.push([instanceId, model]);
           }
       }
@@ -832,7 +850,7 @@ const make = Effect.gen(function* () {
             !launch ||
             launch.phase === "stale" ||
             account.quota?.reset ||
-            modelBlocked(account, model)
+            modelReset(account, model)
           )
             return false;
           if (launch.phase === "starting") return true;
@@ -877,25 +895,30 @@ const make = Effect.gen(function* () {
     observe: Effect.fn("DelegateLaunches.observe")(function* (instanceId, item, context) {
       const timing = retryAt(item, context?.rateLimited === true, context?.timedRetries);
       if (!timing) return;
-      const modelCooldown = context?.modelCooldown;
       const { at, until } = timing;
+      const now = yield* Clock.currentTimeMillis;
+      const restoring = "resetAt" in item;
+      const model = restoring ? item.model : context?.model;
+      // Jcode handles account failover itself. Its merged usage windows cannot verify an opaque route.
+      const jcodeRoute = model?.startsWith("jcode-route:");
+      if (jcodeRoute && (restoring || timing.reset || context?.modelCooldown)) return;
+      const modelCooldown = context?.modelCooldown;
       const reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
         : timing.reset;
-      const now = yield* Clock.currentTimeMillis;
-      const restoring = "resetAt" in item;
       const instance = restoring ? yield* instances.getInstance(instanceId) : undefined;
       // Claude can report a known account limit alongside an undated model limit.
       if (restoring && !item.resetAt && instance?.driverKind !== "claudeAgent") return;
       const checkQuota =
-        restoring ||
-        reset > now ||
-        modelCooldown?.accountResetAt === null ||
-        (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
+        !jcodeRoute &&
+        (restoring ||
+          reset > now ||
+          modelCooldown?.accountResetAt === null ||
+          (!modelCooldown && "failure" in item && item.failure.class === "usage_limit"));
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
-      const key = launchKey(source.key, restoring ? item.model : context?.model);
+      const key = launchKey(source.key, model);
       const current = latest.get(key);
       const account = accountFor(key);
       for (const report of current ?? []) updateLogin(account, report);

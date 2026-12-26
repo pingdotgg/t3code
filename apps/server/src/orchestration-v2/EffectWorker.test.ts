@@ -3,14 +3,17 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
+import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -20,13 +23,17 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -185,6 +192,156 @@ it.effect(
       ),
     ),
 );
+
+it.effect.each([
+  { name: "live", restored: false, models: ["jcode-route:a", "jcode-route:b"], shared: false },
+  {
+    name: "after a restart",
+    restored: true,
+    models: ["jcode-route:a", "jcode-route:b"],
+    shared: false,
+  },
+  { name: "of another ACP agent", restored: false, models: ["a", "b"], shared: true },
+])("quota waits skip jcode routes ($name)", ({ restored, models, shared }) => {
+  const instance = ProviderInstanceId.make("acp");
+  const driver = ProviderDriverKind.make("acpRegistry");
+  // The merged windows name accounts, never the account a route bills.
+  const snapshot = (checkedAt: number, resetsAt: number): ServerProvider => ({
+    instanceId: instance,
+    driver,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: DateTime.formatIso(DateTime.makeUnsafe(checkedAt)),
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: makeUsageLimits({
+      checkedAt: DateTime.formatIso(DateTime.makeUnsafe(checkedAt)),
+      windows: [
+        {
+          id: "anthropic:one:primary",
+          kind: "session",
+          label: "one Session",
+          usedPercent: 100,
+          resetsAt: DateTime.formatIso(DateTime.makeUnsafe(resetsAt)),
+        },
+        { id: "anthropic:two:primary", kind: "session", label: "two Session", usedPercent: 1 },
+      ],
+    }),
+  });
+  return Effect.gen(function* () {
+    const snapshots = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+    const registry = Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+        ProviderRegistry.ProviderRegistry.of({
+          ...base,
+          streamChanges: Stream.fromQueue(snapshots),
+        }),
+      ),
+    ).pipe(Layer.provide(ProviderRegistryMock.layer([snapshot(1_000, 60_000)])));
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const [limitedRoute, otherRoute] = models as [string, string];
+      const updatedAt = yield* DateTime.now;
+      const failure = {
+        id: TurnItemId.make("limited"),
+        providerThreadId,
+        startedAt: updatedAt,
+        updatedAt,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: "usage_limit",
+          message: "limit",
+          retryable: true,
+          resetAt: DateTime.formatIso(DateTime.makeUnsafe(60_000)),
+        },
+      } as const;
+      yield* TestClock.adjust(1_000);
+      yield* restored
+        ? launches.observe(instance, {
+            resetAt: failure.failure.resetAt,
+            model: limitedRoute,
+            updatedAt,
+          })
+        : launches.observe(instance, failure, {
+            timedRetries: new Map(),
+            model: limitedRoute,
+          });
+      const started: string[] = [];
+      const waits: string[] = [];
+      const start = (id: string, model: string) =>
+        launches
+          .acquire(
+            instance,
+            threadId,
+            RunAttemptId.make(id),
+            {
+              capacity: 2,
+              release: Effect.void,
+              reportQuotaWait: (resetAt) =>
+                Effect.sync(() => {
+                  waits.push(id + " " + resetAt);
+                }),
+            },
+            model,
+          )
+          .pipe(
+            Effect.flatMap(({ valid }) => valid),
+            Effect.tap((valid) => Effect.sync(() => valid && started.push(id))),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+      const limited = yield* start("limited", limitedRoute);
+      const other = yield* start("other", otherRoute);
+      if (!shared) {
+        yield* Fiber.join(limited);
+        yield* Fiber.join(other);
+        assert.deepEqual(started, ["limited", "other"]);
+        assert.deepEqual(waits, []);
+        started.length = 0;
+        // The exhausted account's window moves on; neither route inherits it.
+        yield* Queue.offer(snapshots, [snapshot(2_000, 120_000)]);
+        yield* TestClock.adjust(1_000);
+        yield* Fiber.join(yield* start("after-refresh", otherRoute));
+        assert.deepEqual(started, ["after-refresh"]);
+        // An undated limit has no deadline to borrow from another account either.
+        const { resetAt: _resetAt, ...undated } = failure.failure;
+        yield* launches.observe(
+          instance,
+          { ...failure, updatedAt: yield* DateTime.now, failure: undated },
+          { timedRetries: new Map(), model: otherRoute },
+        );
+        yield* Queue.offer(snapshots, [snapshot(3_000, 120_000)]);
+        yield* start("shared-pressure", "jcode-route:c");
+        yield* TestClock.adjust(1_999);
+        assert.deepEqual(started, ["after-refresh"]);
+        yield* TestClock.adjust(1);
+        assert.deepEqual(started, ["after-refresh", "shared-pressure"]);
+        return;
+      }
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      yield* TestClock.adjust(59_999 - now);
+      assert.deepEqual(started, []);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(waits, [
+        "limited " + failure.failure.resetAt,
+        "other " + failure.failure.resetAt,
+      ]);
+      assert.strictEqual(started[0], "limited");
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, registry)),
+        ),
+      ),
+    );
+  });
+});
 
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";

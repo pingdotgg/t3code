@@ -3695,11 +3695,56 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
+              const { threadId, id: runId, activeAttemptId } = run;
+              const reportQuotaWait = Effect.fn("ProviderTurnStartService.reportQuotaWait")(
+                function* (resetAt: string) {
+                  const now = yield* DateTime.now;
+                  yield* eventSink.writeIfRunCurrent({
+                    threadId,
+                    runId,
+                    activeAttemptId,
+                    expectedStatus: "starting",
+                    events: [
+                      {
+                        id: yield* idAllocator.allocate.event({ threadId }),
+                        type: "turn-item.updated",
+                        threadId,
+                        runId,
+                        occurredAt: now,
+                        payload: {
+                          id: idAllocator.derive.runSignalTurnItem({
+                            runId,
+                            signal: "usage-limit-wait",
+                          }),
+                          threadId,
+                          runId,
+                          nodeId: run.rootNodeId,
+                          providerThreadId: run.providerThreadId,
+                          providerTurnId: null,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: 0,
+                          status: "completed",
+                          title: "Waiting for usage limit reset",
+                          startedAt: now,
+                          completedAt: now,
+                          updatedAt: now,
+                          type: "system_notice",
+                          message: `Waiting for the usage limit to reset at ${resetAt}.`,
+                        },
+                      },
+                    ],
+                  });
+                },
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not record delegate quota wait", { cause }),
+                ),
+              );
               admission = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
                 run.activeAttemptId,
-                input.launchSlot,
+                { ...input.launchSlot, reportQuotaWait },
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
               );
