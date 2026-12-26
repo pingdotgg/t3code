@@ -1925,13 +1925,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
 
       const cancelPendingPrompts = Effect.fn("PiAdapter.cancelPendingPrompts")(function* (
         resolvedAt: DateTime.Utc,
+        providerTurnId?: OrchestrationV2ProviderTurn["id"],
       ) {
-        const pending = Array.from(pendingPrompts.values());
-        pendingPrompts.clear();
         customAnswerFollowUps.clear();
-        yield* Effect.forEach(pending, (prompt) => cancelPrompt(prompt, resolvedAt), {
-          discard: true,
-        });
+        for (const [id, prompt] of pendingPrompts) {
+          if (
+            providerTurnId !== undefined &&
+            prompt.runtimeRequest.providerTurnId !== providerTurnId
+          )
+            continue;
+          pendingPrompts.delete(id);
+          yield* cancelPrompt(prompt, resolvedAt);
+        }
       });
 
       const emitSystemNotice = Effect.fnUntraced(function* (
@@ -2303,7 +2308,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             turn.activeProviderRetry = null;
           }
         }
-        yield* cancelPendingPrompts(completedAt);
+        yield* cancelPendingPrompts(completedAt, closed ? undefined : turn.providerTurn.id);
         // Stop or process exit drops Pi's queue, so an unread steer was lost; otherwise Pi read it before settling.
         for (const messageId of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(
