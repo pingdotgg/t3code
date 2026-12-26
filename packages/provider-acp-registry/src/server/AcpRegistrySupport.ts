@@ -391,10 +391,17 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
           .exists(receipt.value.executablePath)
           .pipe(Effect.orElseSucceed(() => false)))
       ) {
-        directories.push(receipt.value.binDirectory);
         if (receipt.value.distribution === "npx") {
+          const root =
+            input.platform === "win32"
+              ? receipt.value.binDirectory
+              : path.dirname(receipt.value.binDirectory);
+          if (yield* fileSystem.exists(`${root}.lock`).pipe(Effect.orElseSucceed(() => true))) {
+            continue;
+          }
           terminalNpmBinDirectories.add(receipt.value.binDirectory);
         }
+        directories.push(receipt.value.binDirectory);
       }
     }
 
@@ -1565,6 +1572,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     );
   };
 
+  const npmInstallInUse = (root: string) =>
+    npmLeases.has(root) ||
+    terminalNpmBinDirectories.has(root) ||
+    terminalNpmBinDirectories.has(path.join(root, "bin"));
+
   const readNpmReceiptVersions = Effect.gen(function* () {
     const versions = new Map<string, Set<string>>();
     for (const receiptFile of yield* fileSystem.readDirectory(packageReceiptsDirectory)) {
@@ -1596,12 +1608,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     for (const version of versions) {
       const versionRoot = path.join(agentRoot, version);
       const npmRoot = path.join(versionRoot, "npm");
-      if (
-        keptVersions.has(version) ||
-        npmLeases.has(npmRoot) ||
-        terminalNpmBinDirectories.has(npmRoot) ||
-        terminalNpmBinDirectories.has(path.join(npmRoot, "bin"))
-      ) {
+      if (keptVersions.has(version) || npmInstallInUse(npmRoot)) {
         continue;
       }
       yield* fileSystem.remove(npmRoot, { recursive: true, force: true }).pipe(
@@ -1670,10 +1677,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const packageRoot = packageInstallRoot(agent, "npx");
     if ((npmRepairCounts.get(packageRoot) ?? 0) !== previousRepairs) return;
     // npm replaces the package's files even at the same version, which could break a running agent.
-    if (npmLeases.has(packageRoot) || (yield* isToolsDirShared)) {
+    yield* acquireNpmLock(packageRoot);
+    if ((yield* isToolsDirShared) || npmInstallInUse(packageRoot)) {
       return yield* new AcpRegistryError({
         reason: "install_failed",
-        detail: `Did not reinstall ACP Registry agent ${agent.id} because a session or another T3 Code server may be using it.`,
+        detail: `Did not reinstall ACP Registry agent ${agent.id} because a session, terminal or another T3 Code server may be using it.`,
       });
     }
     yield* installNpmPackage(agent, packageSpec, managerPath, environment, ["--include=optional"]);
@@ -1694,9 +1702,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         detail: `ACP Registry agent ${agent.id} requires '${managerName}', but it is not available on this environment's PATH.`,
       });
     }
-    const receipt = yield* readPackageReceipt(agent, distribution, packageSpec, managerPath);
-    if (Option.isSome(receipt) && distribution === "npx") return receipt.value;
-
     const packageRoot = packageInstallRoot(agent, distribution);
     yield* fileSystem.makeDirectory(packageRoot, { recursive: true }).pipe(
       Effect.mapError(
@@ -1708,6 +1713,9 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           }),
       ),
     );
+    if (distribution === "npx") yield* acquireNpmLock(packageRoot);
+    const receipt = yield* readPackageReceipt(agent, distribution, packageSpec, managerPath);
+    if (Option.isSome(receipt) && distribution === "npx") return receipt.value;
     const packageEnvironment =
       distribution === "npx"
         ? npmPackageEnvironment(agent, environment)
@@ -1791,6 +1799,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
 
   const acquireInstallLock = Effect.fn("AcpRegistryCatalog.acquireInstallLock")(function* (
     lockPath: string,
+    staleMs = INSTALL_LOCK_STALE_MS,
   ) {
     for (let attempt = 0; attempt < INSTALL_LOCK_RETRY_COUNT; attempt += 1) {
       const acquired = yield* Effect.acquireRelease(
@@ -1807,7 +1816,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       const now = yield* Clock.currentTimeMillis;
       const lockInfo = yield* fileSystem.stat(lockPath).pipe(Effect.option);
       const mtime = Option.flatMap(lockInfo, (info) => info.mtime);
-      if (Option.isSome(mtime) && now - mtime.value.getTime() > INSTALL_LOCK_STALE_MS) {
+      if (Option.isSome(mtime) && now - mtime.value.getTime() > staleMs) {
         yield* fileSystem.remove(lockPath, { force: true });
         continue;
       }
@@ -1818,6 +1827,23 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       detail: `Timed out waiting for ACP Registry install lock ${lockPath}.`,
     });
   });
+
+  // npm can run longer than the binary lock's stale window, with discovery calls on either side.
+  const acquireNpmLock = (root: string) =>
+    acquireInstallLock(
+      `${root}.lock`,
+      Duration.toMillis(PACKAGE_INSTALL_TIMEOUT) + INSTALL_LOCK_STALE_MS,
+    ).pipe(
+      Effect.mapError((cause) =>
+        isAcpRegistryError(cause)
+          ? cause
+          : new AcpRegistryError({
+              reason: "install_failed",
+              detail: "Could not acquire the managed npm install lock.",
+              cause,
+            }),
+      ),
+    );
 
   const assertExecutableInRoot = Effect.fn("AcpRegistryCatalog.assertExecutableInRoot")(function* (
     root: string,
@@ -2171,7 +2197,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         );
       } else {
         yield* withInstallPermit(agent.id)(
-          ensureGlobalPackage(agent, distribution.kind, distribution.packageName!, hostEnvironment),
+          ensureGlobalPackage(
+            agent,
+            distribution.kind,
+            distribution.packageName!,
+            hostEnvironment,
+          ).pipe(Effect.scoped),
         );
       }
       return {
@@ -2365,6 +2396,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           distribution.packageName!,
           effectiveEnvironment,
         ).pipe(
+          Effect.scoped,
           Effect.tap(
             Effect.fnUntraced(function* (receipt) {
               if (distribution.kind !== "npx") return;
@@ -2383,7 +2415,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
                       receipt.managerPath,
                       effectiveEnvironment,
                       previousRepairs,
-                    ).pipe(Effect.andThen(leaseNpmInstall(agent)), Scope.provide(scope)),
+                    ).pipe(
+                      Effect.scoped,
+                      Effect.andThen(leaseNpmInstall(agent)),
+                      Scope.provide(scope),
+                    ),
                   ),
                 ),
               );

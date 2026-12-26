@@ -449,7 +449,16 @@ describe("AcpRegistrySupport", () => {
       }).pipe(Effect.provideService(HostProcess.Environment, toolchain.environment));
 
       const first = yield* resolver.resolve(settings(), "/workspace", toolchain.environment);
-      const second = yield* resolver.resolve(settings(), "/workspace", toolchain.environment);
+      const lock = `${cacheDir}/tools/example-agent/1.2.3/npm.lock`;
+      yield* fileSystem.writeFileString(lock, "");
+      const waiting = yield* resolver
+        .resolve(settings(), "/workspace", toolchain.environment)
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* fileSystem.remove(lock);
+      yield* TestClock.adjust("1 second");
+      const second = yield* Fiber.join(waiting);
 
       expect(first.spawn).toMatchObject({
         command: toolchain.executablePath,

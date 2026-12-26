@@ -524,7 +524,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
-    const launchFailedRef = yield* Ref.make(false);
+    const launchExitCode = yield* Ref.make<number | undefined>(undefined);
     const openSession = Effect.gen(function* () {
       const spawn = yield* isolateDeepSeekProbeHistory(
         input.settings.commandPath,
@@ -641,14 +641,15 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           yield* Ref.get(authMethodsRef),
           yield* Ref.get(authActionRef),
         );
-        yield* Ref.set(
-          launchFailedRef,
+        if (
           failure.reason === "probe_failed" &&
-            error._tag === "AcpProcessExitedError" &&
-            error.code !== undefined &&
-            error.code !== 0 &&
-            !(yield* Ref.get(initializedRef)),
-        );
+          error._tag === "AcpProcessExitedError" &&
+          error.code !== undefined &&
+          error.code !== 0 &&
+          !(yield* Ref.get(initializedRef))
+        ) {
+          yield* Ref.set(launchExitCode, error.code);
+        }
         return yield* failure;
       }
       const started = startResult.success;
@@ -706,25 +707,41 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     );
     return yield* Effect.gen(function* () {
       const session = yield* openSession.pipe(
-        Effect.catch((error) =>
-          Effect.gen(function* () {
+        Effect.catchTags({
+          AcpRegistryOperationError: Effect.fnUntraced(function* (error) {
             const { repairInstall } = resolved;
-            if (repairInstall === undefined || !(yield* Ref.get(launchFailedRef))) {
+            const exitCode = yield* Ref.get(launchExitCode);
+            if (repairInstall === undefined || exitCode === undefined) {
               return yield* error;
             }
             yield* Effect.logWarning("Reinstalling an ACP Registry agent that failed to start.", {
               agentId: input.settings.agentId,
-              cause: error,
+              reason: error.reason,
+              exitCode,
             });
             yield* repairInstall.pipe(
               Effect.tapError((cause) =>
-                Effect.logWarning("Could not reinstall the ACP Registry agent.", { cause }),
+                Effect.logWarning("Could not reinstall the ACP Registry agent.", {
+                  agentId: input.settings.agentId,
+                  reason: cause.reason,
+                  exitCode,
+                }),
               ),
-              Effect.mapError(() => error),
+              Effect.mapError(
+                (repairError) =>
+                  new AcpRegistryOperationError({
+                    ...error,
+                    message: error.message,
+                    cause: new AggregateError(
+                      [error, repairError],
+                      "ACP startup and repair failed",
+                    ),
+                  }),
+              ),
             );
             return yield* openSession;
           }),
-        ),
+        }),
       );
       const result = {
         probe: acpRegistryProbeResult(

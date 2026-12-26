@@ -72,6 +72,7 @@ case "$1" in
   install)
     echo "$*" >> "$FAKE_NPM_LOG"
     case "$*" in *--include=optional*)
+      test -f "$prefix.lock" || exit 2
       if [ -n "$FAKE_NPM_FIRST_REPAIR_EXIT" ] && [ ! -f "$FAKE_NPM_LOG.repaired" ]; then
         touch "$FAKE_NPM_LOG.repaired"
         exit "$FAKE_NPM_FIRST_REPAIR_EXIT"
@@ -95,7 +96,7 @@ esac
 const npmRepairCases: ReadonlyArray<{
   readonly name: string;
   readonly error: string;
-  readonly inUse: boolean;
+  readonly inUse: boolean | "terminal";
   readonly firstRepairExit?: 0 | 1;
   /** One entry per consecutive probe. */
   readonly outcomes: ReadonlyArray<string>;
@@ -129,6 +130,13 @@ const npmRepairCases: ReadonlyArray<{
     error: "",
     inUse: true,
     outcomes: ["probe_failed", "probe_failed"],
+    repairs: 0,
+  },
+  {
+    name: "does not reinstall an npm agent exposed to a terminal",
+    error: "",
+    inUse: "terminal",
+    outcomes: ["probe_failed"],
     repairs: 0,
   },
   {
@@ -483,53 +491,72 @@ describe("ACP Registry probe", () => {
       }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
-  it.live.each(npmRepairCases)("$name", ({ error, inUse, firstRepairExit, outcomes, repairs }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-npm-repair-" });
-      const npmLogPath = NodePath.join(directory, "npm.log");
-      yield* fs.writeFileString(NodePath.join(directory, "npm"), fakeNpm);
-      yield* fs.chmod(NodePath.join(directory, "npm"), 0o755);
-      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
-        cacheDir: directory,
-        toolsDir: NodePath.join(directory, "tools"),
-        isToolsDirShared: Effect.succeed(false),
-      }).pipe(
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(npmAgentRegistry))),
+  // The fake npm and its generated launcher both require a POSIX shell.
+  describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("managed npm repair", () => {
+    it.live.each(npmRepairCases)("$name", ({ error, inUse, firstRepairExit, outcomes, repairs }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-npm-repair-" });
+        const npmLogPath = NodePath.join(directory, "npm.log");
+        yield* fs.writeFileString(NodePath.join(directory, "npm"), fakeNpm);
+        yield* fs.chmod(NodePath.join(directory, "npm"), 0o755);
+        const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir: directory,
+          toolsDir: NodePath.join(directory, "tools"),
+          isToolsDirShared: Effect.succeed(false),
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(npmAgentRegistry))),
+            ),
           ),
-        ),
-      );
-      const settings = decodeSettings({ agentId: "example-agent" });
-      const hostEnvironment = yield* HostProcess.Environment;
-      const environment = {
-        ...hostEnvironment,
-        PATH: `${directory}:${hostEnvironment.PATH}`,
-        FAKE_NPM_LOG: npmLogPath,
-        FAKE_NPM_FIRST_REPAIR_EXIT: `${firstRepairExit ?? ""}`,
-        FAKE_AGENT_NODE: process.execPath,
-        FAKE_AGENT_SCRIPT: mockAgentPath,
-        FAKE_AGENT_ERROR: error,
-      };
-      if (inUse) yield* catalog.resolve(settings, directory, environment);
-      const probe = probeAcpRegistryConfiguration({
-        instanceId,
-        settings,
-        cwd: directory,
-        environment,
-      }).pipe(
-        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
-        Effect.match({ onFailure: (failure) => failure.reason, onSuccess: () => "ready" as const }),
-      );
+        );
+        const settings = decodeSettings({ agentId: "example-agent" });
+        const hostEnvironment = yield* HostProcess.Environment;
+        const environment = {
+          ...hostEnvironment,
+          PATH: `${directory}${NodePath.delimiter}${hostEnvironment.PATH}`,
+          FAKE_NPM_LOG: npmLogPath,
+          FAKE_NPM_FIRST_REPAIR_EXIT: `${firstRepairExit ?? ""}`,
+          FAKE_AGENT_NODE: process.execPath,
+          FAKE_AGENT_SCRIPT: mockAgentPath,
+          FAKE_AGENT_ERROR: error,
+        };
+        if (inUse === "terminal") {
+          yield* Effect.scoped(catalog.resolve(settings, directory, environment));
+          const directories = yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+            cacheDir: directory,
+            toolsDir: NodePath.join(directory, "tools"),
+            platform: yield* HostProcess.Platform,
+            architecture: yield* HostProcess.Architecture,
+          });
+          expect(directories).toContain(
+            NodePath.join(directory, "tools", "example-agent", "1.2.3", "npm", "bin"),
+          );
+        } else if (inUse) yield* catalog.resolve(settings, directory, environment);
+        const probe = probeAcpRegistryConfiguration({
+          instanceId,
+          settings,
+          cwd: directory,
+          environment,
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+          Effect.match({
+            onFailure: (failure) => failure.reason,
+            onSuccess: () => "ready" as const,
+          }),
+        );
 
-      expect(yield* Effect.forEach(outcomes, () => probe)).toEqual(outcomes);
-      const installs = (yield* fs.readFileString(npmLogPath)).trim().split("\n");
-      expect(installs).toHaveLength(1 + repairs);
-      expect(installs.filter((args) => args.includes("--include=optional"))).toHaveLength(repairs);
-    }).pipe(Effect.scoped, Effect.provide(layerNpmAgentHost)),
-  );
+        expect(yield* Effect.forEach(outcomes, () => probe)).toEqual(outcomes);
+        const installs = (yield* fs.readFileString(npmLogPath)).trim().split("\n");
+        expect(installs).toHaveLength(1 + repairs);
+        expect(installs.filter((args) => args.includes("--include=optional"))).toHaveLength(
+          repairs,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerNpmAgentHost)),
+    );
+  });
 
   it.live.each([
     { model: "default", writes: 0 },
