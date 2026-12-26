@@ -821,10 +821,10 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d112698b02fd35
+index 0000000000000000000000000000000000000000..95c6300f0a156db332598d4a3e5571d971fe52ca
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,417 @@
 +package com.margelo.nitro.navigation
 +
 +import android.content.Context
@@ -873,9 +873,16 @@ index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d11269
 +  private val listeners = CopyOnWriteArraySet<() -> Unit>()
 +  private val splitListeners = CopyOnWriteArraySet<() -> Unit>()
 +
++  val tabBarHidden: Boolean
++    get() = tabBarHiddenByApp && !tabBarReturning
++
 +  @Volatile
-+  var tabBarHidden: Boolean = false
-+    private set
++  private var tabBarHiddenByApp: Boolean = false
++
++  /** A swipe back to a tab's root is finishing, and the app has not heard of the pop yet. */
++  @Volatile
++  private var tabBarReturning: Boolean = false
++  private val endTabBarReturn = Runnable { cancelTabBarReturn() }
 +
 +  @Volatile
 +  var hasConnections: Boolean = true
@@ -1042,8 +1049,28 @@ index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d11269
 +  }
 +
 +  fun setTabBarHidden(hidden: Boolean) {
-+    if (tabBarHidden == hidden) return
-+    tabBarHidden = hidden
++    if (tabBarHiddenByApp == hidden) return
++    tabBarHiddenByApp = hidden
++    tabBarReturning = false
++    notifyAllListeners()
++  }
++
++  /**
++   * Brings the tab bar back with the screen a swipe reveals, ahead of the app's own update after the
++   * pop. The app can refuse that pop and then sends no update, so this lapses by itself.
++   */
++  internal fun returnTabBar() {
++    if (!tabBarHiddenByApp) return
++    mainHandler.removeCallbacks(endTabBarReturn)
++    mainHandler.postDelayed(endTabBarReturn, TAB_BAR_RETURN_TIMEOUT_MS)
++    if (tabBarReturning) return
++    tabBarReturning = true
++    notifyAllListeners()
++  }
++
++  internal fun cancelTabBarReturn() {
++    if (!tabBarReturning) return
++    tabBarReturning = false
 +    notifyAllListeners()
 +  }
 +
@@ -1128,6 +1155,7 @@ index 0000000000000000000000000000000000000000..fb2f48b4b0fbce4379b35fe084d11269
 +    mainHandler.post { reportSidebarFooter(0) }
 +  }
 +
++  private const val TAB_BAR_RETURN_TIMEOUT_MS = 1000L
 +  private const val PREFERENCES = "nitro_ui_navigation"
 +  private const val SIDEBAR_WIDTH_KEY = "split_sidebar_width_dp"
 +
@@ -2548,7 +2576,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..87157d1cc0d2effbb6b7bbba46162f32
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
-index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c8fe433d0 100644
+index 2416276c830cd3ce814298512e18e1af3bb6133f..cabf33ccd939de4940c09ffcb493fdeb7dbbdc3b 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
 @@ -1,6 +1,8 @@
@@ -2663,7 +2691,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
            clearBackGesture()
            return
          }
-@@ -114,7 +169,7 @@ private constructor(
+@@ -114,9 +169,10 @@ private constructor(
              return
            }
            val preview = gesture.preview
@@ -2671,8 +2699,11 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
 +          if (preview != null && preview.hasProgressed && handler == null) {
              gesture.phase = BackGesturePhase.COMMITTING
              updateBackEnabled(cards())
++            if (gesture.revealsTabRoot()) AndroidNavigationChrome.returnTabBar()
              preview.commit { finishBackGesture(gesture) }
-@@ -135,23 +190,44 @@ private constructor(
+             return
+           }
+@@ -135,29 +191,63 @@ private constructor(
      outgoing: HybridNavigationScreen,
      incoming: HybridNavigationScreen?,
      backEvent: BackEventCompat,
@@ -2701,15 +2732,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
 +        swipeEdge = swipeEdge,
 +      )
 +      return preview to target
-     }
--    val transition = outgoing.androidBackTransition ?: return null
--    val outgoingView = outgoing.fragment.view as? NavigationStackScreenView ?: return null
--    val incomingView = incoming.fragment.view as? NavigationStackScreenView ?: return null
--    if (outgoingView.parent !== content || incomingView.parent !== content) return null
--    if (!outgoingView.isLaidOut || outgoingView.visibility != View.VISIBLE) return null
--    if (outgoingView.animation?.hasEnded() == false) return null
--    if (incomingView.visibility != View.GONE) return null
--    return PredictiveBackPreview(content, outgoingView, incomingView, backEvent, swipeEdge, transition)
++    }
 +    val outgoingView = outgoing.fragment.view as? NavigationStackScreenView ?: return null to null
 +    val incomingView = incoming.fragment.view as? NavigationStackScreenView ?: return null to null
 +    if (outgoingView.parent !== content || incomingView.parent !== content) return null to null
@@ -2719,7 +2742,15 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
 +    val customTransition = outgoing.androidBackTransition
 +    if (customTransition != null && popsOnBack) {
 +      return PredictiveBackPreview(content, outgoingView, incomingView, backEvent, swipeEdge, customTransition) to null
-+    }
+     }
+-    val transition = outgoing.androidBackTransition ?: return null
+-    val outgoingView = outgoing.fragment.view as? NavigationStackScreenView ?: return null
+-    val incomingView = incoming.fragment.view as? NavigationStackScreenView ?: return null
+-    if (outgoingView.parent !== content || incomingView.parent !== content) return null
+-    if (!outgoingView.isLaidOut || outgoingView.visibility != View.VISIBLE) return null
+-    if (outgoingView.animation?.hasEnded() == false) return null
+-    if (incomingView.visibility != View.GONE) return null
+-    return PredictiveBackPreview(content, outgoingView, incomingView, backEvent, swipeEdge, transition)
 +    return NativePredictiveBackPreview(
 +      outgoing = outgoingView,
 +      incoming = incomingView,
@@ -2730,7 +2761,26 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
    }
  
    private fun BackGesture.matchesStack(): Boolean {
-@@ -171,14 +247,88 @@ private constructor(
+     return outgoing === screens.lastOrNull() && incoming === screens.getOrNull(screens.lastIndex - 1)
+   }
+ 
++  // The app shows the tab bar over a tab's root only, so not for a stack inside one of its screens.
++  private fun BackGesture.revealsTabRoot(): Boolean {
++    val landsOnRoot = if (popsOnBack) incoming === screens.first() else target != null
++    if (!landsOnRoot) return false
++    val column = AndroidNavigationChrome.bottomBar?.get()?.parent ?: return false
++    var parent = content.parent
++    while (parent != null && parent !== column) {
++      if (parent is NavigationStackScreenView) return false
++      parent = parent.parent
++    }
++    return parent != null
++  }
++
+   private fun clearBackGesture() {
+     val gesture = backGesture
+     backGesture = null
+@@ -171,14 +261,89 @@ private constructor(
  
    private fun finishBackGesture(gesture: BackGesture) {
      if (backGesture !== gesture) return
@@ -2749,6 +2799,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
 +      skipNextAxisTransition = true
 +      val recover = {
 +        if (gesture.outgoing in screens && outgoingView?.alpha == 0f) {
++          AndroidNavigationChrome.cancelTabBarReturn()
 +          outgoingView.alpha = 1f
 +          gesture.target?.onCommitVetoed?.invoke()
 +          if (gesture.target == null && incomingView != null) incomingView.visibility = View.GONE
@@ -2821,7 +2872,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        return
      }
      val removed = screens.removeAt(screens.lastIndex)
-@@ -189,6 +339,57 @@ private constructor(
+@@ -189,6 +354,57 @@ private constructor(
      notifyPop(1)
    }
  
@@ -2879,7 +2930,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
    private fun notifyPop(removedCount: Int) {
      val current = listeners.toList()
      for (listener in current) listener.callOnUI(removedCount.toDouble())
-@@ -281,6 +482,8 @@ private constructor(
+@@ -281,6 +497,8 @@ private constructor(
    override fun removeFromParent() {
      val parent = parentController ?: return
      clearBackGesture()
@@ -2888,7 +2939,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
      val manager = if (parent.fragment.isAdded) parent.fragment.childFragmentManager else null
      check(manager?.isStateSaved != true) { "Detach navigation while the Activity is active." }
      for (screen in screens) releaseScreenSurface(screen)
-@@ -395,6 +598,15 @@ private constructor(
+@@ -395,6 +613,15 @@ private constructor(
      val surface = screen.fragment.view as? NavigationStackScreenView ?: return
      val canGoBack = index >= minimumScreens
      val action = if (canGoBack && active) onToolbarBack else null
@@ -2904,7 +2955,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
      val visibilityChanged = surface.updateHeader(
        screen.title, screen.headerTintArgb, screen.headerShown, canGoBack, action,
      )
-@@ -412,7 +624,8 @@ private constructor(
+@@ -412,7 +639,8 @@ private constructor(
      val gesture = backGesture
      val finishingRootPopWithoutHandler =
        gesture?.phase == BackGesturePhase.COMMITTING &&
@@ -2914,7 +2965,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
      // Let the next gesture start with another handler or Android itself while the confirmed pop finishes.
      back.isEnabled = handlesBack && resumed && !finishingRootPopWithoutHandler &&
        (cards.size > minimumScreens || screen?.onAndroidBackPress != null)
-@@ -444,16 +657,32 @@ private constructor(
+@@ -444,16 +672,32 @@ private constructor(
      val active = next?.fragment
      val activeState = if (isCovered) Lifecycle.State.STARTED else Lifecycle.State.RESUMED
      val previous = displayedScreen
@@ -2949,7 +3000,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -465,6 +694,9 @@ private constructor(
+@@ -465,6 +709,9 @@ private constructor(
        if (fragment === active) {
          transaction.show(fragment)
          transaction.setMaxLifecycle(fragment, activeState)
@@ -2959,7 +3010,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        } else {
          transaction.hide(fragment)
          transaction.setMaxLifecycle(fragment, Lifecycle.State.STARTED)
-@@ -472,14 +704,32 @@ private constructor(
+@@ -472,14 +719,32 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      active?.sharedElementEnterTransition = sharedTransition
@@ -2993,7 +3044,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
    }
  
    private fun updateModals(manager: FragmentManager, animated: Boolean) {
-@@ -522,6 +772,11 @@ private constructor(
+@@ -522,6 +787,11 @@ private constructor(
      notifyPop(removed.size)
    }
  
@@ -3005,7 +3056,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
    private fun sharedElementTransition(
      transaction: FragmentTransaction,
      previous: HybridNavigationScreen,
-@@ -558,6 +813,8 @@ private constructor(
+@@ -558,6 +828,8 @@ private constructor(
    }
  
    companion object : HybridNavigationStackSpec.Companion {
@@ -3015,7 +3066,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2d41f3aaf 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..c7eba131d7157779e170b5cced2714fdeec99d88 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 @@ -1,27 +1,60 @@
@@ -3397,8 +3448,6 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
 +    val hidden = AndroidNavigationChrome.tabBarHidden
 +    val hasCompose = AndroidNavigationChrome.composeCallback != null
 +
-+    container.setBackgroundColor(palette.headerBg)
-+
 +    val searching = AndroidNavigationChrome.searchActive
 +    // Wide, a split showing its sidebar beside the detail takes the bar at the bottom of that
 +    // sidebar, like iOS's tab bar in the sidebar column, and the bar leaves with the sidebar.
@@ -3406,6 +3455,8 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..cf147fd22a171bb20e7fa460a401d8c2
 +    // Only the selected tab's split counts: the tab it leaves keeps drawing while it fades out.
 +    val split = screens.getOrNull(selected)?.fragment?.view?.let(AndroidNavigationChrome::splitWithin)
 +    val splitExpanded = wide && split?.expanded == true
++    // The returning bar fades in over this, so below a single column it is the page's color.
++    container.setBackgroundColor(if (splitExpanded) palette.headerBg else palette.screenBg)
 +    val inSidebar = splitExpanded && split?.sidebarVisible == true
 +    val showDockedBar = !hidden && (inSidebar || (!splitExpanded && !imeVisible && !searching))
 +    placeBar(inSidebar && showDockedBar)
