@@ -8,6 +8,7 @@ import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -858,4 +859,41 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "a provider page reopened before the server's config arrives shows each provider's fetched status, as apps/web (#65586)",
+  () => {
+    const history = Router.memoryHistory("/settings/providers");
+    const held = Deferred.makeUnsafe<void>();
+    const primary = { serverConfig: { providers: [codex, claude] } };
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* play.expect(providerRow("Claude")).toHaveText(/Signed in/);
+        yield* (yield* Router.Router).navigate("/settings/general");
+        yield* play.expect(providerRow("Claude")).toHaveCount(0);
+      }).pipe(
+        Effect.provide(Layer.mergeAll(makePlayApp({ history, primary }), TestGlobalEvents.layer)),
+      );
+      // Reloaded with the server holding its config: the page reads what it fetched before.
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* (yield* Router.Router).back;
+        yield* play.expect(providerRow("Claude")).toHaveText(/Signed in/);
+        yield* play.expect(providerRow("Codex")).toHaveText(/Signed in/);
+        yield* play.expect(Locator.text("Checking provider status")).toHaveCount(0);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            makePlayApp({
+              history,
+              primary: { ...primary, transport: (host) => host.setDeferInitialConfig(held) },
+            }),
+            TestGlobalEvents.layer,
+          ),
+        ),
+      );
+    });
+  },
 );
