@@ -281,6 +281,7 @@ const callSnapshot = (args: Record<string, unknown>) => callTool("preview_snapsh
 const layerRecordingTools = (calls: Array<unknown>) => {
   const RecordingToolkit = Toolkit.make(
     OrchestratorToolkit.tools.delegate_task,
+    OrchestratorToolkit.tools.schedule_task,
     OrchestratorToolkit.tools.t3_thread_list,
     OrchestratorToolkit.tools.t3_thread_read,
     OrchestratorToolkit.tools.t3_thread_wait,
@@ -301,6 +302,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
     RecordingToolkit,
     McpToolAccess.toLayer(RecordingToolkit, {
       delegate_task: record,
+      schedule_task: record,
       t3_thread_list: record,
       t3_thread_read: record,
       t3_thread_wait: record,
@@ -566,11 +568,40 @@ it.effect("decodes null optional arguments the way it decodes omitted ones", () 
     yield* callTool("delegate_task", { task: "Inspect", target: {} });
     yield* callTool("delegate_task", { task: "Inspect", title: null, target: { model: null } });
     yield* callTool("t3_project_update", { projectId: "project-1", projectIcon: null });
+    const interval = { type: "interval", everyMs: 3_600_000 };
+    yield* callTool("schedule_task", {
+      title: "Repro",
+      prompt: "Inspect",
+      schedule: { ...interval, timeOfDay: null, weekdays: null },
+    });
+    yield* callTool("schedule_task", {
+      title: "Repro",
+      prompt: "Inspect",
+      schedule: JSON.stringify({ ...interval, timeOfDay: null, weekdays: null }),
+    });
+    const webhook = {
+      type: "webhook",
+      signature: null,
+      filters: [{ path: "body.id", op: "exists" }],
+    };
+    yield* callTool("schedule_task", {
+      title: "Repro",
+      prompt: "Inspect",
+      schedule: JSON.stringify({
+        type: "webhook",
+        signature: null,
+        timeOfDay: null,
+        filters: [{ path: "body.id", op: "exists", value: null }],
+      }),
+    });
 
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(8);
     expect(calls[1]).toEqual(calls[0]);
     expect(calls[3]).toEqual(calls[2]);
     expect(calls[4]).toStrictEqual({ projectId: "project-1", projectIcon: null });
+    expect(calls[5]).toMatchObject({ schedule: interval });
+    expect(calls[6]).toMatchObject({ schedule: interval });
+    expect(calls[7]).toMatchObject({ schedule: webhook });
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
@@ -626,8 +657,26 @@ it.effect("rejects arguments a tool does not declare instead of dropping them", 
     const wait = yield* Effect.flip(
       callTool("t3_thread_wait", { threadId: "thread-excess-arguments", timeout: 5_000 }),
     );
+    const signature = { header: "x-signature", encoding: "hex", prefix: "", secret: "secret" };
+    const schedule = yield* Effect.flip(
+      callTool("schedule_task", {
+        title: "Repro",
+        prompt: "Inspect",
+        schedule: { type: "webhook", signatures: signature },
+      }),
+    );
+    const scheduleJson = yield* Effect.flip(
+      callTool("schedule_task", {
+        title: "Repro",
+        prompt: "Inspect",
+        schedule: JSON.stringify({ type: "webhook", timeOfDay: null, signatures: signature }),
+      }),
+    );
 
     expect(calls).toEqual([]);
+    expect(schedule.message).toContain('["schedule"]["signatures"]');
+    expect(scheduleJson.message).toContain('["schedule"]["signatures"]');
+    expect(scheduleJson.message).not.toContain('["timeOfDay"]');
     expect(launch.message).toContain('Unknown argument "prompt"');
     expect(wait.message).toContain('Unknown argument "timeout"');
   }).pipe(Effect.provide(layerRecordingTools(calls)));
