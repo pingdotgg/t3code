@@ -681,6 +681,7 @@ export const Composer = memo(function Composer(props: {
   const [draft, setDraft] = useState(() => readComposerDraft(draftKey).text);
   const draftRef = useRef(draft);
   const [otpGuard] = useState(createYubiKeyOtpGuard);
+  useEffect(() => navigation.addListener("blur", otpGuard.reset), [navigation, otpGuard]);
   useLayoutEffect(() => {
     otpGuard.sync(draftKey, draft);
   }, [otpGuard, draftKey, draft]);

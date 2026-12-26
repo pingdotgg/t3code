@@ -480,8 +480,11 @@ export const ADD_BACK_OTP = msg({ context: "Restore a removed code to the draft"
 // the editor's key handler and the form's submit handler before it sends.
 export function createYubiKeyOtpGuard() {
   let restored: { key: string; text: string } | null = null;
+  const reset = () => {
+    restored = null;
+  };
   const sync = (key: string, text: string) => {
-    if (restored?.key !== key || restored.text !== text) restored = null;
+    if (restored?.key !== key || restored.text !== text) reset();
   };
   const check = (
     key: string,
@@ -491,7 +494,7 @@ export function createYubiKeyOtpGuard() {
   ) => {
     sync(key, text);
     if (restored) {
-      if (phase === "submit") restored = null;
+      if (phase === "submit") reset();
       return null;
     }
     const cleaned = removeYubiKeyOtp(text, readCursor);
@@ -500,11 +503,11 @@ export function createYubiKeyOtpGuard() {
       ...cleaned,
       addBack() {
         restored = { key, text };
-        return { text, cursor: cleaned.cursor + text.length - cleaned.text.length };
+        return { text, cursor: cleaned.originalCursor };
       },
     };
   };
-  return { check, sync };
+  return { check, sync, reset };
 }
 
 // A standard Yubico OTP is a 12-character public ID and 32 encrypted characters in modhex.
@@ -512,19 +515,19 @@ export function createYubiKeyOtpGuard() {
 export function removeYubiKeyOtp(text: string, readCursor: () => number = () => text.length) {
   if (text.length < 44 || !/[cbdefghijklnrtuv]{44}/i.test(text)) return null;
   const cursor = readCursor();
+  const removeAt = (start: number) => ({
+    text: text.slice(0, start) + text.slice(start + 44),
+    cursor: start,
+    originalCursor: cursor,
+  });
   const before = text.slice(Math.max(0, cursor - 44), cursor);
   // Don't delete held keys or hex-only test data (only b through f overlap with modhex).
   const plausible = (code: string) => new Set(code.toLowerCase()).size >= 6;
   if (/^[cbdefghijklnrtuv]{44}$/i.test(before) && plausible(before)) {
-    return { text: text.slice(0, cursor - 44) + text.slice(cursor), cursor: cursor - 44 };
+    return removeAt(cursor - 44);
   }
   for (const match of text.matchAll(/\b[cbdefghijklnrtuv]{44}\b/gi)) {
-    if (plausible(match[0])) {
-      return {
-        text: text.slice(0, match.index) + text.slice(match.index + 44),
-        cursor: match.index,
-      };
-    }
+    if (plausible(match[0])) return removeAt(match.index);
   }
   return null;
 }

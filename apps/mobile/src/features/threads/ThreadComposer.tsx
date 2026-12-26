@@ -353,6 +353,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     context: draftContext,
   } = useComposerDraft(composerDraftKey);
   const [otpGuard] = useState(createYubiKeyOtpGuard);
+  useFocusEffect(useCallback(() => otpGuard.reset, [otpGuard]));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate a restored code when the native editor shows another draft or edit
   useLayoutEffect(() => {
     otpGuard.sync(composerDraftKey, draftMessage);

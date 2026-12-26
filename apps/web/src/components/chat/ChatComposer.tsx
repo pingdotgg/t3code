@@ -3037,7 +3037,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const cleaned = otpGuard.check(
       attachmentTargetKey,
       prompt,
-      () => readComposerSnapshot().expandedCursor,
+      () =>
+        composerEditorRef.current?.readLiveExpandedCursor() ??
+        readComposerSnapshot().expandedCursor,
       phase,
     );
     if (!cleaned) return false;
