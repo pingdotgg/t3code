@@ -4205,6 +4205,7 @@
   "9d8419ae066f8832": "Réordonner",
   "912fa18b4e5bb780": "Rouvrir",
   "1fd83569bffef27c": "Annuler le report",
+  "7a268bd2767ae3b7": "Votre message n’a pas été envoyé, car ce fil contient des messages plus récents. Vérifiez-le avant de l’envoyer.",
   "ffb70d35dc17a8fa": "Choisir les dépôts",
   "3b547051bce84063": "Aucun dépôt",
   "89a13c7190850571": "Tous les dépôts",
@@ -5954,7 +5955,6 @@
   "4cbc877d12a5a1c1": "Le message non envoyé n’a pas pu être restauré.",
   "ef1c884368ed50a4": "Le message n’a pas pu être envoyé.",
   "6b2baaba70bff882": [["command"], " n’a pas été envoyé, car ce fil contient des messages plus récents."],
-  "8849071a30cd0d76": "Votre message en file d’attente n’a pas été envoyé, car ce fil contient des messages plus récents. Vérifiez-le avant de l’envoyer.",
   "c47a7c5b9dbf582f": "Une pièce jointe n’a pas pu être envoyée.",
   "a4ef3b14c4cb1d21": [
     [

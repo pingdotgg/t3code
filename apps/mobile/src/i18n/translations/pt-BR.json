@@ -4216,6 +4216,7 @@
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Reabrir",
   "1fd83569bffef27c": "Cancelar adiamento",
+  "7a268bd2767ae3b7": "Sua mensagem não foi enviada porque esta thread tem mensagens mais recentes. Confira antes de enviar.",
   "ffb70d35dc17a8fa": "Escolher repositórios",
   "3b547051bce84063": "Nenhum repositório",
   "89a13c7190850571": "Todos os repositórios",
@@ -5892,7 +5893,6 @@
   "4cbc877d12a5a1c1": "Não foi possível restaurar a mensagem não enviada.",
   "ef1c884368ed50a4": "Não foi possível enviar a mensagem.",
   "6b2baaba70bff882": [["command"], " não foi enviado porque esta thread tem mensagens mais recentes."],
-  "8849071a30cd0d76": "Sua mensagem na fila não foi enviada porque esta thread tem mensagens mais recentes. Confira antes de enviar.",
   "c47a7c5b9dbf582f": "Não foi possível enviar um anexo.",
   "a4ef3b14c4cb1d21": [
     [

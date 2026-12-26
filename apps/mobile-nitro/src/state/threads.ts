@@ -34,6 +34,7 @@ import type { OrchestrationMessageContext } from "@t3tools/contracts/composerCon
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { latestUserWroteAt } from "@t3tools/client-runtime/state/thread-outbox";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -404,6 +405,8 @@ export function sendMessage(
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(input));
+  const known = shell === null ? {} : { knownLatestUserMessageAt: latestUserWroteAt(shell) };
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,
@@ -421,6 +424,7 @@ export function sendMessage(
           interactionMode,
           dispatchMode: "queue",
           waitForSession: input.onSent !== undefined,
+          ...known,
         },
       })
     : null;
@@ -444,7 +448,7 @@ export function sendMessage(
         interactionMode,
         dispatchMode,
         ...(input.freshContext ? { freshContext: true } : {}),
-        ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
+        ...(input.onSent ? { waitForSession: true, onSent: input.onSent, ...known } : {}),
       },
     });
   return (

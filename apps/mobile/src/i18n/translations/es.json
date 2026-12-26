@@ -4202,6 +4202,7 @@
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Quitar de resueltos",
   "1fd83569bffef27c": "Cancelar posposición",
+  "7a268bd2767ae3b7": "Tu mensaje no se envió porque este hilo tiene mensajes más recientes. Revísalo antes de enviarlo.",
   "ffb70d35dc17a8fa": "Elegir repositorios",
   "3b547051bce84063": "Sin repositorios",
   "89a13c7190850571": "Todos los repositorios",
@@ -5928,7 +5929,6 @@
   "4cbc877d12a5a1c1": "No se pudo restaurar el mensaje sin enviar.",
   "ef1c884368ed50a4": "No se pudo enviar el mensaje.",
   "6b2baaba70bff882": [["command"], " no se envió porque este hilo tiene mensajes más recientes."],
-  "8849071a30cd0d76": "Tu mensaje en cola no se envió porque este hilo tiene mensajes más recientes. Revísalo antes de enviarlo.",
   "c47a7c5b9dbf582f": "No se pudo subir un adjunto.",
   "a4ef3b14c4cb1d21": [
     [

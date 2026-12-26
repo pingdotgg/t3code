@@ -25,6 +25,7 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -746,7 +747,9 @@ describe("V2 environment commands", () => {
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const left: string[] = [];
-      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const host = { commands, projects: [], projection: v2Projection };
+      const supervisor = yield* makeSupervisor(host);
+      yield* TestClock.setTime(DateTime.toEpochMillis(v2Now) + 60_000);
       const nextSession = yield* SubscriptionRef.get(supervisor.session);
       const send = (name: string) =>
         startThreadTurn({
@@ -775,6 +778,34 @@ describe("V2 environment commands", () => {
       expect(left).toEqual([]);
       yield* SubscriptionRef.set(supervisor.session, nextSession);
       expect(Exit.isSuccess(yield* Fiber.join(held))).toBe(true);
+
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const outdated = yield* send("outdated");
+      yield* TestClock.adjust("5 seconds");
+      host.projection = {
+        ...v2Projection,
+        messages: [
+          {
+            createdBy: "user",
+            creationSource: "web",
+            id: MessageId.make("from-pc"),
+            threadId: v2ThreadId,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            text: "Do this instead",
+            attachments: [],
+            streaming: false,
+            createdAt: yield* DateTime.now,
+            updatedAt: yield* DateTime.now,
+          },
+        ],
+      };
+      yield* TestClock.adjust("5 seconds");
+      yield* SubscriptionRef.set(supervisor.session, nextSession);
+      const refused = yield* Fiber.join(outdated);
+      assert(Exit.isFailure(refused));
+      expect(Cause.squash(refused.cause)).toMatchObject({ _tag: "ThreadMovedOnError" });
 
       yield* SubscriptionRef.set(supervisor.session, Option.none());
       const returned = yield* send("returned");

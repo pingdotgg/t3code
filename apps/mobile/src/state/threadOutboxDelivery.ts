@@ -14,7 +14,10 @@ import {
   awaitAtomResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { threadMayHaveMovedOn } from "@t3tools/client-runtime/state/thread-outbox";
+import {
+  THREAD_MOVED_ON_NOTICE,
+  threadMayHaveMovedOn,
+} from "@t3tools/client-runtime/state/thread-outbox";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -835,6 +838,9 @@ export function createThreadOutboxDelivery(): {
   // Messages that could not go out when they were queued. Only these can find their thread moved
   // on, so a message sent while connected never waits for that check.
   const waitedMessageIds = new Set<MessageId>();
+  // Threads found unchanged since their environment became ready. A later message in the same
+  // queue was written after the one checked, so it needs no check of its own.
+  const checkedThreadKeys = new Set<string>();
   let started = false;
   const blockedRecoveries = new Map<
     MessageId,
@@ -900,26 +906,9 @@ export function createThreadOutboxDelivery(): {
     blockedRecoveries.set(queuedMessage.messageId, { message: queuedMessage, unsubscribe });
   });
 
-  /** Hands the message back when the user has since written in its thread from another client. */
-  const handBackIfThreadMovedOn = Effect.fn("ThreadOutbox.handBackIfThreadMovedOn")(function* (
+  const handBackMovedOn = Effect.fn("ThreadOutbox.handBackMovedOn")(function* (
     queuedMessage: QueuedThreadMessage,
   ) {
-    const { environmentId, threadId, messageId } = queuedMessage;
-    if (!waitedMessageIds.has(messageId)) return false;
-    if (appAtomRegistry.get(threadOutboxShellStatusesAtom).get(environmentId) !== "live") {
-      return yield* retryDelivery;
-    }
-    const thread = findThread(
-      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-      queuedMessage,
-    );
-    if (thread === undefined || !threadMayHaveMovedOn(queuedMessage, thread)) return false;
-    const movedOn = yield* deliveryCommand(threadEnvironment.checkMovedOn, {
-      environmentId,
-      input: { threadId, queued: queuedMessage },
-    });
-    if (!AsyncResult.isSuccess(movedOn)) return yield* retryDelivery;
-    if (!movedOn.value) return false;
     const m = yield* Effect.promise(() => getMessages());
     yield* restoreQueuedMessage(
       queuedMessage,
@@ -927,13 +916,41 @@ export function createThreadOutboxDelivery(): {
         ? m(
             msg`${{ command: queuedMessage.text }} was not sent, because this thread has newer messages.`,
           )
-        : m(
-            msg(
-              "Your queued message was not sent, because this thread has newer messages. Check it before you send it.",
-            ),
-          ),
+        : m(THREAD_MOVED_ON_NOTICE),
     );
-    return true;
+  });
+
+  /** Hands the message back when the user has since written in its thread from another client. */
+  const handBackIfThreadMovedOn = Effect.fn("ThreadOutbox.handBackIfThreadMovedOn")(function* (
+    queuedMessage: QueuedThreadMessage,
+  ) {
+    const { environmentId, threadId, messageId } = queuedMessage;
+    const threadKey = scopedThreadKey(environmentId, threadId);
+    if (!waitedMessageIds.has(messageId) || checkedThreadKeys.has(threadKey)) return false;
+    const thread = findThread(
+      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      queuedMessage,
+    );
+    // A live row usually settles it. Before that, one thread's messages are less to wait for than
+    // the whole list.
+    const unchanged =
+      appAtomRegistry.get(threadOutboxShellStatusesAtom).get(environmentId) === "live" &&
+      thread !== undefined &&
+      !threadMayHaveMovedOn(queuedMessage, thread);
+    if (!unchanged) {
+      const checked = yield* deliveryCommand(threadEnvironment.checkMovedOn, {
+        environmentId,
+        input: { threadId, queued: queuedMessage },
+      });
+      if (!AsyncResult.isSuccess(checked)) return yield* retryDelivery;
+      if (checked.value === "delivered") return false;
+      if (checked.value === "movedOn") {
+        yield* handBackMovedOn(queuedMessage);
+        return true;
+      }
+    }
+    checkedThreadKeys.add(threadKey);
+    return false;
   });
 
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
@@ -1064,9 +1081,6 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
-    // An upload can take long enough for the thread to move on meanwhile.
-    if (queuedMessage.attachments.length > 0 && (yield* handBackIfThreadMovedOn(persistedMessage)))
-      return;
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1479,7 +1493,6 @@ export function createThreadOutboxDelivery(): {
       threadExists: thread !== undefined && !resendLaunch,
       shellStatus,
       environmentConnected: environment?.connectionState === "connected",
-      waitedToSend: waitedMessageIds.has(messageId),
       ...(familyRead === undefined ? {} : { familyRead }),
     });
     if (
@@ -1570,7 +1583,6 @@ export function createThreadOutboxDelivery(): {
           threadExists: liveThread !== undefined && !resendLaunch,
           shellStatus,
           environmentConnected: environment?.connectionState === "connected",
-          waitedToSend: waitedMessageIds.has(messageId),
         });
         if (liveDeliveryAction !== "send") return;
       }
@@ -1677,27 +1689,26 @@ export function createThreadOutboxDelivery(): {
         .map((environment) => environment.environmentId),
     );
     for (const message of queued) {
+      const { environmentId, messageId } = message;
+      const canSend = ready.has(environmentId) && operableEnvironments.has(environmentId);
+      if (!canSend) checkedThreadKeys.delete(scopedThreadKey(environmentId, message.threadId));
+      // Revision 0 was read from disk: an earlier app run queued it.
+      if (!started || !canSend || threadOutboxRevision(messageId) === 0) {
+        waitedMessageIds.add(messageId);
+      }
       if (ready.has(message.environmentId) && !readyEnvironmentIds.has(message.environmentId)) {
         clearRetry(message.messageId);
       }
     }
     readyEnvironmentIds = ready;
-    for (const { environmentId, messageId } of queued) {
-      // Revision 0 was read from disk: an earlier app run queued it.
-      if (
-        !started ||
-        threadOutboxRevision(messageId) === 0 ||
-        !ready.has(environmentId) ||
-        !operableEnvironments.has(environmentId)
-      ) {
-        waitedMessageIds.add(messageId);
-      }
-    }
     started = true;
 
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
     for (const messageId of waitedMessageIds) {
       if (!queuedMessageIds.has(messageId)) waitedMessageIds.delete(messageId);
+    }
+    for (const threadKey of checkedThreadKeys) {
+      if (!queuedMessagesByThreadKey[threadKey]?.length) checkedThreadKeys.delete(threadKey);
     }
     for (const messageId of acknowledgedExistingThreadMessageIds) {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);

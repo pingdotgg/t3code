@@ -13,6 +13,8 @@ import {
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource } from "gt-react-native";
+import * as DateTime from "effect/DateTime";
+import { threadMovedOn } from "@t3tools/client-runtime/state/thread-outbox";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
@@ -107,6 +109,33 @@ function queuedMessage(input: {
 }
 
 describe("thread outbox", () => {
+  it("still sends the second of two messages saved by an older app once the first arrived", async () => {
+    onTestFinished(() => outboxFiles.clear());
+    for (const [messageId, createdAt] of [
+      ["message-1", "2026-06-08T10:00:01.000Z"],
+      ["message-2", "2026-06-08T10:00:02.000Z"],
+    ] as const) {
+      const saved = encodeQueuedThreadMessage(queuedMessage({ messageId, createdAt }));
+      outboxFiles.set(`${messageId}.json`, JSON.stringify(saved));
+    }
+    const registry = AtomRegistry.make();
+    onTestFinished(() => registry.dispose());
+    const manager = createThreadOutboxManager({ registry, storage: expoThreadOutboxStorage });
+    await expect(manager.load()).resolves.toBe(true);
+    const second = Object.values(registry.get(manager.queuedMessagesByThreadKeyAtom))[0]![1]!;
+    const written = (id: string, createdAt: string) => ({
+      id,
+      role: "user",
+      createdBy: "user",
+      text: id,
+      createdAt: DateTime.makeUnsafe(createdAt),
+    });
+    const first = written("message-1", "2026-06-08T11:00:00.000Z");
+    const fromPc = written("from-pc", "2026-06-08T11:00:01.000Z");
+    expect(threadMovedOn(second, { messages: [first], runs: [] } as never)).toBe("current");
+    expect(threadMovedOn(second, { messages: [first, fromPc], runs: [] } as never)).toBe("movedOn");
+  });
+
   it.each(["read", "json", "schema"] as const)(
     "recovers usable messages without permitting cleanup after a record %s failure",
     async (failure) => {

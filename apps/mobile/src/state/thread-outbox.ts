@@ -18,14 +18,10 @@ export async function flushThreadOutbox(): Promise<void> {
 }
 
 export function enqueueThreadOutboxMessage(message: QueuedThreadMessage): Promise<void> {
-  const waiting =
-    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[
-      scopedThreadKey(message.environmentId, message.threadId)
-    ] ?? [];
+  const queues = appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  const ahead = queues[scopedThreadKey(message.environmentId, message.threadId)]?.at(-1);
   return threadOutboxManager.enqueue(
-    waiting.length === 0
-      ? message
-      : { ...message, queuedBehind: waiting.map((ahead) => ahead.messageId) },
+    ahead === undefined ? message : { ...message, queuedAfter: ahead.messageId },
   );
 }
 

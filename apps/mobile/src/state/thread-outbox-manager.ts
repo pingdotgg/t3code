@@ -82,7 +82,18 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
       const recovered = result.messages.filter(
         (message) => !currentIds.has(message.messageId) && !revisions.has(message.messageId),
       );
-      if (recovered.length > 0) setMessages([...recovered, ...current]);
+      if (recovered.length > 0) {
+        // Messages saved before `queuedAfter` existed take it from their order.
+        const linked = Object.values(groupQueuedThreadMessages(recovered)).flatMap((queue) =>
+          queue.map((message, index) => {
+            const ahead = queue[index - 1];
+            return ahead === undefined || message.queuedAfter !== undefined
+              ? message
+              : { ...message, queuedAfter: ahead.messageId };
+          }),
+        );
+        setMessages([...linked, ...current]);
+      }
       if (result.errors.length > 0) {
         throw new AggregateError(result.errors, "Some queued messages could not be read.");
       }

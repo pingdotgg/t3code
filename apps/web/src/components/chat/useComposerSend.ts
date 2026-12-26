@@ -171,6 +171,8 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { latestUserWroteAt } from "@t3tools/client-runtime/state/thread-outbox";
+import { readThreadShell } from "../../state/entities";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -1649,6 +1651,9 @@ export function useComposerSend(input: ComposerSendInput) {
         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
           handleNewThreadInActiveProject)
         : null;
+    const sentShell = readThreadShell(scopeThreadRef(environmentId, threadIdForSend));
+    const known =
+      sentShell === null ? {} : { knownLatestUserMessageAt: latestUserWroteAt(sentShell) };
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({
         environmentId,
@@ -1665,6 +1670,7 @@ export function useComposerSend(input: ComposerSendInput) {
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           waitForSession: true,
+          ...known,
         },
       });
       if (compactResult._tag === "Failure") {
@@ -1754,6 +1760,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,
           waitForSession: true,
+          ...known,
           onSent: messageSent.resolve,
         },
       });

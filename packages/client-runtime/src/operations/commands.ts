@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { MarkedText, translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import {
@@ -44,13 +44,19 @@ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { threadMovedOn, type QueuedMessagePosition } from "../state/threadOutbox.ts";
+import {
+  THREAD_MOVED_ON_NOTICE,
+  threadMovedOn,
+  type QueuedMessagePosition,
+} from "../state/threadOutbox.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
@@ -240,9 +246,12 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly resendAfterSocketLoss?: boolean;
   /**
    * Without a session, waits up to 15 seconds for the next one. Only for a sender that keeps the
-   * text until `onSent` and reports no failure before.
+   * text until `onSent` and reports no failure before. A message that waited goes back to its
+   * sender when the user has since written in the thread from another client.
    */
   readonly waitForSession?: boolean;
+  /** `latestUserWroteAt` of the thread as the sender shows it, for `waitForSession`. */
+  readonly knownLatestUserMessageAt?: string | null;
   /** Called when the message leaves. Until then only this client has its text. */
   readonly onSent?: () => void;
 }
@@ -407,20 +416,22 @@ const nextSession = (
 
 const awaitSession = Effect.fn("EnvironmentCommands.awaitSession")(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  if (Option.isNone(yield* SubscriptionRef.get(supervisor.session)))
+  const waited = Option.isNone(yield* SubscriptionRef.get(supervisor.session));
+  if (waited)
     yield* nextSession(supervisor, Option.none()).pipe(Effect.timeoutOption(UNSENT_MESSAGE_WAIT));
-  return yield* currentSession();
+  yield* currentSession();
+  return waited;
 });
 
 const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(function* <
   A,
   E,
   R,
->(attempt: Effect.Effect<A, E, R>) {
+>(attempt: Effect.Effect<A, E, R>, resend: Effect.Effect<A, E, R> = attempt) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   for (let resends = 0; ; resends += 1) {
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
-    const exit = yield* Effect.exit(attempt);
+    const exit = yield* Effect.exit(resends === 0 ? attempt : resend);
     if (Exit.isSuccess(exit)) return exit.value;
     if (!isLostTransportCause(exit.cause) || resends >= MAX_LOST_TRANSPORT_RESENDS)
       return yield* exit;
@@ -430,9 +441,42 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
 });
 export { resendAfterSocketLoss };
 
+const getProjection = (
+  threadId: ThreadId,
+  options?: Omit<OrchestrationV2GetThreadProjectionInput, "threadId">,
+) =>
+  request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+    threadId,
+    acceptPrunedOffWindowMessages: true,
+    ...options,
+  });
+
+/** Costs a read of the thread's newest messages, so only for a message that had to wait. */
+export const checkThreadMovedOn = Effect.fn("EnvironmentCommands.checkThreadMovedOn")(
+  function* (input: { readonly threadId: ThreadId; readonly queued: QueuedMessagePosition }) {
+    return threadMovedOn(
+      input.queued,
+      yield* getProjection(input.threadId, { fields: ["messages", "runs"] }),
+    );
+  },
+);
+
+class ThreadMovedOnError extends Schema.TaggedError<ThreadMovedOnError>()("ThreadMovedOnError", {
+  message: Schema.String,
+  i18nMessage: MarkedText,
+}) {}
+
+const ensureThreadNotMovedOn = (threadId: ThreadId, queued: QueuedMessagePosition) =>
+  Effect.flatMap(checkThreadMovedOn({ threadId, queued }), (state) =>
+    state === "movedOn"
+      ? Effect.fail(new ThreadMovedOnError(translatableMessage(THREAD_MOVED_ON_NOTICE)))
+      : Effect.void,
+  );
+
 const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
   resend: boolean,
+  beforeResend: ReturnType<typeof ensureThreadNotMovedOn> | undefined,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const attempt = dispatch(command).pipe(
@@ -450,18 +494,13 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
         ),
     }),
   );
-  return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
+  if (!resend) return yield* attempt;
+  return yield* resendAfterSocketLoss<
+    Effect.Success<typeof attempt>,
+    Effect.Error<typeof attempt> | Effect.Error<NonNullable<typeof beforeResend>>,
+    Effect.Services<typeof attempt>
+  >(attempt, beforeResend && Effect.andThen(beforeResend, attempt));
 });
-
-const getProjection = (
-  threadId: ThreadId,
-  options?: Omit<OrchestrationV2GetThreadProjectionInput, "threadId">,
-) =>
-  request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
-    threadId,
-    acceptPrunedOffWindowMessages: true,
-    ...options,
-  });
 
 // A dispatch uses the mode at commit time. Replaying after a lost reply could start a
 // new run under permissions another client raised, so recovery only reads the original run.
@@ -475,16 +514,6 @@ export const confirmSideChatTurn = Effect.fn("EnvironmentCommands.confirmSideCha
       thread.archivedAt === null &&
       thread.deletedAt === null &&
       runs.some((run) => run.userMessageId === input.messageId)
-    );
-  },
-);
-
-/** Reads the thread's newest messages, so call it only when `threadMayHaveMovedOn`. */
-export const checkThreadMovedOn = Effect.fn("EnvironmentCommands.checkThreadMovedOn")(
-  function* (input: { readonly threadId: ThreadId; readonly queued: QueuedMessagePosition }) {
-    return threadMovedOn(
-      input.queued,
-      yield* getProjection(input.threadId, { fields: ["messages", "runs"] }),
     );
   },
 );
@@ -905,7 +934,18 @@ const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
 export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
   input: StartThreadTurnInput,
 ) {
-  if (input.waitForSession) yield* awaitSession();
+  const newThread = input.bootstrap?.createThread !== undefined;
+  const ensureNotMovedOn =
+    input.waitForSession && !newThread
+      ? ensureThreadNotMovedOn(input.threadId, {
+          messageId: input.message.messageId,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+          ...(input.knownLatestUserMessageAt === undefined
+            ? {}
+            : { knownLatestUserMessageAt: input.knownLatestUserMessageAt }),
+        })
+      : undefined;
+  if (input.waitForSession && (yield* awaitSession()) && ensureNotMovedOn) yield* ensureNotMovedOn;
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
     input.threadId,
@@ -1014,6 +1054,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         dispatchMode: { type: "start_immediately" },
       },
       resend,
+      ensureNotMovedOn,
     );
   }
 
@@ -1045,6 +1086,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       dispatchMode,
     },
     resend,
+    ensureNotMovedOn,
   );
 });
 

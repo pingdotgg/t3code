@@ -7,7 +7,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -286,7 +285,7 @@ beforeEach(() => {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
   state.start.mockResolvedValue(AsyncResult.success({}));
-  state.movedOn.mockReset().mockResolvedValue(AsyncResult.success(true));
+  state.movedOn.mockReset().mockResolvedValue(AsyncResult.success("movedOn"));
   state.prepare.mockReset().mockImplementation(({ attachments }) =>
     Effect.succeed({
       status: "ready",
@@ -692,30 +691,19 @@ describe("queued delivery timing", () => {
 
   it("sends every message queued offline although the server stamps the first on arrival", async () => {
     setOperateGrant("secondary", true);
-    const createdBy = "user";
-    const role = "user";
-    const { threadMovedOn } = await import("@t3tools/client-runtime/state/thread-outbox");
     const arrivedAt = "2026-09-05T01:00:00.000Z";
-    const messages: Array<unknown> = [];
-    state.start.mockImplementation(async ({ input }) => {
-      const createdAt = DateTime.makeUnsafe(arrivedAt);
-      messages.push({ id: input.message.messageId, role, createdBy, text: "", createdAt });
+    state.start.mockImplementation(async () => {
       appAtomRegistry.set(state.threadShells, [
         { ...state.thread, latestUserAuthoredMessageAt: arrivedAt },
       ]);
       return AsyncResult.success({});
     });
-    state.movedOn.mockImplementation(async ({ input }) =>
-      AsyncResult.success(threadMovedOn(input.queued, { messages, runs: [] } as never)),
-    );
-    const first = message();
-    await state.manager.enqueue(first);
+    await state.manager.enqueue(message());
     await state.manager.enqueue(
       message({
         messageId: MessageId.make("next"),
         commandId: CommandId.make("next-command"),
         createdAt: "2026-09-05T00:00:01.000Z",
-        queuedBehind: [first.messageId],
       }),
     );
     const allDelivered = Promise.withResolvers<void>();
@@ -724,7 +712,7 @@ describe("queued delivery timing", () => {
     });
     startDelivery();
     await allDelivered.promise.finally(release);
-    expect(state.movedOn).toHaveBeenCalledOnce();
+    expect(state.movedOn).not.toHaveBeenCalled();
     expect(state.start).toHaveBeenCalledTimes(2);
     expect(state.draftText).toBe("Keep this draft separate");
   });

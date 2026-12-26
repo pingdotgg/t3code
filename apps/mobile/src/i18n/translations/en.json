@@ -4183,6 +4183,7 @@
   "9d8419ae066f8832": "Reorder",
   "912fa18b4e5bb780": "Unsettle",
   "1fd83569bffef27c": "Unsnooze",
+  "7a268bd2767ae3b7": "Your message was not sent, because this thread has newer messages. Check it before you send it.",
   "ffb70d35dc17a8fa": "Choose repositories",
   "3b547051bce84063": "No repositories",
   "89a13c7190850571": "All repositories",
@@ -5446,7 +5447,6 @@
   "4cbc877d12a5a1c1": "The unsent message could not be restored.",
   "ef1c884368ed50a4": "The message could not be sent.",
   "6b2baaba70bff882": [["command"], " was not sent, because this thread has newer messages."],
-  "8849071a30cd0d76": "Your queued message was not sent, because this thread has newer messages. Check it before you send it.",
   "c47a7c5b9dbf582f": "An attachment could not upload.",
   "a4ef3b14c4cb1d21": [
     [

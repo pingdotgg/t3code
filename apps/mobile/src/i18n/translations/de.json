@@ -4249,6 +4249,7 @@
   "9d8419ae066f8832": "Neu anordnen",
   "912fa18b4e5bb780": "Erledigt aufheben",
   "1fd83569bffef27c": "Zurückstellen aufheben",
+  "7a268bd2767ae3b7": "Deine Nachricht wurde nicht gesendet, weil es in diesem Thread neuere Nachrichten gibt. Prüfe sie, bevor du sie sendest.",
   "ffb70d35dc17a8fa": "Repositorys auswählen",
   "3b547051bce84063": "Keine Repositorys",
   "89a13c7190850571": "Alle Repositorys",
@@ -6070,7 +6071,6 @@
   "4cbc877d12a5a1c1": "Die nicht gesendete Nachricht konnte nicht wiederhergestellt werden.",
   "ef1c884368ed50a4": "Die Nachricht konnte nicht gesendet werden.",
   "6b2baaba70bff882": [["command"], " wurde nicht gesendet, weil es in diesem Thread neuere Nachrichten gibt."],
-  "8849071a30cd0d76": "Deine eingereihte Nachricht wurde nicht gesendet, weil es in diesem Thread neuere Nachrichten gibt. Prüfe sie, bevor du sie sendest.",
   "c47a7c5b9dbf582f": "Ein Anhang konnte nicht hochgeladen werden.",
   "a4ef3b14c4cb1d21": [
     [

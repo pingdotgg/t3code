@@ -11,6 +11,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
+import { msg } from "gt-i18n";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
@@ -35,8 +36,6 @@ export function resolveThreadOutboxDeliveryAction(input: {
    * only a settled family read without the row is.
    */
   readonly familyRead?: ThreadFamilyRead;
-  /** The message could not go out when it was queued, so the thread may have moved on since. */
-  readonly waitedToSend?: boolean;
 }): ThreadOutboxDeliveryAction {
   if (input.isCreation) {
     if (input.threadExists) {
@@ -51,9 +50,7 @@ export function resolveThreadOutboxDeliveryAction(input: {
       ? "remove"
       : "wait";
   }
-  // Rows from before a reconnect can hide newer messages from other clients.
-  const rowsCurrent = input.waitedToSend !== true || input.shellStatus === "live";
-  return input.environmentConnected && rowsCurrent ? "send" : "wait";
+  return input.environmentConnected ? "send" : "wait";
 }
 
 /** What a client knew about a thread when it queued a message there. */
@@ -62,9 +59,13 @@ export interface QueuedMessagePosition {
   readonly createdAt: string;
   /** The thread's `latestUserWroteAt` then, in the server's time. */
   readonly knownLatestUserMessageAt?: string | null;
-  /** This client's messages that were still waiting ahead of it. */
-  readonly queuedBehind?: ReadonlyArray<MessageId>;
+  /** This client's message that waited right ahead of it. */
+  readonly queuedAfter?: MessageId;
 }
+
+export const THREAD_MOVED_ON_NOTICE = msg(
+  "Your message was not sent, because this thread has newer messages. Check it before you send it.",
+);
 
 /** When the user last wrote in the thread; older servers also count agents' messages. */
 export function latestUserWroteAt(
@@ -93,19 +94,18 @@ export function threadMayHaveMovedOn(
   return latest !== null && isNewerThanQueued(queued, Date.parse(latest));
 }
 
-/** Whether the thread's newest messages hold one the user wrote elsewhere after queueing this one. */
+/**
+ * What the thread's newest messages say about a queued one: the user has written there from another
+ * client since, it is `delivered` already (its reply was lost), or the thread is as it was.
+ */
 export function threadMovedOn(
   queued: QueuedMessagePosition,
   { messages, runs }: Pick<OrchestrationV2ThreadProjection, "messages" | "runs">,
-): boolean {
-  // Delivered before, but the reply was lost: a resend replays by command id.
-  if (
-    messages.some((message) => message.id === queued.messageId) ||
-    runs.some((run) => run.userMessageId === queued.messageId)
-  ) {
-    return false;
-  }
-  const isOwn = (messageId: MessageId) => queued.queuedBehind?.includes(messageId) === true;
+): "movedOn" | "delivered" | "current" {
+  const has = (messageId: MessageId | undefined) =>
+    messages.some((message) => message.id === messageId) ||
+    runs.some((run) => run.userMessageId === messageId);
+  if (has(queued.messageId)) return "delivered";
   const written = messages.filter(
     (message) =>
       message.role === "user" &&
@@ -114,11 +114,17 @@ export function threadMovedOn(
       idleCompactionOf(message) === undefined,
   );
   // A long turn can push its own prompt out of the messages the server returns.
-  if (written.length === 0) return !runs.some((run) => isOwn(run.userMessageId));
-  return written.some(
-    (message) =>
-      !isOwn(message.id) && isNewerThanQueued(queued, DateTime.toEpochMillis(message.createdAt)),
-  );
+  if (written.length === 0 && runs.length > 0)
+    return has(queued.queuedAfter) ? "current" : "movedOn";
+  // The message ahead went out only after its own check, so only later ones count.
+  const ahead = written.find((message) => message.id === queued.queuedAfter);
+  const aheadAt = ahead === undefined ? -Infinity : DateTime.toEpochMillis(ahead.createdAt);
+  return written.some((message) => {
+    const at = DateTime.toEpochMillis(message.createdAt);
+    return at > aheadAt && isNewerThanQueued(queued, at);
+  })
+    ? "movedOn"
+    : "current";
 }
 
 function errorMessage(error: unknown): string | null {

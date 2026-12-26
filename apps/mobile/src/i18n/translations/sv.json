@@ -4215,6 +4215,7 @@
   "9d8419ae066f8832": "Ändra ordning",
   "912fa18b4e5bb780": "Markera som ej klar",
   "1fd83569bffef27c": "Avsluta snooze",
+  "7a268bd2767ae3b7": "Ditt meddelande skickades inte eftersom den här tråden har nyare meddelanden. Kontrollera det innan du skickar det.",
   "ffb70d35dc17a8fa": "Välj repon",
   "3b547051bce84063": "Inga repon",
   "89a13c7190850571": "Alla repon",
@@ -5698,7 +5699,6 @@
   "4cbc877d12a5a1c1": "Det ej skickade meddelandet kunde inte återställas.",
   "ef1c884368ed50a4": "Meddelandet kunde inte skickas.",
   "6b2baaba70bff882": [["command"], " skickades inte eftersom den här tråden har nyare meddelanden."],
-  "8849071a30cd0d76": "Ditt köade meddelande skickades inte eftersom den här tråden har nyare meddelanden. Kontrollera det innan du skickar det.",
   "c47a7c5b9dbf582f": "En bilaga kunde inte laddas upp.",
   "a4ef3b14c4cb1d21": [
     [

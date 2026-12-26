@@ -83,7 +83,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   creation: Schema.optional(QueuedThreadCreationSchema),
   sourceDraftKey: Schema.optional(Schema.String),
   knownLatestUserMessageAt: Schema.optional(Schema.NullOr(Schema.String)),
-  queuedBehind: Schema.optional(Schema.Array(MessageId)),
+  queuedAfter: Schema.optional(MessageId),
   createdAt: IsoDateTime,
 });
 

@@ -4517,6 +4517,7 @@
   "9d8419ae066f8832": "Zmień kolejność",
   "912fa18b4e5bb780": "Cofnij dokończenie",
   "1fd83569bffef27c": "Obudź",
+  "7a268bd2767ae3b7": "Wiadomość nie została wysłana, ponieważ w tym wątku są nowsze wiadomości. Sprawdź ją przed wysłaniem.",
   "ffb70d35dc17a8fa": "Wybierz repozytoria",
   "3b547051bce84063": "Brak repozytoriów",
   "89a13c7190850571": "Wszystkie repozytoria",
@@ -6347,7 +6348,6 @@
   "4cbc877d12a5a1c1": "Nie udało się przywrócić niewysłanej wiadomości.",
   "ef1c884368ed50a4": "Nie udało się wysłać wiadomości.",
   "6b2baaba70bff882": [["command"], " – nie wysłano, ponieważ w tym wątku są nowsze wiadomości."],
-  "8849071a30cd0d76": "Wiadomość z kolejki nie została wysłana, ponieważ w tym wątku są nowsze wiadomości. Sprawdź ją przed wysłaniem.",
   "c47a7c5b9dbf582f": "Załącznika nie udało się wysłać.",
   "a4ef3b14c4cb1d21": [
     [
