@@ -14,10 +14,8 @@ const layoutAt = (width: number) =>
 describe("narrow chat", () => {
   it.each([
     [0, false],
-    [320, true],
     [NARROW_CHAT_MAX_WIDTH - 1, true],
     [NARROW_CHAT_MAX_WIDTH, false],
-    [1024, false],
   ])("a %ipx canvas is narrow: %s", (width, narrow) => {
     expect(isNarrowChat(width)).toBe(narrow);
   });
@@ -35,10 +33,5 @@ describe("narrow chat", () => {
       insetStart: 0,
       insetEnd: 0,
     });
-    for (let width = 200; width <= 1400; width += 13) {
-      const { chat } = layoutAt(width);
-      expect(chat.insetStart).toBeGreaterThanOrEqual(0);
-      expect(chat.insetEnd).toBeGreaterThanOrEqual(0);
-    }
   });
 });

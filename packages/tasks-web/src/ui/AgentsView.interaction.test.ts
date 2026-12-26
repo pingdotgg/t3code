@@ -1,39 +1,11 @@
 import * as NodeAssert from "node:assert/strict";
 import { test } from "vite-plus/test";
-import * as NodeURL from "node:url";
 import type { ReactElement } from "react";
 
+import { AgentTableRow } from "./AgentsView.tsx";
 import type { ScopedTaskAgent } from "../state/index.ts";
 
-test("agent row isolates switch activation while preserving row and name navigation", async (context) => {
-  const { createServer } = await import("vite");
-  const vite = await createServer({
-    root: NodeURL.fileURLToPath(new URL("../../", import.meta.url)),
-    configFile: false,
-    appType: "custom",
-    resolve: {
-      dedupe: ["react", "react-dom"],
-      alias: {
-        "~": NodeURL.fileURLToPath(new URL("../../../../apps/web/src", import.meta.url)),
-        "@t3tools/client-runtime/environment": NodeURL.fileURLToPath(
-          new URL("../../../../packages/client-runtime/src/environment/index.ts", import.meta.url),
-        ),
-        "@t3tools/shared": NodeURL.fileURLToPath(
-          new URL("../../../../packages/shared/src", import.meta.url),
-        ),
-      },
-    },
-    // Parallel test files each start a server: no HMR socket on Vite's fixed
-    // port and no client dependency optimizer writing the shared cache.
-    server: { middlewareMode: true, ws: false },
-    optimizeDeps: { noDiscovery: true },
-    ssr: { noExternal: ["@base-ui/react"], external: ["lucide"] },
-  });
-  context.onTestFinished(() => vite.close());
-
-  const { AgentTableRow } = (await vite.ssrLoadModule(
-    "/src/ui/AgentsView.tsx",
-  )) as typeof import("./AgentsView.tsx");
+test("agent row isolates switch activation while preserving row and name navigation", () => {
   const agent = {
     id: "agent-1",
     environmentId: "local",

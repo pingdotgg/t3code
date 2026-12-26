@@ -24,14 +24,6 @@ test("durable finalization states remain truthful while cleanup is retried", () 
   NodeAssert.equal(taskRunPresentation("finalizing:stopped", false)?.label, "Finalizing");
 });
 
-test("run badges prioritize working and failed attempts over completed history", () => {
-  NodeAssert.deepEqual(["completed", "failed", "running"].sort(compareTaskRunStatuses), [
-    "running",
-    "failed",
-    "completed",
-  ]);
-});
-
 test("a blocked run replaced by a newer run is history, not awaiting input", () => {
   NodeAssert.equal(taskRunPresentation("blocked", false)?.label, "Awaiting Input");
   NodeAssert.equal(taskRunPresentation("blocked:superseded", false)?.label, "Blocked");

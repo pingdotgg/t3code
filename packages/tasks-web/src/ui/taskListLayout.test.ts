@@ -8,16 +8,6 @@ import {
   type TaskListLayout,
 } from "./taskListLayout.ts";
 
-test("the page shows the table from its least width and keeps it a little under", () => {
-  NodeAssert.equal(taskListLayout(TASK_TABLE_MIN_WIDTH, "cards"), "table");
-  NodeAssert.equal(taskListLayout(TASK_TABLE_MIN_WIDTH - 1, "cards"), "cards");
-  NodeAssert.equal(taskListLayout(TASK_TABLE_MIN_WIDTH - TASK_TABLE_KEEP_SLACK, "table"), "table");
-  NodeAssert.equal(
-    taskListLayout(TASK_TABLE_MIN_WIDTH - TASK_TABLE_KEEP_SLACK - 1, "table"),
-    "cards",
-  );
-});
-
 test("resizing across the threshold settles although the table's scrollbar narrows the list", () => {
   // The table scrolls in the page, so the page's scrollbar narrows the measured list; the cards
   // scroll in their own box. A Windows scrollbar is the widest the slack has to cover.

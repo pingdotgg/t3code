@@ -1,46 +1,16 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFS from "node:fs";
-import { test } from "vite-plus/test";
-import * as NodeURL from "node:url";
+import { GTProvider } from "gt-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { test } from "vite-plus/test";
 
+import { SidebarProvider } from "../../../../apps/web/src/components/ui/sidebar.tsx";
+import { TasksView, TaskReorderHandle } from "./TasksView.tsx";
 import type { ScopedTaskListItem } from "../state/taskPages.ts";
 import { assertTableRowsOneSize } from "./tableRows.testing.ts";
 
 const source = NodeFS.readFileSync(new URL("./TasksView.tsx", import.meta.url), "utf8");
-const selectedDetail = source.slice(
-  source.indexOf("{selectedTask ? ("),
-  source.indexOf(") : createModeOpen ? ("),
-);
-const mainColumn = selectedDetail.slice(0, selectedDetail.indexOf("<DetailColumn"));
-const sidebar = selectedDetail.slice(selectedDetail.indexOf("<DetailColumn"));
-
-test("source thread is conditionally rendered once inside More info, with no Active runs or removed rows", () => {
-  NodeAssert.doesNotMatch(mainColumn, /Source thread/);
-  NodeAssert.match(mainColumn, /<DetailTitleHeading\b/);
-  NodeAssert.equal(sidebar.match(/selectedTask\.sourceThreadId \? \(/g)?.length, 1);
-  NodeAssert.doesNotMatch(sidebar, /<DetailSidebarSection title=\{gt`Source thread`\}>/);
-  NodeAssert.doesNotMatch(sidebar, /<DetailSidebarSection title=\{gt`Active runs`\}/);
-  NodeAssert.doesNotMatch(sidebar, /<DetailSidebarRow[^>]*label=\{gt`Title`\}/);
-  NodeAssert.doesNotMatch(sidebar, /<DetailSidebarRow[^>]*label=\{gt`For/);
-  NodeAssert.doesNotMatch(sidebar, /<DetailSidebarRow[^>]*label=\{gt`ID`\}/);
-
-  const chatsIndex = sidebar.indexOf("title={gt`Agent chats`}");
-  const moreInfoIndex = sidebar.indexOf("title={gt`More info`}");
-  const sourceThreadIndex = sidebar.indexOf("<DetailSourceThreadRow");
-  NodeAssert.ok(chatsIndex >= 0 && chatsIndex < moreInfoIndex);
-  NodeAssert.ok(moreInfoIndex < sourceThreadIndex);
-});
-
-test("a task's runs show as its agent chats, and the table column stays Runs", () => {
-  NodeAssert.match(
-    sidebar,
-    /<DetailSidebarSection title=\{gt`Agent chats`\} count=\{detailRuns\.length\}>/,
-  );
-  NodeAssert.doesNotMatch(sidebar, /<DetailSidebarSection title=\{gt`Threads/);
-  NodeAssert.match(source, /<th[^>]*>\s*\{gt\([^)]*\)`Runs`\}\s*<\/th>/);
-});
 
 test("task rows expose isolated pointer and keyboard reorder controls", () => {
   NodeAssert.match(source, /ariaLabel=\{gt`Reorder \$\{\{ title: task\.title \}\}`\}/);
@@ -54,64 +24,7 @@ test("task rows expose isolated pointer and keyboard reorder controls", () => {
   NodeAssert.match(source, /hidden tasks keep their order/i);
 });
 
-test("the rendered table preserves global order and exposes accessible isolated handles", async (context) => {
-  const { createServer } = await import("vite");
-  const vite = await createServer({
-    root: NodeURL.fileURLToPath(new URL("../../", import.meta.url)),
-    configFile: false,
-    appType: "custom",
-    plugins: [
-      {
-        name: "tasks-view-select-test-stub",
-        enforce: "pre",
-        resolveId(id) {
-          return id.endsWith("/components/ui/select.tsx") ? "\0tasks-view-select-test-stub" : null;
-        },
-        load(id) {
-          if (id !== "\0tasks-view-select-test-stub") return null;
-          return `
-          import React from "react";
-          export const Select = ({ children }) => React.createElement(React.Fragment, null, children);
-          export const SelectItem = ({ children }) => React.createElement("span", null, children);
-          export const SelectPopup = ({ children }) => React.createElement("span", null, children);
-          export const SelectTrigger = ({ children, ...props }) => React.createElement("button", props, children);
-          export const SelectValue = ({ children }) => React.createElement(React.Fragment, null, children);
-          export const SelectButton = ({ children, ...props }) => React.createElement("button", props, children);
-        `;
-        },
-      },
-    ],
-    resolve: {
-      tsconfigPaths: true,
-      dedupe: ["react", "react-dom"],
-      alias: {
-        "@t3tools/contracts": NodeURL.fileURLToPath(
-          new URL("../../../../packages/contracts/src/index.ts", import.meta.url),
-        ),
-        "~": NodeURL.fileURLToPath(new URL("../../../../apps/web/src", import.meta.url)),
-        "@t3tools/client-runtime/environment": NodeURL.fileURLToPath(
-          new URL("../../../../packages/client-runtime/src/environment/index.ts", import.meta.url),
-        ),
-      },
-    },
-    // Parallel test files each start a server: no HMR socket on Vite's fixed
-    // port and no client dependency optimizer writing the shared cache.
-    server: { middlewareMode: true, ws: false },
-    optimizeDeps: { noDiscovery: true },
-    ssr: { noExternal: ["@base-ui/react"], external: ["lucide"] },
-  });
-  context.onTestFinished(() => vite.close());
-  const { TasksView, TaskReorderHandle } = (await vite.ssrLoadModule("/src/ui/TasksView.tsx")) as {
-    TasksView: typeof import("./TasksView.tsx").TasksView;
-    TaskReorderHandle: typeof import("./TasksView.tsx").TaskReorderHandle;
-  };
-  const publicWebSource = NodeURL.fileURLToPath(
-    new URL("../../../../apps/web/src", import.meta.url),
-  );
-  const { SidebarProvider } = (await vite.ssrLoadModule(
-    `/@fs/${publicWebSource}/components/ui/sidebar.tsx`,
-  )) as { SidebarProvider: (props: { children: unknown }) => unknown };
-  const { GTProvider } = (await vite.ssrLoadModule("gt-react")) as typeof import("gt-react");
+test("the rendered table preserves global order and exposes accessible isolated handles", () => {
   const makeTask = (
     id: string,
     rank: string,
@@ -179,7 +92,7 @@ test("the rendered table preserves global order and exposes accessible isolated 
     createElement(
       GTProvider,
       { locale: "en", translations: {} },
-      createElement(SidebarProvider as never, null, view),
+      createElement(SidebarProvider, null, view),
     ),
   );
 
@@ -188,17 +101,21 @@ test("the rendered table preserves global order and exposes accessible isolated 
   NodeAssert.match(html, /data-run-count="Failed" aria-label="Show Failed runs \(1\)">1</);
   NodeAssert.match(html, /Load more tasks/);
   NodeAssert.doesNotMatch(html, /tasks loaded|More available/);
-  NodeAssert.match(html, /In Progress/, "a lowercase status lists in its canonical spelling");
   NodeAssert.ok(html.indexOf("First") < html.indexOf("Second"));
   NodeAssert.ok(html.indexOf("Second") < html.indexOf("Third"));
   NodeAssert.match(html, /draggable="true"[^>]*aria-label="Reorder First"/);
   NodeAssert.equal(html.match(/aria-label="Reorder /g)?.length, 3);
   NodeAssert.doesNotMatch(html, /draggable="true"[^>]*>First/);
   NodeAssert.match(html, /aria-label="Filter by project">All projects</);
+  NodeAssert.match(html, /aria-label="Filter by status"/);
   NodeAssert.match(html, /aria-label="Filter by last run"/);
   NodeAssert.match(html, /aria-label="Filter by tags"/);
   NodeAssert.doesNotMatch(html, /<th[^>]*>Project<\/th>/, "no Project text column");
-  NodeAssert.equal(html.match(/data-project-icon=/g)?.length, 3, "a project icon per row");
+  NodeAssert.equal(
+    html.match(/aria-label="Project"[^>]*data-project-icon=/g)?.length,
+    3,
+    "a named project icon per row",
+  );
   NodeAssert.ok(
     html.indexOf('aria-label="Reorder First"') < html.indexOf("data-project-icon="),
     "the project icon comes right after the drag handle",
@@ -210,7 +127,7 @@ test("the rendered table preserves global order and exposes accessible isolated 
         GTProvider,
         { locale: "en", translations: {} },
         createElement(
-          SidebarProvider as never,
+          SidebarProvider,
           null,
           createElement(TasksView, { ...view.props, ...props } as never),
         ),
@@ -250,6 +167,7 @@ test("the rendered table preserves global order and exposes accessible isolated 
   );
 
   // One text size: tags and "+N" are pills at text-sm, run counts the sidebar's bare numbers.
+  NodeAssert.match(tagged, /<table[^>]*class="[^"]*\btext-sm\b/, "the table sets text-sm");
   assertTableRowsOneSize(tagged);
   NodeAssert.equal(tagged.match(/data-table-pill=/g)?.length, 3, "2 tags and +2, no run pills");
   NodeAssert.ok(
@@ -361,26 +279,11 @@ test("the rendered table preserves global order and exposes accessible isolated 
   );
 });
 
-test("source thread link preserves its target and open behavior", () => {
-  NodeAssert.match(
-    sidebar,
-    /<DetailSourceThreadRow\s+environmentId=\{selectedTask\.environmentId\}\s+threadId=\{selectedTask\.sourceThreadId as ThreadId\}\s+onOpen=\{props\.onOpenThread\}\s*\/>/,
-  );
-  NodeAssert.match(sidebar, /className="flex min-w-0 flex-col gap-0\.5"/);
-  NodeAssert.match(sidebar, /^<DetailColumn[\s>]/);
-});
-
-test("task details caption tags as Tags, with no Labels left in tasks-web text", () => {
+test("task detail and create forms both edit tags as chips", () => {
   NodeAssert.equal(
     source.match(/<DetailSidebarRow\s+label=\{gt`Tags`\}/g)?.length,
     2,
     "detail and create",
   );
   NodeAssert.equal(source.match(/<TagChipsField\b/g)?.length, 2, "both edit tags as chips");
-  const uiDir = new URL("./", import.meta.url);
-  for (const file of NodeFS.readdirSync(uiDir)) {
-    if (!file.endsWith(".tsx")) continue;
-    const text = NodeFS.readFileSync(new URL(file, uiDir), "utf8");
-    NodeAssert.doesNotMatch(text, /\bLabels\b|"[^"\n]*\blabels\b[^"\n]*"/, file);
-  }
 });

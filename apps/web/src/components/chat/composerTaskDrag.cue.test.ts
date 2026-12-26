@@ -110,23 +110,6 @@ class FakeElement extends EventTarget {
 
 describe("composer task drag payload", () => {
   it.each([
-    { name: "worker or planner task", payload: sampleTask() },
-    {
-      name: "routine",
-      payload: sampleTask({
-        taskId: TaskId.make("routine-7"),
-        title: TrimmedNonEmptyString.make("Morning triage"),
-        kind: "routine",
-      }),
-    },
-  ])("round-trips $name through JSON schema encoding", ({ payload }) => {
-    const encoded = encodeTaskDragPayload(payload);
-    const decoded = decodeTaskDragPayload(encoded);
-    expect(Option.isSome(decoded)).toBe(true);
-    expect(Option.getOrNull(decoded)).toEqual(payload);
-  });
-
-  it.each([
     "not-json",
     JSON.stringify({}),
     JSON.stringify({ ...sampleTask(), title: "   " }),
@@ -206,10 +189,16 @@ describe("composer mention drag handlers for tasks", () => {
     expect(log).toEqual(["active:true", "active:true"]);
   });
 
-  it("decodes and inserts the dropped task and clears drag highlight", () => {
+  it.each([
+    sampleTask(),
+    sampleTask({
+      taskId: TaskId.make("routine-7"),
+      title: TrimmedNonEmptyString.make("Morning triage"),
+      kind: "routine",
+    }),
+  ])("decodes and inserts the dropped $kind and clears drag highlight", (payload) => {
     const { host, log, insertedTasks } = makeHost(true);
     const handlers = makeComposerMentionDragHandlers(host);
-    const payload = sampleTask();
     const { event } = makeTaskDragEvent(encodeTaskDragPayload(payload));
 
     handlers.onDrop(event);

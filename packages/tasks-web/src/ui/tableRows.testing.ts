@@ -9,7 +9,6 @@ const OTHER_TEXT_SIZE =
  * centred vertically, and every pill is the shared `TablePill` at `text-sm`.
  */
 export function assertTableRowsOneSize(html: string) {
-  NodeAssert.match(html, /<table[^>]*class="[^"]*\btext-sm\b/, "the table sets text-sm");
   const table = html.slice(html.indexOf("<table"), html.indexOf("</table>"));
   NodeAssert.ok(table.length > 0, "a table is rendered");
   for (const [, className] of table.matchAll(/class="([^"]*)"/g)) {

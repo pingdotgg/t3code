@@ -1,63 +1,19 @@
 import * as NodeAssert from "node:assert/strict";
-import * as NodeURL from "node:url";
+import { GTProvider } from "gt-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { test } from "vite-plus/test";
 
 import type { ScopedTaskAgent } from "../state/index.ts";
+import {
+  AllProjectsIcon,
+  NoProjectIcon,
+  ProjectRowIcon,
+} from "../../../../apps/web/src/sidebarProjects/sidebarProjectIcons.tsx";
+import { primaryScratchProject } from "../../../../apps/web/src/sidebarProjects/sidebarProjects.logic.ts";
+import { AgentTableRow } from "./AgentsView.tsx";
+import { ProjectFilterSelect, projectFilterOptions } from "./ProjectFilterSelect.tsx";
 import { assertTableRowsOneSize } from "./tableRows.testing.ts";
-
-/** Loads modules through Vite, as the app does (aliases, Base UI, lucide). */
-async function loadModules(context: { onTestFinished: (fn: () => Promise<void>) => void }) {
-  const { createServer } = await import("vite");
-  const vite = await createServer({
-    root: NodeURL.fileURLToPath(new URL("../../", import.meta.url)),
-    configFile: false,
-    appType: "custom",
-    resolve: {
-      dedupe: ["react", "react-dom"],
-      alias: {
-        "@t3tools/contracts": NodeURL.fileURLToPath(
-          new URL("../../../../packages/contracts/src/index.ts", import.meta.url),
-        ),
-        "~": NodeURL.fileURLToPath(new URL("../../../../apps/web/src", import.meta.url)),
-        "@t3tools/client-runtime/environment": NodeURL.fileURLToPath(
-          new URL("../../../../packages/client-runtime/src/environment/index.ts", import.meta.url),
-        ),
-        "@t3tools/shared": NodeURL.fileURLToPath(
-          new URL("../../../../packages/shared/src", import.meta.url),
-        ),
-      },
-    },
-    // Parallel test files each start a server: no HMR socket on Vite's fixed
-    // port and no client dependency optimizer writing the shared cache.
-    server: { middlewareMode: true, ws: false },
-    optimizeDeps: { noDiscovery: true },
-    ssr: { noExternal: ["@base-ui/react"], external: ["lucide"] },
-  });
-  context.onTestFinished(() => vite.close());
-  const publicWebSource = NodeURL.fileURLToPath(
-    new URL("../../../../apps/web/src", import.meta.url),
-  );
-  return {
-    agents: (await vite.ssrLoadModule(
-      "/src/ui/AgentsView.tsx",
-    )) as typeof import("./AgentsView.tsx"),
-    sidebar: (await vite.ssrLoadModule(`/@fs/${publicWebSource}/components/ui/sidebar.tsx`)) as {
-      SidebarProvider: (props: { children: unknown }) => unknown;
-    },
-    select: (await vite.ssrLoadModule(
-      "/src/ui/ProjectFilterSelect.tsx",
-    )) as typeof import("./ProjectFilterSelect.tsx"),
-    sidebarIcons: (await vite.ssrLoadModule(
-      `/@fs/${publicWebSource}/sidebarProjects/sidebarProjectIcons.tsx`,
-    )) as typeof import("../../../../apps/web/src/sidebarProjects/sidebarProjectIcons.tsx"),
-    sidebarRows: (await vite.ssrLoadModule(
-      `/@fs/${publicWebSource}/sidebarProjects/sidebarProjects.logic.ts`,
-    )) as typeof import("../../../../apps/web/src/sidebarProjects/sidebarProjects.logic.ts"),
-    gt: (await vite.ssrLoadModule("gt-react")) as typeof import("gt-react"),
-  };
-}
 
 const favicon = {
   environmentId: "local",
@@ -74,8 +30,7 @@ const project = {
   favicon,
 };
 
-test("Agents show the project as an icon, a global agent as All projects, none for one project", async (context) => {
-  const { agents, gt } = await loadModules(context);
+test("Agents show the project as an icon, a global agent as All projects, none for one project", () => {
   const agent = (projectId: string | null, projectName: string | null) =>
     ({
       id: `agent-${projectId}`,
@@ -92,7 +47,7 @@ test("Agents show the project as an icon, a global agent as All projects, none f
   const row = (props: { agent: ScopedTaskAgent; showProject: boolean }) =>
     renderToStaticMarkup(
       createElement(
-        gt.GTProvider,
+        GTProvider,
         { locale: "en", translations: {} },
         createElement(
           "table",
@@ -100,7 +55,7 @@ test("Agents show the project as an icon, a global agent as All projects, none f
           createElement(
             "tbody",
             null,
-            createElement(agents.AgentTableRow, {
+            createElement(AgentTableRow, {
               ...props,
               agentProject: props.agent.projectId ? (project as never) : null,
               editable: true,
@@ -125,7 +80,7 @@ test("Agents show the project as an icon, a global agent as All projects, none f
     projectRow.indexOf("data-project-icon=") < projectRow.indexOf(">Reviewer<"),
     "the project icon is the first column",
   );
-  assertTableRowsOneSize(projectRow.replace("<table>", '<table class="text-sm">'));
+  assertTableRowsOneSize(projectRow);
 
   const globalRow = row({ agent: agent(null, null), showProject: true });
   NodeAssert.match(globalRow, /aria-label="All projects"[^>]*data-project-icon="all"/);
@@ -137,8 +92,7 @@ test("Agents show the project as an icon, a global agent as All projects, none f
   );
 });
 
-test("the project select lists each project once, in the sidebar's order and icons", async (context) => {
-  const { select, sidebarIcons, sidebarRows, gt } = await loadModules(context);
+test("the project select lists each project once, in the sidebar's order and icons", () => {
   const group = (projectKey: string, displayName: string, text: string) =>
     ({
       ...favicon,
@@ -155,29 +109,29 @@ test("the project select lists each project once, in the sidebar's order and ico
     group("cue", "Cue", "UC"),
   ];
   // The select's No project: the sidebar's own pick of the Scratch project.
-  const scratch = sidebarRows.primaryScratchProject({
+  const scratch = primaryScratchProject({
     projects: groups as ReadonlyArray<{ projectKey: string }>,
     isScratch: (project) => project.projectKey === "scratch",
     isPrimary: () => true,
   });
-  const options = select.projectFilterOptions({ projectGroups: groups, scratch } as never);
+  const options = projectFilterOptions({ projectGroups: groups, scratch } as never);
   NodeAssert.deepEqual(
     options.map((option) => option.label),
     ["All projects", "No project", "pingdotgg/t3code", "Cue"],
   );
   NodeAssert.equal(new Set(options.map((option) => option.value)).size, options.length);
   const iconType = (index: number) => (options[index]!.icon as { type: unknown }).type;
-  NodeAssert.equal(iconType(0), sidebarIcons.AllProjectsIcon);
-  NodeAssert.equal(iconType(1), sidebarIcons.NoProjectIcon);
-  NodeAssert.equal(iconType(2), sidebarIcons.ProjectRowIcon);
+  NodeAssert.equal(iconType(0), AllProjectsIcon);
+  NodeAssert.equal(iconType(1), NoProjectIcon);
+  NodeAssert.equal(iconType(2), ProjectRowIcon);
 
   // The closed select shows the chosen project's icon; a stale choice falls back to All.
   const trigger = (value: string | null) =>
     renderToStaticMarkup(
       createElement(
-        gt.GTProvider,
+        GTProvider,
         { locale: "en", translations: {} },
-        createElement(select.ProjectFilterSelect, {
+        createElement(ProjectFilterSelect, {
           projectGroups: groups,
           value,
           onChange: () => undefined,

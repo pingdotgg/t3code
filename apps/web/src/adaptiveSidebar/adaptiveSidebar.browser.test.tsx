@@ -33,7 +33,7 @@ const SECTIONS = [
  * row, the column's compact New thread, then the
  * thread list group.
  */
-function SidebarSections(props: { readonly compact: boolean; readonly threadsOpen: boolean }) {
+function SidebarSections(props: { readonly compact: boolean }) {
   return (
     <div data-sidebar-compact={String(props.compact)}>
       <div data-app-sidebar="" style={{ width: props.compact ? SIDEBAR_COMPACT_WIDTH : 256 }}>
@@ -55,7 +55,7 @@ function SidebarSections(props: { readonly compact: boolean; readonly threadsOpe
             ) : null}
           </div>
         ))}
-        <div data-sidebar-threads-section="">
+        <div data-sidebar-threads-section="" className="hidden">
           <button type="button" data-sidebar-compact-new-thread="">
             New thread
           </button>
@@ -71,16 +71,18 @@ function SidebarSections(props: { readonly compact: boolean; readonly threadsOpe
 const shown = (element: Element | null | undefined) => element?.checkVisibility() ?? false;
 
 describe("compact sidebar sections", () => {
-  it("turns an open section's header into a gap and leaves out a collapsed one", async () => {
-    await using screen = await render(<SidebarSections compact threadsOpen />);
+  it("keeps open section gaps and New thread while hiding collapsed sections and the thread list", async () => {
+    await using screen = await render(<SidebarSections compact />);
     const headers = [...screen.container.querySelectorAll("[data-sidebar-section-header]")];
     const [projects, schedules] = headers;
     expect([shown(projects), shown(schedules)]).toEqual([true, false]);
     expect(shown(projects?.querySelector("button"))).toBe(false);
+    expect(shown(screen.getByText("Thread list").element())).toBe(false);
+    expect(shown(screen.getByRole("button", { name: "New thread" }).element())).toBe(true);
   });
 
   it("shows a list row as its icon in a centred 40px square, with no dot for its end", async () => {
-    await using screen = await render(<SidebarSections compact threadsOpen />);
+    await using screen = await render(<SidebarSections compact />);
     const icon = screen.getByTestId("Projects icon").element();
     const row = icon.parentElement!;
     expect([...row.children].map(shown)).toEqual([true, false, false]);
@@ -91,14 +93,8 @@ describe("compact sidebar sections", () => {
     expect(box.left - column.left).toBe(column.right - box.right);
   });
 
-  it("leaves the thread list out and keeps New thread, even with Threads collapsed", async () => {
-    await using screen = await render(<SidebarSections compact threadsOpen={false} />);
-    expect(shown(screen.getByText("Thread list").element())).toBe(false);
-    expect(shown(screen.getByRole("button", { name: "New thread" }).element())).toBe(true);
-  });
-
   it("leaves the full sidebar as it is", async () => {
-    await using screen = await render(<SidebarSections compact={false} threadsOpen />);
+    await using screen = await render(<SidebarSections compact={false} />);
     await expect.element(screen.getByRole("button", { name: "Schedules" })).toBeVisible();
     await expect.element(screen.getByText("Projects row")).toBeVisible();
     await expect.element(screen.getByText("Thread list")).toBeVisible();

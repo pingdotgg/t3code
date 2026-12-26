@@ -127,12 +127,9 @@
     "packages/tasks-server/src/tools/InstructionsTools.test.ts",
     "packages/tasks-web/src/planner/data/automationStore.test.ts",
     "packages/tasks-web/src/planner/data/plannerStore.test.ts",
-    "packages/tasks-web/src/ui/DetailSidebar.test.ts",
-    "packages/tasks-web/src/ui/TaskThreadRunCounts.test.ts",
     "packages/tasks-web/src/ui/TasksView.test.ts",
     "packages/tasks-web/src/ui/WorkspaceViewLayout.test.ts",
     "packages/tasks-web/src/ui/environmentRunCounts.test.ts",
-    "packages/tasks-web/src/ui/projectIdentityPresentation.test.ts",
     "packages/tasks-web/src/ui/taskLiveUpdates.test.ts",
     "packages/tasks-web/src/ui/threadRunCounts.test.ts",
     "scripts/update-homebrew-cask.ts"

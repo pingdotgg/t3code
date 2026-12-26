@@ -249,7 +249,7 @@ async function render(
         children: createElement(TasksView, {
           projects: props.projects ?? [],
           tasks: [stored],
-          statuses: ["To Do", "done"],
+          statuses: ["To Do", "in progress", "done"],
           projectFilter: null,
           filters: props.filters ?? { status: "__all__", lastRun: "__all__", tags: [] },
           onFiltersChange,
@@ -288,8 +288,9 @@ function button(label: string): ReactTestInstance {
 const text = (node: ReactTestInstance): string =>
   node.children.map((child) => (typeof child === "string" ? child : text(child))).join("");
 
-it("the archive filter offers active, archived and all, and starts at active", async () => {
+it("the filters show canonical statuses and default to active tasks", async () => {
   const { onFiltersChange } = await render();
+  expect(text(selectLabelled("Filter by status"))).toContain("In Progress");
   const archive = selectLabelled("Filter by archive");
   expect(archive.props.value).toBe("active");
   expect(text(archive)).toContain("Active and archived");
@@ -355,15 +356,33 @@ it("the detail moves the task to another project of its environment", async () =
   expect(calls.update).toHaveBeenCalledWith({ id: "task-1", projectId: "project-2" });
 });
 
+async function openMoreInfo() {
+  const trigger = renderer.root.find(
+    (node) => node.type === "button" && text(node) === "More info",
+  );
+  expect(trigger.props["aria-expanded"]).toBe(false);
+  await act(async () => trigger.props.onClick());
+  return renderer.root.findByProps({ id: trigger.props["aria-controls"] });
+}
+
 it("the detail shows the status and archive history as a timeline", async () => {
   await render({ selected: true });
   expect(calls.events).toHaveBeenCalledWith(
     expect.objectContaining({
       taskId: "task-1",
-      kinds: ["task.status-changed", "task.archived", "task.unarchived"],
+      kinds: expect.arrayContaining([
+        "task.status-changed",
+        "task.archived",
+        "task.unarchived",
+        "task.verification-recorded",
+        "task.agent-not-started",
+        "task.no-matching-agent",
+      ]),
     }),
   );
-  const timeline = renderer.root.find(
+  const info = await openMoreInfo();
+  expect(text(info)).not.toContain("Source thread");
+  const timeline = info.find(
     (node) => node.type === "ol" && node.props["aria-label"] === "Task history",
   );
   const entries = timeline.findAllByType("li").map(text);
@@ -528,14 +547,17 @@ it("the task menu copies the task ID (including error toast when clipboard is un
   expect(calls.update).toHaveBeenCalledWith({ id: "task-1", audience: "agent" });
 });
 
-it("the detail shows Source thread inside Details and surfaces run refresh errors in Runs", async () => {
+it("More info opens the source thread even when agent chats fail to refresh", async () => {
   stored = task({ sourceThreadId: "thread-source" as never });
   searchRunsImpl = async () => {
     throw new Error("network");
   };
   const { onOpenThread } = await render({ selected: true });
 
-  const sourceButton = renderer.root.find(
+  expect(text(renderer.root)).toContain("Agent chats");
+  expect(text(renderer.root)).not.toContain("Origin thread");
+  const info = await openMoreInfo();
+  const sourceButton = info.find(
     (node) => node.type === "button" && text(node) === "Origin thread",
   );
   await act(async () => sourceButton.props.onClick());

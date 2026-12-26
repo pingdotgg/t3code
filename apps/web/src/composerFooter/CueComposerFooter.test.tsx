@@ -129,15 +129,6 @@ function footerProps(overrides: Partial<CueComposerFooterProps> = {}): CueCompos
   };
 }
 
-/** ChatComposer's hook line: the footer row follows the surface. */
-function FooterRow(props: { footer: CueComposerFooterProps }) {
-  return showsCueComposerFooter() ? (
-    <CueComposerFooter {...props.footer} />
-  ) : (
-    <div data-testid="upstream-footer" />
-  );
-}
-
 let root: Root;
 let container: HTMLDivElement;
 
@@ -145,7 +136,7 @@ function render(footer: CueComposerFooterProps) {
   return act(async () => {
     root.render(
       <GTProvider locale="en" translations={{}}>
-        <FooterRow footer={footer} />
+        <CueComposerFooter {...footer} />
       </GTProvider>,
     );
   });
@@ -223,23 +214,15 @@ afterEach(async () => {
 });
 
 describe("composer footer surface", () => {
-  it("renders the Cue footer with its surface and upstream's otherwise", async () => {
-    await render(footerProps());
-    expect(container.querySelector('[data-composer-footer-surface="cue"]')).not.toBeNull();
-
-    surface.composerFooter = "upstream";
-    await render(footerProps());
-    expect(container.querySelector("[data-composer-footer-surface]")).toBeNull();
-    expect(container.querySelector('[data-testid="upstream-footer"]')).not.toBeNull();
-  });
-
   it("uses V1's placeholders with its surface and upstream's text otherwise", () => {
+    expect(showsCueComposerFooter()).toBe(true);
     expect(composerIdlePlaceholder(false)).toBe(
       "Ask anything, @tag files/folders, $use skills, or / for commands",
     );
     expect(composerIdlePlaceholder(true)).toBe("Ask for follow-up changes or attach images");
 
     surface.composerFooter = "upstream";
+    expect(showsCueComposerFooter()).toBe(false);
     expect(composerIdlePlaceholder(true)).toBe(NEW_THREAD_COMPOSER_PLACEHOLDER);
     expect(composerIdlePlaceholder(false)).toBe(NEW_THREAD_COMPOSER_PLACEHOLDER);
     expect(FOLLOW_UP_COMPOSER_PLACEHOLDER).not.toBe(NEW_THREAD_COMPOSER_PLACEHOLDER);
@@ -247,27 +230,6 @@ describe("composer footer surface", () => {
 });
 
 describe("CueComposerFooter", () => {
-  it("orders the controls as V1 did, with the ring and send on the right", async () => {
-    await render(footerProps());
-    const left = Array.from(
-      leftRow().querySelectorAll<HTMLElement>("button:not([aria-hidden]), [role=combobox]"),
-    )
-      .filter((element) => !element.closest("[data-composer-footer-overflow]"))
-      .map(
-        (element) =>
-          element.getAttribute("aria-label") ??
-          element.querySelector('[data-chat-provider-model-picker-label="true"]')?.textContent ??
-          element.textContent,
-      );
-    expect(left).toEqual(["Attach files", "Claude Opus 5.5", "Access: Full access"]);
-    const right = container.querySelector('[data-chat-composer-actions="right"]')!;
-    expect(
-      Array.from(right.querySelectorAll("button")).map((button) =>
-        button.getAttribute("aria-label"),
-      ),
-    ).toEqual(["Send message"]);
-  });
-
   it("shows the model without repeating the provider name, and keeps upstream's trigger for several models", async () => {
     await render(footerProps());
     const label = container.querySelector('[data-chat-provider-model-picker-label="true"]');
@@ -346,6 +308,7 @@ describe("CueComposerFooter", () => {
   it("keeps every control in the row when it fits", async () => {
     stubLayout(600);
     await render(footerProps());
+    expect(block("access")?.getAttribute("data-composer-block-icon-only")).toBe("false");
     expect(block("access")?.getAttribute("aria-hidden")).toBeNull();
     expect(
       container.querySelector("[data-composer-footer-overflow]")?.getAttribute("aria-hidden"),
@@ -353,15 +316,6 @@ describe("CueComposerFooter", () => {
   });
 
   it("folds access to its lock first when the row runs short, as V1 did", async () => {
-    // 220px of fixed controls and the 80px access block need 300px. Access as
-    // a lock saves 34px.
-    stubLayout(600);
-    await render(footerProps());
-    expect(block("access")?.getAttribute("data-composer-block-icon-only")).toBe("false");
-
-    // A fresh row: the stubs change no size a ResizeObserver would see.
-    await act(async () => root.unmount());
-    root = createRoot(container);
     stubLayout(280);
     await render(footerProps({ runtimeMode: "approval-required" }));
     expect(block("access")?.getAttribute("data-composer-block-icon-only")).toBe("true");
@@ -413,8 +367,9 @@ describe("CueComposerFooter", () => {
     );
   }
 
-  it("puts one separator between shown neighbours", async () => {
+  it("orders the controls with single separators and keeps Send on the right", async () => {
     await render(footerProps());
+    expect(container.querySelector('[data-composer-footer-surface="cue"]')).not.toBeNull();
     expect(visibleSequence()).toEqual([
       "Attach files",
       "|",
@@ -423,7 +378,15 @@ describe("CueComposerFooter", () => {
       "Access: Full access",
     ]);
 
+    const right = container.querySelector('[data-chat-composer-actions="right"]')!;
+    expect(
+      Array.from(right.querySelectorAll("button")).map((button) =>
+        button.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Send message"]);
+
     await render(footerProps({ attach: null }));
+    expect(container.querySelector('[aria-label="Attach files"]')).toBeNull();
     expect(visibleSequence()).toEqual(["Claude Opus 5.5", "|", "Access: Full access"]);
   });
 
@@ -494,11 +457,5 @@ describe("CueComposerFooter", () => {
     expect(Array.from(overflow.classList)).toEqual(
       expect.arrayContaining(COMPOSER_CONTROL_ICON_TRIGGER_CLASS.split(" ")),
     );
-  });
-
-  it("leaves out the paperclip and its separator without attachments", async () => {
-    await render(footerProps({ attach: null }));
-    expect(container.querySelector('[aria-label="Attach files"]')).toBeNull();
-    expect(visibleSequence()[0]).toBe("Claude Opus 5.5");
   });
 });
