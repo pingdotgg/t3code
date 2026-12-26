@@ -254,7 +254,10 @@ describe("sourceControlClients project hosts", () => {
         displayName: fork,
       },
     };
-    expect(sourceControlClients.issueBindings(identity).at(-1)?.scope).toBe(scope);
+    expect(sourceControlClients.issueBindings(identity).at(-1)).toMatchObject({
+      scope,
+      webScope: `gitlab/${fork}`,
+    });
   });
 });
 

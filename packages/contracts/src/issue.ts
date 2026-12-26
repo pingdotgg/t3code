@@ -581,7 +581,7 @@ export type ThreadIssueKey = typeof ThreadIssueKey.Type;
 
 /**
  * An issue linked to a thread. `projectId` is the project the issue is read through, which the
- * detail panel needs; `url` is what the agent or user handed over.
+ * detail panel needs.
  */
 export const ThreadIssueLink = Schema.Struct({
   ...ThreadIssueKey.fields,

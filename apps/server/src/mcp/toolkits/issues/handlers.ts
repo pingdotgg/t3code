@@ -227,7 +227,7 @@ const make = Effect.gen(function* () {
         const detail = yield* readIssue(target);
         return {
           ...identityOf(target),
-          url: target.url ?? detail.url,
+          url: detail.url,
           displayKey: detail.displayKey,
           title: detail.title,
           state: detail.state,
@@ -309,11 +309,13 @@ const make = Effect.gen(function* () {
         // The linked row already has its name, and linking again changes nothing.
         const linked = thread.issues?.find((link) => threadIssueKeysEqual(link, target));
         if (linked !== undefined) {
-          return { ...identityOf(target), url: target.url ?? linked.url, alreadyLinked: true };
+          return { ...identityOf(target), url: linked.url, alreadyLinked: true };
         }
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
-        const url = target.url ?? issue.url;
+        // The tracker's own address: one an agent built from a remote can lack the server's path.
+        // What follows the path stays, because it can name a comment.
+        const url = `${issue.url}${/[?#].+/u.exec(target.url ?? "")?.[0] ?? ""}`;
         const { alreadyLinked } = yield* threadIssues
           .link({
             threadId: thread.id,

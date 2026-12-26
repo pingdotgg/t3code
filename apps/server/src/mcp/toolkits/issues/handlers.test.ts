@@ -145,7 +145,7 @@ const defaultIssueOverrides: Partial<IssueService.IssueService["Service"]> = {
       tracker: GITHUB,
       host: "github.com",
       scope: "t3tools/t3code",
-      key: url.split("/").at(-1)!,
+      key: new URL(url).pathname.split("/").at(-1)!,
       writable: true,
     }),
 };
@@ -483,8 +483,10 @@ describe("issue toolkit handlers", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const harness = yield* makeHarness();
+        // Stored by the tracker's own address, however the agent wrote it, with what names a comment:
+        // a query on Jira, else an anchor.
         const result = yield* harness.call("link_issue", {
-          url: "https://github.com/T3Tools/T3Code/issues/7",
+          url: "http://github.com/t3tools/t3code/issues/7?focusedCommentId=1#issuecomment-1",
         });
         expect(result).toEqual({
           projectId: PROJECT_ID,
@@ -492,7 +494,7 @@ describe("issue toolkit handlers", () => {
           host: "github.com",
           scope: "t3tools/t3code",
           key: "7",
-          url: "https://github.com/T3Tools/T3Code/issues/7",
+          url: "https://github.com/T3Tools/T3Code/issues/7?focusedCommentId=1#issuecomment-1",
           alreadyLinked: false,
         });
         expect(yield* Ref.get(harness.links)).toEqual([
@@ -505,7 +507,7 @@ describe("issue toolkit handlers", () => {
               scope: "t3tools/t3code",
               key: "7",
             },
-            url: "https://github.com/T3Tools/T3Code/issues/7",
+            url: "https://github.com/T3Tools/T3Code/issues/7?focusedCommentId=1#issuecomment-1",
             displayKey: detail.displayKey,
             title: detail.title,
             source: "agent",

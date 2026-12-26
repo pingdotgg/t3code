@@ -119,6 +119,7 @@ interface ProjectTrackerBinding {
   readonly tracker: IssueTrackerKind;
   readonly host: string;
   readonly scope: string;
+  readonly webScope?: string | undefined;
   /** The standalone tracker account the scope is read with; null for git hosts and first accounts. */
   readonly accountId: IssueTrackerAccountId | null;
 }
@@ -1017,7 +1018,12 @@ const make = Effect.gen(function* () {
       const scope = link.scope.toLowerCase();
       const serve = (candidates: ReadonlyArray<SupportedProject>) => {
         const own =
-          preferFirst(candidates.filter((project) => project.scope.toLowerCase() === scope)) ??
+          preferFirst(
+            candidates.filter(
+              (project) =>
+                project.scope.toLowerCase() === scope || project.webScope?.toLowerCase() === scope,
+            ),
+          ) ??
           preferFirst(
             candidates.filter(
               (project) => project.scope.toLowerCase() === gitHost?.link.scopeAlias,

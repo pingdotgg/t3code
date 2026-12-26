@@ -106,6 +106,8 @@ export interface IssueBinding {
   readonly tracker: SourceControlProviderKind;
   readonly host: string;
   readonly scope: string;
+  /** The repository's name in web addresses, which can start with a path its scope lacks. */
+  readonly webScope?: string | undefined;
 }
 
 /** A git remote's host, as `recognizeRemote` reads it. */
@@ -902,7 +904,8 @@ export function makeSourceControlDefinitionRegistry(
     const scope = issueScope(identity);
     if (scope === null) return [];
     const host = changeRequestHost(identity, tracker);
-    const primary = { tracker, host, scope };
+    const webScope = identity.serverPath ? identity.displayName : undefined;
+    const primary = { tracker, host, scope, webScope };
     const origin = identity.origin;
     // The origin keeps no provider or web URL, so it is read only on the primary's server. Keys
     // drop schemes and ports, so an HTTP origin must match the primary's remote, its web address
@@ -920,18 +923,19 @@ export function makeSourceControlDefinitionRegistry(
     )
       return [primary];
     const originName = origin.displayName ?? origin.canonicalKey.split("/").slice(1).join("/");
+    // An SSH remote does not contain the path its server is mounted below.
+    const originWebScope =
+      originUrl === null && identity.serverPath
+        ? `${identity.serverPath}/${originName}`
+        : originName;
     const originScope = issueScope({
       provider: tracker,
       canonicalKey: origin.canonicalKey,
-      // An SSH remote does not contain the path its server is mounted below.
-      displayName:
-        originUrl === null && identity.serverPath
-          ? `${identity.serverPath}/${originName}`
-          : originName,
+      displayName: originWebScope,
       ...(identity.serverPath && { serverPath: identity.serverPath }),
     });
     if (originScope === null || originScope.toLowerCase() === scope.toLowerCase()) return [primary];
-    return [primary, { tracker, host, scope: originScope }];
+    return [primary, { tracker, host, scope: originScope, webScope: originWebScope }];
   };
   return {
     definitions,
