@@ -13950,5 +13950,8 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "5f3a8cba97a039fa": "Przewiń na dół po wysłaniu",
+  "be0a16e96f878ac8": "Przejdź na koniec wątku podczas wysyłania wiadomości, gdy widok jest przewinięty w górę.",
+  "075195ef3138cec6": "Przywróć domyślne ustawienie przewijania na dół po wysłaniu"
 }

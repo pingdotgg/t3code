@@ -98,6 +98,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
+import type { useTimelineFollow } from "./useTimelineFollow";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
 function actionErrorMessage(error: unknown, m: M): string {
@@ -155,7 +156,7 @@ interface ThreadLifecycleInput {
   readonly clearUsageLimitsFor: (threadKey: string) => void;
   readonly beginLocalDispatch: LocalDispatchState["beginLocalDispatch"];
   readonly resetLocalDispatch: LocalDispatchState["resetLocalDispatch"];
-  readonly scrollToEnd: (animated?: boolean) => void;
+  readonly scrollToEnd: ReturnType<typeof useTimelineFollow>["scrollToEnd"];
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: ThreadId;
     createdAt: string;
@@ -628,7 +629,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         streaming: false,
       },
     ]);
-    scrollToEnd();
+    scrollToEnd(false, { respectScrollToBottomOnSend: true });
     // Commands settle into a result, so this always runs.
     const settingsResult = await persistThreadSettingsForNextTurn({
       threadId,

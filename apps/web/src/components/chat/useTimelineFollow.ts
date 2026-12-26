@@ -1,4 +1,5 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { getClientSettings } from "../../hooks/useSettings";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
@@ -147,6 +148,13 @@ function sameRunObservation(
   );
 }
 
+export function shouldScrollTimelineOnSend(input: {
+  readonly scrollToBottomOnSend: boolean;
+  readonly followMode: TimelineFollow["mode"];
+}): boolean {
+  return input.scrollToBottomOnSend || input.followMode === "following";
+}
+
 interface TimelineFollowInput {
   readonly legendListRef: RefObject<LegendListRef | null>;
   readonly loadOldestHistory?: ((signal: AbortSignal) => Promise<unknown> | undefined) | undefined;
@@ -259,6 +267,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     () => followStore.read(visit).mode === "following",
   );
   const readFollow = () => followStore.read(visit);
+  const allowsScrollOnSend = () =>
+    shouldScrollTimelineOnSend({
+      scrollToBottomOnSend: getClientSettings().scrollToBottomOnSend,
+      followMode: readFollow().mode,
+    });
   // Async settles outlive their render; this reads the visit shown now.
   const readCurrentFollow = useStableCallback(readFollow);
   const readCurrentVisit = useStableCallback(() => visit);
@@ -358,7 +371,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setShowScrollToBottom(false);
     setTimelineAnchor(releaseChatTimelineAnchor);
   };
-  const scrollToEnd = (animated: boolean = false) => {
+  const scrollToEnd = (
+    animated: boolean = false,
+    options?: { readonly respectScrollToBottomOnSend?: boolean },
+  ) => {
+    if (options?.respectScrollToBottomOnSend && !allowsScrollOnSend()) return;
     followEnd();
     // The anchored end space must be gone before the scroll measures, or the
     // list lands short of the real end.
@@ -626,6 +643,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   /** Arms the anchor for a message the user just sent, before its run exists. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
+    if (!allowsScrollOnSend()) return;
     if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScroll();
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();

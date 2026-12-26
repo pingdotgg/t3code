@@ -12602,5 +12602,8 @@
   "bb1270b2126e33f3": ["On ", ["count"], " environments"],
   "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
-  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
+  "5f3a8cba97a039fa": "Scroll to bottom on send",
+  "be0a16e96f878ac8": "Jump to the end of the thread when sending a message while scrolled up.",
+  "075195ef3138cec6": "Reset scroll to bottom on send to default"
 }

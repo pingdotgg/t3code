@@ -13096,5 +13096,8 @@
   "bb1270b2126e33f3": ["Em ", ["count"], " ambientes"],
   "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
-  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
+  "5f3a8cba97a039fa": "Rolar para o final ao enviar",
+  "be0a16e96f878ac8": "Ir para o final da conversa ao enviar uma mensagem enquanto estiver rolado para cima.",
+  "075195ef3138cec6": "Redefinir rolar para o final ao enviar para o padrão"
 }
