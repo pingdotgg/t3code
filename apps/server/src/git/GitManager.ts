@@ -457,8 +457,8 @@ interface BranchHeadContext {
   headRepositoryNameWithOwner: string | null;
   headRepositoryOwnerLogin: string | null;
   isCrossRepository: boolean;
-  /** The host is still being asked whether the head's own repository takes its pull requests. */
-  checkingTarget: boolean;
+  /** Asks the host whether the head's own repository takes its pull requests, when not known yet. */
+  askTarget: Effect.Effect<boolean> | null;
 }
 
 export function pullRequestRepositoryKey(value: string): string | null {
@@ -1872,19 +1872,17 @@ export const make = Effect.gen(function* () {
           }
           const latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
           if (latest !== null) yield* noteLookupState(latest);
-          if (latest !== null || !headContext.checkingTarget) return { latest, headContext };
-          // The check ran beside the lookup, so only a head without a pull request can wait for it.
-          const settled = yield* resolveLookupHeadContext(cwd, details, true);
-          if (!settled.lookup || settled.headContext.isCrossRepository) {
-            return { latest, headContext };
+          if (latest === null && headContext.askTarget !== null) {
+            // Nearly every such checkout is an ordinary fork, whose answer stands. Status does not
+            // wait to learn otherwise; the next read then looks in the head's own repository.
+            yield* headContext.askTarget.pipe(
+              Effect.map((takesHead) => {
+                if (takesHead) prLookupEpochByCwd.set(cwd, prLookupEpoch(cwd) + 1);
+              }),
+              Effect.forkDetach,
+            );
           }
-          const own = yield* findLatestPrForHeadContext(
-            cwd,
-            settled.headContext,
-            details.defaultBranch,
-          );
-          if (own !== null) yield* noteLookupState(own);
-          return { latest: own, headContext: settled.headContext };
+          return { latest, headContext };
         }),
       );
     },
@@ -2181,12 +2179,12 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     const createsChangeRequestsIn = handle?.provider.createsChangeRequestsIn;
     if (createsChangeRequestsIn === undefined) return true;
-    return yield* createsChangeRequestsIn({
+    const answer = yield* createsChangeRequestsIn({
       cwd,
       context: handle?.context ?? context,
       repository: remote.repositoryNameWithOwner,
-      wait,
     });
+    return wait && typeof answer !== "boolean" ? yield* answer : answer;
   });
 
   const resolveHostingProvider = Effect.fn("resolveHostingProvider")(function* (
@@ -2340,7 +2338,7 @@ export const make = Effect.gen(function* () {
   const resolveBranchHeadContext = Effect.fn("resolveBranchHeadContext")(function* (
     cwd: string,
     details: { branch: string; upstreamRef: string | null; remoteName?: string },
-    /** Wait for the host to say where the head's pull requests go, instead of `checkingTarget`. */
+    /** Wait for the host to say where the head's pull requests go, instead of `askTarget`. */
     waitForTarget = false,
   ) {
     const branchRemote =
@@ -2433,7 +2431,7 @@ export const make = Effect.gen(function* () {
       headRepositoryNameWithOwner: remoteRepository.repositoryNameWithOwner,
       headRepositoryOwnerLogin: remoteRepository.ownerLogin,
       isCrossRepository,
-      checkingTarget: targeted === "checking",
+      askTarget: typeof targeted === "boolean" ? null : targeted,
     } satisfies BranchHeadContext;
   });
 
@@ -2565,20 +2563,19 @@ export const make = Effect.gen(function* () {
       defaultBranch: string | null;
       remoteName?: string;
     },
-    waitForTarget = false,
   ) {
-    const headContext = yield* resolveBranchHeadContext(cwd, details, waitForTarget);
+    const headContext = yield* resolveBranchHeadContext(cwd, details);
     if (details.upstreamRef === null || headContext.remoteName === null) {
       const remoteName = yield* findPublishedBranchRemote(cwd, details.branch).pipe(
         Effect.orElseSucceed(() => null),
       );
       if (remoteName !== null && remoteName !== headContext.remoteName) {
         return {
-          headContext: yield* resolveBranchHeadContext(
-            cwd,
-            { branch: details.branch, upstreamRef: null, remoteName },
-            waitForTarget,
-          ),
+          headContext: yield* resolveBranchHeadContext(cwd, {
+            branch: details.branch,
+            upstreamRef: null,
+            remoteName,
+          }),
           lookup: true,
         };
       }
@@ -2614,11 +2611,11 @@ export const make = Effect.gen(function* () {
     if (remoteName === null) {
       return { headContext, lookup: false };
     }
-    const ownNameContext = yield* resolveBranchHeadContext(
-      cwd,
-      { branch: details.branch, upstreamRef: null, remoteName },
-      waitForTarget,
-    );
+    const ownNameContext = yield* resolveBranchHeadContext(cwd, {
+      branch: details.branch,
+      upstreamRef: null,
+      remoteName,
+    });
     return { headContext: ownNameContext, lookup: true };
   });
 

@@ -5043,53 +5043,49 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect(
-    "finds origin's PR when the host only learns during the lookup that origin takes it",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        yield* runGit(repoDir, ["remote", "add", "origin", "git@github.com:octocat/web.git"]);
-        yield* runGit(repoDir, ["remote", "add", "upstream", "git@github.com:acme/template.git"]);
-        yield* runGit(repoDir, ["checkout", "-b", "feature/own"]);
-        yield* runGit(repoDir, ["update-ref", "refs/remotes/origin/feature/own", "HEAD"]);
-        yield* runGit(repoDir, ["branch", "--set-upstream-to=origin/feature/own"]);
-        const { service } = createFakeSourceControlProvider({
-          prListOtherwise: [
-            {
-              number: 8,
-              title: "Own",
-              url: "https://github.com/octocat/web/pull/8",
-              baseRefName: "main",
-              headRefName: "feature/own",
-              state: "open",
-              isCrossRepository: false,
-              headRepositoryNameWithOwner: "octocat/web",
-              headRepositoryOwnerLogin: "octocat",
-            },
-          ],
-        });
-        const lookups: Array<string | undefined> = [];
-        const { manager } = yield* makeManager({
-          sourceControlProvider: {
-            ...service,
-            createsChangeRequestsIn: ({ wait }) =>
-              Effect.succeed(wait === true ? true : "checking"),
-            listChangeRequests: (input) => {
-              lookups.push(input.targetHeadSelector);
-              return input.targetHeadSelector === "feature/own"
-                ? service.listChangeRequests(input)
-                : Effect.succeed([]);
-            },
+  it.effect("finds origin's PR once the host says origin takes it, without waiting for that", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["remote", "add", "origin", "git@github.com:octocat/web.git"]);
+      yield* runGit(repoDir, ["remote", "add", "upstream", "git@github.com:acme/template.git"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/own"]);
+      yield* runGit(repoDir, ["update-ref", "refs/remotes/origin/feature/own", "HEAD"]);
+      yield* runGit(repoDir, ["branch", "--set-upstream-to=origin/feature/own"]);
+      const { service } = createFakeSourceControlProvider({
+        prListOtherwise: [
+          {
+            number: 8,
+            title: "Own",
+            url: "https://github.com/octocat/web/pull/8",
+            baseRefName: "main",
+            headRefName: "feature/own",
+            state: "open",
+            isCrossRepository: false,
+            headRepositoryNameWithOwner: "octocat/web",
+            headRepositoryOwnerLogin: "octocat",
           },
-        });
+        ],
+      });
+      const answer = yield* Deferred.make<boolean>();
+      let known = false;
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...service,
+          createsChangeRequestsIn: () => Effect.sync(() => known || Deferred.await(answer)),
+          listChangeRequests: (input) =>
+            input.targetHeadSelector === "feature/own"
+              ? service.listChangeRequests(input)
+              : Effect.succeed([]),
+        },
+      });
 
-        expect(
-          yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/own" }),
-        ).toMatchObject({ number: 8 });
-        // The first lookup does not wait for the host's answer.
-        expect(lookups[0]).toBe("octocat:feature/own");
-      }),
+      const lookup = manager.branchPullRequest({ cwd: repoDir, branch: "feature/own" });
+      expect(yield* lookup).toBeNull();
+      known = true;
+      yield* Deferred.succeed(answer, true);
+      expect(yield* lookup).toMatchObject({ number: 8 });
+    }),
   );
 
   it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>

@@ -1079,7 +1079,8 @@ it.effect.each([
   ({ resolved = "", headSelector, third, originIsFork = false, unrelated = false, expected }) => {
     const host = "github.com";
     const targets: string[] = [];
-    const numbered: string[] = [];
+    const referenced: string[] = [];
+    let asked = 0;
     let answers = true;
     const { layer } = harness({
       remotes: remotesOutput(
@@ -1089,19 +1090,20 @@ it.effect.each([
       ),
       resolved,
       graphql: (lookup) => {
-        numbered.push(`${String(lookup.owner)}/${String(lookup.name)}`);
-        return { pullRequest: node(42, "feature") };
+        referenced.push(`${String(lookup.owner)}/${String(lookup.name)}`);
+        const pullRequest = node(42, "feature");
+        return "number" in lookup ? { pullRequest } : { pullRequests: { nodes: [pullRequest] } };
       },
       api: {
         rest: (input) =>
-          Effect.gen(function* () {
+          Effect.sync(() => {
             if (input.method === "POST" || input.path.includes("/pulls?")) {
               targets.push(`${input.host}/${input.path.split("?")[0]}`);
               if (input.method !== "POST") return restResponse([]);
             } else if (!answers) return restResponse({});
             const isOrigin = input.path.startsWith("repos/me/web");
             const repository = isOrigin ? "me/web" : "acme/web";
-            yield* Effect.yieldNow;
+            asked += 1;
             return restResponse({
               id: isOrigin ? 1 : 2,
               fork: isOrigin && originIsFork,
@@ -1131,12 +1133,12 @@ it.effect.each([
           remoteUrl: `git@${host}:me/web.git`,
         },
       };
-      const takesOrigin = (wait: boolean) =>
-        provider.createsChangeRequestsIn!({ ...input, repository: "me/web", wait });
-      // Status must not wait for GitHub, so it gets no answer until one is known.
-      assert.strictEqual(yield* takesOrigin(false), resolved === "" ? "checking" : false);
-      assert.strictEqual(yield* takesOrigin(true), unrelated);
-      assert.strictEqual(yield* takesOrigin(false), unrelated);
+      const takesOrigin = provider.createsChangeRequestsIn!({ ...input, repository: "me/web" });
+      // Status must not wait for GitHub, so it gets the question back until the answer is known.
+      const first = yield* takesOrigin;
+      assert.strictEqual(asked, 0);
+      assert.strictEqual(typeof first === "boolean" ? first : yield* first, unrelated);
+      assert.strictEqual(yield* takesOrigin, unrelated);
       assert.strictEqual(
         yield* provider.getDefaultBranch({ ...input, headSelector }),
         `${expected}-main`,
@@ -1160,9 +1162,14 @@ it.effect.each([
         `${host}/repos/${expected}/pulls`,
         `${host}/repos/acme/web/pulls`,
       ]);
-      // A number names no head, so it means what it means to gh.
+      // Neither says which remote it is on, so both mean what they mean to gh.
       yield* provider.getChangeRequest({ ...input, reference: "42" });
-      assert.deepStrictEqual(numbered, ["acme/web"]);
+      const byBranch = yield* Effect.forkChild(
+        provider.getChangeRequest({ ...input, reference: "feature" }),
+      );
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(byBranch);
+      assert.deepStrictEqual(referenced, ["acme/web", "acme/web"]);
     }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
   },
 );

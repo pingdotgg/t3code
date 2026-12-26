@@ -615,7 +615,6 @@ const repositoryKey = ({ host, owner, name }: GitHubRepositoryLocator) =>
   `${host}/${owner}/${name}`.toLowerCase();
 
 export const make = Effect.gen(function* () {
-  const scope = yield* Effect.scope;
   const api = yield* GitHubRest.GitHubRest;
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
   const process = sourceControlHost.process;
@@ -695,7 +694,7 @@ export const make = Effect.gen(function* () {
       });
       if (locator !== null) {
         // Only origin's own branch comes without an owner. `owner:branch` can be a real fork of the
-        // pick, and a caller without a head, such as a checkout by number, means gh's pick.
+        // pick, and a reference a user gave, a number or a branch name, means gh's pick.
         const isOriginHead = input.headSelector !== undefined && !input.headSelector.includes(":");
         return outrankedOrigin !== null &&
           isOriginHead &&
@@ -868,7 +867,6 @@ export const make = Effect.gen(function* () {
           listByHead({
             cwd: input.cwd,
             headSelector: parsed.headSelector,
-            targetHeadSelector: parsed.headSelector,
             state,
             limit: 1,
             host: input.host,
@@ -1042,13 +1040,7 @@ export const make = Effect.gen(function* () {
     }) {
       const reference = parsePullRequestReference(input.reference);
       const pullRequest = yield* readPullRequest(input);
-      const base =
-        reference.kind === "url"
-          ? reference.locator
-          : yield* resolveRepository({
-              ...input,
-              headSelector: reference.kind === "branch" ? reference.headSelector : undefined,
-            });
+      const base = reference.kind === "url" ? reference.locator : yield* resolveRepository(input);
       const baseNameWithOwner = `${base.owner}/${base.name}`.toLowerCase();
       const headNameWithOwner = pullRequest.headRepositoryNameWithOwner ?? null;
       const isCrossRepository =
@@ -1271,7 +1263,7 @@ export const make = Effect.gen(function* () {
     // (`gh-resolved`). When origin is unrelated to that pick, each takes its own branches. An HTTPS
     // remote keeps a non-default port in the context's host, and the mark is then ignored.
     createsChangeRequestsIn: Effect.fn("GitHubSourceControlProvider.createsChangeRequestsIn")(
-      function* ({ cwd, context, repository, wait }) {
+      function* ({ cwd, context, repository }) {
         const host = URL.canParse(context.provider.baseUrl)
           ? new URL(context.provider.baseUrl).host
           : null;
@@ -1302,12 +1294,14 @@ export const make = Effect.gen(function* () {
           `${owner}/${name}`.toLowerCase() === target;
         if (locator === null || isTarget(locator)) return true;
         if (outrankedOrigin === null || !isTarget(outrankedOrigin)) return false;
-        const unrelated = inSeparateForkNetworks(outrankedOrigin, locator);
-        if (wait === true) return yield* unrelated;
-        // Git status asks this for every fork checkout, so only a known answer is given at once.
-        const check = yield* Effect.forkIn(unrelated, scope, { startImmediately: true });
-        const known = check.pollUnsafe();
-        return known === undefined ? "checking" : Exit.isSuccess(known) && known.value;
+        // Git status asks this for every fork checkout, so it must not wait for GitHub here.
+        const [originRoot, pickRoot] = yield* Effect.all([
+          Cache.getSuccess(forkNetworks, repositoryKey(outrankedOrigin)),
+          Cache.getSuccess(forkNetworks, repositoryKey(locator)),
+        ]);
+        return Option.isSome(originRoot) && Option.isSome(pickRoot)
+          ? originRoot.value !== pickRoot.value
+          : inSeparateForkNetworks(outrankedOrigin, locator);
       },
     ),
     // `gh pr create` run in the checkout, as an agent in a T3 worktree often does, takes its base
