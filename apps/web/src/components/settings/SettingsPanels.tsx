@@ -1941,7 +1941,7 @@ export function MaintenanceSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="background" title={gt`This machine at work`}>
+      <SettingsSection id="background" title={gt`Background work`}>
         <BackgroundActivitySettingsRow />
         <SettingsRow
           serverScoped

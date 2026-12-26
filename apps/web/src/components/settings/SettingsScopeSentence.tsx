@@ -112,6 +112,13 @@ export function SettingsScopeControls() {
   return <SettingsScopePicker />;
 }
 
+/** Pages that list things instead of holding settings, so the picker filters them. */
+const LIST_PATHS: ReadonlySet<string> = new Set([
+  "/settings/archived",
+  "/settings/scheduled-tasks",
+  "/settings/diagnostics",
+]);
+
 /** The same picker for one section, on a page that is otherwise about this device. */
 export function SettingsScopePicker({
   sharedByProjects = false,
@@ -121,6 +128,7 @@ export function SettingsScopePicker({
 }) {
   const scope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
+  const pathname = useRenderedSettingsPathname();
   if (scope === null) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
@@ -129,7 +137,7 @@ export function SettingsScopePicker({
     onChange: scope.selectScope,
   };
   return (
-    <ScopeGroup label={<T>Applies to</T>}>
+    <ScopeGroup label={LIST_PATHS.has(pathname) ? <T>Showing</T> : <T>Applies to</T>}>
       <ProjectScopeMenu {...props} />
       <EnvironmentScopeMenu {...props} />
       <CheckoutScopeMenu {...props} />
@@ -154,20 +162,25 @@ function ScopeEffect({
   const { kind } = scope;
   const pathname = useRenderedSettingsPathname();
   const projectScoped = kind === "project" || kind === "checkout";
-  if (
-    pathname === "/settings/archived" ||
-    pathname === "/settings/scheduled-tasks" ||
-    pathname === "/settings/diagnostics"
-  )
-    return null;
+  if (LIST_PATHS.has(pathname)) return null;
   // These say it in a note of their own.
   if (projectScoped && (pathname === "/settings/keybindings" || pathname === "/settings/secrets"))
     return null;
   if (!projectScoped && kind !== "environment") return null;
   return (
-    <span className="min-w-0 text-xs text-muted-foreground @lg/settings-page:ps-1">
+    <span className="min-w-0 basis-full text-xs text-muted-foreground">
       {projectScoped && pathname === "/settings/providers" ? (
         <T>Only turning a provider on or off is kept for this project.</T>
+      ) : projectScoped && pathname === "/settings/tools" ? (
+        <T>Only servers added for this project can be changed here.</T>
+      ) : projectScoped && pathname === "/settings/browser" ? (
+        <T>
+          Only agent browser access is kept for this project. Every project shares the profiles.
+        </T>
+      ) : projectScoped && pathname === "/settings/devices" ? (
+        <T>Only agent device access is kept for this project.</T>
+      ) : projectScoped && pathname === "/settings/voice" ? (
+        <T>Only the project dictionary is kept for this project.</T>
       ) : projectScoped && pathname === "/settings/threads" && sharesTextGenerators ? (
         <T>Changes here apply only to this project, except text generators.</T>
       ) : projectScoped && (sharedByProjects || SHARED_BY_PROJECTS_PATHS.has(pathname)) ? (

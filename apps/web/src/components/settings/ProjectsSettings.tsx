@@ -179,7 +179,7 @@ function ProjectList({ query, setQuery }: { query: string; setQuery: (value: str
         />
       ) : null}
       {groups.length > 3 || query ? (
-        <div className="pb-3">
+        <div className="py-3">
           <InputGroup>
             <InputGroupAddon>
               <SearchIcon aria-hidden />

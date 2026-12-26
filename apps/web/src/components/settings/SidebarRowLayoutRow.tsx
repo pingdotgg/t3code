@@ -458,10 +458,10 @@ function SidebarRowLayoutEditor({
           tokens.findIndex((token) => selected.has(token.key)),
         )
         .filter((token) => !selected.has(token.key)).length;
-      const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
       const line =
         step === 0
-          ? LINES[LINES.indexOf(found.line) + (event.key === "ArrowUp" ? -1 : 1)]
+          ? LINES[LINES.indexOf(found.line) + (event.key === "ArrowLeft" ? -1 : 1)]
           : found.line;
       if (!line || (step !== 0 && (before + step < 0 || before + step > staying.length))) return;
       const next = moveSidebarRowTokens(
@@ -477,17 +477,17 @@ function SidebarRowLayoutEditor({
     }
     const lineIndex = LINES.indexOf(found.line);
     const target: DropTarget | null =
-      event.key === "ArrowLeft"
+      event.key === "ArrowUp"
         ? found.index > 0
           ? { line: found.line, index: found.index - 1 }
           : null
-        : event.key === "ArrowRight"
+        : event.key === "ArrowDown"
           ? found.index < layout[found.line].length - 1
             ? { line: found.line, index: found.index + 1 }
             : null
-          : event.key === "ArrowUp" || event.key === "ArrowDown"
+          : event.key === "ArrowLeft" || event.key === "ArrowRight"
             ? (() => {
-                const line = LINES[lineIndex + (event.key === "ArrowUp" ? -1 : 1)];
+                const line = LINES[lineIndex + (event.key === "ArrowLeft" ? -1 : 1)];
                 if (!line || (line === "hidden" && found.token.id === "title")) return null;
                 return { line, index: Math.min(found.index, layout[line].length) };
               })()
@@ -534,7 +534,7 @@ function SidebarRowLayoutEditor({
       autoScroll={false}
       accessibility={{
         screenReaderInstructions: {
-          draggable: gt`Use the arrow keys to move this item: left and right within its line, up and down to another line.`,
+          draggable: gt`Use the arrow keys to move this item: up and down within its line, left and right to another line.`,
         },
         announcements: {
           onDragStart: ({ active }) => gt`Picked up ${{ item: labelOf(active.id) }}.`,
@@ -788,7 +788,7 @@ function Lane(props: {
       {tokens.length > 0 ? (
         <p className="mt-2 px-2 text-xs text-muted-foreground pointer-coarse:hidden">
           {tokens.length > 1
-            ? gt`Hold ${{ key: isMacPlatform(navigator.platform) ? "⌘" : "Ctrl" }} or Shift to select several. ← and → reorder, ↑ and ↓ move to another line.`
+            ? gt`Hold ${{ key: isMacPlatform(navigator.platform) ? "⌘" : "Ctrl" }} or Shift to select several. ↑ and ↓ reorder, ← and → move to another line.`
             : gt`↑ and ↓ move it to another line.`}
         </p>
       ) : null}

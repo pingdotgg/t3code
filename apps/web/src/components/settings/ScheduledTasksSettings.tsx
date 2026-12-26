@@ -897,6 +897,18 @@ function ScheduledTaskEnvironmentSection({
   );
   const hasAnyTask = (tasksQuery.data?.tasks.length ?? 0) > 0;
   const linkedTask = tasks?.find((task) => task.id === taskId);
+  if (connected && !tasksQuery.error && tasks && !hasAnyTask && !taskId) {
+    return (
+      <>
+        <SettingsListIntro
+          icon={<CalendarClockIcon />}
+          title={gt`Schedule a task`}
+          description={gt`Run a prompt on a schedule or trigger it with a webhook.`}
+        />
+        {onUseTemplate ? <ScheduledTaskTemplates onUseTemplate={onUseTemplate} /> : null}
+      </>
+    );
+  }
   return (
     <>
       <SettingsSection
@@ -934,14 +946,6 @@ function ScheduledTaskEnvironmentSection({
                 title={gt`No scheduled tasks`}
                 description={gt`No tasks match this environment and project selection.`}
               />
-            ) : tasks.length === 0 ? (
-              <div className="py-3">
-                <SettingsListIntro
-                  icon={<CalendarClockIcon />}
-                  title={gt`Schedule a task`}
-                  description={gt`Run a prompt on a schedule or trigger it with a webhook.`}
-                />
-              </div>
             ) : (
               tasks.map((task) => (
                 <ScheduledTaskRow
