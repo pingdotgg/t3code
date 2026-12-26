@@ -723,6 +723,26 @@ describe("device targeting across hosts", () => {
     ),
   );
 
+  it.effect.each(["request_failed", "hub_rejected"] as const)(
+    "points a %s screenshot at the bound agent-device command",
+    (reason) =>
+      run(
+        [session("mac-mini", "MAC-UDID", "ios")],
+        ({ call }) =>
+          Effect.gen(function* () {
+            const result = yield* call("device_screenshot", { deviceId: "MAC-UDID" });
+            expect(result.isError).toBe(true);
+            expect(text(result)).toMatch(/agent-device.*screenshot/);
+          }),
+        {
+          screenshot: () =>
+            Effect.fail(
+              new DeviceOperationError({ operation: "screenshot", reason, cause: "hub failure" }),
+            ),
+        },
+      ),
+  );
+
   it.effect("closes an open device on its host and treats an unopened one as closed", () =>
     run([session("mac-mini", "MAC-UDID", "ios")], ({ closed, call }) =>
       Effect.gen(function* () {

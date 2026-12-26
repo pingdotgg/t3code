@@ -18,7 +18,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { shareUrl } from "../../ui/uikit.ts";
 import { MediaMenu, shareMediaUrl } from "../files/FilePreviews.tsx";
 import { openAttachment } from "../files/openAttachment.ts";
@@ -155,6 +155,7 @@ function AttachmentVideo(props: {
   readonly environmentId: EnvironmentId;
   readonly attachment: ChatAttachment;
   readonly width: number;
+  readonly lone: boolean;
 }) {
   const state = useAssetUrlState(props.environmentId, attachmentResource(props.attachment));
   return (
@@ -164,6 +165,7 @@ function AttachmentVideo(props: {
         inline
         media={{ name: props.attachment.name, mimeType: props.attachment.mimeType }}
         cornerRadius={MEDIA_RADIUS}
+        {...(props.lone ? { loneMaxWidth: props.width } : {})}
       />
     </View>
   );
@@ -195,7 +197,7 @@ export function UserMessageMedia(props: {
   const { attachments } = props;
   const images = attachments.filter(isImageAttachment);
   const width = Math.min(MEDIA_WIDTH, props.maxWidth);
-  const imageBackground = `${theme.userBubbleForeground}26`;
+  const imageBackground = colorWithAlpha(theme.userBubbleForeground, 0x26 / 255);
 
   if (attachments.length > 1 && images.length === attachments.length) {
     // A cell grows only along a row; in an auto-height column `flex: 1` would collapse it.
@@ -270,6 +272,7 @@ export function UserMessageMedia(props: {
             environmentId={props.threadRef.environmentId}
             attachment={attachment}
             width={width}
+            lone={attachments.length === 1}
           />
         ),
       )}
@@ -356,6 +359,7 @@ export function AttachmentFileCard(props: {
       {props.download ? (
         <Pressable
           onPress={share}
+          accessibilityTitle={m(msg`Download ${{ name: attachment.name }}`)}
           layout={{
             width: 44,
             minHeight: 44,

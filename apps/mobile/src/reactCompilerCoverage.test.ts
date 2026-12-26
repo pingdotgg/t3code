@@ -1,13 +1,18 @@
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import * as NodeWorkerThreads from "node:worker_threads";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-const mobileRoot = NodePath.resolve(__dirname, "..");
-const requireFromMobile = NodeModule.createRequire(NodePath.join(mobileRoot, "package.json"));
-const babel: {
-  transformFileSync: (file: string, options: Record<string, unknown>) => unknown;
-} = requireFromMobile("@babel/core");
+import {
+  compileLikeMetro,
+  compilerBailouts,
+  type CompilerWorkerData,
+  type CompilerWorkerMessage,
+  mobileRoot,
+  requireFromMobile,
+} from "./reactCompilerCoverage.worker.mts";
+
 const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
   requireFromMobile("./metro.config.js");
 
@@ -22,76 +27,56 @@ const KNOWN_BAILOUTS: Record<string, string> = {
   "src/native/T3ComposerEditor.native.tsx": "ref read during render",
 };
 
-// Use Metro's iOS release flags; experiments.reactCompiler enables supportsReactCompiler.
-const metroCaller = {
-  name: "metro",
-  bundler: "metro",
-  platform: "ios",
-  isDev: false,
-  isServer: false,
-  isNodeModule: false,
-  supportsStaticESM: true,
-  supportsReactCompiler: true,
-};
-
 const sourceFiles = NodeFS.readdirSync(NodePath.join(mobileRoot, "src"), { recursive: true })
   .map(String)
   .filter((file) => /\.tsx?$/.test(file) && !/\.(test\.tsx?|d\.ts)$/.test(file))
   .map((file) => `src/${file.split(NodePath.sep).join("/")}`)
   .sort();
 
-type CompilerLoc = { readonly start?: { readonly line?: number } } | null;
+const MAX_WORKERS = 8;
+// Loading Babel in a thread costs more than compiling a few files here.
+const MIN_POOL_FILES = 8;
 
-interface CompilerEvent {
-  readonly kind: string;
-  readonly detail?: {
-    readonly options?: {
-      readonly category?: string;
-      readonly reason?: string;
-      readonly loc?: CompilerLoc;
-      readonly details?: readonly { readonly loc?: CompilerLoc }[];
-    };
-  };
-}
-
-// babel.config.js is the file Metro loads; the logger rides on the preset's
-// own react-compiler option so the plugin runs with Metro's exact settings.
-function compileLikeMetro(file: string, events: CompilerEvent[], output: Record<string, unknown>) {
-  const babelConfig = requireFromMobile("./babel.config.js")({ cache: () => {} });
-  const presets = babelConfig.presets.map(([name, options]: [string, object]) =>
-    name === "babel-preset-expo"
-      ? [
-          requireFromMobile.resolve(name),
-          {
-            ...options,
-            "react-compiler": {
-              logger: { logEvent: (_: string, event: CompilerEvent) => events.push(event) },
-            },
-          },
-        ]
-      : [name, options],
+function startCompilerPool(files: readonly string[]) {
+  const results = new Map(
+    files.map((file) => [file, Promise.withResolvers<readonly string[]>()] as const),
   );
-  return babel.transformFileSync(NodePath.join(mobileRoot, file), {
-    babelrc: false,
-    configFile: false,
-    cwd: mobileRoot,
-    plugins: babelConfig.plugins,
-    presets,
-    caller: metroCaller,
-    code: false,
-    ...output,
-  });
-}
+  // Each test awaits its own file later; until then a rejection is not unhandled.
+  for (const { promise } of results.values()) promise.catch(() => {});
+  const rejectPending = (error: unknown) => {
+    for (const { reject } of results.values()) reject(error);
+  };
 
-function compilerBailouts(file: string): string[] {
-  const events: CompilerEvent[] = [];
-  compileLikeMetro(file, events, {});
-  return events
-    .filter((event) => event.kind === "CompileError" || event.kind === "CompileSkip")
-    .map(
-      (event) =>
-        `line ${(event.detail?.options?.loc ?? event.detail?.options?.details?.[0]?.loc)?.start?.line ?? "?"}: ${event.detail?.options?.category ?? event.kind} ${event.detail?.options?.reason ?? ""}`,
+  const workerData: CompilerWorkerData = {
+    kind: "react-compiler-coverage",
+    files,
+    nextIndex: new Int32Array(new SharedArrayBuffer(4)),
+  };
+  let running = Math.min(MAX_WORKERS, NodeOS.availableParallelism());
+  const workers = Array.from({ length: running }, () => {
+    const worker = new NodeWorkerThreads.Worker(
+      NodePath.join(import.meta.dirname, "reactCompilerCoverage.worker.mts"),
+      { workerData },
     );
+    worker.on("message", (message: CompilerWorkerMessage) => {
+      const result = results.get(message.file);
+      if ("error" in message) result?.reject(message.error);
+      else result?.resolve(message.bailouts);
+    });
+    worker.once("error", rejectPending);
+    worker.once("exit", (code) => {
+      running -= 1;
+      if (code !== 0 || running === 0) {
+        rejectPending(new Error(`React Compiler worker exited with code ${code}`));
+      }
+    });
+    return worker;
+  });
+
+  return {
+    bailouts: (file: string) => results.get(file)?.promise,
+    terminate: () => Promise.all(workers.map((worker) => worker.terminate())),
+  };
 }
 
 interface AstNode {
@@ -117,7 +102,7 @@ function walkAst(
 // For each call to `callee`, whether it runs only on the cache-miss branch of
 // an `if ($[n] !== dep)` block rather than on every render.
 function compilerCachedCalls(file: string, callee: string): boolean[] {
-  const result = compileLikeMetro(file, [], { ast: true });
+  const result = compileLikeMetro(file, { ast: true });
   const cached: boolean[] = [];
   if (typeof result !== "object" || result === null || !("ast" in result)) return cached;
   walkAst(result.ast, (node, ancestors) => {
@@ -165,13 +150,30 @@ describe("React Compiler coverage", () => {
     expect(transformed("false")).not.toContain("react/compiler-runtime");
   });
 
-  it.each(sourceFiles)("compiles %s", (file) => {
-    const bailouts = compilerBailouts(file);
-    if (file in KNOWN_BAILOUTS) {
-      expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);
-    } else {
-      expect(bailouts).toEqual([]);
-    }
+  describe("source files", () => {
+    let pool: ReturnType<typeof startCompilerPool> | undefined;
+
+    // `vp run check:changed` filters to the changed files, so pool only the selected ones.
+    // oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring the first argument.
+    beforeAll(({}, suite) => {
+      const files = suite.tasks
+        .filter((task) => task.mode === "run")
+        .map((task) => task.name.slice("compiles ".length));
+      if (files.length >= MIN_POOL_FILES) pool = startCompilerPool(files);
+    });
+
+    afterAll(async () => {
+      await pool?.terminate();
+    });
+
+    it.each(sourceFiles)("compiles %s", async (file) => {
+      const bailouts = await (pool ? pool.bailouts(file) : compilerBailouts(file));
+      if (file in KNOWN_BAILOUTS) {
+        expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);
+      } else {
+        expect(bailouts).toEqual([]);
+      }
+    });
   });
 
   // The compiler once silently dropped this cache, so every
