@@ -345,6 +345,13 @@ describe("getThreadListOrderedSection", () => {
         pinnedAt: NOW,
         pinOrderKey: "f",
         activeOrderKey: "t",
+        group: { id: "g", name: "Group" },
+      }),
+      // Listed under Pinned with its group, so neither section can move it.
+      makeThread({
+        id: ThreadId.make("pinned-group-member"),
+        title: "Pinned group member",
+        group: { id: "g", name: "Group" },
       }),
       makeThread({ id: ThreadId.make("settled"), title: "Settled", settledOverride: "settled" }),
       makeThread({ id: ThreadId.make("archived"), title: "Archived", archivedAt: NOW }),

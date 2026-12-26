@@ -421,7 +421,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     it.effect.each([
       { name: "a NUL byte", bytes: [0x61, 0, 0x62] },
       { name: "invalid UTF-8", bytes: [0x63, 0x61, 0x66, 0xe9] },
-    ])("rejects files with $name without leaking their contents", ({ bytes }) =>
+    ])("rejects files with $name as text and copies them as base64", ({ bytes }) =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fileSystem = yield* FileSystem.FileSystem;
@@ -443,6 +443,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         });
         expect("cause" in error).toBe(false);
         expect("contents" in error).toBe(false);
+
+        const { contents } = yield* workspaceFileSystem.readFile({
+          cwd,
+          relativePath: "asset.bin",
+          encoding: "base64",
+        });
+        yield* writeTextFile(cwd, "copy.bin", "\uFEFFold");
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "copy.bin",
+          contents,
+          encoding: "base64",
+        });
+        const copy = yield* fileSystem.readFile(path.join(cwd, "copy.bin"));
+        expect(Array.from(copy)).toEqual(bytes);
       }),
     );
   });
