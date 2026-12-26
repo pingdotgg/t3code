@@ -3554,9 +3554,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (!line || line.startsWith("#") || line.startsWith("^")) continue;
         const ref = line.slice(line.indexOf(" ") + 1);
         if (ref.startsWith(CHECKPOINT_REFS_PREFIX_SLASH)) continue;
-        const name = /^refs\/([^/]+)/.exec(ref)?.[1];
-        if (!name || name === "t3" || !isPlainRefComponent(name)) return null;
-        prefixes.add("refs/" + name);
+        // Match the same sibling as a loose ref. Asking Git for all of refs/t3 walks checkpoints.
+        const parent = parents.findLast((dir) => ref.startsWith(dir + "/"));
+        if (!parent) return null;
+        const name = ref.slice(parent.length + 1).split("/", 1)[0];
+        if (!name || !isPlainRefComponent(name)) return null;
+        const prefix = parent + "/" + name;
+        if (parents.includes(prefix) || prefix === CHECKPOINT_REFS_PREFIX) return null;
+        prefixes.add(prefix);
       }
       // A checkout with many custom namespaces can exceed the Windows command line limit.
       const names = [...prefixes];
@@ -3616,10 +3621,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const visibleRefs =
         scope || includeRootRefs ? result.stdout : filterPrivateCheckpointRefs(result.stdout);
       const marked = scope && /(?:^|\n)\*/.test(visibleRefs);
+      // Git can mark a branch before a checkout detaches HEAD at the same commit.
+      if (scope && (yield* readCheckoutHead(cwd, scope.layout)) !== scope.head) return null;
       let identity = "";
       if (scope?.detached) {
-        // A detached commit need not have a ref. Reject a checkout that moved during the scan.
-        if (marked || (yield* readCheckoutHead(cwd, scope.layout)) !== scope.head) return null;
+        if (marked) return null;
         identity = scope.head;
       } else if (!marked) {
         // An unborn branch has no ref for %(HEAD) to mark.

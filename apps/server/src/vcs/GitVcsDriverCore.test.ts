@@ -7553,10 +7553,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect("Windows ref snapshots track custom refs and reject a moving detached HEAD", () =>
+    it.effect("Windows ref snapshots reject HEAD changes after Git enumerates refs", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
         const first = yield* git(cwd, ["rev-parse", "HEAD"]);
         yield* git(cwd, ["checkout", "--detach"]);
         yield* git(cwd, ["commit", "--allow-empty", "-m", "detached"]);
@@ -7571,9 +7571,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             command.args.includes("for-each-ref")
           ) {
             moveHead = false;
-            return fs
-              .writeFileString(path.join(cwd, ".git", "HEAD"), first + "\n")
-              .pipe(Effect.andThen(delegate.spawn(command)));
+            return delegate.spawn(command).pipe(
+              Effect.map((handle) =>
+                ChildProcessSpawner.makeHandle({
+                  ...handle,
+                  exitCode: handle.exitCode.pipe(
+                    Effect.tap(() =>
+                      fs.writeFileString(path.join(cwd, ".git", "HEAD"), first + "\n"),
+                    ),
+                  ),
+                }),
+              ),
+            );
           }
           return delegate.spawn(command);
         });
@@ -7582,21 +7591,45 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           Effect.provideService(HostProcess.Platform, "win32"),
         );
         const snapshot = driver.readStatusRefreshRefs(cwd);
+        const detached = yield* snapshot;
+        assert.isNotNull(detached);
+        moveHead = true;
+        assert.isNull(yield* snapshot);
+        const after = yield* snapshot;
+        assert.isNotNull(after);
+        assert.notEqual(after, detached);
+
+        // Git has already marked the current branch when HEAD detaches at the same commit.
+        yield* git(cwd, ["checkout", initialBranch]);
+        moveHead = true;
+        assert.isNull(yield* snapshot);
+        assert.equal(yield* snapshot, after);
+      }),
+    );
+
+    it.effect("Windows ref snapshots keep packed custom refs alongside private checkpoints", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const first = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+        );
+        const snapshot = driver.readStatusRefreshRefs(cwd);
         const before = yield* snapshot;
         assert.isNotNull(before);
         yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", first]);
         assert.equal(yield* snapshot, before);
         yield* git(cwd, ["update-ref", "refs/custom/topic", first]);
+        yield* git(cwd, ["update-ref", "refs/t3/review-guide/run/base", first]);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/custom/topic", first]);
         const loose = yield* snapshot;
         assert.isNotNull(loose);
         assert.notEqual(loose, before);
         yield* git(cwd, ["pack-refs", "--all"]);
         assert.equal(yield* snapshot, loose);
-        moveHead = true;
-        assert.isNull(yield* snapshot);
-        const after = yield* snapshot;
-        assert.isNotNull(after);
-        assert.notEqual(after, loose);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/next", first]);
+        assert.equal(yield* snapshot, loose);
       }),
     );
 
