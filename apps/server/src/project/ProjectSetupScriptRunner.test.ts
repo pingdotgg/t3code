@@ -446,24 +446,27 @@ describe("ProjectSetupScriptRunner", () => {
   it.effect.each([
     {
       name: "retypes a script fish kept in its editor through eval",
-      afterEnter: "fish: ${ is not a valid variable in fish.\r\n",
+      afterEnter: () => "fish: ${ is not a valid variable in fish.\r\n",
       retyped: true,
     },
     {
-      name: "leaves a fish script alone at a prompt it opened itself",
-      afterEnter: "\x1b[?2004l\r\nread> \x1b[?2004h",
+      name: "leaves a fish script alone at its own prompt, whatever the window title repeats",
+      afterEnter: (typed: string) =>
+        `\x1b[?2004l\x1b]133;C\x07\x1b]0;~:${typed.replaceAll("\r", " ")}\x07\r\nread> \x1b[?2004h`,
       retyped: false,
     },
   ])("$name", ({ afterEnter, retyped }) =>
     Effect.gen(function* () {
-      const { writes, emitOutput } = yield* setup({
+      const { writes, emitOutput, emitActivity } = yield* setup({
         shell: "/usr/bin/fish",
         command: 'node "${HOME:-.}/it\'s.mjs"\nzzp',
       });
       yield* emitOutput("> \x1b[?2004h");
       const typed = yield* Queue.take(writes);
       expect(typed.startsWith(' begin\rnode "${HOME:-.}/it\'s.mjs"\rzzp\rend; printf ')).toBe(true);
-      yield* emitOutput(`${typed.replaceAll("\r", "\r\n")}${afterEnter}`);
+      // A job the shell's config left running says nothing about the script.
+      yield* emitActivity(true, "sleep");
+      yield* emitOutput(`${typed.replaceAll("\r", "\r\n")}${afterEnter(typed)}`);
       // The quiet period that began while the wrapper was still echoing does not count.
       yield* TestClock.adjust("6 seconds");
       if (!retyped) return expect(yield* Queue.size(writes)).toBe(0);

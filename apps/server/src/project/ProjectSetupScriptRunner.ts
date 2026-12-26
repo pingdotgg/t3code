@@ -334,20 +334,23 @@ export const make = Effect.gen(function* () {
       let lineEditor = false;
       let reading = false;
       let carry = "";
-      let busy = false;
       let activity = 0;
       let wrapperInEditor = false;
       let observing = true;
       let nextOutput: Deferred.Deferred<void> | undefined;
 
       // The editor shows the typed wrapper until the shell runs it, and again when it redraws a
-      // line it refused. A script cannot print the wrapper: it never sees the sentinel.
+      // line it refused. A script cannot print the wrapper: it never sees the sentinel. A window
+      // title can carry the running command line (`fish_title`), so no other OSC counts as shown.
       const noteWrapper = (rawLine: string) => {
-        const ran = Math.max(
-          rawLine.lastIndexOf(BRACKETED_PASTE_OFF),
-          rawLine.lastIndexOf(COMMAND_STARTED),
+        const shown = rawLine.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, (osc) =>
+          osc.startsWith(COMMAND_STARTED) ? COMMAND_STARTED : "",
         );
-        const echoed = rawLine.lastIndexOf(input.sentinel);
+        const ran = Math.max(
+          shown.lastIndexOf(BRACKETED_PASTE_OFF),
+          shown.lastIndexOf(COMMAND_STARTED),
+        );
+        const echoed = shown.lastIndexOf(input.sentinel);
         if (ran !== -1 || echoed !== -1) wrapperInEditor = echoed > ran;
       };
 
@@ -395,7 +398,6 @@ export const make = Effect.gen(function* () {
           return Effect.void;
         }
         activity += 1;
-        if (event.type === "activity") busy = event.hasRunningSubprocess;
         if (event.type === "output") {
           const waiting = nextOutput;
           nextOutput = undefined;
@@ -460,8 +462,7 @@ export const make = Effect.gen(function* () {
           const seen = activity;
           yield* Effect.sleep(SHELL_QUIET_FALLBACK);
           noteWrapper(lineBuffer);
-          if (reading && !busy && wrapperInEditor && activity === seen)
-            return observing && !settled;
+          if (reading && wrapperInEditor && activity === seen) return observing && !settled;
         }
         return false;
       });
