@@ -13,6 +13,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { fileMarkdownBaseDir } from "../../lib/markdown/fileLinks.ts";
+import { filePositionKey } from "../../lib/fileScroll.ts";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { binaryPreviewKind, filePreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
@@ -660,10 +661,9 @@ const openPreferred = (props: FilePreviewProps, queries: PickerQueries, remember
   return openInEditor(props, editor, true);
 };
 
-/** apps/web's previewPositionKey: the open workspace file per environment and thread. */
-const filePositionKey = (
+const positionKeyOf = (
   props: Pick<FilePreviewProps, "environmentId" | "threadId" | "cwd" | "relativePath">,
-) => JSON.stringify([props.environmentId, props.threadId ?? "", props.cwd, props.relativePath]);
+) => filePositionKey(props.environmentId, props.threadId ?? "", props.cwd, props.relativePath);
 
 /**
  * apps/web shows a rendered file's source while a line reveal is pending, until the user picks
@@ -1885,7 +1885,7 @@ export const FilePreviewNoDeps = Html.component({
             ? {
                 findRequest: model.findRequest,
                 keybindings,
-                positionKey: filePositionKey(props),
+                positionKey: positionKeyOf(props),
               }
             : {}),
         },
@@ -2124,7 +2124,7 @@ export const FilePreviewNoDeps = Html.component({
                                           theme: props.theme,
                                           wrap,
                                           revealLine: props.revealLine,
-                                          positionKey: filePositionKey(props),
+                                          positionKey: positionKeyOf(props),
                                           ...(model.clearTextSelection > 0
                                             ? { clearTextSelection: model.clearTextSelection }
                                             : {}),
@@ -2165,7 +2165,7 @@ export const FilePreviewNoDeps = Html.component({
                                           theme: props.theme,
                                           wrap: wrap,
                                           revealLine: props.revealLine,
-                                          positionKey: filePositionKey(props),
+                                          positionKey: positionKeyOf(props),
                                           commentable: props.commentable,
                                           slots: commentSlots,
                                           drafting:

@@ -71,3 +71,24 @@ it.live("a file shown again goes back to where it was read, as apps/web", () =>
     );
   }),
 );
+
+it.live("a file opened from a line link comes back where it was read, as apps/web (#65716)", () =>
+  Effect.gen(function* () {
+    const props = { positionKey: "env:thread:/repo:linked.ts", revealLine: 200 };
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* shown(props);
+        yield* Effect.promise(() => poll(() => scroller()?.scrollTop ?? 0).toBeGreaterThan(1000));
+        // A wheel event is how the user takes the scroll position over from the reveal.
+        scroller()!.dispatchEvent(new WheelEvent("wheel"));
+        yield* readTo(6000);
+      }),
+    );
+    yield* Effect.scoped(
+      Effect.andThen(
+        shown(props),
+        Effect.promise(() => poll(() => scroller()?.scrollTop).toBe(6000)),
+      ),
+    );
+  }),
+);

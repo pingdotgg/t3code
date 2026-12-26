@@ -2,6 +2,7 @@ import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
 import { bidiTitle } from "../lib/bidi.ts";
 import { recallableComposerPrompt } from "../lib/recallablePrompt.ts";
+import { filePositionKey, ForgetFileReveal } from "../lib/fileScroll.ts";
 import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   CheckpointId,
@@ -3447,7 +3448,20 @@ const ThreadViewBase = Html.component({
               opensFileLinksInDialog($.props, $.queries.settings, path)
             ? $.evolve({
                 fileDialog: { path, line, reveal: ($.model.fileDialog?.reveal ?? 0) + 1 },
-              })
+              }).run(
+                ...(line > 0
+                  ? [
+                      ForgetFileReveal.make({
+                        key: filePositionKey(
+                          $.props.environmentId,
+                          $.props.threadId,
+                          $.props.cwd,
+                          path,
+                        ),
+                      }),
+                    ]
+                  : []),
+              )
             : askPanel(
                 $,
                 PanelAsk.OpenFile({ path, line, ...(directory === true ? { directory } : {}) }),

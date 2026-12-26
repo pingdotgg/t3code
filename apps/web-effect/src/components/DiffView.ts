@@ -97,6 +97,7 @@ import {
   withoutTabs,
 } from "./device/agentOpenedDevices.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
+import { filePositionKey, ForgetFileReveal } from "../lib/fileScroll.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
 import { ChangeRightPanel, rightPanelNow, savedPanelIn } from "./panel/rightPanelStore.ts";
 import { rightPanelMaximizedIn, withRightPanelMaximized } from "./app/appState.ts";
@@ -2135,6 +2136,13 @@ export const DiffViewNoDeps = Html.component({
       return $.evolve({ surfaces, activeId: id }).run(
         persistPanel($.props, next),
         ...focusChanged($.model.activeId, id),
+        ...(line > 0
+          ? [
+              ForgetFileReveal.make({
+                key: filePositionKey($.props.environmentId, $.props.threadId, $.props.cwd, path),
+              }),
+            ]
+          : []),
       );
     },
     // apps/web's openAttachment: like a file tab, it takes the Files tab's place.
