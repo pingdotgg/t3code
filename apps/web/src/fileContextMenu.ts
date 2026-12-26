@@ -13,6 +13,7 @@ import { useFileCopy } from "./components/files/useFileCopy";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
+  jetBrainsSubmenuEditors,
   openRemoteEditorUrl,
   useRemoteCapableEditors,
   useRemoteOpenResolution,
@@ -30,8 +31,9 @@ import type { MessageResolver } from "./i18n/messages";
 export type FileContextMenuAction =
   | "reveal-in-folder"
   | "open"
-  /** Submenu parent; never the activated id. */
+  /** Submenu parents; never the activated id. */
   | "open-with"
+  | "open-with-jetbrains"
   | `editor:${EditorId}`;
 
 export interface FileContextMenuTarget {
@@ -90,17 +92,27 @@ function buildFileContextMenuItems(input: {
   }
   const editorIds = input.capabilities.editorIds.filter((id) => id !== "file-manager");
   if (editorIds.length > 0) {
+    const toItem = (editorId: EditorId) => {
+      const iconImage = input.editorIcons.get(editorId);
+      return {
+        id: `editor:${editorId}` as FileContextMenuAction,
+        label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+        ...(iconImage === undefined ? {} : { iconImage }),
+      };
+    };
+    const jetBrains = jetBrainsSubmenuEditors(input.capabilities.editorIds);
     items.push({
       id: "open-with",
       label: input.resolve(msg("Open with")),
-      children: editorIds.map((editorId) => {
-        const iconImage = input.editorIcons.get(editorId);
-        return {
-          id: `editor:${editorId}` as FileContextMenuAction,
-          label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
-          ...(iconImage === undefined ? {} : { iconImage }),
-        };
-      }),
+      children: [
+        ...editorIds.filter((id) => !jetBrains.includes(id)).map(toItem),
+        ...jetBrains.slice(0, 1).map((id) => ({
+          ...toItem(id),
+          id: "open-with-jetbrains" as const,
+          label: "JetBrains",
+          children: jetBrains.map(toItem),
+        })),
+      ],
     });
   }
   return items;

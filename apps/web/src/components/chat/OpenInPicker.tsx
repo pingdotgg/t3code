@@ -12,6 +12,7 @@ import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
 import {
+  jetBrainsSubmenuEditors,
   openRemoteEditorUrl,
   useRemoteCapableEditors,
   useRemoteOpenHint,
@@ -21,7 +22,17 @@ import { environmentCatalog } from "../../connection/catalog";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
 import { Group, GroupSeparator } from "../ui/group";
-import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuShortcut, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuShortcut,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { type EditorIconOption, editorIconOptions } from "../editorIcons";
 import { announce } from "~/lib/announce";
@@ -37,6 +48,8 @@ import {
 } from "./threadDetailsPanelStyles";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
+
+const JETBRAINS_LABEL = "JetBrains";
 
 type OpenInOption = EditorIconOption & { label: string };
 
@@ -98,7 +111,10 @@ export const OpenInPicker = memo(function OpenInPicker({
   );
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
   const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
-  const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
+  const [preferredEditor, setPreferredEditor] = usePreferredEditor(
+    effectiveEditors,
+    remote.mode !== "local-exec" && window.desktopBridge === undefined ? "vscode" : null,
+  );
   const isEditorUnavailable = (editor: EditorId | null) =>
     editor === "file-manager" && fileManagerAction === "unavailable";
 
@@ -157,6 +173,23 @@ export const OpenInPicker = memo(function OpenInPicker({
           : gt`Open from a computer to edit on this machine`
         : null;
 
+  const renderOption = ({ label, Icon, value, kind }: OpenInOption) => (
+    <MenuItem
+      disabled={!openInCwd || !canOpenEditor}
+      key={value}
+      onClick={() => setPreferredEditor(value)}
+    >
+      <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
+      <MenuItemLabel>{label}</MenuItemLabel>
+      {value === preferredEditor && openFavoriteEditorShortcutLabel && (
+        <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
+      )}
+    </MenuItem>
+  );
+  const jetBrainsIds = jetBrainsSubmenuEditors(effectiveEditors);
+  const jetBrainsOptions = options.filter(({ value }) => jetBrainsIds.includes(value));
+  const JetBrainsIcon = jetBrainsOptions[0]?.Icon;
+
   const editorItems = (
     <>
       {unavailableReason !== null ? (
@@ -168,19 +201,16 @@ export const OpenInPicker = memo(function OpenInPicker({
               <T>No installed editors found</T>
             </MenuItem>
           )}
-          {options.map(({ label, Icon, value, kind }) => (
-            <MenuItem
-              disabled={!openInCwd || !canOpenEditor}
-              key={value}
-              onClick={() => setPreferredEditor(value)}
-            >
-              <Icon aria-hidden="true" className={getOpenInIconClass(kind)} />
-              <MenuItemLabel>{label}</MenuItemLabel>
-              {value === preferredEditor && openFavoriteEditorShortcutLabel && (
-                <MenuShortcut>{openFavoriteEditorShortcutLabel}</MenuShortcut>
-              )}
-            </MenuItem>
-          ))}
+          {options.filter(({ value }) => !jetBrainsIds.includes(value)).map(renderOption)}
+          {JetBrainsIcon && (
+            <MenuSub>
+              <MenuSubTrigger>
+                <JetBrainsIcon aria-hidden="true" className={getOpenInIconClass("brand")} />
+                {JETBRAINS_LABEL}
+              </MenuSubTrigger>
+              <MenuSubPopup>{jetBrainsOptions.map(renderOption)}</MenuSubPopup>
+            </MenuSub>
+          )}
           {remote.mode === "remote-links" && !remoteHintSeen && (
             <MenuItem disabled>
               {environmentLabel !== null
