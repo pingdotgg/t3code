@@ -27,6 +27,7 @@ import { msg } from "gt-i18n";
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
+import { macBackendHelperPath } from "./MacBackendHelper.ts";
 import * as DesktopCliShim from "../app/DesktopCliShim.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -537,6 +538,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
+      readonly macHelper: string | undefined;
     },
   ): Effect.fn.Return<
     DesktopBackendManager.DesktopBackendStartConfig,
@@ -572,10 +574,16 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     };
 
     return {
-      executablePath: process.execPath,
+      executablePath: input.macHelper ?? process.execPath,
       // Packaged builds have a separate cache; --require prevents cache settings leaking to provider subprocesses.
       args: [
         ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),
+        ...(input.macHelper
+          ? [
+              "--require",
+              environment.path.join(environment.dirname, "backend/MacBackendPreload.cjs"),
+            ]
+          : []),
         environment.backendEntryPath,
         "--bootstrap-fd",
         "3",
@@ -905,8 +913,16 @@ export const make = Effect.gen(function* () {
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
     const shellEnvironmentPrepared = yield* shellEnvironment.installIntoProcess;
+    const helper =
+      environment.platform === "darwin" && environment.isPackaged
+        ? macBackendHelperPath(process.execPath)
+        : undefined;
     return yield* resolvePrimaryStartConfig({
       ...shared,
+      macHelper:
+        helper && (yield* fileSystem.exists(helper).pipe(Effect.orElseSucceed(() => false)))
+          ? helper
+          : undefined,
       resourceMonitorPath,
       cliPath,
       shellEnvironmentPrepared,

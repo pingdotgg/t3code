@@ -15,6 +15,7 @@ import {
   type MacProcessAuditToken,
 } from "./MacProcessAuditToken.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
+import { macBackendHelperPath } from "./MacBackendHelper.ts";
 import { ownsPrivateFile, recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -183,6 +184,17 @@ async function canonicalHome(path: string): Promise<string> {
   }
 }
 
+export function matchesBackendExecutable(
+  desktop: string,
+  backend: string | undefined,
+  platform: NodeJS.Platform,
+): boolean {
+  return (
+    backend !== undefined &&
+    (backend === desktop || (platform === "darwin" && backend === macBackendHelperPath(desktop)))
+  );
+}
+
 export function make(input: {
   readonly appDataDirectory: string;
   readonly stateDir: string;
@@ -222,7 +234,11 @@ export function make(input: {
           launcher === undefined ||
           backend === undefined ||
           native.parent(backendPid) !== input.launcherPid ||
-          native.executable(backendPid) !== executable ||
+          !matchesBackendExecutable(
+            executable,
+            native.executable(backendPid),
+            NodeProcess.platform,
+          ) ||
           native.read(backendPid) !== backend
         ) {
           throw new Error("Could not verify desktop ownership of the backend");
