@@ -455,6 +455,7 @@
   "e708e26a76b0d6d4": "Drag to reorder, pin, or settle. Changes save when you drop.",
   "d01cbbcbbb3545c6": "Move up",
   "020d18c320e5dd3f": "Move down",
+  "9ec0cdef3268afa9": ["Move to ", ["name"]],
   "3869625fab56d674": [["count", "plural", { "one": ["Show more (", ["count"], " settled hidden)"], "other": ["Show more (", ["count"], " settled hidden)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Working",

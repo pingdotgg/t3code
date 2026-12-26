@@ -2,8 +2,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
-import { sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
   activeOrderKeyAt,
@@ -11,7 +9,6 @@ import {
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
   planPinnedReorder,
-  sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
 } from "./threadSort.ts";
 
@@ -326,80 +323,6 @@ function orderPinsAfterMove<T extends OrderRow>(
   );
 }
 
-export function threadArrangementPreviewTops(input: {
-  readonly sections: {
-    readonly arrangeablePinned: readonly EnvironmentThreadShell[];
-    readonly followers: readonly EnvironmentThreadShell[];
-    readonly active: readonly EnvironmentThreadShell[];
-  };
-  readonly threads: readonly EnvironmentThreadShell[];
-  readonly source: EnvironmentThreadShell;
-  readonly section: "pinned" | "active" | "settled";
-  readonly keys: ReadonlyMap<string, string>;
-  readonly now: string;
-  readonly boringSidebarEnabled: boolean;
-  readonly workingShelfEnabled: boolean;
-  readonly returnedAt: (thread: EnvironmentThreadShell) => number | undefined;
-  readonly headerHeight: number;
-  readonly rowHeight: number;
-}) {
-  const { sections, source, section, keys, headerHeight, rowHeight } = input;
-  const groupId = source.group?.id;
-  if (
-    section !== "pinned" &&
-    !sections.arrangeablePinned.some(
-      (pin) =>
-        pin === source ||
-        (section === "active" && groupId !== undefined && pin.group?.id === groupId),
-    )
-  )
-    return undefined;
-
-  const pins = sections.arrangeablePinned.filter((thread) => thread !== source);
-  const reorderingPins = section === "pinned" && pins.length !== sections.arrangeablePinned.length;
-  const active = reorderingPins ? [] : sections.active.filter((thread) => thread !== source);
-  active.push(...sections.followers);
-  if (section === "pinned") pins.push({ ...source, pinnedAt: source.pinnedAt ?? input.now });
-  else if (section === "active") active.push({ ...source, pinnedAt: null, pinOrderKey: null });
-
-  const ordered =
-    section === "pinned" ? orderPinsAfterMove(pins, keys) : sortPinnedThreadsByOrderKey(pins);
-  const placed = [...ordered];
-  placePinnedGroups(placed, active);
-  const followers = sortPinnedThreadsByOrderKey(placed).filter((thread) => thread.pinnedAt == null);
-  const pinned = adjacentGroupMembers([...ordered, ...followers]);
-  const tops = new Map(pinned.map((thread, i) => [rowId(thread), headerHeight + i * rowHeight]));
-  if (reorderingPins) return tops;
-
-  const activeTop = headerHeight + pinned.length * rowHeight;
-  tops.set("active", activeTop);
-  let sorted: readonly EnvironmentThreadShell[] = active;
-  if (section !== "pinned") {
-    const remaining = active.map((thread) => {
-      const activeOrderKey = keys.get(rowId(thread));
-      return activeOrderKey === undefined
-        ? thread
-        : { ...thread, activeOrderKey, activeOrderAt: input.now };
-    });
-    // A settled origin still anchors its group, but settling clears its saved move and reopen time.
-    const context =
-      section === "settled" && source.activeOrderKey != null
-        ? input.threads.map((thread) =>
-            thread === source
-              ? { ...thread, activeOrderKey: null, activeOrderAt: null, unsettledAt: null }
-              : thread,
-          )
-        : input.threads;
-    sorted = input.boringSidebarEnabled
-      ? sortWorkingThreadsBySend(remaining)
-      : input.workingShelfEnabled
-        ? sortInboxThreadsByReturn(remaining, input.returnedAt, context)
-        : adjacentGroupMembers(sortActiveThreadsByOrderKey(remaining, undefined, context), true);
-  }
-  sorted.forEach((thread, i) => tops.set(rowId(thread), activeTop + headerHeight + i * rowHeight));
-  return tops;
-}
-
 export function createPendingThreadOrder(input: {
   readonly section: PendingThreadOrder["section"];
   readonly ordered: readonly OrderRow[];
@@ -412,15 +335,28 @@ export function createPendingThreadOrder(input: {
     step && threadOrderAfterMove(input.ordered.map(rowId), step.movedId, step.destination);
   if (!orderedIds) throw new Error("Cannot begin an invalid thread move");
   const assignments = new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey]));
-  return {
-    section: input.section,
+  return holdThreadOrder({
+    ...input,
     orderedIds:
       input.section === "pinned"
         ? orderPinsAfterMove(input.ordered, assignments).map(rowId)
         : orderedIds,
+  });
+}
+
+/** Holds `ordered` in `orderedIds` order until the server confirms the assigned keys. */
+export function holdThreadOrder(input: {
+  readonly section: PendingThreadOrder["section"];
+  readonly ordered: readonly OrderRow[];
+  readonly orderedIds: readonly string[];
+  readonly assignments: readonly { readonly id: string; readonly orderKey: string }[];
+}): PendingThreadOrder {
+  return {
+    section: input.section,
+    orderedIds: input.orderedIds,
     // Grouped rows' sort keys move when another member saves, so the hold tracks saved keys.
     before: new Map(input.ordered.map((row) => [rowId(row), savedOrder(row, input.section)])),
-    assignments,
+    assignments: new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey])),
     confirmed: new Set(),
     commandsComplete: false,
   };

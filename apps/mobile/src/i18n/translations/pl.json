@@ -455,6 +455,7 @@
   "e708e26a76b0d6d4": "Przeciągnij, aby zmienić kolejność, przypiąć lub dokończyć. Zmiany zapisują się po upuszczeniu.",
   "d01cbbcbbb3545c6": "Przenieś w górę",
   "020d18c320e5dd3f": "Przenieś w dół",
+  "9ec0cdef3268afa9": ["Przenieś do ", ["name"]],
   "3869625fab56d674": [["count", "plural", { "few": ["Pokaż więcej (", ["count"], " dokończone ukryte)"], "many": ["Pokaż więcej (", ["count"], " dokończonych ukrytych)"], "one": ["Pokaż więcej (", ["count"], " dokończony ukryty)"], "other": ["Pokaż więcej (", ["count"], " dokończonych ukrytych)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Działające",

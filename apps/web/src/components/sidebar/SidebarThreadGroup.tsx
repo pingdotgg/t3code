@@ -231,10 +231,6 @@ export function useSidebarOutlines(input: {
     outlines,
     /** By heading row id. */
     groupOutlines: new Map([...outlines.values()].map((outline) => [outline.id, outline])),
-    /** By group id. A group with rows in two sections has two outlines; either names it. */
-    groupOutlinesByGroup: new Map(
-      [...outlines.values()].map((outline) => [outline.group.id, outline]),
-    ),
     toggleGroup,
     // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter(

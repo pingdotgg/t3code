@@ -455,6 +455,7 @@
   "e708e26a76b0d6d4": "Ziehen zum Neuanordnen, Anheften oder Erledigen. Änderungen werden beim Loslassen gespeichert.",
   "d01cbbcbbb3545c6": "Nach oben",
   "020d18c320e5dd3f": "Nach unten",
+  "9ec0cdef3268afa9": ["Nach ", ["name"], " verschieben"],
   "3869625fab56d674": [["count", "plural", { "one": ["Mehr anzeigen (", ["count"], " erledigter ausgeblendet)"], "other": ["Mehr anzeigen (", ["count"], " erledigte ausgeblendet)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "In Arbeit",

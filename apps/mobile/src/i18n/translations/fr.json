@@ -455,6 +455,7 @@
   "e708e26a76b0d6d4": "Faites glisser pour réordonner, épingler ou clore. Les modifications sont enregistrées au dépôt.",
   "d01cbbcbbb3545c6": "Monter",
   "020d18c320e5dd3f": "Descendre",
+  "9ec0cdef3268afa9": ["Déplacer vers ", ["name"]],
   "3869625fab56d674": [["count", "plural", { "one": ["Afficher plus (", ["count"], " clos masqué)"], "other": ["Afficher plus (", ["count"], " clos masqués)"] }]],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "En cours",
