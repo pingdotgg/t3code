@@ -143,6 +143,11 @@ function isCppTest(name: string, lowerCaseDirs: ReadonlyArray<string>): boolean 
   );
 }
 
+// `go mod vendor` copies modules under their host, such as `vendor/github.com/spf13/cobra/`. Other
+// `vendor/` folders can hold product code.
+const GO_VENDOR_PATH =
+  /(^|\/)vendor\/(?:modules\.txt$|[a-z\d.-]+\.(?!js\/)[a-z]+\/[^/]+(?:\/|\.go$))/;
+
 // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
 export function classifyChangedFile(path: string): ChangedFileKind {
   const segments = path.split("/");
@@ -175,6 +180,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     isCppTest(name, dirs)
   )
     return "tests";
+  if (GO_VENDOR_PATH.test(path)) return "generated";
   // After mocks and tests, so a snapshot in a fixture folder stays test support.
   if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
   if (
