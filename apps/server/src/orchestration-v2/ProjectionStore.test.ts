@@ -11699,6 +11699,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const msgId = TurnItemId.make("item:provider-switch-history:msg");
         const reasoningId = TurnItemId.make("item:provider-switch-history:reasoning");
         const run2MsgId = TurnItemId.make("item:provider-switch-history:run2-msg");
+        const taskId = TurnItemId.make("item:provider-switch-history:subagent");
         yield* store.apply(
           turnItemUpdatedEvent(
             "event:provider-switch-history:1",
@@ -11736,6 +11737,39 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             }),
           ),
         );
+
+        yield* store.apply(
+          turnItemUpdatedEvent(
+            "event:provider-switch-history:task",
+            makeTurnItem(threadId, taskId, at, {
+              type: "subagent",
+              runId: run2,
+              ordinal: 4,
+              status: "failed",
+              subagentId: NodeId.make("task:checkout"),
+              origin: "app_owned",
+              driver,
+              providerInstanceId,
+              childThreadId: ThreadId.make("thread:checkout"),
+              prompt: "Investigate checkout",
+              progress: "Reproduced on Linux",
+              result: `Found a race.${"x".repeat(986)}😀details😀${"y".repeat(979)}Usage limit reached.`,
+            }),
+          ),
+        );
+        const task = (yield* store.getProviderSwitchHistory(threadId, [run2])).at(-1)!;
+        assert.equal(task.id, taskId);
+        if ("skipped" in task || "unread" in task) return assert.fail("Missing delegated work");
+        const history = historicalMessage(task)!;
+        assert.equal(history.status, "failed");
+        assert.include(history.text, "task:checkout");
+        assert.include(history.text, "thread:checkout");
+        assert.include(history.text, "Investigate checkout");
+        assert.include(history.text, "Reproduced on Linux");
+        assert.include(history.text, "Found a race.");
+        assert.include(history.text, "[truncated]");
+        assert.include(history.text, "Usage limit reached.");
+        assert.equal(Buffer.from(history.text).toString(), history.text);
 
         const traced = traceSqlStatements();
         const run1Items = yield* store
@@ -11785,7 +11819,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               makeTurnItem(threadId, id, at, {
                 type: "command_execution",
                 runId: run3,
-                ordinal: 4 + index,
+                ordinal: 5 + index,
                 input: "true",
               }),
             ),

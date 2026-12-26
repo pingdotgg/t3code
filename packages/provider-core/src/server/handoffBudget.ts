@@ -175,6 +175,20 @@ export function historicalMessage(
     case "assistant_message":
       text = item.text;
       break;
+    case "subagent": {
+      const child = item.remoteChild?.threadId ?? item.childThreadId;
+      text = [
+        `Subagent ${item.subagentId} (${item.driver}, ${item.origin})`,
+        ...(child === null ? [] : [`Child thread: ${child}`]),
+        ...(item.remoteChild === undefined
+          ? []
+          : [`Environment: ${item.remoteChild.environmentId}`]),
+        `Assignment: ${item.prompt || item.title || "unknown"}`,
+        ...(item.progress ? [`Progress: ${item.progress}`] : []),
+        ...(item.result ? [`Result: ${item.result}`] : []),
+      ].join("\n");
+      break;
+    }
     case "command_execution":
       text = [
         `Command: ${item.input}`,
@@ -294,7 +308,13 @@ export type HistoricalAttachedContext = Pick<
 >;
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
-const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+const CONVERSATION_KINDS = new Set([
+  "user_message",
+  "assistant_message",
+  "proposed_plan",
+  "error",
+  "subagent",
+]);
 // These carry only a name and an item ID, so they never stand in for the newest outcome.
 const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
 
@@ -385,7 +405,7 @@ export function selectHistory(input: {
     }
   };
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
-  // tool activity, except the latest activity item (the newest outcome) and the latest file change.
+  // tool activity, reserving the newest outcome, file change, and subagent work.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
   // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
@@ -398,6 +418,7 @@ export function selectHistory(input: {
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
   );
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
+  tryAdd(messages.findLastIndex((message) => message.kind === "subagent"));
   addAttached();
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
@@ -429,6 +450,6 @@ export function handoffCoverage(input: {
   return [
     `Provider context handoff. Thread: ${input.threadId}. Covered app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}.`,
     `Source item range: ${input.items.at(0)?.id ?? "none"} through ${input.items.at(-1)?.id ?? "none"}.`,
-    `Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
+    `Recover omitted items or truncated results only when needed with t3_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Complete items need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
   ].join("\n");
 }

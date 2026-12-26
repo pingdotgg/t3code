@@ -811,10 +811,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           if (hasAttachedContext(item)) commented.set(item.id, item);
           const run = item.runId === null ? undefined : runsById.get(item.runId);
           if (!run) return [message];
-          const usageLimitResume =
-            run.usageLimitContinuationOfRunId !== undefined &&
-            item.type === "user_message" &&
-            item.messageId === run.userMessageId;
+          const request = item.type === "user_message" && item.messageId === run.userMessageId;
+          // A manual resume records an empty user message. Keep the prior instruction in its slot.
+          if (request && run.manualContinuationOfRunId !== undefined && item.text === "") return [];
+          const usageLimitResume = request && run.usageLimitContinuationOfRunId !== undefined;
           return [
             {
               ...message,

@@ -334,18 +334,22 @@ describe("handoff budget", () => {
       candidates
         .filter((m) => m.kind === "user_message" || m.kind === "assistant_message")
         .map((m) => m.itemId);
-    it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
+    it("preserves the user instruction and subagent work before a usage-limit resume", () => {
       const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
+      const task = { ...assistant(2, "Checked the export. Found a stale type."), kind: "subagent" };
       const resume = { ...user(203, "Continue where you left off."), usageLimitResume: true };
       const candidates = [
         user(1, "Review the export"),
         instruction,
+        task,
         ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+        command(202, 1, "Done."),
         resume,
       ];
       const selected = selectHistory({ messages: candidates, coverage: "runs 1-203", budget });
       assert.isAbove(selected.omittedItems, 0);
       assert.include(selected.messages, instruction);
+      assert.include(selected.messages, task);
       assert.include(selected.messages, resume);
       assert.isAtMost(historyCost(selected.messages, selected.context), budget);
     });

@@ -452,6 +452,7 @@ export type ProviderSwitchHistoryItem =
 const HANDOFF_HISTORY_ITEM_TYPES = [
   "user_message",
   "assistant_message",
+  "subagent",
   "command_execution",
   "dynamic_tool",
   "web_search",
@@ -464,6 +465,7 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
 const HANDOFF_HISTORY_ITEM_TYPES_LIST = `(${HANDOFF_HISTORY_ITEM_TYPES.map((type) => `'${type}'`).join(",")})`;
 
 const HANDOFF_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "subagent",
   "command_execution",
   "dynamic_tool",
   "web_search",
@@ -491,18 +493,16 @@ function toolRowsPastHandoff<Row extends { readonly type: string }>(
   return past;
 }
 
-// Whole inputs of a long thread can exceed the heap before the handoff budget picks any.
-const HANDOFF_COMMAND_INPUT_CHARS = 2_000;
-
 // V8 slices retain the whole source string until selection finishes; a copy does not.
 const copyText = (text: string) => Buffer.from(text, "utf16le").toString("utf16le");
 
-const limitCommandInput = (text: string) =>
-  text.length <= HANDOFF_COMMAND_INPUT_CHARS
-    ? text
-    : copyText(
-        `${text.slice(0, HANDOFF_COMMAND_INPUT_CHARS).replace(/[\uD800-\uDBFF]$/u, "")}\n[truncated]`,
-      );
+// Whole inputs of a long thread can exceed the heap before the handoff budget picks any.
+function limitHandoffText(text: string, limit = 2_000, tail = 0): string {
+  if (text.length <= limit) return text;
+  const start = text.slice(0, limit - tail).replace(/[\uD800-\uDBFF]$/u, "");
+  const end = tail === 0 ? "" : `\n${text.slice(-tail).replace(/^[\uDC00-\uDFFF]/u, "")}`;
+  return copyText(`${start}\n[truncated]${end}`);
+}
 
 // Fork visibility and coverage still need item identities, including items with no historical message.
 function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
@@ -513,9 +513,9 @@ function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
       const { input, output, title } = item;
       return {
         ...item,
-        input: limitCommandInput(input),
+        input: limitHandoffText(input),
         // Some agents title a command with its whole text.
-        title: title === null ? null : limitCommandInput(title),
+        title: title === null ? null : limitHandoffText(title),
         ...(output !== undefined && output.length > keep
           ? { output: copyText(output.slice(-keep)) }
           : {}),
@@ -535,10 +535,16 @@ function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
         : { ...item, results: item.results.map(({ url }) => (url === undefined ? {} : { url })) };
     case "reasoning":
       return { ...item, text: "" };
-    case "subagent": {
-      const { progress: _progress, ...task } = item;
-      return { ...task, prompt: "", result: null };
-    }
+    case "subagent":
+      return {
+        ...item,
+        title: item.title === null ? null : limitHandoffText(item.title, 256),
+        prompt: limitHandoffText(item.prompt, 1_000),
+        ...(item.progress === undefined
+          ? {}
+          : { progress: limitHandoffText(item.progress, 500, 250) }),
+        result: item.result === null ? null : limitHandoffText(item.result, 2_000, 1_000),
+      };
     default:
       return item;
   }
@@ -1144,7 +1150,7 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
-  /** Handoff candidates with command text shortened. Full inputs and outputs stay in the timeline. */
+  /** Handoff candidates with command and subagent text shortened. Full bodies stay in the timeline. */
   readonly getTurnStartHistory: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
