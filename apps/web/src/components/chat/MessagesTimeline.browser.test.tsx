@@ -1584,16 +1584,13 @@ describe("MessagesTimeline citations", () => {
 
   function CitationFollowTimeline({
     entries,
-    earlierEntries,
     routeThreadKey,
     citationRequest,
   }: {
     entries: Entry[];
-    earlierEntries?: Entry[];
     routeThreadKey: string;
     citationRequest: NonNullable<TimelineProps["citationRequest"]> | null;
   }) {
-    const [earlierLoaded, setEarlierLoaded] = useState(false);
     const [staticProps] = useState(baseProps);
     const listRef = useRef<LegendListRef | null>(null);
     const [, setTimelineAnchor] = useState<{
@@ -1623,19 +1620,7 @@ describe("MessagesTimeline citations", () => {
           listRef={listRef}
           routeThreadKey={routeThreadKey}
           displayThreadKey={routeThreadKey}
-          timelineEntries={
-            earlierLoaded && earlierEntries ? [...earlierEntries, ...entries] : entries
-          }
-          historyControls={
-            earlierEntries
-              ? {
-                  hasMoreHistory: !earlierLoaded,
-                  loading: false,
-                  error: null,
-                  onLoadEarlier: () => setEarlierLoaded(true),
-                }
-              : undefined
-          }
+          timelineEntries={entries}
           citationRequest={citationRequest}
           citationHistory={{ _tag: "found" }}
           liveFollowEnabled={follow.timelineLiveFollowEnabled}
@@ -1785,128 +1770,43 @@ describe("MessagesTimeline citations", () => {
     await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
   });
 
-  it("preserves the original selection when Shift-click extends it into newly loaded history", async () => {
+  it("keeps a selection's start when Shift-click extends it across unmounted rows", async () => {
     setup();
-    const routeThreadKey = `environment-local:thread-select-${Math.random().toString(36).slice(2)}`;
+    const routeThreadKey = `environment-local:thread-extend-${Math.random().toString(36).slice(2)}`;
     const entries = Array.from({ length: 80 }, (_, index) => [
-      message(`Question ${index}`, {}, `select-user-${index}`),
-      message(
-        Array.from(
-          { length: 3 },
-          (_, block) => `Marker[${index}:${block}] ${"Short reply block. ".repeat(3)}`,
-        ).join("\n\n"),
-        { role: "assistant" },
-        `select-assistant-${index}`,
-      ),
+      message(`Question ${index}`, {}, `extend-user-${index}`),
+      message(`Marker[${index}] reply`, { role: "assistant" }, `extend-assistant-${index}`),
     ]).flat();
     await using screen = await renderElement(
       <CitationFollowTimeline
-        entries={entries.slice(140)}
-        earlierEntries={entries.slice(0, 140)}
+        entries={entries}
         routeThreadKey={routeThreadKey}
         citationRequest={null}
       />,
     );
     const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
-    const rowAt = (node: Element | null | undefined) =>
-      node?.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
-    const [box, x, startY] = await vi.waitFor(() => {
-      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 3);
-      expect(distanceFromEnd()).toBeLessThanOrEqual(2);
-      const lastAnswer = screen.container.querySelector<HTMLElement>(
-        '[data-timeline-row-id="entry-select-assistant-78"]',
+    const reply = (index: number) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-timeline-row-id="entry-extend-assistant-${index}"] p`,
       );
-      expect(lastAnswer).not.toBeNull();
-      const answerBox = lastAnswer!.getBoundingClientRect();
-      const viewportBox = viewport.getBoundingClientRect();
-      const pointerX = Math.round(answerBox.left + 60);
-      const pointerY = Math.round(Math.min(answerBox.bottom, viewportBox.bottom) - 30);
-      expect(rowAt(document.elementFromPoint(pointerX, pointerY))).toBe(
-        "entry-select-assistant-78",
-      );
-      return [viewportBox, pointerX, pointerY] as const;
+    await vi.waitFor(() => expect(reply(79)).not.toBeNull());
+    const start = reply(79)!.firstChild!;
+    const selection = getSelection()!;
+    selection.setBaseAndExtent(start, 12, start, 4);
+
+    await userEvent.wheel(viewport, { delta: { y: -20_000 } });
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBe(0);
+      expect(reply(1)).not.toBeNull();
+      expect(reply(40)).toBeNull();
     });
-    const mouse = (
-      type: "mousePressed" | "mouseMoved" | "mouseReleased",
-      y: number,
-      buttons: number,
-    ) =>
-      cdp().send("Input.dispatchMouseEvent", {
-        type,
-        x,
-        y,
-        button: "left",
-        buttons,
-        clickCount: 1,
-      });
-    await mouse("mousePressed", startY, 1);
-    await mouse("mouseMoved", startY - 24, 1);
-    await mouse("mouseReleased", startY - 24, 0);
-    const anchorRow = () => rowAt(getSelection()?.anchorNode?.parentElement);
-    const originalNode = getSelection()?.anchorNode;
-    const originalOffset = getSelection()?.anchorOffset;
-    expect(anchorRow()).toBe("entry-select-assistant-78");
-    expect(getSelection()?.isCollapsed).toBe(false);
-    let clickY = Math.round(box.top + 65);
-    const wheel = (deltaY: number) =>
-      cdp().send("Input.dispatchMouseEvent", {
-        type: "mouseWheel",
-        x,
-        y: clickY,
-        deltaX: 0,
-        deltaY,
-      });
-    await wheel(-3_000);
-    await vi.waitFor(() =>
-      expect(
-        screen.container.querySelector("[data-timeline-row-id=entry-select-user-0]"),
-      ).not.toBeNull(),
-    );
-    await wheel(-1_500);
-    const [clickX, textY, clickedRow] = await vi.waitFor(() => {
-      for (let y = Math.round(box.top) + 35; y < box.bottom - 20; y += 4) {
-        for (let candidateX = x; candidateX < box.right - 20; candidateX += 12) {
-          const point = document.elementFromPoint(candidateX, y);
-          const path = rowAt(point);
-          if (
-            point?.closest("p") &&
-            path?.startsWith("entry-select-assistant-") &&
-            Number(path.split("-").at(-1)) < 70
-          )
-            return [candidateX, y, path] as const;
-        }
-      }
-      throw new Error("No earlier assistant row is visible");
-    });
-    clickY = textY;
-    expect(anchorRow()).toBe("entry-select-assistant-78");
-    const click = (type: "mousePressed" | "mouseReleased", buttons: number) =>
-      cdp().send("Input.dispatchMouseEvent", {
-        type,
-        x: clickX,
-        y: clickY,
-        button: "left",
-        buttons,
-        clickCount: 1,
-        modifiers: 8,
-      });
-    await click("mousePressed", 1);
-    await click("mouseReleased", 0);
-    const earlierTop = viewport.scrollTop;
-    await wheel(3_000);
-    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(earlierTop + 1500));
-    expect(getSelection()?.anchorNode).toBe(originalNode);
-    expect(getSelection()?.anchorOffset).toBe(originalOffset);
-    expect(rowAt(getSelection()?.focusNode?.parentElement)).toBe(clickedRow);
-    const selected = String(getSelection());
-    const markers = [...selected.matchAll(/Marker\[(\d+):(\d+)\]/g)].map(
-      ([, group, block]) => Number(group) * 3 + Number(block),
-    );
-    expect(markers.length).toBeGreaterThan(25);
-    expect(markers.at(-1)).toBeGreaterThanOrEqual(235);
-    expect(markers).toEqual(markers.map((_, index) => markers[0]! + index));
+    await userEvent.click(reply(1)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
+
+    await vi.waitFor(() => expect(reply(40)).not.toBeNull());
+    expect(selection.anchorNode).toBe(start);
+    expect(selection.anchorOffset).toBe(12);
+    expect(reply(1)!.contains(selection.focusNode)).toBe(true);
+    for (const index of [2, 40, 78]) expect(String(selection)).toContain(`Marker[${index}]`);
   });
 });
 

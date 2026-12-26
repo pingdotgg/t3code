@@ -2104,6 +2104,7 @@ function isMessageRow(row: MessagesTimelineRow) {
 
 // LegendList recycles a row's container once it leaves the draw buffer, which
 // moves a native selection's ends onto other rows. Pin the selected rows.
+// Mounting those pins can move the ends too, so put them back afterwards.
 function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
   const [rowIds, setRowIds] = useState<ReadonlyArray<string>>([]);
   const pendingSelection = useRef<{
@@ -2118,33 +2119,23 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
     const saved = pendingSelection.current;
     pendingSelection.current = null;
     if (!saved || !viewport || rowIds.length === 0) return;
+    const { range, anchor, anchorOffset, focus, focusOffset } = saved;
     // LegendList mounts the new pins in a nested layout update. Restore the endpoints after it.
     queueMicrotask(() => {
+      const selection = viewport.ownerDocument.getSelection();
+      // Another range means the user has selected something else since.
+      if (selection?.rangeCount !== 1 || selection.getRangeAt(0) !== range) return;
       if (
-        !viewport.isConnected ||
-        !viewport.contains(saved.anchor) ||
-        !viewport.contains(saved.focus) ||
-        saved.anchorOffset >
-          ((saved.anchor as CharacterData).length ?? saved.anchor.childNodes.length) ||
-        saved.focusOffset > ((saved.focus as CharacterData).length ?? saved.focus.childNodes.length)
+        selection.anchorNode === anchor &&
+        selection.anchorOffset === anchorOffset &&
+        selection.focusNode === focus &&
+        selection.focusOffset === focusOffset
       )
         return;
-      const selection = viewport.ownerDocument.getSelection();
-      if (
-        selection?.rangeCount === 1 &&
-        selection.getRangeAt(0) === saved.range &&
-        (selection.anchorNode !== saved.anchor ||
-          selection.anchorOffset !== saved.anchorOffset ||
-          selection.focusNode !== saved.focus ||
-          selection.focusOffset !== saved.focusOffset)
-      ) {
-        selection.setBaseAndExtent(
-          saved.anchor,
-          saved.anchorOffset,
-          saved.focus,
-          saved.focusOffset,
-        );
-      }
+      const canHold = (node: Node, offset: number) =>
+        viewport.contains(node) && offset <= (node.nodeValue?.length ?? node.childNodes.length);
+      if (canHold(anchor, anchorOffset) && canHold(focus, focusOffset))
+        selection.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset);
     });
   }, [rowIds, viewport]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
