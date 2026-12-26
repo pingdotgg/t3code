@@ -265,7 +265,8 @@ function RoundButton(props: {
   return (
     <Pressable
       onPress={() => {
-        if (enabled) props.onPress();
+        // The menu overlay handles its own taps, and on Android they reach this view as well.
+        if (enabled && props.menu == null) props.onPress();
       }}
       // The menu over the button brings its own title.
       accessibilityTitle={props.menu ? undefined : props.title}
