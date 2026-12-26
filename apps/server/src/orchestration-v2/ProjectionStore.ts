@@ -1866,10 +1866,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
   Pick<
     OrchestrationV2ThreadShell,
     | "projectId"
-    | "providerInstanceId"
     | "creationSource"
-    | "handoff"
-    | "latestRunRequestedAt"
     | "latestRunCompletedAt"
     | "archivedAt"
     | "snoozedUntil"
@@ -1880,15 +1877,8 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "hasActionableProposedPlan"
     | "runningSubagentCount"
     | "lastErrorClass"
-    | "usageLimitResetAt"
     | "limitRecovery"
-  > & {
-    readonly latestRunProviderInstanceId?: ProviderInstanceId | null;
-    /** Set when the latest run is a continuation the provider refused with no later reset and retries remain. */
-    readonly refusedContinuationOfRunId?: RunId | null;
-    /** Backoff retry timestamp for `refusedContinuationOfRunId`, matching `getLimitRecoveryCandidates`. */
-    readonly refusedContinuationRetryAt?: string | null;
-  };
+  >;
 
 type ShellThreadRow = {
   readonly thread_id: string;
@@ -1897,8 +1887,6 @@ type ShellThreadRow = {
   readonly inherits_history: number;
   readonly worktree_path: string | null;
   readonly latest_run_id: string | null;
-  readonly latest_run_provider_instance_id: string | null;
-  readonly latest_run_continuation_of_run_id: string | null;
   readonly latest_run_status: string | null;
   readonly latest_run_requested_at: string | null;
   readonly latest_run_started_at: string | null;
@@ -1916,8 +1904,6 @@ type ShellThreadRow = {
   readonly last_error: string | null;
   readonly terminal_failure_payload_json: string | null;
   readonly blocking_run_id: string | null;
-  readonly blocking_run_provider_instance_id: string | null;
-  readonly blocking_run_continuation_of_run_id: string | null;
   readonly blocking_run_requested_at: string | null;
   readonly blocking_run_started_at: string | null;
   readonly blocking_run_completed_at: string | null;
@@ -2945,8 +2931,6 @@ function isActivityRunForShell(
 type ShellThreadState = {
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly latestRunId: RunId | null;
-  readonly latestRunProviderInstanceId?: ProviderInstanceId | null;
-  readonly latestRunContinuationOfRunId?: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
   readonly latestRunRequestedAt: DateTime.Utc | null;
   readonly latestRunStartedAt: DateTime.Utc | null;
@@ -13416,8 +13400,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
               presented.run_id AS latest_run_id,
-              ${awarenessOnly ? sql`presented.provider_instance_id` : sql`NULL`} AS latest_run_provider_instance_id,
-              ${awarenessOnly ? sql`json_extract(presented.payload_json, '$.usageLimitContinuationOfRunId')` : sql`NULL`} AS latest_run_continuation_of_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
@@ -13471,8 +13453,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS terminal_failure_payload_json,
               blocked.run_id AS blocking_run_id,
-              ${awarenessOnly ? sql`blocked.provider_instance_id` : sql`NULL`} AS blocking_run_provider_instance_id,
-              ${awarenessOnly ? sql`json_extract(blocked.payload_json, '$.usageLimitContinuationOfRunId')` : sql`NULL`} AS blocking_run_continuation_of_run_id,
               blocked.requested_at AS blocking_run_requested_at,
               json_extract(blocked.payload_json, '$.startedAt') AS blocking_run_started_at,
               blocked.completed_at AS blocking_run_completed_at,
@@ -14245,14 +14225,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? null
             : yield* decodeTurnItemPayload(row.terminal_failure_payload_json);
         let latestRunId = row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
-        let latestRunProviderInstanceId =
-          row.latest_run_provider_instance_id === null
-            ? null
-            : ProviderInstanceId.make(row.latest_run_provider_instance_id);
-        let latestRunContinuationOfRunId =
-          row.latest_run_continuation_of_run_id === null
-            ? null
-            : RunId.make(row.latest_run_continuation_of_run_id);
         let latestRunStatus = shellStatusFromStoredRunStatus(row.latest_run_status);
         let latestRunRequestedAt =
           row.latest_run_requested_at === null
@@ -14281,14 +14253,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (blocksQueue && blockingFailure !== null) {
             terminalFailureItem = blockingFailure;
             latestRunId = RunId.make(row.blocking_run_id);
-            latestRunProviderInstanceId =
-              row.blocking_run_provider_instance_id === null
-                ? null
-                : ProviderInstanceId.make(row.blocking_run_provider_instance_id);
-            latestRunContinuationOfRunId =
-              row.blocking_run_continuation_of_run_id === null
-                ? null
-                : RunId.make(row.blocking_run_continuation_of_run_id);
             latestRunStopRequested = row.blocking_run_stop_requested === 1;
             latestRunBackgroundWake = row.blocking_run_background_wake === 1;
             latestRunQuiet = false;
@@ -14336,8 +14300,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return {
           thread,
           latestRunId,
-          latestRunProviderInstanceId,
-          latestRunContinuationOfRunId,
           latestRunStatus,
           latestRunRequestedAt,
           latestRunStartedAt,
@@ -14639,7 +14601,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly completedAfter?: string;
         },
       ) {
-        const snapshotRows = yield* sql.withTransaction(
+        const { threadRows, providerThreadRows, pendingTurnItemRows } = yield* sql.withTransaction(
           Effect.gen(function* () {
             let threadRows: ReadonlyArray<ShellThreadRow>;
             if (threadId === undefined && options?.completedAfter !== undefined) {
@@ -14697,12 +14659,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
               `;
               if (candidates.length === 0) {
-                return {
-                  threadRows: [],
-                  providerThreadRows: [],
-                  pendingTurnItemRows: [],
-                  refusalsByRun: new Map<string, number>(),
-                };
+                return { threadRows: [], providerThreadRows: [], pendingTurnItemRows: [] };
               }
               const candidateIds = candidates.map((row) => ThreadId.make(row.thread_id));
               const childIds = new Set(
@@ -14742,68 +14699,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         : [],
                     ),
                   );
-            const continuationCandidates = new Map<
-              string,
-              { readonly threadId: string; readonly runId: string }
-            >();
-            for (const row of threadRows) {
-              if (
-                row.latest_run_id !== null &&
-                row.latest_run_status === "failed" &&
-                row.latest_run_continuation_of_run_id !== null
-              ) {
-                continuationCandidates.set(`${row.thread_id}:${row.latest_run_id}`, {
-                  threadId: row.thread_id,
-                  runId: row.latest_run_id,
-                });
-              }
-              if (
-                row.blocking_run_id !== null &&
-                row.blocking_run_continuation_of_run_id !== null
-              ) {
-                continuationCandidates.set(`${row.thread_id}:${row.blocking_run_id}`, {
-                  threadId: row.thread_id,
-                  runId: row.blocking_run_id,
-                });
-              }
-            }
-            const refusalsByRun = new Map<string, number>();
-            for (const [key, candidate] of continuationCandidates) {
-              const rows = yield* sql<{ readonly refusals: number }>`
-                SELECT
-                  CASE WHEN ${refusedContinuation} AND c3.run_id IS NULL
-                    THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
-                    ELSE 0
-                  END AS refusals
-                FROM orchestration_v2_projection_threads t
-                INNER JOIN orchestration_v2_projection_runs r
-                  ON r.thread_id = t.thread_id
-                  AND r.run_id = ${candidate.runId}
-                  AND r.status = 'failed'
-                INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
-                  SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
-                  WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
-                    AND error.type = 'error' AND error.status = 'failed'
-                    AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
-                  ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
-                  LIMIT 1
-                )
-                ${refusedSourceOf("c1", "r")}
-                ${refusedSourceOf("c2", "c1")}
-                ${refusedSourceOf("c3", "c2")}
-                WHERE t.thread_id = ${candidate.threadId}
-                  AND json_valid(item.payload_json)
-                  AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
-              `;
-              const refusals = rows[0]?.refusals ?? 0;
-              if (refusals > 0) {
-                refusalsByRun.set(key, refusals);
-              }
-            }
-            return { threadRows, providerThreadRows, pendingTurnItemRows, refusalsByRun };
+            return { threadRows, providerThreadRows, pendingTurnItemRows };
           }),
         );
-        const { threadRows, providerThreadRows, pendingTurnItemRows, refusalsByRun } = snapshotRows;
         const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
           yield* pendingBackgroundDataByThreadId({ providerThreadRows, pendingTurnItemRows });
         const threads = yield* Effect.forEach(threadRows, (row) =>
@@ -14814,61 +14712,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             providerThreadsByThreadId,
             pendingTurnItemsByThreadId,
           }).pipe(
-            Effect.map((state): AgentAwarenessThread => {
-              const refusals =
-                state.latestRunStatus === "failed" &&
-                state.lastErrorClass === "usage_limit" &&
-                state.latestRunId !== null &&
-                state.latestRunContinuationOfRunId != null
-                  ? (refusalsByRun.get(`${state.thread.id}:${state.latestRunId}`) ?? 0)
-                  : 0;
-              const refusedRetryAt =
-                refusals > 0
-                  ? refusedContinuationRetryAt(
-                      state.latestRunCompletedAt ?? state.latestRunRequestedAt ?? state.updatedAt,
-                      refusals,
-                    )
-                  : null;
-              return {
-                id: state.thread.id,
-                projectId: state.thread.projectId,
-                providerInstanceId: state.thread.providerInstanceId,
-                creationSource: state.thread.creationSource,
-                ...(state.thread.handoff === undefined ? {} : { handoff: state.thread.handoff }),
-                archivedAt: state.thread.archivedAt,
-                snoozedUntil: state.thread.snoozedUntil ?? null,
-                snoozedAt: state.thread.snoozedAt ?? null,
-                pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
-                activeRunId: state.activeRunId,
-                latestRunId: state.latestRunId,
-                latestRunProviderInstanceId: state.latestRunProviderInstanceId,
-                refusedContinuationOfRunId:
-                  refusedRetryAt === null ? null : (state.latestRunContinuationOfRunId ?? null),
-                refusedContinuationRetryAt: refusedRetryAt,
-                hasActionableProposedPlan: state.hasActionableProposedPlan,
-                title: state.thread.title,
-                lineage: state.thread.lineage,
-                ...(state.thread.delegatedFrom == null
-                  ? {}
-                  : { delegatedFrom: state.thread.delegatedFrom }),
-                modelSelection: state.thread.modelSelection,
-                settledOverride: state.thread.settledOverride,
-                updatedAt: state.updatedAt,
-                status: state.latestRunStatus,
-                activityRunStatus: state.activityRunStatus,
-                latestRunRequestedAt: state.latestRunRequestedAt,
-                latestRunCompletedAt: state.latestRunCompletedAt,
-                latestRunStopRequested: state.latestRunStopRequested,
-                latestRunBackgroundWake: state.latestRunBackgroundWake,
-                latestRunQuiet: state.latestRunQuiet,
-                pendingRuntimeRequest: state.pendingRuntimeRequest,
-                pendingBackgroundTasks: state.pendingBackgroundTasks,
-                runningSubagentCount: state.runningSubagentCount,
-                lastErrorClass: state.lastErrorClass,
-                usageLimitResetAt: state.usageLimitResetAt,
-                limitRecovery: state.thread.limitRecovery ?? null,
-              };
-            }),
+            Effect.map((state): AgentAwarenessThread => ({
+              id: state.thread.id,
+              projectId: state.thread.projectId,
+              creationSource: state.thread.creationSource,
+              archivedAt: state.thread.archivedAt,
+              snoozedUntil: state.thread.snoozedUntil ?? null,
+              snoozedAt: state.thread.snoozedAt ?? null,
+              pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
+              activeRunId: state.activeRunId,
+              latestRunId: state.latestRunId,
+              hasActionableProposedPlan: state.hasActionableProposedPlan,
+              title: state.thread.title,
+              lineage: state.thread.lineage,
+              ...(state.thread.delegatedFrom == null
+                ? {}
+                : { delegatedFrom: state.thread.delegatedFrom }),
+              modelSelection: state.thread.modelSelection,
+              settledOverride: state.thread.settledOverride,
+              updatedAt: state.updatedAt,
+              status: state.latestRunStatus,
+              activityRunStatus: state.activityRunStatus,
+              latestRunCompletedAt: state.latestRunCompletedAt,
+              latestRunStopRequested: state.latestRunStopRequested,
+              latestRunBackgroundWake: state.latestRunBackgroundWake,
+              latestRunQuiet: state.latestRunQuiet,
+              pendingRuntimeRequest: state.pendingRuntimeRequest,
+              pendingBackgroundTasks: state.pendingBackgroundTasks,
+              runningSubagentCount: state.runningSubagentCount,
+              lastErrorClass: state.lastErrorClass,
+              limitRecovery: state.thread.limitRecovery ?? null,
+            })),
           ),
         );
         return { threads };
