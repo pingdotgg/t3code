@@ -564,9 +564,12 @@ describe("usage display and chat billing preferences", () => {
       menuSize: "comfortable",
       alignment: "start",
       visible: true,
+      showGames: true,
       order: ["limits", "tokens", "tasks", "ceiling"],
       hidden: [],
     });
+    const { showGames: _, ...savedBeforeGames } = settings.usageDisplay;
+    expect(decodeClientSettings({ usageDisplay: savedBeforeGames })).toEqual(settings);
     expect(decodeClientSettings(encodeClientSettings(settings))).toEqual(settings);
   });
   it("saves customized layouts and rejects missing or repeated sections", () => {

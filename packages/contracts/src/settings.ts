@@ -381,6 +381,7 @@ export const UsageDisplaySettingsSchema = Schema.Struct({
   menuSize: Schema.Literals(["compact", "comfortable", "large"]),
   alignment: Schema.Literals(["start", "center", "end"]),
   visible: Schema.Boolean,
+  showGames: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   order: UsageDisplayOrder,
   hidden: Schema.Array(UsageDisplaySection),
 });
@@ -390,6 +391,7 @@ export const DEFAULT_USAGE_DISPLAY_SETTINGS: UsageDisplaySettings = {
   menuSize: "comfortable",
   alignment: "start",
   visible: true,
+  showGames: true,
   order: ["limits", "tokens", "tasks", "ceiling"],
   hidden: [],
 };

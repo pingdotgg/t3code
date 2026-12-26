@@ -13,7 +13,7 @@ import { memo } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -208,6 +208,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
+  const gamesBarShown =
+    useClientSettings(({ usageDisplay }) => usageDisplay.visible && usageDisplay.showGames) &&
+    !isMobile;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -250,28 +253,32 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           </SidebarMenuButton>
         </SidebarMenuItem>
       ) : (
-        <>
-          <SidebarUtilityItem
-            icon={<SettingsIcon />}
-            label="Settings"
-            onClick={handleSettingsClick}
-          />
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label="Usage"
-            onClick={handleUsageClick}
-          />
-          <SidebarUtilityItem
-            icon={<CalendarClockIcon />}
-            label="Scheduled tasks"
-            onClick={handleScheduledTasksClick}
-          />
-          <SidebarUtilityItem
-            icon={<BlocksIcon />}
-            label="Minecraft mods"
-            onClick={handleMinecraftModsClick}
-          />
-        </>
+        <SidebarMenuItem className="shrink-0">
+          <ul className="flex items-center rounded-lg bg-sidebar-control-surface p-0.5 ring-1 ring-sidebar-border">
+            <SidebarUtilityItem
+              icon={<SettingsIcon />}
+              label="Settings"
+              onClick={handleSettingsClick}
+            />
+            <SidebarUtilityItem
+              icon={<ChartNoAxesColumnIcon />}
+              label="Usage"
+              onClick={handleUsageClick}
+            />
+            <SidebarUtilityItem
+              icon={<CalendarClockIcon />}
+              label="Scheduled tasks"
+              onClick={handleScheduledTasksClick}
+            />
+            {gamesBarShown ? null : (
+              <SidebarUtilityItem
+                icon={<BlocksIcon />}
+                label="Minecraft mods"
+                onClick={handleMinecraftModsClick}
+              />
+            )}
+          </ul>
+        </SidebarMenuItem>
       )}
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />

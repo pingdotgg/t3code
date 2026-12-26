@@ -1,4 +1,4 @@
-import { USAGE_BAR_HEIGHT } from "./usage/UsageDisplaySettings";
+import { bottomBarHeight } from "./usage/UsageDisplaySettings";
 import { UsageOverviewFooter } from "./usage/UsageOverview";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
@@ -477,7 +477,7 @@ export function AppSidebarLayout({
       : {}
   ) as CSSProperties;
   const sidebarProviderStyle = {
-    "--usage-bar-height": `${usageDisplay.visible ? USAGE_BAR_HEIGHT[usageDisplay.barSize] : 0}px`,
+    "--usage-bar-height": `${bottomBarHeight(usageDisplay)}px`,
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,

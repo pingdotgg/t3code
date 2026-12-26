@@ -1,3 +1,4 @@
+import { GamesBar } from "../games/GamesBar";
 import { UsageDisplaySettingsMenu } from "./UsageDisplaySettings";
 import { cn } from "../../lib/utils";
 import type { UsageDisplaySection, UsageDisplaySettings } from "@t3tools/contracts";
@@ -79,23 +80,25 @@ export function UsageOverviewFooter() {
   const heights = { compact: "h-28", comfortable: "h-36", large: "h-44" };
   return (
     <>
-      <footer
-        aria-label="Usage and scheduled tasks"
-        data-usage-size={display.barSize}
-        className={cn(
-          "fixed inset-x-0 bottom-0 z-20 hidden border-t border-border bg-background px-5 py-3",
-          heights[display.barSize],
-          display.visible && "md:flex",
-          display.barSize === "compact" && "py-2",
-        )}
-      >
-        <div className="min-w-0 flex-1 overflow-x-auto">
-          <UsageOverview compact />
-        </div>
-        <div className="ms-3 flex shrink-0 items-start border-s border-border ps-2">
-          <UsageDisplaySettingsMenu />
-        </div>
-      </footer>
+      <div className={cn("fixed inset-x-0 bottom-0 z-20 hidden", display.visible && "md:block")}>
+        {display.showGames ? <GamesBar /> : null}
+        <footer
+          aria-label="Usage and scheduled tasks"
+          data-usage-size={display.barSize}
+          className={cn(
+            "flex border-t border-border bg-background px-5 py-3",
+            heights[display.barSize],
+            display.barSize === "compact" && "py-2",
+          )}
+        >
+          <div className="min-w-0 flex-1 overflow-x-auto">
+            <UsageOverview compact />
+          </div>
+          <div className="ms-3 flex shrink-0 items-start border-s border-border ps-2">
+            <UsageDisplaySettingsMenu />
+          </div>
+        </footer>
+      </div>
       {!display.visible ? (
         <div className="fixed bottom-3 right-3 z-20 hidden md:block">
           <UsageDisplaySettingsMenu />

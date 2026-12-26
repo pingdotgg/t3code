@@ -4,7 +4,7 @@ T3 Code can download a mod and install it in [Lunar Client](https://www.lunarcli
 
 Before the first install, open Lunar on that machine, choose a Minecraft version with Fabric, and launch it once. Lunar then has a place for mods.
 
-1. Open **Minecraft mods**: the blocks icon at the bottom of the sidebar, or **Settings → Minecraft mods** on mobile.
+1. Open **Minecraft mods** above the usage bar, or **Settings → Minecraft mods** on mobile. If that bar is hidden, use the blocks icon at the bottom of the sidebar.
 2. If you use more than one machine, choose the one that has Lunar. You can do this from your phone.
 3. Paste a Modrinth or GitHub link, type the mod's Modrinth name, or choose a `.jar` file.
 4. Choose **Install**, then restart Minecraft if it is open.

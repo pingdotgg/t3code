@@ -240,6 +240,7 @@ a record of payments. Providers with no usage or missing model prices are exclud
 the total; API-paid usage is not additional subscription savings.
 
 Use **Usage display settings** beside the bottom bar or in the macOS menu to change
-their sizes, move sections earlier or later, show or hide sections, and align the bar.
+their sizes, move sections earlier or later, show or hide sections or the games above the bar,
+and align the bar.
 These preferences stay on this device. You can also find them in
 **Settings → Appearance → Usage bar & menu**, including after hiding the bar.

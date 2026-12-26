@@ -6,13 +6,21 @@ import {
 } from "@t3tools/contracts";
 
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
+import { GAMES_BAR_HEIGHT } from "../games/GamesBar";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 
-export const USAGE_BAR_HEIGHT = { compact: 112, comfortable: 144, large: 176 };
+const USAGE_BAR_HEIGHT = { compact: 112, comfortable: 144, large: 176 };
+
+/** The window height the bottom bar takes, with the games strip above it when shown. */
+export const bottomBarHeight = (display: UsageDisplaySettings) =>
+  display.visible
+    ? USAGE_BAR_HEIGHT[display.barSize] + (display.showGames ? GAMES_BAR_HEIGHT : 0)
+    : 0;
+
 const SECTIONS: Record<UsageDisplaySection, string> = {
   limits: "Usage & resets",
   tokens: "Token costs",
@@ -48,6 +56,15 @@ export function UsageDisplaySettingsPanel() {
           checked={display.visible}
           onCheckedChange={(visible) => update({ visible })}
           aria-label="Show bottom usage bar"
+        />
+      </div>
+      <div className="flex items-center justify-between gap-4">
+        <span>Show games above the bar</span>
+        <Switch
+          checked={display.showGames}
+          disabled={!display.visible}
+          onCheckedChange={(showGames) => update({ showGames })}
+          aria-label="Show games above the bar"
         />
       </div>
       {(["barSize", "menuSize"] as const).map((field) => (
