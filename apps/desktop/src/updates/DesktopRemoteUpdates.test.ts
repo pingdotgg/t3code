@@ -143,6 +143,7 @@ describe("DesktopRemoteUpdates", () => {
         });
         yield* settle;
         assert.equal(harness.quitAndInstalls(), 1);
+        assert.deepEqual(harness.authorizationTimeouts, [90]);
 
         const statuses = reports
           .filter((report) => report.requestId === "req-1")

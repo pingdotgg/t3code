@@ -833,6 +833,65 @@ describe("DesktopUpdates", () => {
       }),
   );
 
+  it.effect.each(["approved", "refused"] as const)(
+    "keeps backends running until the install is authorized (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const prompted = yield* Deferred.make<void>();
+        const answered = yield* Deferred.make<
+          void,
+          ElectronUpdater.ElectronUpdaterInstallAuthorizationError
+        >();
+        let backendStops = 0;
+        const harness = makeHarness({
+          authorizeInstall: Deferred.succeed(prompted, undefined).pipe(
+            Effect.andThen(Deferred.await(answered)),
+          ),
+          stopBackend: Effect.sync(() => {
+            backendStops += 1;
+          }),
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const desktopState = yield* DesktopState.DesktopState;
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            yield* nextPublishedState(() =>
+              harness.emit("update-downloaded", { version: "1.2.4" }),
+            );
+            const installing = yield* updates.installPrepared("1.2.4").pipe(Effect.forkChild);
+            yield* Deferred.await(prompted);
+            yield* flushCallbacks;
+            assert.deepEqual(harness.authorizationTimeouts, [undefined]);
+            assert.equal(backendStops, 0);
+            assert.deepEqual(harness.installSteps, []);
+            assert.isFalse(yield* Ref.get(desktopState.quitting));
+            assert.equal(harness.updateRestartMarkers.size, 0);
+
+            if (outcome === "approved") {
+              yield* Deferred.succeed(answered, undefined);
+              yield* Fiber.join(installing);
+              assert.equal(backendStops, 1);
+              assert.equal(harness.quitAndInstalls(), 1);
+              return;
+            }
+            const refusal = new ElectronUpdater.ElectronUpdaterInstallAuthorizationError({
+              channel: "latest",
+              cause: new Error("dismissed"),
+            });
+            yield* Deferred.fail(answered, refusal);
+            const result = yield* Fiber.join(installing);
+            assert.isFalse(result.completed);
+            assert.equal(backendStops, 0);
+            assert.deepEqual(harness.installSteps, []);
+            assert.equal(result.state.errorContext, "install");
+            assert.equal(result.state.message, refusal.message);
+            assert.isTrue(result.state.canRetry);
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }),
+  );
+
   it.effect("keeps windows and restarts backends when quitAndInstall fails", () => {
     const harness = makeHarness({
       quitAndInstall: Effect.fail(
