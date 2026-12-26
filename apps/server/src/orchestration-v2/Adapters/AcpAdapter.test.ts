@@ -5249,6 +5249,57 @@ describe("AcpAdapter", () => {
   );
 
   it.effect(
+    "[#65641] runs a grouped command the session advertises as typed, and holds context back only then",
+    () =>
+      Effect.gen(function* () {
+        const prompts: Array<string> = [];
+        const open = Effect.fnUntraced(function* (advertised: string) {
+          const acp = yield* openAcpHarness({
+            runtime: () => ({
+              onPrompt: (payload) =>
+                Effect.sync(() => {
+                  prompts.push(promptText(payload));
+                  return END_TURN;
+                }),
+            }),
+          });
+          yield* acp.controller().emitSessionUpdate({
+            sessionUpdate: "available_commands_update",
+            availableCommands: [{ name: advertised, description: "A command" }],
+          });
+          return acp;
+        });
+        const withContext = "Earlier history\n\nUser message:\n/git/hello WORLD";
+        const send = Effect.fnUntraced(function* (advertised: string) {
+          const steps: Array<string> = [];
+          const acp = yield* open(advertised);
+          yield* acp.thread.turn(withContext, {
+            onPromptOffer: Effect.sync(() => void steps.push("context")),
+            bareCommand: {
+              text: "/git/hello WORLD",
+              onSend: Effect.sync(() => void steps.push("bare")),
+            },
+          });
+          return {
+            steps,
+            deferred: acp.harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn
+              .contextDeferred,
+          };
+        });
+
+        assert.deepEqual(yield* send("git/hello"), { steps: ["bare"], deferred: true });
+        assert.equal(prompts.at(-1), "/git/hello WORLD");
+
+        assert.deepEqual(yield* send("git/other"), { steps: ["context"], deferred: undefined });
+        assert.include(prompts.at(-1), `<user_request>\n${withContext}\n</user_request>`);
+
+        // With nothing pending, the first prompt of a session is not wrapped in instructions either.
+        yield* (yield* open("git/hello")).thread.turn("/git/hello ALONE");
+        assert.equal(prompts.at(-1), "/git/hello ALONE");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
     "delivers MCP appContext once per session, skips slash commands, and resends after unsuccessful turns, compaction, or runtime restart",
     () =>
       Effect.gen(function* () {
