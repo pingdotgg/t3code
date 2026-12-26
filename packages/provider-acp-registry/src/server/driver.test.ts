@@ -790,18 +790,26 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const project = path.join(home, "project");
       const cacheDirectory = path.join(home, "caches");
       yield* fileSystem.writeFileString(path.join(home, "agent.js"), "");
-      const probeFrom = (serverDirectory: string, commandArgs: ReadonlyArray<string>) =>
+      const homeLink = path.join(home, "home-link");
+      yield* fileSystem.symlink(home, homeLink);
+      const probeFrom = (
+        serverDirectory: string,
+        commandArgs: ReadonlyArray<string>,
+        homeDirectory = home,
+      ) =>
         acpRegistryProbeDirectory({
           settings: decodeSettings({ source: "local", commandPath: "node", commandArgs }),
           serverDirectory,
-          homeDirectory: home,
+          homeDirectory,
           cacheDirectory,
         });
 
       expect(yield* probeFrom(project, ["./agent.js"])).toBe(project);
       expect(yield* probeFrom(home, ["./agent.js"])).toBe(home);
-      expect(yield* probeFrom(home, ["acp"])).toBe(
-        path.join(cacheDirectory, "acp-registry-status-probe"),
+      const probeDirectory = path.join(cacheDirectory, "acp-registry-status-probe");
+      expect(yield* probeFrom(home, ["acp"])).toBe(probeDirectory);
+      expect(yield* probeFrom(yield* fileSystem.realPath(home), ["acp"], homeLink)).toBe(
+        probeDirectory,
       );
     }),
   );

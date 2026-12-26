@@ -668,9 +668,18 @@ export const acpRegistryProbeDirectory = Effect.fn("acpRegistryProbeDirectory")(
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const homeFromServer = path.relative(input.serverDirectory, input.homeDirectory);
-  if (path.isAbsolute(homeFromServer) || homeFromServer.split(path.sep)[0] === "..") {
-    return input.serverDirectory;
+  const holdsHome = (serverDirectory: string, homeDirectory: string) => {
+    const homeFromServer = path.relative(serverDirectory, homeDirectory);
+    return !path.isAbsolute(homeFromServer) && homeFromServer.split(path.sep)[0] !== "..";
+  };
+  if (!holdsHome(input.serverDirectory, input.homeDirectory)) {
+    // $HOME can be a symlink, while the server's directory is usually already resolved.
+    const [serverDirectory, homeDirectory] = yield* Effect.forEach(
+      [input.serverDirectory, input.homeDirectory],
+      (directory) => fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => directory)),
+      { concurrency: "unbounded" },
+    );
+    if (!holdsHome(serverDirectory!, homeDirectory!)) return input.serverDirectory;
   }
   if (input.settings.source === "local") {
     // A saved `node ./agent.js` only finds its script from the server's directory.
