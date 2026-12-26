@@ -250,11 +250,12 @@ const makeMac = Effect.gen(function* () {
       const launchedAt = launchedAtByUnit.get(unit);
       if (launchedAt === undefined) return Effect.void;
       launchedAtByUnit.delete(unit);
-      // Closing a session does not wait for the scan. Uninterruptible, so shutdown does.
+      // Closing a session does not wait for the scan. Shutdown does: it is uninterruptible, and
+      // starts at once because an interrupt would drop a fiber that has not started.
       return reap(unit, launchedAt).pipe(
         Effect.delay(options?.stopDelay ?? 0),
         Effect.uninterruptible,
-        Effect.forkIn(layerScope),
+        Effect.forkIn(layerScope, { startImmediately: true }),
         Effect.asVoid,
       );
     });
