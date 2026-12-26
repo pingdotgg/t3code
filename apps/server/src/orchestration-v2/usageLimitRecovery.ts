@@ -1,6 +1,10 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
+import {
+  LIMIT_RECOVERY_ARM_ID_PREFIX,
+  LIMIT_RECOVERY_RESUME_ID_PREFIX,
+} from "./LimitRecoveryRequest.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
@@ -42,7 +46,7 @@ export function limitRecoveryCommand(
     if (!resumes && (!snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
-      commandId: CommandId.make(`limit-arm:${identity}`),
+      commandId: CommandId.make(`${LIMIT_RECOVERY_ARM_ID_PREFIX}${identity}`),
       threadId: thread.id,
       limitRecovery: {
         runId: thread.latestRunId,
@@ -61,8 +65,8 @@ export function limitRecoveryCommand(
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
   return {
     type: "message.dispatch",
-    commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-    messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
+    commandId: CommandId.make(`${LIMIT_RECOVERY_RESUME_ID_PREFIX}${deliveryIdentity}`),
+    messageId: MessageId.make(`${LIMIT_RECOVERY_RESUME_ID_PREFIX}${deliveryIdentity}`),
     threadId: thread.id,
     usageLimitContinuationOfRunId: thread.latestRunId,
     ...(recovery.requestId === undefined

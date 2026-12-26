@@ -26,6 +26,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
 import * as DelegateLaunches from "./DelegateLaunches.ts";
+import {
+  LIMIT_RECOVERY_RECONCILE_ID_PREFIX,
+  rekeyLimitRecoveryRequest,
+} from "./LimitRecoveryRequest.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -358,7 +362,7 @@ export const make = Effect.gen(function* () {
       ]);
       const detail = `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
       const commandId = CommandId.make(
-        `command:runtime-reconcile:${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
+        `${LIMIT_RECOVERY_RECONCILE_ID_PREFIX}${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
       );
       const allocateEventId = () =>
         ids.allocate.event({ threadId: projection.thread.id, commandId }).pipe(
@@ -733,7 +737,11 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...projection.thread,
-            limitRecovery: { ...limitRecovery, requestId: commandId },
+            limitRecovery: rekeyLimitRecoveryRequest(
+              limitRecovery,
+              commandId,
+              projection.thread.lineage.workflowStep,
+            ),
             updatedAt: now,
           },
         });

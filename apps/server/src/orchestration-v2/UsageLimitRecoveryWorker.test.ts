@@ -34,6 +34,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { limitRecoveryRequestedBy, rekeyLimitRecoveryRequest } from "./LimitRecoveryRequest.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import {
@@ -45,6 +46,31 @@ import {
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+
+it("keeps the workflow recovery choice across a server rekey", () => {
+  const recovery = {
+    runId: RunId.make("limited-workflow-run"),
+    resetAt: "2026-07-01T10:00:00.000Z",
+    autoResume: true,
+  };
+  const restart = CommandId.make("command:runtime-reconcile:startup:fixture");
+  for (const [requestId, expected] of [
+    ["limit-arm:fixture", "scheduler"],
+    ["explicit:fixture", "explicit"],
+  ] as const) {
+    const rekeyed = rekeyLimitRecoveryRequest(
+      { ...recovery, requestId: CommandId.make(requestId) },
+      restart,
+      true,
+    );
+    assert.equal(rekeyed.requestId, restart);
+    assert.equal(limitRecoveryRequestedBy(rekeyed), expected);
+  }
+  assert.deepEqual(rekeyLimitRecoveryRequest(recovery, restart, false), {
+    ...recovery,
+    requestId: restart,
+  });
+});
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {

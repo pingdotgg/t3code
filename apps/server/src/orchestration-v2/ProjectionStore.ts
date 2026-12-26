@@ -83,6 +83,11 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import {
+  LIMIT_RECOVERY_ARM_ID_PREFIX,
+  LIMIT_RECOVERY_RECONCILE_ID_PREFIX,
+  LIMIT_RECOVERY_RESUME_ID_PREFIX,
+} from "./LimitRecoveryRequest.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -7582,10 +7587,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
+    const workflowLimitRecoveryCanResume = sql`
+      (
+        json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+        OR COALESCE(
+          json_extract(t.payload_json, '$.limitRecovery.requestedBy') = 'explicit',
+          json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_ARM_ID_PREFIX + "%"}
+            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RECONCILE_ID_PREFIX + "%"}
+            AND json_extract(t.payload_json, '$.limitRecovery.requestId') NOT LIKE ${LIMIT_RECOVERY_RESUME_ID_PREFIX + "%"},
+          1
+        )
+      )
+    `;
+
     // The latest run's usage-limit reset is after the run ended.
     const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
+    )`;
+    const carriesRecovery = sql`(
+      ${refusedContinuation}
+      AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+      AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
     )`;
     // The refused continuation `from` retried, when it was one too; mirrors usageLimitRecoveryResetAt.
     const refusedSourceOf = (alias: string, from: string) => {
@@ -7701,6 +7724,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR NOT ${laterReset}
                 )
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                AND ${workflowLimitRecoveryCanResume}
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (
@@ -7724,11 +7748,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${booleanInt(options.autoResume)}
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
-                  OR (
-                    ${refusedContinuation}
-                    AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
-                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                  )
+                  OR ${carriesRecovery}
+                )
+                -- The workflow owns its retries unless the user already chose to resume this run.
+                AND (
+                  json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+                  OR (${carriesRecovery} AND ${workflowLimitRecoveryCanResume})
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND NOT EXISTS (
@@ -7823,11 +7848,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
           FROM (
             SELECT
-              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at,
-              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END AS snoozed_until
-            FROM orchestration_v2_projection_threads
-            WHERE deleted_at IS NULL
-              AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.autoResume') END = 1
+              CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END AS reset_at,
+              CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.snoozedUntil') END AS snoozed_until
+            FROM orchestration_v2_projection_threads t
+            WHERE t.deleted_at IS NULL
+              AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.autoResume') END = 1
+              AND CASE WHEN json_valid(t.payload_json) THEN ${workflowLimitRecoveryCanResume} END
           )
         `;
         const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(

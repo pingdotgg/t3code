@@ -275,6 +275,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+import { limitRecoveryRequestedBy, rekeyLimitRecoveryRequest } from "./LimitRecoveryRequest.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
@@ -5675,7 +5676,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    origin: "direct" | "side-chat" | "auto-settle" | "explicit-workflow-retry" = "direct",
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -6606,6 +6607,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     autoResume:
                       command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
+                    ...(thread.lineage.workflowStep === true
+                      ? {
+                          requestedBy:
+                            origin === "explicit-workflow-retry"
+                              ? ("explicit" as const)
+                              : limitRecoveryRequestedBy(
+                                  command.limitRecovery.autoResume === undefined &&
+                                    previousRecovery != null
+                                    ? previousRecovery
+                                    : { requestId: command.commandId },
+                                ),
+                        }
+                      : {}),
                     requestId: command.commandId,
                   };
           return {
@@ -9094,6 +9108,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         run?.id !== command.usageLimitContinuationOfRunId ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
         !recovery?.autoResume ||
+        (projection.thread.lineage.workflowStep === true &&
+          limitRecoveryRequestedBy(recovery) !== "explicit") ||
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
         recovery.resetAt !==
@@ -9125,7 +9141,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (projection.thread.snoozedUntil != null &&
                 DateTime.toEpochMillis(projection.thread.snoozedUntil) >
                   DateTime.toEpochMillis(now)))
-              ? { limitRecovery: { ...recovery, requestId: command.commandId } }
+              ? {
+                  limitRecovery: rekeyLimitRecoveryRequest(
+                    recovery,
+                    command.commandId,
+                    projection.thread.lineage.workflowStep,
+                  ),
+                }
               : {}),
           },
         });
@@ -19412,11 +19434,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   type PendingRestartStop = Pick<Parameters<typeof markStoppedRun>[0], "thread" | "run">;
+  type DispatchOptions = {
+    readonly pendingRestartStop?: PendingRestartStop;
+    readonly explicitWorkflowRecoveryRetry?: boolean;
+  };
 
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId>,
-    pendingRestartStop: PendingRestartStop | undefined,
+    { pendingRestartStop, explicitWorkflowRecoveryRetry }: DispatchOptions,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -19772,7 +19798,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const thread = yield* refuseNativeSubagentMessage(command);
           yield* refuseMovedThread(command, thread.handoff);
         }
-        yield* dispatchThreadMutation(command, events, effects);
+        yield* dispatchThreadMutation(
+          command,
+          events,
+          effects,
+          explicitWorkflowRecoveryRetry ? "explicit-workflow-retry" : "direct",
+        );
         if (continuation !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
@@ -20211,7 +20242,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
-    pendingRestartStop?: PendingRestartStop,
+    options: DispatchOptions = {},
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
@@ -20272,13 +20303,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
+    const plan = yield* dispatchOnce(command, cascadeIds, options).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
           // A pending restart may already have a stop marker from another command.
-          pendingRestartStop !== undefined ||
+          options.pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
@@ -20831,7 +20862,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               { ...command, runId: owner.id },
               [],
               undefined,
-              { thread: projection.thread, run: owner },
+              { pendingRestartStop: { thread: projection.thread, run: owner } },
             );
             return { run: owner, dispatch };
           }
@@ -21646,6 +21677,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
+          const workflowStep = thread.lineage.workflowStep === true;
+          if (workflowStep) {
+            const recovery = thread.limitRecovery;
+            if (
+              !recovery?.autoResume ||
+              limitRecoveryRequestedBy(recovery) !== "explicit" ||
+              input.limitRecovery.autoResume !== true
+            )
+              return;
+            // A Stop or a newer failure can supersede the continuation selected by the sweep.
+            const [candidate] = yield* projectionStore
+              .getLimitRecoveryCandidates({
+                threadId: input.threadId,
+                now: yield* DateTime.now,
+                autoResume: false,
+                snooze: false,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+                ),
+              );
+            if (
+              candidate?.latestRunId !== input.limitRecovery.runId ||
+              candidate.usageLimitResetAt !== input.limitRecovery.resetAt ||
+              candidate.refusedContinuationOfRunId !== recovery.runId
+            )
+              return;
+          }
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
           if (
             thread.limitRecovery?.runId === input.limitRecovery.runId &&
@@ -21684,6 +21744,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   limitRecovery: { ...input.limitRecovery, autoResume: false, snooze: false },
                 }
               : command,
+            [],
+            undefined,
+            { explicitWorkflowRecoveryRetry: workflowStep },
           );
         }),
       );
