@@ -541,9 +541,13 @@ describe("GitHubIssueTracker", () => {
       const operations: string[] = [];
       const http = HttpClient.make((request) => {
         if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
-        const { query } = decodeVariables(new TextDecoder().decode(request.body.body));
+        const { query, variables } = decodeVariables(new TextDecoder().decode(request.body.body));
         const operation = query.match(/query\s+(\w+)/)?.[1] ?? "";
         operations.push(operation);
+        if (operation.startsWith("LinkedIssue")) {
+          expect(query).not.toMatch(/\b(body|timelineItems|reactionGroups)\b/);
+          expect(variables).toMatchObject({ _0_number: 42, _1_number: 43 });
+        }
         const page = { hasNextPage: false, endCursor: null };
         const detail = JSON.parse(DETAIL_RESPONSE);
         Object.assign(detail.data.repository.issue, {
@@ -556,15 +560,26 @@ describe("GitHubIssueTracker", () => {
                 data: null,
                 errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
               }
-            : operation === "IssueDetail"
-              ? detail
-              : operation === "IssueNodeId"
-                ? {
-                    data: {
-                      repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } },
+            : operation === "LinkedIssue"
+              ? {
+                  data: { _0_repository: detail.data.repository, _1_repository: { issue: null } },
+                  errors: [
+                    {
+                      type: "NOT_FOUND",
+                      path: ["_1_repository", "issue"],
+                      message: "Missing issue",
                     },
-                  }
-                : { data: { search: { pageInfo: page, nodes: [] } } };
+                  ],
+                }
+              : operation === "IssueDetail"
+                ? detail
+                : operation === "IssueNodeId"
+                  ? {
+                      data: {
+                        repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } },
+                      },
+                    }
+                  : { data: { search: { pageInfo: page, nodes: [] } } };
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -587,6 +602,12 @@ describe("GitHubIssueTracker", () => {
       expect(listing.items).toEqual([]);
       const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
       expect((yield* api.getIssue(target)).key).toBe("42");
+      // A missing alias must not hide its neighbour when retrying without the preview.
+      expect(
+        yield* api.getIssueSummaries({ ...target, keys: ["42", "43", "42", "0", "2147483648"] }),
+      ).toMatchObject([
+        { key: "42", state: { category: "closed", closeReason: "duplicate" }, commentCount: 3 },
+      ]);
       // The issue is still proven to be one, and its states are GitHub's own.
       expect(yield* Effect.flip(api.setState({ ...target, state: "Backlog" }))).toMatchObject({
         detail: 'A GitHub issue has no "Backlog" state.',
@@ -596,6 +617,8 @@ describe("GitHubIssueTracker", () => {
         "IssueSearch",
         "IssueDetailWithStatus",
         "IssueDetail",
+        "LinkedIssueWithStatus",
+        "LinkedIssue",
         "IssueStatuses",
         "IssueNodeId",
       ]);
