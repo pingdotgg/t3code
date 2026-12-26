@@ -1282,7 +1282,9 @@ describe("buildThreadFeed", () => {
 
     const running = activityFor("running");
     expect(workEntryRowLabel(running.workEntry)).toBe("Retrying provider (2)");
-    expect(workEntryRowLabel(running.workEntry, true)).toBe(`${message} Retrying in 3600s.`);
+    expect(workEntryRowLabel(running.workEntry, true)).toBe(
+      `${message} Waiting 3600s before retry.`,
+    );
     const recovered = activityFor("completed");
     expect(workEntryRowLabel(recovered.workEntry)).toBe("Provider recovered (2 retries)");
   });
@@ -3219,6 +3221,35 @@ describe("streamed feed updates", () => {
         (entry) => entry.type !== "message" || entry.message.visibility === "inherited",
       ),
     ).toBe(true);
+  });
+
+  it("retimes only the run that the loaded history starts inside", () => {
+    const cache = createThreadFeedCache();
+    const feed = buildThreadFeed(
+      [
+        shell("s1", 5, runs[0]),
+        reply("a1", 7, runs[0]),
+        user("u2", 10, runs[1]),
+        shell("s2", 11, runs[1]),
+        reply("a2", 13, runs[1]),
+        user("u3", 20, runs[2]),
+      ].map(row),
+      { cache },
+    );
+    const [before, after] = [undefined, { id: runs[0], startedAt: DateTime.makeUnsafe(at(1)) }].map(
+      (cutOffRun) =>
+        deriveThreadFeedPresentation(feed, running, new Set(), new Set(), at(20), false, cache, {
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+          cutOffRun,
+        }),
+    );
+    const fold = { type: "run-fold", runId: runs[0] };
+    expect(before![0]).toMatchObject({ ...fold, label: "Worked for 2s" });
+    expect(after![0]).toMatchObject({ ...fold, label: "Worked for 6s" });
+    const isSecondRun = (entry: ThreadFeedEntry) =>
+      entry.type === "run-fold" && entry.runId === runs[1];
+    expect(after!.find(isSecondRun)).toBe(before!.find(isSecondRun));
   });
 
   it("regroups earlier work when its attempt or node arrives after it", () => {
