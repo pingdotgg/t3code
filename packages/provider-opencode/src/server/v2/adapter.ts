@@ -4508,6 +4508,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (state.active !== undefined) yield* endIfSettled(state, state.active);
         return;
       }
+      if (event.type === "session.agent.selected") state.agent = event.data.agent;
       if (event.type === "session.model.selected" || event.type === "session.step.started") {
         if (event.type === "session.model.selected") state.model = event.data.model;
         const providerThread = withReportedModel(state.providerThread, event.data.model);
