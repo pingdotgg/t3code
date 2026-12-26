@@ -534,7 +534,8 @@ type PersistedComposerDraftStoreState = typeof PersistedComposerDraftStoreState.
 
 export interface ComposerContextAddOptions {
   appendReference?: boolean;
-  allowDuplicateReference?: boolean;
+  /** Place the chip unless the text being edited shows it, even when the draft holds its record. */
+  ensureReference?: boolean;
   /** `false` to append synchronously instead of asking a mounted editor for its current caret. */
   insertAtCaret?: boolean;
 }
@@ -4494,7 +4495,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             current?.reviewComments.some((entry) => entry.id === comment.id) ?? false;
           const shouldPlaceReference =
             options?.appendReference !== false &&
-            (!alreadyPresent || options?.allowDuplicateReference === true);
+            (!alreadyPresent || options?.ensureReference === true);
           // Editor insertion must finish before this update reads the draft it extends.
           const placedAtCaret =
             shouldPlaceReference &&
@@ -4513,7 +4514,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   prompt:
                     !shouldPlaceReference || placedAtCaret
                       ? existing.prompt
-                      : appendInlineContextReference(existing.prompt, reference),
+                      : ensureInlineContextReferences(existing.prompt, [reference]),
                   reviewComments: [...reviewComments, { ...comment }],
                 },
               },

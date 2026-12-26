@@ -4382,10 +4382,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const onComposerPasteStable = useStableCallback(onComposerPaste);
   const insertContextReferencesAtCaret = (
     references: ReadonlyArray<ComposerContextReference>,
-  ): boolean =>
-    insertComposerText(`${references.map(formatInlineContextReference).join(" ")} `, "cursor", {
+  ): boolean => {
+    // Text cannot answer a question with a required minimum, and adding it clears the choices.
+    if (requiresSelections) return false;
+    const shown = new Set<string>(collectInlineContextIds(promptRef.current));
+    const missing = references.filter((reference) => !shown.has(reference.contextId));
+    if (missing.length === 0) return true;
+    return insertComposerText(`${missing.map(formatInlineContextReference).join(" ")} `, "cursor", {
       ensureLeadingBoundary: true,
     });
+  };
   const insertContextReferencesAtCaretStable = useStableCallback(insertContextReferencesAtCaret);
   const setContextInsertionHandler = useComposerDraftStore(
     (store) => store.setContextInsertionHandler,

@@ -1352,7 +1352,8 @@ function pullRequestContextComment(
   };
 }
 
-function isPlainPullRequestContext(comment: ReviewCommentContext): boolean {
+/** Whether a pull request chip only names the pull request, with no instructions for the agent. */
+export function isPlainPullRequestContext(comment: ReviewCommentContext): boolean {
   return (
     comment.pullRequest !== undefined &&
     comment.text === pullRequestContextComment(comment.pullRequest, []).text

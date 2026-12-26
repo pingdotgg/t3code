@@ -150,6 +150,7 @@ import {
   buildPullRequestCommentContext,
   buildPullRequestContext,
   buildResolveConflictsPrompt,
+  isPlainPullRequestContext,
   latestPullRequestReviewOutcomes,
   loadingPullRequestCheckoutCommand,
   isPullRequestNotFound,
@@ -1486,21 +1487,26 @@ export function PullRequestDetailPanel({
     );
     if (comment === null) return;
     const store = useComposerDraftStore.getState();
-    const reference = buildPullRequestContext({
-      number: detail.number,
-      title: detail.title,
-      url: detail.url,
-      headBranch: detail.headBranch,
-      baseBranch: detail.baseBranch,
-      state: detail.state,
-      isDraft: detail.isDraft,
-    });
-    const hasReference = (store.getComposerDraft(attachTarget)?.reviewComments ?? []).some(
+    const held = (store.getComposerDraft(attachTarget)?.reviewComments ?? []).filter(
       (existing) => existing.pullRequest?.url === detail.url,
     );
-    // The active editor may be answering a provider question rather than editing this draft.
-    if (!hasReference) store.addReviewComment(attachTarget, reference, { insertAtCaret: false });
-    store.addReviewComment(attachTarget, comment, { insertAtCaret: false });
+    // An Ask or Explain chip carries instructions that must not reach a question's answer.
+    const reference =
+      held.length > 0
+        ? held.find(isPlainPullRequestContext)
+        : buildPullRequestContext({
+            number: detail.number,
+            title: detail.title,
+            url: detail.url,
+            headBranch: detail.headBranch,
+            baseBranch: detail.baseBranch,
+            state: detail.state,
+            isDraft: detail.isDraft,
+          });
+    // A chip can be in a question's answer while its record stays in the draft, so the record
+    // alone does not mean the visible text has the chip.
+    if (reference) store.addReviewComment(attachTarget, reference, { ensureReference: true });
+    store.addReviewComment(attachTarget, comment, { ensureReference: true });
     toastManager.add({ type: "success", title: resolve(msg("Added to the composer")) });
   };
 
