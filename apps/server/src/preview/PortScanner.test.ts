@@ -267,6 +267,8 @@ effectIt.effect("discovers owned listeners without sending HTTP or TLS probes", 
     expect(requests).toEqual([]);
 
     stdout = owned;
+    yield* scanner.scan();
+    yield* TestClock.adjust(Duration.seconds(3));
     expect(yield* scanner.scan()).toHaveLength(1);
     expect(requests).toEqual([]);
 
@@ -276,6 +278,57 @@ effectIt.effect("discovers owned listeners without sending HTTP or TLS probes", 
     });
     expect(yield* scanner.scan()).toHaveLength(0);
     expect(requests).toEqual([]);
+  }).pipe(Effect.provide(layer));
+});
+
+effectIt.effect("lists a new owned listener once it outlives a poll", () => {
+  const listener = (pid: number, port: number) => `p${pid}\ncnode\nn127.0.0.1:${port}\n`;
+  const devServer = listener(1234, LSOF_TEST_PORT);
+  const testRunner = listener(1235, LSOF_TEST_PORT + 1);
+  let stdout = devServer;
+  let lsofFails = false;
+  const layer = layerProbeFailure((input) =>
+    lsofFails
+      ? Effect.fail(
+          new ProcessRunner.ProcessTimeoutError({
+            command: input.command,
+            argumentCount: input.args.length,
+            timeoutMs: 5_000,
+          }),
+        )
+      : Effect.succeed(processOutput(stdout)),
+  );
+  const ports = (servers: ReadonlyArray<DiscoveredLocalServer>) =>
+    servers.map((server) => server.port);
+
+  return Effect.gen(function* () {
+    const scanner = yield* ownedScanner([1234, 1235, 1236]);
+    expect(ports(yield* scanner.scan())).toEqual([LSOF_TEST_PORT]);
+
+    // A port held for moments, such as a test runner's, never shows.
+    stdout = `${devServer}${testRunner}`;
+    expect(ports(yield* scanner.scan())).toEqual([LSOF_TEST_PORT]);
+    yield* TestClock.adjust(Duration.seconds(3));
+    stdout = devServer;
+    expect(ports(yield* scanner.scan())).toEqual([LSOF_TEST_PORT]);
+
+    // One still listening a poll later does, even across a failed read, and a restart under a
+    // new pid keeps it listed.
+    stdout = `${devServer}${testRunner}`;
+    expect(ports(yield* scanner.scan())).toEqual([LSOF_TEST_PORT]);
+    yield* TestClock.adjust(Duration.seconds(2));
+    lsofFails = true;
+    expect(yield* scanner.scan()).toEqual([]);
+    lsofFails = false;
+    yield* TestClock.adjust(Duration.seconds(1));
+    expect(ports(yield* scanner.scan())).toEqual([LSOF_TEST_PORT, LSOF_TEST_PORT + 1]);
+    stdout = `${devServer}${listener(1236, LSOF_TEST_PORT + 1)}`;
+    expect(yield* scanner.scan()).toMatchObject([{ pid: 1234 }, { pid: 1236 }]);
+
+    // Listeners that started while no client looked show as soon as one does.
+    stdout = `${devServer}${testRunner}${listener(1236, LSOF_TEST_PORT + 2)}`;
+    const reopened = yield* Effect.scoped(Effect.andThen(scanner.retain, scanner.scan()));
+    expect(ports(reopened)).toEqual([LSOF_TEST_PORT, LSOF_TEST_PORT + 1, LSOF_TEST_PORT + 2]);
   }).pipe(Effect.provide(layer));
 });
 
@@ -425,6 +478,8 @@ effectIt.effect(
 
       procFiles["/proc/net/tcp"] = PROC_NET_TCP;
       procFiles["/proc/net/tcp6"] = PROC_NET_TCP6;
+      yield* scanner.scan();
+      yield* TestClock.adjust(Duration.seconds(3));
       expect((yield* scanner.scan()).map(({ pid }) => pid)).toEqual([4242, 4242]);
       yield* scanner.retain.pipe(Effect.scoped);
       procFds["77"] = procFds["4242"]!;
@@ -862,6 +917,8 @@ effectIt.effect.each(["linux", "darwin"] as const)(
         expect(yield* scanner.scan()).toEqual([]);
         environmentFails = false;
       }
+      yield* scanner.scan();
+      yield* TestClock.adjust(Duration.seconds(3));
       expect(yield* scanner.scan()).toMatchObject([
         { port: agentPort, pid: 4242, terminal: null, agent: { threadId: "thread-agent" } },
       ]);
@@ -886,9 +943,14 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       expect(yield* scanner.scan()).toEqual([]);
       exitDuringLsof = undefined;
       lsofStdout = agentListener;
-      expect(yield* scanner.scan()).toMatchObject([
-        { port: agentPort, agent: { threadId: "thread-agent" } },
+      expect(yield* scanner.scan()).toEqual([]);
+      // A configured server can be stopped before automatic discovery lists it.
+      const url = `http://localhost:${agentPort}/`;
+      expect(yield* scanner.scan([url])).toMatchObject([
+        { port: agentPort, agent: { threadId: "thread-agent" }, url },
       ]);
+      yield* scanner.stopServer({ pid: 4242, port: agentPort });
+      expect(signal).toHaveBeenCalledTimes(2);
     }).pipe(Effect.provide(layer), Effect.provideService(PortScanner.ProcessGroupSignaler, signal));
   },
 );
@@ -1087,12 +1149,16 @@ effectIt.effect.each(
 
       listeners = [4500, 4600];
       if (platform !== "win32") {
+        expect(yield* scanner.scan()).toEqual([]);
+        yield* TestClock.adjust(Duration.seconds(3));
         expect(yield* scanner.scan()).toMatchObject([{ pid: 4600, agent: { threadId: thread } }]);
       }
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
 
       listeners = [4500, 4700];
       if (platform !== "win32") {
+        expect(yield* scanner.scan()).toEqual([]);
+        yield* TestClock.adjust(Duration.seconds(3));
         expect(yield* scanner.scan()).toMatchObject([{ pid: 4700, agent: { threadId: thread } }]);
       }
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
