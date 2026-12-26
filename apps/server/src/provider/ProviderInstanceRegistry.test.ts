@@ -611,11 +611,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "initialization failed" } }) + "\\n");',
           "      return;",
           "    }",
-          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [{ name: state.command, description: "", argumentHint: "" }], agents: [], models: [], output_style: "default", available_output_styles: ["default"], account: { email: state.email, subscriptionType: "pro", tokenSource: "oauth" } } } }) + "\\n");',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [{ name: state.command, description: "", argumentHint: "" }], agents: [], models: state.models ?? [], output_style: "default", available_output_styles: ["default"], account: { email: state.email, subscriptionType: "pro", tokenSource: "oauth", apiProvider: state.apiProvider } } } }) + "\\n");',
           "    return;",
           "  }",
           '  if (subtype === "get_usage") {',
-          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" } } } } }) + "\\n");',
+          '    const state = JSON.parse(fs.readFileSync(statePath, "utf8"));',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: { five_hour: { utilization: state.utilization ?? 12, resets_at: "2026-07-18T14:39:00Z" } } } } }) + "\\n");',
           "    return;",
           "  }",
           '  if (subtype === "get_settings") {',
@@ -632,6 +633,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         readonly fail: boolean;
         readonly command: string;
         readonly email: string;
+        readonly utilization?: number;
+        readonly apiProvider?: string;
+        readonly models?: ReadonlyArray<Record<string, string>>;
       }) => fs.writeFileString(probeStatePath, JSON.stringify(state));
       const readProbeCount = fs.readFileString(probeLogPath).pipe(
         Effect.map((content) => content.trim().split("\n").filter(Boolean).length),
@@ -740,6 +744,56 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       );
       expect(yield* readProbeCount).toBeGreaterThan(sameAccountFailureProbeCount);
+
+      yield* TestClock.adjust("1 second");
+      yield* setProbeState({
+        fail: false,
+        command: "recovered",
+        email: "account-b@example.com",
+        utilization: 100,
+      });
+      const fullUsage = yield* claude!.snapshot.refresh;
+      expect(fullUsage.usageLimits?.windows[0]?.usedPercent).toBe(100);
+      const fullUsageProbeCount = yield* readProbeCount;
+
+      // A warm cache still holds org-b's usage when the CLI switches to another organization.
+      yield* fs.writeFileString(
+        accountConfigPath,
+        JSON.stringify({ oauthAccount: { organizationUuid: "org-c" } }),
+      );
+      yield* setProbeState({
+        fail: false,
+        command: "recovered",
+        email: "account-b@example.com",
+        utilization: 10,
+      });
+      const warmSwitch = yield* claude!.snapshot.refresh;
+      expect(warmSwitch.auth.workspaceId).toBe("org-c");
+      expect(warmSwitch.usageLimits?.windows[0]?.usedPercent).toBe(10);
+      expect(yield* readProbeCount).toBe(fullUsageProbeCount + 1);
+
+      // A limits-only refresh leaves the backend, and the models it serves, to the next full check.
+      const firstParty = { fail: false, command: "recovered", email: "account-b@example.com" };
+      const privateModel = "private-bedrock-deployment";
+      yield* setProbeState({
+        ...firstParty,
+        apiProvider: "bedrock",
+        models: [{ value: privateModel, displayName: privateModel, description: "" }],
+      });
+      yield* claude!.snapshot.refreshUsage!();
+      expect((yield* claude!.snapshot.getSnapshot).auth).toEqual(warmSwitch.auth);
+      const bedrock = yield* claude!.snapshot.refresh;
+      expect(bedrock.auth.type).toBe("bedrock");
+      expect(bedrock.models.map(({ slug }) => slug)).toContain(privateModel);
+
+      yield* setProbeState(firstParty);
+      yield* claude!.snapshot.refreshUsage!();
+      const limitsOnly = yield* claude!.snapshot.getSnapshot;
+      expect(limitsOnly.auth).toEqual(bedrock.auth);
+      expect(limitsOnly.models).toEqual(bedrock.models);
+      const switchedBack = yield* claude!.snapshot.refresh;
+      expect(switchedBack.auth.type).toBe("pro");
+      expect(switchedBack.models.map(({ slug }) => slug)).not.toContain(privateModel);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -754,10 +808,17 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         path.join(fixtures.claudeHomePath, ".credentials.json"),
         '{"claudeAiOauth":{"accessToken":"fake-token"}}',
       );
-      yield* fs.writeFileString(
-        path.join(fixtures.claudeHomePath, ".claude.json"),
-        '{"oauthAccount":{"organizationUuid":"fake-org"}}',
-      );
+      const setProfile = (oauthAccount: Record<string, unknown>) =>
+        fs.writeFileString(
+          path.join(fixtures.claudeHomePath, ".claude.json"),
+          JSON.stringify({ oauthAccount: { organizationUuid: "fake-org", ...oauthAccount } }),
+        );
+      yield* setProfile({
+        emailAddress: "TEST@example.com",
+        organizationType: "claude_max",
+        organizationRateLimitTier: "default_claude_max_5x",
+        userRateLimitTier: null,
+      });
       const client = HttpClient.make((request) =>
         Effect.gen(function* () {
           if (request.url.endsWith("/api/oauth/usage")) {
@@ -796,20 +857,21 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         drivers: [ClaudeDriver],
         configMap: { [instanceId]: entry },
       }).pipe(Effect.provideService(HttpClient.HttpClient, client));
-      return { registry, mutator, instanceId, entry, usageReads: () => usageReads };
+      return { registry, mutator, instanceId, entry, usageReads: () => usageReads, setProfile };
     });
 
   it.live.skipIf(windowsHost)(
-    "reads Claude's sign-in for its organization and reset credits only once usage access is allowed",
+    "refreshes Claude's saved plan, organization and reset credits only with usage access",
     () =>
       Effect.gen(function* () {
-        const { registry, mutator, instanceId, entry, usageReads } =
+        const { registry, mutator, instanceId, entry, usageReads, setProfile } =
           yield* makeClaudeResetRegistry(undefined);
         const instance = yield* registry.getInstance(instanceId);
         const before = yield* instance!.snapshot.refresh;
         expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
         expect(before.usageLimits?.resetCredits).toBeUndefined();
         expect(before.auth.workspaceId).toBeUndefined();
+        expect(before.auth.label).toBe("Claude Pro Subscription");
         expect(usageReads()).toBe(0);
 
         // The limits-only refresh waits for usage access too.
@@ -817,6 +879,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const limitsOnly = yield* instance!.snapshot.getSnapshot;
         expect(limitsOnly.usageLimits?.resetCredits).toBeUndefined();
         expect(limitsOnly.auth.workspaceId).toBeUndefined();
+        expect(limitsOnly.auth.label).toBe("Claude Pro Subscription");
         expect(usageReads()).toBe(0);
 
         yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "allowed" } });
@@ -824,7 +887,46 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(yield* registry.getInstance(instanceId)).toBe(instance);
         const after = yield* instance!.snapshot.refresh;
         expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-        expect(after.auth.workspaceId).toBe("fake-org");
+        expect(after.auth).toMatchObject({
+          workspaceId: "fake-org",
+          type: "max",
+          label: "Claude Max Subscription",
+        });
+
+        yield* setProfile({
+          organizationType: "claude_max",
+          organizationRateLimitTier: "default_claude_max_20x",
+        });
+        yield* instance!.snapshot.refreshUsage!();
+        expect((yield* instance!.snapshot.getSnapshot).auth).toMatchObject({
+          type: "ultra",
+          label: "Claude Ultra Subscription",
+        });
+
+        // The cached SDK usage is older than the limits-only probe, but the profile changed again.
+        yield* setProfile({
+          organizationType: "claude_max",
+          userRateLimitTier: "default_claude_max_5x",
+        });
+        expect((yield* instance!.snapshot.refresh).auth).toMatchObject({
+          type: "max",
+          label: "Claude Max Subscription",
+        });
+
+        yield* setProfile({
+          emailAddress: "other@example.com",
+          organizationType: "claude_team",
+          organizationUuid: "other-org",
+        });
+        yield* instance!.snapshot.refreshUsage!();
+        const mismatch = yield* instance!.snapshot.getSnapshot;
+        expect(mismatch.auth).toMatchObject({ type: "pro", label: "Claude Pro Subscription" });
+        expect(mismatch.auth.workspaceId).toBeUndefined();
+
+        yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "denied" } });
+        const revoked = yield* instance!.snapshot.refresh;
+        expect(revoked.auth).toMatchObject({ type: "pro", label: "Claude Pro Subscription" });
+        expect(revoked.auth.workspaceId).toBeUndefined();
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 
