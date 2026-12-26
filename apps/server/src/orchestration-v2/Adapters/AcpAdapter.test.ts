@@ -4242,9 +4242,42 @@ describe("AcpAdapter", () => {
       expectedPrompt: "rm -rf /tmp/probe",
       granted: undefined,
     },
+    {
+      label: "does not grant execution to an approval answered cancelled for offering only bypass",
+      runtimeMode: "approval-required" as const,
+      antigravity: false,
+      tool: u.tc("tracked-tool-call", "Run command", "execute", "in_progress", {
+        rawInput: { command: "git status" },
+      }),
+      reqToolCall: { toolCallId: "tracked-tool-call" },
+      subject: undefined,
+      decision: "accept" as const,
+      expectedPrompt: "git status",
+      granted: false,
+      options: [
+        {
+          optionId: "run-bypass",
+          name: "Yes, and bypass permissions",
+          kind: "allow_once" as const,
+        },
+        { optionId: "reject-once", name: "Reject", kind: "reject_once" as const },
+      ],
+      outcome: { outcome: "cancelled" as const },
+    },
   ])(
     "$label",
-    ({ runtimeMode, antigravity, tool, reqToolCall, subject, decision, expectedPrompt, granted }) =>
+    ({
+      runtimeMode,
+      antigravity,
+      tool,
+      reqToolCall,
+      subject,
+      decision,
+      expectedPrompt,
+      granted,
+      options,
+      outcome,
+    }) =>
       Effect.gen(function* () {
         const acp = yield* openAcpHarness({
           runtimeMode,
@@ -4271,7 +4304,9 @@ describe("AcpAdapter", () => {
             sessionId: SESSION_ID,
             ...(subject ? { subject } : {}),
             toolCall: reqToolCall,
-            options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+            options: options ?? [
+              { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+            ],
           })
           .pipe(Effect.forkScoped);
         const approvalEvt = yield* acp.harness.awaitEventOf(
@@ -4281,7 +4316,8 @@ describe("AcpAdapter", () => {
         if (approvalEvt.turnItem.type !== "approval_request")
           return assert.fail("expected approval");
         yield* t1.respond({ requestId: approvalEvt.turnItem.requestId, decision });
-        yield* Fiber.join(permFiber);
+        const reply = yield* Fiber.join(permFiber);
+        if (outcome !== undefined) assert.deepEqual(reply.outcome, outcome);
         assert.deepEqual(
           [approvalEvt.turnItem.prompt, approvalEvt.turnItem.requestKind],
           [expectedPrompt, "command"],

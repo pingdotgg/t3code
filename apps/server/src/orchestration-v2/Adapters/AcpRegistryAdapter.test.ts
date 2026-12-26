@@ -2016,18 +2016,18 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("approves Devin's plan without choosing a bypass option it lists first", () =>
+  it.effect("approves an agent's plan without choosing a bypass option it lists first", () =>
     Effect.gen(function* () {
       let recordedOutcome: unknown;
       const reg = yield* openRegistryHarness({
-        settings: "devin",
+        settings: { source: "local", commandPath: "/opt/agent/bin/agent" },
         continuationEnabled: false,
         runtime: {
           initializeResult: defaultAcpInitializeResult({
             protocolVersion: 1,
             agentCapabilities: {},
           }),
-          onPrompt: Effect.fn("devinPlan.onPrompt")(function* (_p, _o, ctrl) {
+          onPrompt: Effect.fn("planExit.onPrompt")(function* (_p, _o, ctrl) {
             yield* emit(
               ctrl,
               u.toolCall("exit-plan", {
