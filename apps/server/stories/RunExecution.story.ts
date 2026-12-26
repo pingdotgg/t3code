@@ -630,27 +630,46 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
-  it.effect("[#66243] Stop still ends the turn when the ownership read keeps failing", () => {
-    const t1 = Thread.ref("ownership-read-down");
-    const runs = unreadableRuns("ownership-read-down", t1);
-    return runs.story(
-      Story.when(Thread.create(t1)),
-      Story.when(Thread.send(t1, "first")),
-      Story.call(Provider.startTurn, { threadId: t1 }),
-      Story.succeed(Provider.startTurn),
-      Story.when(Thread.stop(t1)),
-      runs.failNext(Infinity),
-      Story.emit(Provider.noWait(Provider.turnRunning(t1))),
-      Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
-      Story.succeed(Provider.interruptTurn),
-      runs.recover,
-      Story.runs(t1, ["interrupted"]),
-      // Nothing was stored that would be left running with no stream to end it.
-      Story.projection(t1, (p) => {
-        assert.isEmpty(p.providerTurns);
-      }),
-    );
-  });
+  it.effect.each([true, false])(
+    "[#66243] Stop still reaches the turn when the ownership read keeps failing (interrupted: %s)",
+    (interrupted) => {
+      const t1 = Thread.ref(`ownership-read-down-${String(interrupted)}`);
+      const runs = unreadableRuns("ownership-read-down", t1);
+      const interrupt = [
+        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+      ];
+      return runs.story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.startTurn, { threadId: t1 }),
+        Story.succeed(Provider.startTurn),
+        Story.when(Thread.stop(t1)),
+        runs.failNext(Infinity),
+        Story.emit(Provider.noWait(Provider.turnRunning(t1))),
+        ...(interrupted
+          ? interrupt
+          : [
+              Story.call(Provider.interruptTurn, { threadId: t1 }),
+              Story.fail(Provider.interruptTurn, Provider.interruptError("interrupt timed out")),
+            ]),
+        runs.recover,
+        Story.runs(t1, ["interrupted"]),
+        // Only a turn that may still be working is kept, for the next start to stop.
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.providerTurns.map((turn) => turn.status),
+            interrupted ? [] : ["running"],
+          );
+        }),
+        Story.when(Thread.send(t1, "follow-up")),
+        ...(interrupted ? [] : interrupt),
+        Story.turnStarts(t1, /follow-up$/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["interrupted", "completed"]),
+      );
+    },
+  );
 
   it.effect("[#54037] a failed first turn keeps its checkpoint and the thread baseline", () => {
     const t1 = Thread.ref("failed-turn-checkpoint");
