@@ -531,8 +531,13 @@ const migrationEntries = [
   ],
   [185, "FewerEventIndexWrites", () => import("./Migrations/185_FewerEventIndexWrites.ts")],
   [186, "ResumingMessageIndex", () => import("./Migrations/186_ResumingMessageIndex.ts")],
-  [187, "ReplyTextPrefix", () => import("./Migrations/187_ReplyTextPrefix.ts")],
-  [188, "ReplyProjectionPadding", () => import("./Migrations/188_ReplyProjectionPadding.ts")],
+  [
+    187,
+    "RunningNativeSubagentIndex",
+    () => import("./Migrations/187_RunningNativeSubagentIndex.ts"),
+  ],
+  [188, "ReplyTextPrefix", () => import("./Migrations/188_ReplyTextPrefix.ts")],
+  [189, "ReplyProjectionPadding", () => import("./Migrations/189_ReplyProjectionPadding.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
