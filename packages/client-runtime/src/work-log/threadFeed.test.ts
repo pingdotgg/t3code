@@ -2120,7 +2120,7 @@ describe("buildThreadFeed", () => {
     ).toBeUndefined();
   });
 
-  it("does not show Thinking once the provider turn has ended or its reply is streaming", () => {
+  it("does not show Thinking once the provider turn has ended or below its latest reply", () => {
     const startedAt = "2026-04-01T00:00:01.000Z";
     const run = { runId, status: "running" as const, startedAt, completedAt: null };
     expect(
@@ -2141,6 +2141,21 @@ describe("buildThreadFeed", () => {
         (row) => row.type,
       ),
     ).toEqual(["message", "run-fold", "message"]);
+    const present = (reply: OrchestrationV2TurnItem, latestRun = run) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed([projected(userMessage(), 0), projected(reply, 1)]),
+        latestRun,
+        new Set(),
+        new Set(),
+        startedAt,
+      ).map((row) => row.type);
+    const finalAnswer = { ...assistantMessage(), phase: "final_answer" as const };
+    expect(present(finalAnswer)).toEqual(["message", "run-fold", "message"]);
+    // Untagged narration before a slow tool call, or a reply from an earlier run, keeps Thinking.
+    expect(present(assistantMessage()).at(-1)).toBe("thinking");
+    expect(present(finalAnswer, { ...run, runId: RunId.make("run-later") }).at(-1)).toBe(
+      "thinking",
+    );
   });
   it("hides tool calls or everything but the final answer", () => {
     const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;

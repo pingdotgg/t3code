@@ -2950,10 +2950,32 @@ export function deriveMessagesTimelineRows(
   }
 
   const latestTimelineEntry = timelineEntries.at(-1);
-  const replyIsStreaming =
-    latestTimelineEntry?.kind === "message" &&
-    latestTimelineEntry.message.role === "assistant" &&
-    latestTimelineEntry.message.streaming;
+  const latestReply =
+    latestTimelineEntry?.kind === "message" && latestTimelineEntry.message.role === "assistant"
+      ? latestTimelineEntry
+      : null;
+  const latestReplyItem =
+    latestReply?.projectedItem?.item.type === "assistant_message"
+      ? latestReply.projectedItem.item
+      : undefined;
+  const waitingOn =
+    unsettledRunId === null
+      ? 0
+      : runningSubagentsAtRunTail(
+          withoutSubagentDelegationRows(input.timelineEntries),
+          unsettledRunId,
+        );
+  // A final answer often lands whole just before its turn ends, so Thinking below it would flash
+  // in and out. Untagged replies may be narration before a slow tool call, so they keep Thinking.
+  const replyHoldsLiveSlot =
+    latestReply !== null &&
+    (latestReply.message.streaming ||
+      (unsettledRunId !== null &&
+        latestReply.message.runId === unsettledRunId &&
+        input.timelineEntries.at(-1)?.id === latestReply.id &&
+        latestReplyItem?.phase === "final_answer" &&
+        latestReplyItem.delivery !== "async" &&
+        waitingOn === 0));
   const hasWorkingRow = nextRows.some((row) => row.kind === "working");
   if (input.isWorking && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
     appendWorkingRow();
@@ -2962,7 +2984,7 @@ export function deriveMessagesTimelineRows(
     input.isWorking &&
     input.latestRun?.turnEnded !== true &&
     workingAgents?.expanded !== false &&
-    !replyIsStreaming &&
+    !replyHoldsLiveSlot &&
     !setupOwnsWorkingSlot &&
     !hasActiveCompaction &&
     !compactionOnlyRunFinished &&
@@ -2985,13 +3007,6 @@ export function deriveMessagesTimelineRows(
       }
       nextRows.push(...viewedImagesRows(groupId, failedGroupAnchor.createdAt, groupedEntries));
     } else {
-      const waitingOn =
-        unsettledRunId === null
-          ? 0
-          : runningSubagentsAtRunTail(
-              withoutSubagentDelegationRows(input.timelineEntries),
-              unsettledRunId,
-            );
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
