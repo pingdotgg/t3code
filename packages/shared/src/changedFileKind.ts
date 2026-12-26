@@ -30,6 +30,9 @@ const GENERATED_FILES = new Set([
   "deno.lock",
   "flake.lock",
   "gemfile.lock",
+  "generated-uniwind-default-theme-variables.json",
+  "generated-uniwind-theme-names.json",
+  "generated-uniwind-themes.css",
   "go.sum",
   "go.work.sum",
   "gradle.lockfile",
@@ -46,6 +49,7 @@ const GENERATED_FILES = new Set([
   "podfile.lock",
   "poetry.lock",
   "pubspec.lock",
+  "uniwind-types.d.ts",
   "uv.lock",
   "yarn.lock",
 ]);
@@ -63,6 +67,8 @@ const DOTNET_SNAPSHOT_NAME = /\.(approved|verified)\.(cs|csv|html|json|md|sql|tx
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
 const MOCK_PREFIX = /^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)/;
 const JS_TEST_FIXTURE = /^test[-_]?fixtures?\.(?:[cm]?[jt]s|[jt]sx)$/i;
+// Playwright keeps a test file's snapshots in a folder beside it, such as `home.spec.ts-snapshots/`.
+const PLAYWRIGHT_SNAPSHOT_DIR = /\.(?:test|spec)\.[cm]?[jt]sx?-snapshots$/;
 const MOCK_DIRS = new Set([
   "__fixtures__",
   "__mocks__",
@@ -157,6 +163,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     DOTNET_SNAPSHOT_NAME.test(name) ||
     MOCK_PREFIX.test(name) ||
     JS_TEST_FIXTURE.test(name) ||
+    dirs.some((dir) => PLAYWRIGHT_SNAPSHOT_DIR.test(dir)) ||
     inDir(MOCK_DIRS)
   )
     return "mocks";

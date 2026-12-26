@@ -20,7 +20,14 @@ import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice } from "./agentScope.ts";
+import {
+  isMacApp,
+  macTreesStartedSince,
+  make,
+  ownedAgentSlice,
+  selectMacJobs,
+} from "./agentScope.ts";
+import { parseMacProcessLaunch } from "./macProcessEnvironment.ts";
 
 const GiB = 1024 ** 3;
 
@@ -590,4 +597,63 @@ describe("AgentScope service", () => {
       }),
     ),
   );
+});
+
+describe("macOS launch marker", () => {
+  it.each([
+    ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", true],
+    ["/Applications/Visual Studio Code.app/Contents/MacOS/Electron", true],
+    [
+      "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+      false,
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
+      false,
+    ],
+    ["/Applications/Xcode.app/Contents/Developer/usr/bin/python3", false],
+    ["/opt/homebrew/bin/node", false],
+  ])("tells an app from a job: %s", (executable, app) => {
+    expect(isMacApp(executable)).toBe(app);
+  });
+
+  it("stops a job and its children, but not an app a job launched or the app's helpers", () => {
+    const node = "/opt/homebrew/bin/node";
+    const editor = "/Applications/Visual Studio Code.app/Contents/MacOS/Electron";
+    const helper =
+      "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper";
+    const row = (ppid: number, startedAt = 100) => ({ ppid, startedAt });
+    const table = new Map([
+      [10, row(1)], // launcher the agent detached, waiting for the editor
+      [11, row(10)], // editor
+      [12, row(11)], // editor helper, launched without the marker
+      [20, row(1)], // detached job
+      [21, row(20)], // its `/bin/sleep`, whose environment SIP hides
+      [30, row(1, 50)], // the user's shell, older than the agent
+      [31, row(30)],
+    ]);
+    const executables = new Map([
+      [10, node],
+      [11, editor],
+      [12, helper],
+      [20, node],
+      [21, "/bin/sleep"],
+    ]);
+    expect(macTreesStartedSince(table, 100)).toEqual([10, 11, 12, 20, 21]);
+    expect(selectMacJobs(table, [10, 11, 20], executables)).toEqual([10, 20, 21]);
+  });
+
+  it("reads the marker from the environment, never from an argument", () => {
+    const launch = (args: ReadonlyArray<string>, env: ReadonlyArray<string>) => {
+      const body = Buffer.from(["/usr/bin/job", "", "", ...args, ...env, ""].join("\0"));
+      const output = Buffer.concat([Buffer.alloc(4), body]);
+      output.writeInt32LE(args.length, 0);
+      return parseMacProcessLaunch(output, output.byteLength, "UNIT");
+    };
+    expect(launch(["job", "UNIT=argument"], ["HOME=/", "UNIT=marked"])).toEqual({
+      executable: "/usr/bin/job",
+      value: "marked",
+    });
+    expect(launch(["job", "UNIT=argument"], ["HOME=/"]).value).toBeUndefined();
+  });
 });

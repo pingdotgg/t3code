@@ -196,6 +196,11 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { PendingMergeBackRow } from "./ThreadHandoffRow.tsx";
+import {
+  ThreadLifecycleRow,
+  type ThreadLifecycle,
+  useThreadLifecycle,
+} from "./ThreadLifecycleRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
@@ -277,6 +282,7 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
   mergeBack: null;
+  lifecycle: { readonly threadRef: ScopedThreadRef; readonly lifecycle: ThreadLifecycle };
 };
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
@@ -336,6 +342,9 @@ const renderers = {
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
   ),
   mergeBack: () => <PendingMergeBackRow />,
+  lifecycle: ({ item }: { readonly item: { readonly data: Rows["lifecycle"] } }) => (
+    <ThreadLifecycleRow {...item.data} />
+  ),
 } satisfies ListRenderers<Rows>;
 
 const MAX_RETAINED_FEED_CACHES = 8;
@@ -1477,6 +1486,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 shell.modelSelection,
                 providerSubagentProvider?.models,
               )}
+              environmentId={environmentId}
               status={providerSubagentStatus}
               inspect={
                 providerSubagentProvider?.driver === "antigravity"
@@ -1605,6 +1615,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [guestShare],
   );
   const mergeBackPending = hasPendingMergeBack(threadId, projection?.contextTransfers);
+  const lifecycle = useThreadLifecycle(threadRef);
   const [feedCache] = useState(() => acquireThreadFeedCache(threadRef));
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
   const [foldExpansion] = useState(() =>
@@ -1628,6 +1639,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     foldExpansion.activate();
     return () => foldExpansion.dispose();
   }, [foldExpansion]);
+  const [previousLatestRun, setPreviousLatestRun] = useState(latestRun);
+  if (previousLatestRun !== latestRun) {
+    setPreviousLatestRun(latestRun);
+    if (latestRun && previousLatestRun) {
+      foldExpansion.latestRunChanged(previousLatestRun, latestRun);
+    }
+  }
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const threadKey = scopedThreadKey(threadRef);
   const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
@@ -1653,6 +1671,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           worktreeSetup: sameWorktreeSetupRow,
           pendingGuest: samePendingGuestRow,
           mergeBack: () => true,
+          lifecycle: (left, right) => left.data.lifecycle === right.data.lifecycle,
         },
       }),
   );
@@ -1705,6 +1724,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       worktreeSetupSnapshot === null
         ? null
         : {
+            environmentId,
             snapshot: worktreeSetupSnapshot,
             turnStarted: setupTurnStarted,
             onCancel: () =>
@@ -1889,6 +1909,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         },
       });
     }
+    if (lifecycle !== null && projection !== null) {
+      listed.push({
+        type: "lifecycle",
+        key: `lifecycle:${threadId}`,
+        data: { threadRef, lifecycle },
+      });
+    }
 
     const lastUserMessage = listed.findLast((item) => item.type === "user-message");
     // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
@@ -2024,6 +2051,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           );
         }
         if (previous.type === "mergeBack" || item.type === "mergeBack") return false;
+        if (previous.type === "lifecycle" || item.type === "lifecycle") {
+          return (
+            previous.type !== "lifecycle" ||
+            item.type !== "lifecycle" ||
+            previous.data.lifecycle !== item.data.lifecycle
+          );
+        }
         return !sameEntryRow(previous, item);
       })
     ) {
@@ -2068,6 +2102,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     openAnchorKey,
     openAtLastUserMessage,
     latestRun,
+    lifecycle,
     loadError,
     locale,
     m,
@@ -2084,6 +2119,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     theme,
     threadId,
     threadKey,
+    threadRef,
     toolCallVisibility,
     windowsDrivePaths,
     windowsHost,

@@ -130,13 +130,14 @@ export function ViewedImages(props: {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { environmentId, threadId } = props.threadRef;
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(props.threadRef));
+  const projectId = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(props.threadRef),
+    (thread) => thread?.projection.thread.projectId,
+  );
   const workingDirectory = useAtomValue(
     environmentThreadDetails.workingDirectoryAtom(props.threadRef),
   );
-  const project = useAtomValue(
-    projectAtomOrNone(environmentId, thread?.projection.thread.projectId),
-  );
+  const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const workspaceRoot = workingDirectory ?? project?.workspaceRoot ?? null;
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
   const resolved = props.images.map((entry) => ({
