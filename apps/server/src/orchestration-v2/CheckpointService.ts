@@ -148,7 +148,9 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   );
   const nested = new Map<CheckpointScopeId, ReadonlyArray<string>>();
   for (const outer of resolved) {
+    const prefix = outer.cwd.endsWith("/") ? outer.cwd : `${outer.cwd}/`;
     const inside = resolved.flatMap((inner) => {
+      if (path.sep === "/" && !inner.cwd.startsWith(prefix)) return [];
       const relative = path.relative(outer.cwd, inner.cwd);
       return relative === "" ||
         relative === ".." ||
