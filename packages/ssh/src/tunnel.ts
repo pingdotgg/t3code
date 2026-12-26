@@ -15,6 +15,7 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -46,7 +47,7 @@ import {
   getLastNonEmptyOutputLine,
   remoteStateKey,
   resolveSshCommand,
-  resolveSshTarget,
+  resolveSshConfig,
   runSshCommand,
   shellSingleQuote,
   sshTargetLogFields,
@@ -1767,13 +1768,38 @@ const reserveLocalTunnelPort = Effect.fn("ssh/tunnel.reserveLocalTunnelPort")(fu
 const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(function* (input: {
   readonly target: DesktopSshEnvironmentTarget;
   readonly localPort: number;
+  readonly privateMaster: string | null;
+  readonly forward: string;
 }) {
   const net = yield* NetService.NetService;
-  yield* net.hasListenerOnHost(input.localPort, "127.0.0.1").pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced(Duration.millis(SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS)),
-      until: (listening) => listening,
-    }),
+  const probe = {
+    schedule: Schedule.spaced(Duration.millis(SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS)),
+    until: (ready: boolean) => ready,
+  };
+  yield* Effect.gen(function* () {
+    // The master publishes its socket after signing in. Add only our own
+    // forward over that socket, without reading the SSH config again.
+    if (input.privateMaster !== null) {
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.exists(input.privateMaster).pipe(
+        Effect.mapError(
+          (cause) =>
+            new SshReadinessError({ message: "Could not check the SSH control socket.", cause }),
+        ),
+        Effect.repeat(probe),
+      );
+      yield* runSshCommand(input.target, {
+        preHostArgs: [
+          ...controlMasterArgs(input.privateMaster),
+          "-O",
+          "forward",
+          "-L",
+          input.forward,
+        ],
+      });
+    }
+    yield* net.hasListenerOnHost(input.localPort, "127.0.0.1").pipe(Effect.repeat(probe));
+  }).pipe(
     Effect.timeoutOrElse({
       duration: Duration.millis(SSH_TUNNEL_CONNECT_TIMEOUT_MS),
       orElse: () =>
@@ -1795,6 +1821,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
   readonly authOptions: SshAuth.SshAuthOptions;
+  readonly hasForwards: boolean;
   /** Forward through this live ControlMaster instead of signing in again. */
   readonly controlPath: string | null;
   readonly remoteServerKind: "external" | "managed" | null;
@@ -1830,6 +1857,24 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ),
   );
   const remoteForwardTarget = `${input.remoteHost === "::1" ? "[::1]" : input.remoteHost}:${input.remotePort}`;
+  // A command-line -L adds to forwards from the host alias, and ClearAllForwardings
+  // clears both. Where OpenSSH supports multiplexing, separate login from forwarding.
+  const { controlPath, scope } = input;
+  let privateMaster: string | null = null;
+  if (controlPath === null && input.hasForwards && (yield* HostProcess.Platform) !== "win32") {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // OpenSSH expands ControlPath and appends a random suffix before binding.
+    // Keep it short and free of spaces and percent tokens even under a custom TMPDIR.
+    const dir = yield* fs.makeTempDirectoryScoped({ directory: "/tmp", prefix: "t3-ssh-" }).pipe(
+      Effect.provideService(Scope.Scope, scope),
+      Effect.mapError(
+        (cause) =>
+          new SshReadinessError({ message: "Could not create an SSH control directory.", cause }),
+      ),
+    );
+    privateMaster = path.join(dir, "s");
+  }
   const directArgs = [
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
@@ -1837,9 +1882,9 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "-o",
     "ExitOnForwardFailure=yes",
     "-o",
-    "ControlMaster=no",
+    privateMaster === null ? "ControlMaster=no" : "ControlMaster=yes",
     "-o",
-    "ControlPath=none",
+    `ControlPath=${privateMaster ?? "none"}`,
     "-o",
     "ControlPersist=no",
     "-o",
@@ -1848,12 +1893,12 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "ServerAliveCountMax=3",
     "-n",
     "-N",
-    "-L",
-    `${input.localPort}:${remoteForwardTarget}`,
+    ...(privateMaster === null
+      ? ["-L", `${input.localPort}:${remoteForwardTarget}`]
+      : ["-o", "ClearAllForwardings=yes"]),
     "--",
     hostSpec,
   ];
-  const { controlPath, scope } = input;
   // The master's own GatewayPorts would otherwise decide the bind address.
   const controlMasterForward = `127.0.0.1:${input.localPort}:${remoteForwardTarget}`;
   const { args, stdin } =
@@ -2008,7 +2053,12 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     }),
   );
   yield* Effect.raceFirst(
-    waitForTunnelForward({ target: input.resolvedTarget, localPort: input.localPort }).pipe(
+    waitForTunnelForward({
+      target: input.resolvedTarget,
+      localPort: input.localPort,
+      privateMaster,
+      forward: controlMasterForward,
+    }).pipe(
       Effect.andThen(
         waitForHttpReady({
           baseUrl: input.httpBaseUrl,
@@ -2281,6 +2331,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const createTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry.create")(function* (input: {
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
+    readonly hasForwards: boolean;
     readonly runner?: RemoteT3RunnerOptions;
   }): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logDebug("ssh.environment.tunnel.create.start", {
@@ -2326,6 +2377,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             httpBaseUrl,
             wsBaseUrl,
             authOptions,
+            hasForwards: input.hasForwards,
             controlPath,
             remoteServerKind: remoteLaunch.remoteServerKind,
             scope: entryScope,
@@ -2417,6 +2469,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const ensureTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry")(function* (
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
+    hasForwards: boolean,
     runner?: RemoteT3RunnerOptions,
   ): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const entry = tunnels.get(key) ?? null;
@@ -2498,6 +2551,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     return yield* createTunnelEntry({
       key,
       resolvedTarget,
+      hasForwards,
       ...(runner === undefined ? {} : { runner }),
     }).pipe(
       Effect.tapError((cause) =>
@@ -2522,12 +2576,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...sshTargetLogFields(target),
       issuePairingToken: requestOptions?.issuePairingToken === true,
     });
-    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
-    const resolvedTarget: DesktopSshEnvironmentTarget = {
-      ...baseResolved,
-      ...(target.username !== null ? { username: target.username } : {}),
-      ...(target.port !== null ? { port: target.port } : {}),
-    };
+    const { target: resolvedTarget, hasForwards } = yield* resolveSshConfig(target);
     const key = targetConnectionKey(resolvedTarget);
     yield* Effect.logDebug("ssh.environment.target.resolved", {
       ...sshTargetLogFields(resolvedTarget),
@@ -2548,7 +2597,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
             : undefined;
         const previous = tunnels.get(key);
-        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
+        const entry = yield* ensureTunnelEntry(key, resolvedTarget, hasForwards, runner);
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {
@@ -2603,12 +2652,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     target: DesktopSshEnvironmentTarget,
   ): Effect.fn.Return<void, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logInfo("ssh.environment.disconnect.start", sshTargetLogFields(target));
-    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
-    const resolvedTarget: DesktopSshEnvironmentTarget = {
-      ...baseResolved,
-      ...(target.username !== null ? { username: target.username } : {}),
-      ...(target.port !== null ? { port: target.port } : {}),
-    };
+    const { target: resolvedTarget } = yield* resolveSshConfig(target);
     const key = targetConnectionKey(resolvedTarget);
     yield* withTargetLock(
       key,
