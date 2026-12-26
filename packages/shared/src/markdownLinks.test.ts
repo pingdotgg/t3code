@@ -12,6 +12,7 @@ import {
   inlineCodeFilePathCandidate,
   isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
+  markdownWithFileLinkLabelPositions,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
 
@@ -481,5 +482,34 @@ describe("absoluteFilePathMatches", () => {
     ["see file:////host/share/a.md now", []],
   ])("skips a path with `#`, `?` or `*` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
+  });
+});
+
+describe("markdownWithFileLinkLabelPositions", () => {
+  // regression: #65887 a line only the label gives still opens the file there
+  it.each([
+    ["[app.js:141](D:/repo/src/app.js)", "[app.js:141](D:/repo/src/app.js:141)"],
+    [
+      "[`src/app.ts#L12-L15`](</a b/src/app.ts>)",
+      "[`src/app.ts#L12-L15`](</a b/src/app.ts:12-15>)",
+    ],
+    ["[C#/__a__.cs:3:5](/repo/C%23/__a__.cs)", "[C#/__a__.cs:3:5](/repo/C%23/__a__.cs:3:5)"],
+    [
+      "[a.ts:1](/r/a.ts:1), [b\\_c.ts:2](/r/b\\_c.ts) and [d.ts:3](/r/d.ts)",
+      "[a.ts:1](/r/a.ts:1), [b\\_c.ts:2](/r/b\\_c.ts:2) and [d.ts:3](/r/d.ts:3)",
+    ],
+  ])("completes %s", (markdown, expected) => {
+    expect(markdownWithFileLinkLabelPositions(markdown)).toBe(expected);
+  });
+
+  it.each([
+    "[app.ts:141](/repo/app.ts:7)",
+    "[other.ts:141](/repo/app.ts)",
+    "[app.ts:9999999999999999999999](D:/repo/app.ts)",
+    "[#L141](/repo/app.ts)",
+    "[example.com:141](https://example.com)",
+    "`[app.ts:141](/repo/app.ts)`",
+  ])("leaves %s alone", (markdown) => {
+    expect(markdownWithFileLinkLabelPositions(markdown)).toBe(markdown);
   });
 });

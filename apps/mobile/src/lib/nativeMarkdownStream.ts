@@ -41,7 +41,7 @@ export function wholeNativeMarkdown(
     return { markdown: markdownWithTextDirection(rendered, math), fileHrefs: NO_FILE_HREFS };
   }
   const content = markdownWithInlineFileLinks(
-    markdownForNativeParsing(markdown),
+    markdownForNativeParsing(markdown, true),
     fileLink,
     documentChecks,
   );

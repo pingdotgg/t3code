@@ -7,6 +7,7 @@ import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
+  markdownFileLinkLabelSuffix,
   shouldRenderMarkdownImageAsFileLink,
   extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
@@ -1718,7 +1719,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       (parseMarkdownFileLink(normalizedHref) || isLocalEditorFileHref(normalizedHref))
     )
       return children;
-    const fileLinkMeta =
+    let fileLinkMeta =
       !sourceControlContent && normalizedHref
         ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
           resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
@@ -2018,6 +2019,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
 
     const label = nodeToPlainText(children);
+    const labelSuffix = markdownFileLinkLabelSuffix(label, normalizedHref);
+    if (labelSuffix) {
+      fileLinkMeta =
+        resolveMarkdownFileLinkMeta(
+          `${normalizedHref}${labelSuffix}`,
+          cwd,
+          imageBaseDir ?? cwd,
+          homeDirectory,
+        ) ?? fileLinkMeta;
+    }
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";

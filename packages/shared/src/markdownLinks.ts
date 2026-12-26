@@ -502,9 +502,42 @@ export function shouldRenderMarkdownImageAsFileLink(
 
 export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
   const destination = parseMarkdownFileLink(href);
-  if (!destination) return false;
-  const normalize = (path: string) =>
-    path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  return destination !== null && labelNamesFile(label, destination);
+}
+
+/**
+ * The `:line` suffix a link's destination lacks and its label gives, as in
+ * `[app.ts:12](/repo/app.ts)`, or "". Only a label that names the same file counts.
+ */
+export function markdownFileLinkLabelSuffix(label: string, href: string): string {
+  // A suffix written after a query or an anchor would not be read as a position.
+  if (/[?#]/.test(href)) return "";
+  const text = label.trim();
+  const hashIndex = text.lastIndexOf("#");
+  let labelled = splitFilePathPosition(text);
+  if (labelled.line === undefined && hashIndex >= 0) {
+    labelled = splitFilePathPosition(text.slice(0, hashIndex), text.slice(hashIndex));
+  }
+  const { path, line, column, endLine } = labelled;
+  if (line === undefined || path === "") return "";
+  // A larger number prints rounded or as `1e+22`, which would read as part of the file name.
+  if (![line, column ?? 0, endLine ?? 0].every(Number.isSafeInteger)) return "";
+  const destination = parseMarkdownFileLink(href);
+  if (!destination || destination.line !== undefined) return "";
+  if (!labelNamesFile(text, { ...labelled, path: destination.path })) return "";
+  // A destination holds a column or a last line, not both.
+  if (column !== undefined) return `:${line}:${column}`;
+  return endLine === undefined ? `:${line}` : `:${line}-${endLine}`;
+}
+
+function labelNamesFile(label: string, destination: FilePathPosition): boolean {
+  const normalize = (path: string) => {
+    const slashed = path.replaceAll("\\", "/").replace(/^\.\//, "");
+    // `/\/+$/` retries at every slash of a long run inside the path.
+    let end = slashed.length;
+    while (slashed[end - 1] === "/") end -= 1;
+    return slashed.slice(0, end);
+  };
   const trimmed = label.trim();
   const isWindowsDestination = isWindowsAbsolutePath(destination.path);
   const destinationPath = isWindowsDestination
@@ -1255,6 +1288,56 @@ function visitLinkTails(
       visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
+}
+
+const POSITION_END = /(?::\d+(?:[:-]\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
+// Longer than any real position with its closing marks, so each link costs a fixed amount.
+const POSITION_WINDOW = 48;
+
+/** Whether some label ends in a position its destination lacks; reads only around each `](`. */
+function mayHaveLabelOnlyPosition(markdown: string): boolean {
+  const destination = /<[^<>\r\n]*>?|[^\s<>()]*/y;
+  for (let at = markdown.indexOf("]("); at >= 0; at = markdown.indexOf("](", at + 2)) {
+    const label = markdown.slice(Math.max(0, at - POSITION_WINDOW), at);
+    if (!POSITION_END.test(trimLabelMarks(label))) continue;
+    destination.lastIndex = at + 2;
+    const href = destination.exec(markdown)?.[0] ?? "";
+    if (/^<?https?:/i.test(href)) continue;
+    if (!POSITION_END.test(href.slice(-POSITION_WINDOW).replace(/>$/, ""))) return true;
+  }
+  return false;
+}
+
+/** A label without the code and emphasis marks around it. */
+function trimLabelMarks(label: string): string {
+  const isMark = (char: string | undefined) => char === "`" || char === "*" || char === " ";
+  let start = 0;
+  let end = label.length;
+  while (start < end && isMark(label[start])) start += 1;
+  while (end > start && isMark(label[end - 1])) end -= 1;
+  return label.slice(start, end);
+}
+
+/** Writes `markdownFileLinkLabelSuffix` into inline links, for renderers that report only a URL. */
+export function markdownWithFileLinkLabelPositions(markdown: string): string {
+  if (!mayHaveLabelOnlyPosition(markdown)) return markdown;
+  const source = normalizeLoneCarriageReturns(markdown);
+  let result = "";
+  let cursor = 0;
+  visitLinkTails(source, (href, from, _to, start, image) => {
+    if (image || !href) return;
+    const label = decodeString(trimLabelMarks(source.slice(start + 1, from - 1)));
+    const suffix = markdownFileLinkLabelSuffix(
+      label,
+      isWindowsAbsolutePath(href) ? href : decodeString(href),
+    );
+    if (suffix === "") return;
+    const path = trimAscii(href);
+    const end = source.indexOf(path, from) + path.length;
+    result += markdown.slice(cursor, end) + suffix;
+    cursor = end;
+  });
+  return cursor === 0 ? markdown : result + markdown.slice(cursor);
 }
 
 /** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
