@@ -83,7 +83,11 @@ function fakeJira(
           body: body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : null,
         };
         requests.push(seen);
-        const answer = answers[`${seen.method} ${seen.path}`];
+        const answer =
+          answers[`${seen.method} ${seen.url}${seen.path}`] ??
+          answers[`${seen.method} ${seen.path}`] ??
+          // A site that takes the token always answers this.
+          (seen.path === "/rest/api/3/myself" ? () => JULIUS : undefined);
         const answered = answer?.(seen);
         const response =
           answered instanceof Response
@@ -445,5 +449,198 @@ describe("JiraIssueTracker", () => {
           properties: [{ key: "sd.public.comment", value: { internal: false } }],
         });
       }),
+  );
+
+  it.effect(
+    "routes scoped API tokens through the Atlassian API gateway while keeping site browse URLs",
+    () =>
+      Effect.gen(function* () {
+        const scoped: IssueTrackerCredential = {
+          token: "tok_scoped",
+          fields: { site: "acme", email: "julius@acme.test" },
+        };
+        const gateway = "https://api.atlassian.com";
+        const { tracker, requests } = fakeJira(
+          {
+            "GET https://acme.atlassian.net/rest/api/3/myself": ({ authorization }) =>
+              authorization === `Basic ${btoa("julius@acme.test:tok_classic")}`
+                ? JULIUS
+                : new Response(null, { status: 401 }),
+            "GET https://acme.atlassian.net/rest/api/3/project/search": ({ authorization }) =>
+              authorization === `Basic ${btoa("julius@acme.test:tok_classic")}`
+                ? { values: [{ key: "ENG", name: "Engineering" }] }
+                : new Response(null, { status: 401 }),
+            "GET https://acme.atlassian.net/_edge/tenant_info": ({ authorization }) => {
+              expect(authorization).toBeUndefined();
+              return { cloudId: "12345678-abcd-1234-abcd-123456789abc" };
+            },
+            [`GET ${gateway}/ex/jira/12345678-abcd-1234-abcd-123456789abc/rest/api/3/myself`]: () =>
+              JULIUS,
+            [`GET ${gateway}/ex/jira/12345678-abcd-1234-abcd-123456789abc/rest/api/3/project/search`]:
+              () => ({ values: [{ key: "ENG", name: "Engineering" }] }),
+            [`POST ${gateway}/ex/jira/12345678-abcd-1234-abcd-123456789abc/rest/api/3/search/jql`]:
+              () => ({ issues: [issue("ENG-2")], nextPageToken: null }),
+          },
+          scoped,
+        );
+        const api = yield* tracker;
+        const probe = yield* api.probeCredential(scoped);
+        expect(probe).toEqual({
+          account: "Julius",
+          workspace: "acme.atlassian.net",
+          scopes: [{ key: "ENG", name: "Engineering" }],
+        });
+        // Subsequent requests with the same scoped credential go straight to the gateway,
+        // while user-facing links keep the Jira site origin.
+        const beforeList = requests.length;
+        const page = yield* api.listIssues(listInput);
+        expect(page.items[0]?.url).toBe("https://acme.atlassian.net/browse/ENG-2");
+        expect(requests.slice(beforeList).map((r) => `${r.url}${r.path}`)).toEqual([
+          `${gateway}/ex/jira/12345678-abcd-1234-abcd-123456789abc/rest/api/3/search/jql`,
+        ]);
+
+        // A different (classic) token on the same site does not reuse the cached gateway route.
+        const beforeClassic = requests.length;
+        yield* api.probeCredential({
+          token: "tok_classic",
+          fields: { site: "acme", email: "julius@acme.test" },
+        });
+        expect(new Set(requests.slice(beforeClassic).map((r) => r.url))).toEqual(
+          new Set(["https://acme.atlassian.net"]),
+        );
+      }),
+  );
+
+  it.effect(
+    "keeps the credential off the gateway when tenant lookup fails and reports gateway refusals",
+    () =>
+      Effect.gen(function* () {
+        // Invalid cloudId must never forward credentials to api.atlassian.com.
+        const invalidTenant = fakeJira(
+          {
+            "GET https://acme.atlassian.net/rest/api/3/myself": () =>
+              new Response(null, { status: 401 }),
+            "GET https://acme.atlassian.net/rest/api/3/project/search": () =>
+              new Response(null, { status: 401 }),
+            "GET https://acme.atlassian.net/_edge/tenant_info": () => ({ cloudId: "../evil" }),
+          },
+          null,
+        );
+        const invalidApi = yield* invalidTenant.tracker;
+        const invalidErr = yield* invalidApi
+          .probeCredential({
+            token: "tok_bad",
+            fields: { site: "acme", email: "julius@acme.test" },
+          })
+          .pipe(Effect.flip);
+        expect(invalidErr.reason).toBe("unauthenticated");
+        expect(invalidTenant.requests.some((r) => r.url === "https://api.atlassian.com")).toBe(
+          false,
+        );
+
+        // Missing granular scope returns the gateway's 403 refusal rather than the site's 401.
+        const missingScope = fakeJira(
+          {
+            "GET https://acme.atlassian.net/rest/api/3/myself": () =>
+              new Response(null, { status: 401 }),
+            "GET https://acme.atlassian.net/rest/api/3/project/search": () =>
+              new Response(null, { status: 401 }),
+            "GET https://acme.atlassian.net/_edge/tenant_info": () => ({
+              cloudId: "cloud-scope-test",
+            }),
+            "GET https://api.atlassian.com/ex/jira/cloud-scope-test/rest/api/3/myself": () =>
+              Response.json({ message: "Unauthorized; scope does not match" }, { status: 403 }),
+            "GET https://api.atlassian.com/ex/jira/cloud-scope-test/rest/api/3/project/search":
+              () =>
+                Response.json({ message: "Unauthorized; scope does not match" }, { status: 403 }),
+          },
+          null,
+        );
+        const scopeApi = yield* missingScope.tracker;
+        const scopeErr = yield* scopeApi
+          .probeCredential({
+            token: "tok_missing_scope",
+            fields: { site: "acme", email: "julius@acme.test" },
+          })
+          .pipe(Effect.flip);
+        expect(scopeErr.reason).toBe("failed");
+        expect(scopeErr.detail).toBe("Unauthorized; scope does not match");
+      }),
+  );
+
+  it.effect("switches a scoped token to the gateway when the site answers it anonymously", () =>
+    Effect.gen(function* () {
+      const scoped: IssueTrackerCredential = {
+        token: "tok_scoped",
+        fields: { site: "acme", email: "julius@acme.test" },
+      };
+      const site = "https://acme.atlassian.net";
+      const gateway = "https://api.atlassian.com/ex/jira/12345678-abcd-1234-abcd-123456789abc";
+      // A site refuses a scoped token on `myself`, but answers its search and project list as
+      // it would an anonymous visitor: 200 and nothing in it.
+      const answers = {
+        [`GET ${site}/rest/api/3/myself`]: () => new Response(null, { status: 401 }),
+        [`GET ${site}/rest/api/3/project/search`]: () => ({ values: [] }),
+        [`POST ${site}/rest/api/3/search/jql`]: () => ({ issues: [] }),
+        [`GET ${site}/_edge/tenant_info`]: () => ({
+          cloudId: "12345678-abcd-1234-abcd-123456789abc",
+        }),
+        [`GET ${gateway}/rest/api/3/myself`]: () => JULIUS,
+        [`GET ${gateway}/rest/api/3/project/search`]: () => ({
+          values: [{ key: "ENG", name: "Engineering" }],
+        }),
+        [`POST ${gateway}/rest/api/3/search/jql`]: () => ({
+          issues: [issue("ENG-2")],
+          nextPageToken: null,
+        }),
+      };
+
+      // Listing is the first request a restarted server makes.
+      const restarted = yield* fakeJira(answers, scoped).tracker;
+      expect((yield* restarted.listIssues(listInput)).items.map((item) => item.key)).toEqual([
+        "ENG-2",
+      ]);
+
+      // Connecting reports the projects the token can see.
+      const connecting = yield* fakeJira(answers, scoped).tracker;
+      expect((yield* connecting.probeCredential(scoped)).scopes).toEqual([
+        { key: "ENG", name: "Engineering" },
+      ]);
+
+      // A token neither route takes is an error, not the site's empty list.
+      const revoked = yield* fakeJira(
+        {
+          ...answers,
+          [`GET ${gateway}/rest/api/3/myself`]: () => new Response(null, { status: 401 }),
+        },
+        scoped,
+      ).tracker;
+      expect((yield* revoked.listIssues(listInput).pipe(Effect.flip)).reason).toBe(
+        "unauthenticated",
+      );
+
+      // A lookup that fails once is reported as a failure, not an empty list or a rejected token,
+      // and the next request asks again.
+      for (const lookup of [
+        `GET ${site}/_edge/tenant_info`,
+        `GET ${site}/rest/api/3/myself`,
+        `GET ${gateway}/rest/api/3/myself`,
+      ] as const) {
+        let asked = 0;
+        const flaky = yield* fakeJira(
+          {
+            ...answers,
+            [lookup]: () =>
+              ++asked === 1 ? new Response(null, { status: 503 }) : answers[lookup](),
+          },
+          scoped,
+        ).tracker;
+        expect((yield* flaky.listIssues(listInput).pipe(Effect.flip)).reason, lookup).toBe(
+          "failed",
+        );
+        expect((yield* flaky.listIssues(listInput)).items).toHaveLength(1);
+        expect(asked).toBe(2);
+      }
+    }),
   );
 });
