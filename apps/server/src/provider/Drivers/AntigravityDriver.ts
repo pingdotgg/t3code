@@ -115,7 +115,11 @@ const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
 const RememberedRuntimeModes = Schema.fromJsonString(
-  Schema.Struct({ authMethod: Schema.String, modes: Schema.Array(RuntimeMode) }),
+  Schema.Struct({
+    authMethod: Schema.String,
+    modes: Schema.Array(RuntimeMode),
+    accountEmail: Schema.optional(Schema.String),
+  }),
 );
 const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntimeModes);
 const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
@@ -457,7 +461,6 @@ export const AntigravityDriver: ProviderDriver<
       Effect.map((contents) =>
         decodeRememberedRuntimeModes(contents).pipe(
           Option.filter((saved) => saved.authMethod === auth.authMethod),
-          Option.map((saved) => saved.modes),
           Option.getOrUndefined,
         ),
       ),
@@ -1164,10 +1167,10 @@ export const AntigravityDriver: ProviderDriver<
       readAccountEmail: usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
-      rememberRuntimeModes: (modes) =>
+      rememberRuntimeModes: (remembered) =>
         writeFileStringAtomically({
           filePath: runtimeModesPath,
-          contents: encodeRememberedRuntimeModes({ authMethod: auth.authMethod, modes }),
+          contents: encodeRememberedRuntimeModes({ authMethod: auth.authMethod, ...remembered }),
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),

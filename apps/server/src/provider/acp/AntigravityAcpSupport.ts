@@ -279,9 +279,19 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
+  sessionModeId: string | undefined,
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
+  // Plan mode replaces `auto` as the live mode without losing it, so only the default mode falls back.
+  if (policy.runtimeMode === "auto" && (sessionModeId ?? "default") === "default") {
+    // Supervised ignores which files change, so leave them out instead of walking them again.
+    const { toolCallId, kind } = request.toolCall;
+    return acpPermissionDisposition(
+      { ...policy, runtimeMode: "approval-required", approvalPolicy: undefined },
+      { ...request, toolCall: { toolCallId, kind: kind ?? null } },
+    );
+  }
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
