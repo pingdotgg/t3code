@@ -1991,6 +1991,7 @@ export default function ChatView(props: ChatViewProps) {
     begin: beginWorktreeSetup,
     cancel: cancelWorktreeSetup,
     retryPreparation: onRetryWorkspacePreparationStable,
+    workLocallyDuringSetup,
     openSetupTerminal: onOpenWorktreeSetupTerminal,
   } = useWorktreeSetup({
     routeThreadRef,
@@ -3741,8 +3742,14 @@ export default function ChatView(props: ChatViewProps) {
     linkCheckoutPullRequest,
   });
 
+  const supportsWorkLocallyAfterSetup =
+    serverConfig?.environment.capabilities.worktreeSetupWorkLocally === true;
   const onWorktreeSetupWorkLocally = () => {
-    if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
+    if (!worktreeSetup || worktreeSetup.phase !== "running") {
+      return;
+    }
+    if (!draftId) {
+      workLocallyDuringSetup();
       return;
     }
     void cancelWorktreeSetup().then((cancelled) => {
@@ -4366,11 +4373,11 @@ export default function ChatView(props: ChatViewProps) {
                   worktreeSetup={worktreeSetup}
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
-                  {...(serverConfig?.environment.capabilities.worktreeSetupWorkLocally === true
+                  {...(supportsWorkLocallyAfterSetup
                     ? { workLocallyWorkspacePreparationRunIds: workLocallyRunIds }
                     : {})}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
-                  {...(draftId
+                  {...(draftId || supportsWorkLocallyAfterSetup
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}

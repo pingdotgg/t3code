@@ -1169,7 +1169,7 @@ const mcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-it.live.each(["failed", "stopped"] as const)(
+it.live.each(["failed", "stopped", "running"] as const)(
   "[#46321] a %s worktree setup goes on in the project folder",
   (setup) =>
     withGitRepo("launch-work-locally-", ({ repo, git }) =>
@@ -1215,6 +1215,8 @@ it.live.each(["failed", "stopped"] as const)(
               ),
               Stream.runHead,
             );
+          }
+          if (setup === "stopped") {
             yield* threads.dispatch({
               type: "run.interrupt",
               commandId: CommandId.make("stop:work-locally"),
@@ -1248,14 +1250,17 @@ it.live.each(["failed", "stopped"] as const)(
             creationSource: "web",
           });
           const { runs, turnItems } = yield* threads.getThreadProjection(threadId);
-          assert.equal(runs[0]?.status, failed ? "failed" : "interrupted");
+          assert.equal(
+            runs[0]?.status,
+            { failed: "failed", stopped: "interrupted", running: "preparing" }[setup],
+          );
           assert.equal(
             turnItems.some((item) => item.type === "command_execution"),
-            failed,
+            setup !== "stopped",
           );
           assert.deepEqual(
-            runs.slice(1).map((run) => [run.status, run.queueHeld]),
-            [["queued", true]],
+            runs.slice(1).map((run) => [run.status, run.queueHeld === true]),
+            [["queued", setup !== "running"]],
           );
 
           // An agent's tool makes the same choice as a client's button.

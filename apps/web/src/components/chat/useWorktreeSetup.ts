@@ -84,7 +84,8 @@ export function useWorktreeSetup(input: {
         (localPreparing ||
           runPreparing ||
           activeThread.worktreePath !== null ||
-          retryableRunIdsKey !== ""))
+          // A pruned recovery ended long ago and has no snapshot left to publish.
+          /^[RL]/m.test(retryableRunIdsKey)))
       ? vcsEnvironment.worktreeSetup({
           environmentId: target.environmentId,
           input: { threadId: target.threadId },
@@ -135,7 +136,7 @@ export function useWorktreeSetup(input: {
       key,
       ids: new Set(lines.map((line) => line.slice(1) as RunId)),
       workLocallyIds: new Set(
-        lines.flatMap((line) => (line.startsWith("L") ? [line.slice(1) as RunId] : [])),
+        lines.flatMap((line) => (line.startsWith("R") ? [] : [line.slice(1) as RunId])),
       ),
     };
   };
@@ -201,6 +202,14 @@ export function useWorktreeSetup(input: {
       input: { threadId: threadRef.threadId, runId, workLocally: workLocally === true },
     }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });
+  // The server ends the running setup itself before it moves the run.
+  const workLocallyDuringSetup = useStableCallback(() => {
+    const run = runs.find(
+      (candidate) =>
+        candidate.status === "preparing" && candidate.workspacePreparation?.type === "worktree",
+    );
+    if (run) retryPreparation(run.id, true);
+  });
   // Failed bootstrap deletes threads and terminals; expose terminals only for active threads.
   const setupThreadRef =
     worktreeSetup && threadRef && worktreeSetup.threadId === threadRef.threadId ? threadRef : null;
@@ -220,6 +229,7 @@ export function useWorktreeSetup(input: {
     begin,
     cancel,
     retryPreparation,
+    workLocallyDuringSetup,
     openSetupTerminal,
   };
 }

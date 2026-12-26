@@ -29,8 +29,12 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
   );
 }
 
-/** What a run whose workspace preparation failed or was stopped can still do. */
-export type WorkspacePreparationRecovery = "retry" | "retry_or_work_locally";
+/**
+ * What a run whose workspace preparation failed or was stopped can still do. `pruned` also offers
+ * Work locally, and says that step retention deleted the preparation's step: such a setup ended
+ * long ago, so nothing live is left to follow.
+ */
+export type WorkspacePreparationRecovery = "retry" | "retry_or_work_locally" | "pruned";
 
 /**
  * A stopped preparation is read from its run and the thread, not from its step: step retention
@@ -44,40 +48,54 @@ export function workspacePreparationRecoveries(
   worktreePath: string | null,
 ): ReadonlyMap<OrchestrationV2Run["id"], WorkspacePreparationRecovery> {
   const recoveries = new Map<OrchestrationV2Run["id"], WorkspacePreparationRecovery>();
-  const undecided = new Map<OrchestrationV2Run["id"], (typeof runs)[number]>();
+  const stopped = new Map<OrchestrationV2Run["id"], "failed" | "interrupted">();
   for (const run of runs) {
     if (run.workspacePreparation === undefined) continue;
-    const forWorktree = run.workspacePreparation.type === "worktree";
-    if (run.status === "interrupted" && run.startedAt === null && forWorktree) {
-      if (worktreePath === null) recoveries.set(run.id, "retry_or_work_locally");
-      else undecided.set(run.id, run);
-    } else if (run.status === "failed") {
-      undecided.set(run.id, run);
+    if (run.status === "failed") {
+      stopped.set(run.id, "failed");
+    } else if (
+      run.status === "interrupted" &&
+      run.startedAt === null &&
+      run.workspacePreparation.type === "worktree"
+    ) {
+      stopped.set(run.id, "interrupted");
+      if (worktreePath === null) recoveries.set(run.id, "pruned");
     }
   }
-  if (undecided.size === 0) return recoveries;
+  if (stopped.size === 0) return recoveries;
   for (const item of items) {
     if (item.runId === null) continue;
-    const run = undecided.get(item.runId);
+    const status = stopped.get(item.runId);
     if (
-      (run?.status === "failed" &&
+      (status === "failed" &&
         item.type === "error" &&
         item.status === "failed" &&
         item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) ||
-      (run?.status === "interrupted" &&
+      (status === "interrupted" &&
         item.type === "command_execution" &&
         item.input === WORKSPACE_PREPARATION_INPUT &&
-        item.status === "interrupted")
+        (item.status === "interrupted" || worktreePath === null))
     ) {
-      recoveries.set(
-        run.id,
-        worktreePath === null &&
-          run.startedAt === null &&
-          run.workspacePreparation?.type === "worktree"
-          ? "retry_or_work_locally"
-          : "retry",
-      );
+      recoveries.set(item.runId, "retry");
+    }
+  }
+  if (worktreePath !== null) return recoveries;
+  for (const run of runs) {
+    if (
+      recoveries.get(run.id) === "retry" &&
+      run.startedAt === null &&
+      run.workspacePreparation?.type === "worktree"
+    ) {
+      recoveries.set(run.id, "retry_or_work_locally");
     }
   }
   return recoveries;
+}
+
+/** Whether some recoverable setup may still publish its final snapshot. */
+export function workspacePreparationMayBeLive(
+  recoveries: ReadonlyMap<OrchestrationV2Run["id"], WorkspacePreparationRecovery>,
+): boolean {
+  for (const recovery of recoveries.values()) if (recovery !== "pruned") return true;
+  return false;
 }

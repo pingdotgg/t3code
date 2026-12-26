@@ -1567,7 +1567,7 @@ function WorkspacePreparationActions(props: { readonly runId: RunId }) {
         disabled={busy}
         onPress={() => press(false)}
       />
-      {recovery === "retry_or_work_locally" ? (
+      {recovery !== "retry" ? (
         <WorkLocallyButton disabled={busy} onPress={() => press(true)} />
       ) : null}
     </View>

@@ -1994,7 +1994,7 @@ const make = Effect.gen(function* () {
     "ThreadLaunchService.retryPreparation",
   )(function* (input) {
     const retry = yield* setupTracker.trackWorkspaceRetry(input.threadId);
-    const { runs } = yield* threads
+    const { thread, runs } = yield* threads
       .getThreadRecords(input.threadId, ["runs"], { runIds: [input.runId] })
       .pipe(
         Effect.mapError(
@@ -2002,8 +2002,16 @@ const make = Effect.gen(function* () {
             new Orchestrator.OrchestratorProjectionError({ threadId: input.threadId, cause }),
         ),
       );
-    // The interrupted preparation can still be removing its checkout.
-    if (runs[0]?.status === "interrupted")
+    const run = runs[0];
+    // Work locally during setup ends that setup first, as Cancel setup does.
+    const stopsSetup =
+      input.workLocally === true &&
+      run?.status === "preparing" &&
+      run.workspacePreparation?.type === "worktree" &&
+      thread.worktreePath === null;
+    if (stopsSetup) yield* setupTracker.cancel(input.threadId);
+    // The ended preparation can still be removing its checkout.
+    if (stopsSetup || run?.status === "interrupted")
       yield* Effect.raceFirst(setupTracker.awaitWorkspaceRelease(input.threadId), retry.awaitStop);
     return yield* Effect.gen(function* () {
       const dispatched = yield* threads

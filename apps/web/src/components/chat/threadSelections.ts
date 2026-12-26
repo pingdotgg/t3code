@@ -72,7 +72,7 @@ export const selectStopRequestedRunIds = (structure: ThreadStructure | null) =>
 export const selectPendingBackgroundTasks = (structure: ThreadStructure | null) =>
   deriveThreadPendingBackgroundTasks(structure);
 
-/** One line per recoverable run: `L` when it can also go on in the project folder, else `R`. */
+/** One line per recoverable run: `R` retry, `L` also Work locally, `P` the same once pruned. */
 export const selectWorkspacePreparationRecoveries = (structure: ThreadStructure | null) =>
   structure === null
     ? ""
@@ -82,7 +82,8 @@ export const selectWorkspacePreparationRecoveries = (structure: ThreadStructure 
           structure.turnItems,
           structure.thread.worktreePath,
         ),
-        ([runId, recovery]) => `${recovery === "retry" ? "R" : "L"}${runId}`,
+        ([runId, recovery]) =>
+          `${recovery === "retry" ? "R" : recovery === "pruned" ? "P" : "L"}${runId}`,
       ).join("\n");
 
 export const selectThreadStartCheckpointInFullHistory = (structure: ThreadStructure | null) =>

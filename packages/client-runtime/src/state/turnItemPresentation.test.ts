@@ -90,18 +90,16 @@ describe("workspacePreparationRecoveries", () => {
   });
 
   it("[#46321] recovers a stopped worktree setup after its step was deleted", () => {
-    expect(recoveries([run("interrupted", worktree)], [], null)).toEqual([
+    const step = { ...command("Preparing workspace"), status: "interrupted" as const };
+    expect(recoveries([run("interrupted", worktree)], [step], null)).toEqual([
       [runId, "retry_or_work_locally"],
     ]);
+    expect(recoveries([run("interrupted", worktree)], [], null)).toEqual([[runId, "pruned"]]);
     // With a worktree bound, only the interrupted step says that setup did not finish.
     expect(recoveries([run("interrupted", worktree)], [], "/worktree")).toEqual([]);
-    expect(
-      recoveries(
-        [run("interrupted", worktree)],
-        [{ ...command("Preparing workspace"), status: "interrupted" }],
-        "/worktree",
-      ),
-    ).toEqual([[runId, "retry"]]);
+    expect(recoveries([run("interrupted", worktree)], [step], "/worktree")).toEqual([
+      [runId, "retry"],
+    ]);
     expect(
       recoveries(
         [{ ...run("interrupted", worktree), startedAt: DateTime.makeUnsafe(0) }],

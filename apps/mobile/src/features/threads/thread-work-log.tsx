@@ -1015,7 +1015,6 @@ function WorkspacePreparationRetryButton(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
-  readonly inline?: boolean;
 }) {
   const recovery = useAtomValue(
     environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
@@ -1044,7 +1043,7 @@ function WorkspacePreparationRetryButton(props: {
     }).finally(() => setBusy(false));
   };
   return (
-    <View className={cn("flex-row flex-wrap gap-2", props.inline ? "shrink-0" : "ml-7 mt-2")}>
+    <View className="ml-7 mt-2 flex-row flex-wrap gap-2">
       <Button
         label={gt`Retry`}
         tone="secondary"
@@ -1053,7 +1052,7 @@ function WorkspacePreparationRetryButton(props: {
         onPress={() => press(false)}
         icon="arrow.clockwise"
       />
-      {recovery === "retry_or_work_locally" ? (
+      {recovery !== "retry" ? (
         <WorkLocallyButton
           environmentId={props.environmentId}
           disabled={busy}
@@ -1521,15 +1520,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               checkLinked={remoteRead && !targetConnected}
               iconColor={props.iconSubtleColor}
             />
-          ) : row.projectedItem.visibility === "local" &&
-            notice.type === "run_interrupt_result" &&
-            notice.runId !== null ? (
-            <WorkspacePreparationRetryButton
-              inline
-              environmentId={props.environmentId}
-              threadId={notice.threadId}
-              runId={notice.runId}
-            />
           ) : null
         }
         accessibilityRole={
@@ -1709,6 +1699,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </View>
         </View>
       </WorkLogPressable>
+      {row.projectedItem.visibility === "local" &&
+      notice.type === "run_interrupt_result" &&
+      notice.runId !== null ? (
+        <WorkspacePreparationRetryButton
+          environmentId={props.environmentId}
+          threadId={notice.threadId}
+          runId={notice.runId}
+        />
+      ) : null}
       {mcpSignInOpen && mcpSignInTarget !== null ? (
         <McpSignInSheet
           environmentId={props.environmentId}

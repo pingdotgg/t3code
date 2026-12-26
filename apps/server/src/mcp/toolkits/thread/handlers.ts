@@ -69,7 +69,7 @@ const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
 const workLocally = Effect.fn("mcp.workLocally")(function* (threadId: ThreadId | undefined) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const { projection } = yield* readThread(threadId, ["runs"], {
-    runStatuses: ["failed", "interrupted"],
+    runStatuses: ["preparing", "failed", "interrupted"],
   });
   const run = projection.runs.findLast(
     (run) => run.startedAt === null && run.workspacePreparation?.type === "worktree",
@@ -77,7 +77,7 @@ const workLocally = Effect.fn("mcp.workLocally")(function* (threadId: ThreadId |
   if (run === undefined)
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
-      message: "This thread has no failed or stopped worktree setup.",
+      message: "This thread has no unfinished worktree setup.",
     });
   const result = yield* launches
     .retryPreparation({

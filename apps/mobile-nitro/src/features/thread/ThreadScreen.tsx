@@ -47,7 +47,10 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRecoveries } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  workspacePreparationMayBeLive,
+  workspacePreparationRecoveries,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -1576,9 +1579,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const items = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
   );
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
-    "windows";
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const windowsHost = serverConfig?.environment.platform.os === "windows";
   const windowsDrivePaths = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,
@@ -1702,7 +1704,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     setRecoveries({ key: recoveriesKey, byRun: latestRecoveries });
   }
   const preparationRecoveries = recoveries.byRun;
-  const retryablePreparation = recoveriesKey !== "";
+  const retryablePreparation =
+    latestRecoveries !== null && workspacePreparationMayBeLive(latestRecoveries);
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
@@ -1713,6 +1716,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     userMessages,
   });
   const setupTurnStarted = latestRun?.startedAt != null;
+  const preparingRunId =
+    latestRun?.status === "preparing" &&
+    !hasWorktree &&
+    serverConfig?.environment.capabilities.worktreeSetupWorkLocally === true
+      ? latestRun.runId
+      : null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
     () =>
       worktreeSetupSnapshot === null
@@ -1727,9 +1736,21 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
                 { environmentId, input: { threadId } },
                 { reportFailure: false },
               ),
-            onWorkLocally: null,
+            // The server ends the running setup itself before it moves the run.
+            onWorkLocally:
+              preparingRunId === null
+                ? null
+                : () =>
+                    void runAtomCommand(
+                      appAtomRegistry,
+                      threadEnvironment.retryWorkspacePreparation,
+                      {
+                        environmentId,
+                        input: { threadId, runId: preparingRunId, workLocally: true },
+                      },
+                    ),
           },
-    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
+    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId, preparingRunId],
   );
   const preparingWorktree =
     worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);
