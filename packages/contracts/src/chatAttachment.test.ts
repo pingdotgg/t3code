@@ -2,7 +2,12 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { ChatAttachment, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "./chatAttachment.ts";
+import {
+  ChatAttachment,
+  PersistChatAttachmentsInput,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "./chatAttachment.ts";
 
 const decodeAttachment = Schema.decodeUnknownEffect(ChatAttachment);
 const encodeAttachment = Schema.encodeEffect(ChatAttachment);
@@ -38,5 +43,25 @@ it.effect("writes a file past the usual cap in a form older readers accept", () 
       fullSizeBytes: sizeBytes,
     });
     assert.deepStrictEqual(yield* decodeAttachment(wire), file);
+  }),
+);
+
+it.effect("rejects persisting more attachments than one message can hold", () =>
+  Effect.gen(function* () {
+    const decode = Schema.decodeUnknownEffect(PersistChatAttachmentsInput);
+    const input = (count: number) => ({
+      threadId: "thread-1",
+      messageId: "message-1",
+      attachments: Array.from({ length: count }, (_, index) => ({
+        type: "image",
+        name: `shot-${index}.png`,
+        mimeType: "image/png",
+        sizeBytes: 1,
+        dataUrl: "data:image/png;base64,AA==",
+      })),
+    });
+    yield* decode(input(PROVIDER_SEND_TURN_MAX_ATTACHMENTS));
+    const error = yield* Effect.flip(decode(input(PROVIDER_SEND_TURN_MAX_ATTACHMENTS + 1)));
+    assert.strictEqual(error._tag, "SchemaError");
   }),
 );
