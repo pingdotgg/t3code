@@ -1246,7 +1246,7 @@ const make = Effect.gen(function* () {
     if (
       turns?.supportsActiveSteering !== true ||
       turns.activeSteeringInterruptsTools === true ||
-      target.runtimeRequests.length > 0 ||
+      target.runtimeRequests.some((request) => request.status === "pending") ||
       !(yield* isProviderInstanceEnabledForProject({
         projectId: target.thread.projectId,
         instanceId: steerableRun.providerInstanceId,
@@ -2090,21 +2090,21 @@ const make = Effect.gen(function* () {
     const interruptibleRun = latestActiveRun(
       yield* getProjectThreadRecords(input, ["runs"], { runStatuses: ACTIVE_RUN_STATUSES }),
     );
-    if (interruptibleRun === undefined) {
-      if (input.runId === undefined) {
-        return { type: "no_active_run" } as const;
-      }
-      return yield* new ThreadManagementThreadNotInterruptibleError({
-        threadId: input.threadId,
-        runId: input.runId,
+    if (explicitRun !== undefined && interruptibleRun?.id !== explicitRun.id) {
+      // The named run may have finished between the two reads.
+      const { runs } = yield* getProjectThreadRecords(input, ["runs"], {
+        runIds: [explicitRun.id],
       });
-    }
-    if (explicitRun !== undefined && interruptibleRun.id !== explicitRun.id) {
+      const current = runs[0];
+      if (current !== undefined && isTerminalRunStatus(current.status)) {
+        return { type: "already_terminal", run: { ...current, status: current.status } } as const;
+      }
       return yield* new ThreadManagementThreadNotInterruptibleError({
         threadId: input.threadId,
         runId: explicitRun.id,
       });
     }
+    if (interruptibleRun === undefined) return { type: "no_active_run" } as const;
     return yield* requestStop(interruptibleRun, {
       type: "run.interrupt",
       commandId: input.commandId,

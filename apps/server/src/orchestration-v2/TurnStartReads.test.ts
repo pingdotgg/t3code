@@ -302,10 +302,6 @@ it.effect.each(["sqlite"] as const)(
         ),
         item.output.length,
       );
-      // Past its limit the sum no longer matters, so later items stay unread.
-      let visited = 0;
-      yield* store.sumTurnStartHistory(threadId, () => ++visited, 1);
-      assert.equal(visited, 1);
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, [runId]), []);
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, []), []);
       const resultId = TurnItemId.make("interrupt-result");
@@ -326,6 +322,10 @@ it.effect.each(["sqlite"] as const)(
         occurredAt: now,
         payload: { ...item, id: resultId },
       });
+      // Past its limit the sum no longer matters, so later items stay unread.
+      let visited = 0;
+      yield* store.sumTurnStartHistory(threadId, () => ++visited, 1);
+      assert.equal(visited, 1);
       assert.isFalse(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
       if (storage === "sqlite") {
         const sql = yield* SqlClient.SqlClient;
