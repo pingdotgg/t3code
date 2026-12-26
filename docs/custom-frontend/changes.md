@@ -6,6 +6,7 @@ nobody sees. Don't reword a line once it is published: it would show up as new a
 
 - Your account menu matches the rest of the app
 - Settings is a full page
+- The Usage page has a new design
 - See a group's chats when adding to it
 - Loading images are light in light mode
 - The Wrapped icon matches the others
