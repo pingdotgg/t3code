@@ -36,8 +36,12 @@ const GENERATED_FILES = new Set([
   "go.sum",
   "go.work.sum",
   "gradle.lockfile",
+  "gradlew",
+  "gradlew.bat",
   "mix.lock",
   "module.bazel.lock",
+  "mvnw",
+  "mvnw.cmd",
   "npm-shrinkwrap.json",
   "package-lock.json",
   "package.resolved",
@@ -53,6 +57,8 @@ const GENERATED_FILES = new Set([
   "uv.lock",
   "yarn.lock",
 ]);
+// Unity writes a `.meta` file beside every asset. Other tools use that suffix for files people edit.
+const UNITY_META_PATH = /(^|\/)(Assets|Packages)\/.+\.meta$/;
 const GENERATED_NAME =
   /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
@@ -186,5 +192,6 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     !REQUIREMENTS_PATH.test(path)
   )
     return "docs";
+  if (UNITY_META_PATH.test(path)) return "generated";
   return "code";
 }

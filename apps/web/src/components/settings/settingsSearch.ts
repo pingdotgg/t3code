@@ -814,6 +814,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Unload model"),
       msg("Model memory"),
+      msg("Unload now"),
       msg("speech voice stt advanced gpu cpu acceleration memory unload idle"),
     ],
   },
