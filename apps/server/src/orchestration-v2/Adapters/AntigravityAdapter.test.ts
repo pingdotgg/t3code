@@ -2713,7 +2713,18 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* profile.writeTranscript("child-1", [
           ...baseSteps,
           tStep(4, "GENERIC", "All tests passed."),
-          tStep(5, "PLANNER_RESPONSE", "Updated README.md and verified all tests pass."),
+          tStep(5, "PLANNER_RESPONSE", undefined, {
+            tool_calls: [
+              '[{"Target":"a","Replacement":"b"},{"Target":"c","Replacement":"d"}]',
+              '[{"Target":"a",\n<truncated 4096 bytes>',
+            ].map((Edits) => ({
+              name: "edit_file",
+              args: { Path: '"/project/README.md"', Edits },
+            })),
+          }),
+          tStep(6, "GENERIC", undefined, { status: "ERROR", error: "Target not found" }),
+          tStep(7, "GENERIC", undefined, { status: "ERROR", error: "Target not found" }),
+          tStep(8, "PLANNER_RESPONSE", "Updated README.md and verified all tests pass."),
         ]);
         yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
         yield* agy.send(u.msg("The researcher finished."));
@@ -2733,6 +2744,8 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             "dynamic_tool",
             "file_change",
             "command_execution",
+            "file_change",
+            "file_change",
             "assistant_message",
           ],
         );
@@ -2764,8 +2777,18 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             : null,
           ["pnpm test", "All tests passed.", "completed"],
         );
+        // Clients show a failed edit's diff text as its error.
+        assert.deepEqual(
+          childItems
+            .slice(5, 7)
+            .map((i) => (i.type === "file_change" ? [i.status, i.diffStr] : null)),
+          [
+            ["failed", "Target not found"],
+            ["failed", "Target not found"],
+          ],
+        );
         assert.equal(
-          childItems[5]?.type === "assistant_message" ? childItems[5].text : null,
+          childItems[7]?.type === "assistant_message" ? childItems[7].text : null,
           "Updated README.md and verified all tests pass.",
         );
 

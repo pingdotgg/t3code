@@ -15,6 +15,7 @@ import {
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
+  type AntigravityCutEdits,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
@@ -1254,6 +1255,107 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     const entries = transcriptToSubagentEntries(transcript, { prompt, finalize: true });
     expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
   });
+
+  it.effect("shows batched edits, and recovers cut ones from the full transcript as it grows", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-full-transcript-" });
+      const logsDir = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        CHILD,
+        ".system_generated",
+        "logs",
+      );
+      yield* fs.makeDirectory(logsDir, { recursive: true });
+      const jsonl = (lines: ReadonlyArray<unknown>) =>
+        lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+      const planner = (step_index: number, name: string, args: Record<string, string>) => ({
+        step_index,
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        tool_calls: [{ name, args: { Path: '"/project/app.ts"', ...args } }],
+      });
+      const result = (step_index: number) => ({
+        step_index,
+        type: "GENERIC",
+        status: "DONE",
+        content: "Applied 2 edits (2 replacements) in /project/app.ts (+2/-2 lines).",
+      });
+      const edits = JSON.stringify([
+        { Target: "const a = 1;\n", Replacement: "const a = 2;\n" },
+        { Target: "const b = 3;\n", Replacement: "const b = 4;\n" },
+      ]);
+      const cutEditsArg = `${edits.slice(0, 20)}\n<truncated 4096 bytes>`;
+      const cutContent = '"line 1\\n\n<truncated 9000 bytes>';
+      const fullContent = Array.from({ length: 200 }, (_, index) => `line ${index + 1}\n`).join("");
+      yield* fs.writeFileString(
+        path.join(logsDir, "transcript.jsonl"),
+        jsonl([
+          planner(0, "edit_file", { Edits: edits }),
+          result(1),
+          planner(2, "write_file", { Content: cutContent }),
+          result(3),
+          planner(4, "edit_file", { Edits: cutEditsArg }),
+          result(5),
+          planner(6, "write_file", { Content: '""' }),
+          result(7),
+        ]),
+      );
+
+      const cutEdits: AntigravityCutEdits = new Map();
+      const poll = readAntigravitySubagentTranscript({
+        profileDirectory: profile,
+        rootSessionId: ROOT,
+        nativeTaskId: "call_full_1",
+        childSessionId: CHILD,
+        launch: { title: "Writer", prompt: "Write and edit file" },
+        siblings: [],
+        cutEdits,
+      }).pipe(
+        Effect.map(({ entries }) =>
+          entries.flatMap((entry) => (entry.kind === "tool" ? [entry.toolCall.data.content] : [])),
+        ),
+      );
+      const omitted = [{ type: "diff", path: "/project/app.ts", patch: { format: "omitted" } }];
+      const batch = [
+        {
+          type: "diff",
+          path: "/project/app.ts",
+          oldText: "const a = 1;\n",
+          newText: "const a = 2;\n",
+        },
+        {
+          type: "diff",
+          path: "/project/app.ts",
+          oldText: "const b = 3;\n",
+          newText: "const b = 4;\n",
+        },
+      ];
+      const written = [{ type: "diff", path: "/project/app.ts", newText: fullContent }];
+      expect(yield* poll).toEqual([batch, omitted, omitted, omitted]);
+
+      const fullPath = path.join(logsDir, "transcript_full.jsonl");
+      // A line too long to index comes first, and the last step is only half written.
+      const start = jsonl([
+        planner(0, "edit_file", { Edits: edits }),
+        { step_index: 1, type: "GENERIC", content: "x".repeat(3 * 1024 * 1024) },
+        planner(2, "write_file", { Content: JSON.stringify(fullContent) }),
+      ]);
+      const rest = jsonl([planner(4, "edit_file", { Edits: edits })]);
+      yield* fs.writeFileString(fullPath, start + rest.slice(0, 40));
+      expect(yield* poll).toEqual([batch, written, omitted, omitted]);
+
+      yield* fs.writeFileString(fullPath, start + rest);
+      expect(yield* poll).toEqual([batch, written, batch, omitted]);
+
+      // Recovered diffs are kept, so a later poll does not need the file again.
+      yield* fs.remove(fullPath);
+      expect(yield* poll).toEqual([batch, written, batch, omitted]);
+    }),
+  );
 
   it.effect(
     "reads detached agy 1.5 and direct childSessionId transcripts via readAntigravitySubagentTranscript",
