@@ -464,6 +464,12 @@ describe("runsGitWithoutConsole", () => {
     [["--git-dir", "C:\\repo\\.git", "symbolic-ref", "refs/remotes/origin/HEAD"], true],
     [["rev-parse", "HEAD"], false],
     [["config", "--get", "--edit"], false],
+    [["-C", "C:\\repo", "--git-dir=.", "config", "--get-regexp", "^remote\\."], true],
+    [["rev-parse", "--symbolic-full-name", "a@{upstream}", "refs/remotes/origin/HEAD"], true],
+    [["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD^{tree}"], false],
+    [["for-each-ref", "--format=%(refname)%00%(upstream:short)", "refs/heads/a", "refs/b"], true],
+    [["for-each-ref", "--format=%(upstream:track)", "refs/heads"], false],
+    [["for-each-ref", "--format=%(refname)", "--contains", "HEAD"], false],
   ])("Git for Windows %j without a console: %s", (args, expected) => {
     expect(runsGitWithoutConsole("win32", git, args)).toBe(expected);
   });
