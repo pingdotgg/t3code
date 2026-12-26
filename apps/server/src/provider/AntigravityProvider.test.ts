@@ -154,6 +154,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly rememberedAccountEmail?: string;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -173,6 +174,15 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
+        : {}),
+      ...(options.rememberedAccountEmail
+        ? {
+            rememberedMetadata: {
+              version: null,
+              slashCommands: [],
+              accountEmail: options.rememberedAccountEmail,
+            },
+          }
         : {}),
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
@@ -383,11 +393,22 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       ]);
 
       // A restart offers what the last session advertised before any session starts.
-      const restarted = yield* makeHarness({ rememberedRuntimeModes: withAuto });
+      const restarted = yield* makeHarness({
+        rememberedRuntimeModes: withAuto,
+        rememberedAccountEmail: "first@example.com",
+        readAccountEmail: Ref.get(email),
+      });
       yield* restarted.initialize;
       expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
+        auth: { email: "second@example.com" },
         supportedRuntimeModes: withAuto,
       });
+      // The account changed while T3 was closed, so the saved Auto is not the new account's.
+      yield* restarted.provider.onSessionStarted(degraded);
+      expect((yield* restarted.provider.snapshot.getSnapshot).supportedRuntimeModes).toEqual(
+        withoutAuto,
+      );
+      expect(yield* Ref.get(restarted.savedRuntimeModes)).toEqual([withoutAuto]);
     }),
   );
 
