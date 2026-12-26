@@ -950,6 +950,24 @@ const make = Effect.gen(function* () {
     }
   });
 
+  // Reftable repositories store a single stopped pick or revert as a ref, with no file.
+  const pausedOperationRef = Effect.fn("StorageCleanup.pausedOperationRef")(function* (
+    cwd: string,
+    repositoryArgs: ReadonlyArray<string> = [],
+  ) {
+    for (const ref of ["CHERRY_PICK_HEAD", "REVERT_HEAD"]) {
+      const result = yield* git.execute({
+        operation: "StorageCleanup.pausedOperationRef",
+        cwd,
+        args: [...repositoryArgs, "show-ref", "--exists", ref],
+        allowNonZeroExit: true,
+      });
+      // Exit code 2 means the ref is missing. Keep the worktree on any other failure.
+      if (result.exitCode !== 2) return true;
+    }
+    return false;
+  });
+
   // Use two small Git reads: statusDetailsLocal also diffs and counts for every worktree.
   // Task-folder checkouts pass undefined to accept any branch: no thread branch follows them,
   // and removal keeps branches. "detached" is a detached HEAD on no branch, which only a merged
@@ -994,11 +1012,13 @@ const make = Effect.gen(function* () {
       "rev-parse",
       "--git-path",
       "index",
+      "--git-path",
+      "reftable",
       ...PAUSED_OPERATION_STATES.flatMap((name) => ["--git-path", name]),
     ]);
     if (paths === null) return true;
-    const [index, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
-    if (!index || states.length !== PAUSED_OPERATION_STATES.length) return true;
+    const [index, reftable, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
+    if (!index || !reftable || states.length !== PAUSED_OPERATION_STATES.length) return true;
     if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
       return yield* failure(
         "Git index is locked. Status will resume when the index lock is removed.",
@@ -1006,6 +1026,8 @@ const make = Effect.gen(function* () {
     for (const state of states) {
       if (yield* fs.exists(path.resolve(cwd, state))) return true;
     }
+    if ((yield* fs.exists(path.resolve(cwd, reftable))) && (yield* pausedOperationRef(cwd)))
+      return true;
     // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
     const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
     if (head === null) return true;
@@ -1516,6 +1538,11 @@ const make = Effect.gen(function* () {
             if (yield* fs.exists(path.join(directory, state)))
               return { force: false, reason: "submodule has a git operation in progress" };
           }
+          if (
+            (yield* fs.exists(path.join(directory, "reftable"))) &&
+            (yield* pausedOperationRef(cwd, ["--git-dir", directory, "--work-tree", cwd]))
+          )
+            return { force: false, reason: "submodule has a git operation in progress" };
           pending.push(path.join(directory, "modules"));
         } else {
           for (const name of yield* fs.readDirectory(directory))
