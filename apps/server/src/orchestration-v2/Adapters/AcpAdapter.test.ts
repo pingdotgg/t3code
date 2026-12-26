@@ -3102,7 +3102,7 @@ describe("AcpAdapter", () => {
   );
 
   it.effect(
-    "stores a late terminal chunk during deferred finalization without reopening the row",
+    "keeps output from running and exited terminals without reopening rows during deferred finalization",
     () =>
       Effect.gen(function* () {
         const scheduled = yield* Deferred.make<Duration.Input>();
@@ -3123,8 +3123,18 @@ describe("AcpAdapter", () => {
                 ctrl,
                 u.term("build", { command: "make" }),
                 u.termChunk("build", "x".repeat(16384)),
+                u.tc("linked", "Linked", "execute", "in_progress", {
+                  content: [{ type: "terminal", terminalId: "exited" }],
+                }),
+                u.termChunk("exited", "prefix-"),
+                u.term("exited", { exitStatus: { exitCode: 0 } }),
               );
-              sendLate = ctrl.emitSessionUpdate(u.termChunk("build", "END")).pipe(Effect.orDie);
+              sendLate = emit(
+                ctrl,
+                u.termChunk("build", "END"),
+                u.term("exited", { exitStatus: { exitCode: 0 } }),
+                u.termChunk("exited", "suffix"),
+              ).pipe(Effect.orDie);
               return END_TURN;
             }),
           },
@@ -3132,9 +3142,13 @@ describe("AcpAdapter", () => {
         const turn = yield* acp.thread.startTurn("run");
         yield* TestClock.adjust(yield* Deferred.await(scheduled));
         yield* turn.awaitTerminal();
-        const row = acp.items().findLast((item) => item.type === "command_execution");
+        const rows = acp.items().filter((item) => item.type === "command_execution");
+        const row = rows.findLast((item) => item.input === "make");
         assert.isTrue(row?.output?.endsWith("xEND"));
         assert.equal(row?.status, "completed");
+        const linked = rows.findLast((item) => item.nativeItemRef?.nativeId === "linked");
+        assert.equal(linked?.output, "prefix-suffix");
+        assert.equal(linked?.status, "completed");
       }).pipe(Effect.provide(layerTest)),
   );
 

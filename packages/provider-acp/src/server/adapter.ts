@@ -7856,7 +7856,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
               // A deferred finalize can have closed the row while the terminal still prints.
               context.finalized &&
-                chunk !== undefined &&
+                (linked || next.exitStatus === undefined) &&
                 existing !== undefined &&
                 !context.liveCommandRows.has(toolCallId) &&
                 acpCompletedTurnShouldTerminalizeTool(existing, { extractSubagentUpdate })
@@ -11029,10 +11029,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             context.toolUpdatesSkipped.set(toolCallId, TOOL_UPDATE_PERSIST_EVERY);
             yield* emitTool(context, tool);
           }
-          // Until now, a late chunk or repeated update could still rewrite the turn's row.
-          for (const [terminalKey, terminal] of agentTerminalsById) {
-            if (terminal.exitStatus !== undefined) releaseAgentTerminalOutput(terminalKey);
-          }
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
           yield* closeTextStreams(context);
@@ -11222,6 +11218,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }
           yield* Ref.set(activeTurn, null);
+          // Until now, a late chunk or repeated update could still rewrite the turn's row.
+          for (const [terminalKey, terminal] of agentTerminalsById) {
+            if (terminal.exitStatus !== undefined) releaseAgentTerminalOutput(terminalKey);
+          }
           yield* reportRuntimeGone;
           if ((settledStatus === "completed" || keepsHeldWork) && !directStopQuarantine) {
             yield* detachUnawaitedTools(context);
