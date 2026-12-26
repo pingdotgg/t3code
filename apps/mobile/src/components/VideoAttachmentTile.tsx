@@ -8,6 +8,7 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { SymbolView } from "./ui/AppSymbol";
 import { AppText } from "./ui/AppText";
 import { MediaActionsMenu } from "./MediaActionsMenu";
+import { MediaSharingIndicator } from "./MediaSharingIndicator";
 import { PresentationSource } from "./ui/NativePresentation";
 import { VideoThumbnailImage } from "./VideoThumbnailImage";
 
@@ -76,6 +77,7 @@ export function VideoAttachmentTile(props: {
               </AppText>
             </View>
           ) : null}
+          <MediaSharingIndicator sharing={mediaActions.sharing} />
         </Pressable>
       </MediaActionsMenu>
     </PresentationSource>

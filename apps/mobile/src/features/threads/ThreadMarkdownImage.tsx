@@ -18,6 +18,7 @@ import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { MediaActionsMenu } from "../../components/MediaActionsMenu";
+import { MediaSharingIndicator } from "../../components/MediaSharingIndicator";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
@@ -189,6 +190,7 @@ export function ThreadMarkdownImageView(props: {
             ) : (
               <AppActivityIndicator />
             )}
+            <MediaSharingIndicator sharing={mediaActions.sharing} />
           </Pressable>
         </MediaActionsMenu>
       ) : (
@@ -235,6 +237,7 @@ export function ThreadMarkdownImageView(props: {
                     onError={() => setFailure({ uri: props.uri, failed: true })}
                   />
                 )}
+                <MediaSharingIndicator sharing={mediaActions.sharing} />
               </ZoomableImagePressable>
             </MediaActionsMenu>
           </PresentationSource>

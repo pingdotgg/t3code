@@ -422,7 +422,7 @@ function ZipArchiveHeader(props: {
       }}
       actions={[
         {
-          accessibilityLabel: gt`Save ZIP`,
+          accessibilityLabel: props.saving ? gt`Opening share sheet…` : gt`Save ZIP`,
           icon: "square.and.arrow.up",
           loading: props.saving,
           onPress: props.onSave,
