@@ -164,7 +164,9 @@ export function SettingsEnvironmentPicker() {
 function ScopeGroup({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-1">
-      <span className="shrink-0 pe-1 text-xs text-muted-foreground">{label}</span>
+      <span className="shrink-0 pe-1 text-xs text-muted-foreground @max-lg/settings-page:sr-only">
+        {label}
+      </span>
       {children}
     </div>
   );
