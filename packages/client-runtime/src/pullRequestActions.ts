@@ -16,7 +16,7 @@ export type PullRequestActionSubject = Pick<
   >;
   readonly viewerPermissions: Pick<
     PullRequestDetail["viewerPermissions"],
-    "actions" | "updateMethods"
+    "actions" | "updateMethods" | "pushHead"
   >;
   readonly mergeCapabilities: PullRequestDetail["mergeCapabilities"];
 };
@@ -34,6 +34,19 @@ export function allowedPullRequestUpdateMethods(pr: {
 }) {
   return (pr.capabilities.updateMethods ?? []).filter((method) =>
     pr.viewerPermissions.updateMethods?.includes(method),
+  );
+}
+
+/** Resolving ends in a push to the head branch, so a viewer known to lack that access cannot. */
+export function canResolvePullRequestConflicts(
+  pr: Pick<PullRequestDetail, "state" | "mergeability"> & {
+    readonly viewerPermissions: Pick<PullRequestDetail["viewerPermissions"], "pushHead">;
+  },
+): boolean {
+  return (
+    pr.state === "open" &&
+    pr.mergeability === "conflicting" &&
+    pr.viewerPermissions.pushHead !== false
   );
 }
 

@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
@@ -23,8 +24,11 @@ const { command, executeQuery, newThread, permissions, prepareThread, reads, sho
     newThread: vi.fn(),
     permissions: { checkout: true, operate: true },
     prepareThread: vi.fn(),
-    reads: { diff: [] as unknown[] },
-    shown: { detail: null as PullRequestDetailView | null },
+    reads: { diff: [] as unknown[], detail: new Map<string, unknown>() },
+    shown: {
+      detail: null as PullRequestDetailView | null,
+      environments: [] as ReadonlyArray<PickableEnvironment>,
+    },
   }),
 );
 
@@ -63,6 +67,9 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
     detail: shown.detail,
   })) as never,
 }));
+vi.mock(import("./pullRequestProjectAssignment.logic"), () => ({
+  resolvePickableEnvironments: () => shown.environments,
+}));
 vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
   ...(await original()),
   usePullRequestStack: (() => ({
@@ -79,6 +86,9 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
+      detail: ((target: Parameters<typeof actual.pullRequestEnvironment.detail>[0]) =>
+        reads.detail.get(`${target.environmentId}:${target.input.projectId}`) ??
+        actual.pullRequestEnvironment.detail(target)) as never,
       diff: ((target: unknown) => {
         reads.diff.push(target);
         return actual.pullRequestEnvironment.diff(target as never);
@@ -95,6 +105,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
+import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -180,7 +191,9 @@ function setup() {
   permissions.checkout = true;
   permissions.operate = true;
   reads.diff = [];
+  reads.detail.clear();
   shown.detail = detail;
+  shown.environments = [];
   command.mockReset();
   executeQuery.mockReset();
   newThread.mockReset();
@@ -204,6 +217,57 @@ it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
     else permissions.operate = false;
     await screen.rerender(panel());
     await expect.element(resolve).toBeDisabled();
+  },
+);
+
+it.each([
+  { shownPush: false, targetPush: true, conflictsAfterPick: false },
+  { shownPush: true, targetPush: false, conflictsAfterPick: false },
+  { shownPush: true, targetPush: false, conflictsAfterPick: true },
+])(
+  "offers conflict resolution by the checkout environment's push access: $targetPush, conflicts after the pick: $conflictsAfterPick",
+  async ({ shownPush, targetPush, conflictsAfterPick }) => {
+    setup();
+    const target = {
+      environmentId: EnvironmentId.make("target"),
+      projectId: ProjectId.make("target-project"),
+      workspaceRoot: "/target",
+      label: "Target",
+    };
+    const withPush = (pushHead: boolean): PullRequestDetailView => ({
+      ...detail,
+      viewerPermissions: { ...detail.viewerPermissions, pushHead },
+    });
+    shown.detail = {
+      ...withPush(shownPush),
+      mergeability: conflictsAfterPick ? "mergeable" : "conflicting",
+    };
+    shown.environments = [
+      { environmentId, projectId: detail.projectId, workspaceRoot: "/workspace", label: "Shown" },
+      target,
+    ];
+    const targetDetail = Atom.make(AsyncResult.success(withPush(targetPush)));
+    reads.detail.set(`${target.environmentId}:${target.projectId}`, targetDetail);
+    executeQuery.mockImplementation(async (_registry, atom) =>
+      atom === targetDetail
+        ? { _tag: "Success", value: withPush(targetPush) }
+        : { _tag: "Failure", cause: Cause.fail(new Error("Unexpected read")) },
+    );
+    await using screen = await render(panel());
+    const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
+    const conflict = screen.getByRole("img", { name: "Conflicts with main" });
+    await expect
+      .poll(() => resolve.elements().length)
+      .toBe(shownPush && !conflictsAfterPick ? 1 : 0);
+    expect(conflict.elements().length).toBe(shownPush ? 0 : 1);
+    await screen.getByRole("button", { name: "Check out" }).click();
+    await page.getByRole("menuitemradio", { name: "Target" }).click();
+    if (conflictsAfterPick) {
+      shown.detail = withPush(shownPush);
+      await screen.rerender(panel());
+    }
+    await expect.poll(() => resolve.elements().length).toBe(targetPush ? 1 : 0);
+    expect(conflict.elements().length).toBe(targetPush ? 0 : 1);
   },
 );
 

@@ -120,6 +120,7 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
     // Authors may comment on their own PRs, but GitHub rejects their approvals and change requests.
     verdicts: access.didAuthor ? (["comment"] as const) : CAPABILITIES.review.verdicts,
     ...(access.approvalAdvisory && !access.didAuthor ? { approvalAdvisory: true } : {}),
+    ...(access.canPushHead === undefined ? {} : { pushHead: access.canPushHead }),
     requestReviewers: access.canWrite,
     ...(access.canUpdateBranch === true
       ? { updateMethods: access.mergeOnlyUpdate ? ["merge"] : CAPABILITIES.updateMethods }

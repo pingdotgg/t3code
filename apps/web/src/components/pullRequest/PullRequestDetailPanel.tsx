@@ -116,6 +116,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   internPullRequestReference,
   pullRequestRefKey,
+  pullRequestPanelReference,
   usePullRequestDetail,
 } from "./usePullRequestDetail";
 import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
@@ -150,6 +151,7 @@ import {
   buildPullRequestCommentContext,
   buildPullRequestContext,
   buildResolveConflictsPrompt,
+  isPullRequestConflicting,
   latestPullRequestReviewOutcomes,
   loadingPullRequestCheckoutCommand,
   isPullRequestNotFound,
@@ -184,11 +186,13 @@ import {
 import {
   allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
+  canResolvePullRequestConflicts,
 } from "@t3tools/client-runtime/pull-request-actions";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
   PullRequestActorLabel,
+  PullRequestConflictGlyph,
   PullRequestMetaLine,
   PullRequestReviewDecisionGlyph,
   PullRequestReviewOutcomeIcon,
@@ -1003,12 +1007,15 @@ export function PullRequestDetailPanel({
   const [actingScope, setActingScope] = useState<{
     readonly pullRequestKey: string;
     readonly environmentId: EnvironmentId;
+    readonly pushHead?: boolean | undefined;
   } | null>(null);
   const chosenEnvironmentId =
     actingScope?.pullRequestKey === pullRequestKey ? actingScope.environmentId : environmentId;
   const acting =
     pickableEnvironments.find((entry) => entry.environmentId === chosenEnvironmentId) ?? null;
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
+  // Another environment may push with another account, so its own answer decides the handoff.
+  const actingElsewhere = acting !== null && acting.environmentId !== environmentId;
   const checkoutRoot =
     acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
@@ -1617,8 +1624,28 @@ export function PullRequestDetailPanel({
     setMergeMethod(method);
     setLastSelectedMergeMethod(method);
   };
-  const selectActingEnvironment = (next: EnvironmentId) =>
-    setActingScope({ pullRequestKey, environmentId: next });
+  const selectActingEnvironment = (next: EnvironmentId) => {
+    const scope = { pullRequestKey, environmentId: next };
+    setActingScope(scope);
+    const target = pickableEnvironments.find((entry) => entry.environmentId === next);
+    if (next === environmentId || target === undefined) return;
+    // Read once: subscribing would poll the host for as long as the page stays open.
+    void executeAtomQuery(
+      appAtomRegistry,
+      pullRequestEnvironment.detail({
+        environmentId: next,
+        input: {
+          ...pullRequestPanelReference({ ...reference, projectId: target.projectId }),
+          allowStale: false,
+        },
+      }),
+      { refresh: true, reportFailure: false },
+    ).then((result) => {
+      if (result._tag !== "Success") return;
+      const { pushHead } = result.value.viewerPermissions;
+      setActingScope((current) => (current === scope ? { ...scope, pushHead } : current));
+    });
+  };
   const allowedMergeMethods = detail ? allowedPullRequestMergeMethods(detail) : [];
   const currentMergeMethod =
     mergeMethodSelection?.pullRequestKey === pullRequestKey ? mergeMethodSelection.method : null;
@@ -1662,6 +1689,13 @@ export function PullRequestDetailPanel({
         mergeability: detail.mergeability,
         checksState,
         autoMergeEnabled: detail.autoMergeEnabled,
+        canResolveConflicts: canResolvePullRequestConflicts({
+          state: detail.state,
+          mergeability: detail.mergeability,
+          viewerPermissions: actingElsewhere
+            ? { pushHead: actingScope?.pushHead }
+            : detail.viewerPermissions,
+        }),
         hasMergeMethod: allowedMergeMethods.length > 0,
         canMerge: !stackOwnsMerge && can("merge"),
         canMarkReady: can("ready"),
@@ -1780,16 +1814,7 @@ export function PullRequestDetailPanel({
         threadRef={threadRef}
         {...(onBack ? { onBack } : {})}
         {...(onClose ? { onClose } : {})}
-        actions={
-          handoffSummary ? (
-            <>
-              {handoffSummary.state === "open" && handoffSummary.mergeability === "conflicting"
-                ? resolveConflictsControl
-                : null}
-              {checkoutControl}
-            </>
-          ) : undefined
-        }
+        actions={handoffSummary ? checkoutControl : undefined}
       />
     );
   }
@@ -1887,6 +1912,14 @@ export function PullRequestDetailPanel({
                   approvalAdvisory={approvalAdvisory}
                   onFinishReview={() => setOpenReviewRequest((count) => count + 1)}
                   onApproved={refreshDetail}
+                />
+              ) : null}
+              {isPullRequestConflicting(detail) && primaryAction !== "resolve" ? (
+                <PullRequestConflictGlyph
+                  state={detail.state}
+                  isDraft={false}
+                  mergeability={detail.mergeability}
+                  baseBranch={detail.baseBranch}
                 />
               ) : null}
               <PullRequestPrimaryAction

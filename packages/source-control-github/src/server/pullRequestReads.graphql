@@ -102,6 +102,12 @@ fragment PullRequestLinearHistory on Ref {
   }
 }
 
+fragment PullRequestHeadPush on Ref {
+  refUpdateRule {
+    viewerCanPush
+  }
+}
+
 fragment PullRequestCoreFieldsBase on PullRequest {
   number
   title
@@ -258,6 +264,9 @@ query PullRequestCore(
     viewerPermission
     pullRequest(number: $number) {
       ...PullRequestCoreFields
+      headRef {
+        ...PullRequestHeadPush @include(if: $branchRules)
+      }
       stack @include(if: $branchRules) {
         baseRefName
       }
@@ -298,6 +307,9 @@ query PullRequestOverview(
     }
     pullRequest(number: $number) {
       ...PullRequestOverviewFields
+      headRef {
+        ...PullRequestHeadPush
+      }
       stack {
         baseRefName
       }

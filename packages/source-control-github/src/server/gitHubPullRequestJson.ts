@@ -1330,6 +1330,12 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
       approvalAdvisory:
         repository.viewerPermission === "READ" || repository.viewerPermission === "TRIAGE",
       canDeleteBranch: toCanWrite(pr.headRepository?.viewerPermission) && pr.headRef !== null,
+      canPushHead:
+        pr.headRepository !== null &&
+        pr.headRef !== null &&
+        !("refUpdateRule" in pr.headRef && pr.headRef.refUpdateRule?.viewerCanPush === false) &&
+        (toCanWrite(pr.headRepository.viewerPermission) ||
+          (pr.maintainerCanModify && toCanWrite(repository.viewerPermission))),
       canTriage: toCanTriage(repository.viewerPermission),
       ...toPullRequestViewerFields(pr),
       ...("mergeStateStatus" in pr
@@ -2092,6 +2098,8 @@ export interface GitHubViewerAccess {
   /** Detail-only readiness; omitted by the lightweight action permission read. */
   readonly canMergeNow?: boolean;
   readonly approvalAdvisory?: boolean;
+  /** Detail-only; omitted by the lightweight action permission read. */
+  readonly canPushHead?: boolean;
   readonly headSha?: string | undefined;
 }
 

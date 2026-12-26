@@ -2253,7 +2253,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const baseRef = { target: { __typename: "Commit", oid: "base-tip" } };
       const head = {
         baseRef,
-        headRef: { id: "REF" },
+        headRef: { id: "REF", refUpdateRule: null },
         headRepository: { nameWithOwner: "acme/web", viewerPermission: "WRITE" },
       };
       const compare = "repos/acme/web/compare/base-tip...abc123?per_page=1";
@@ -2431,21 +2431,63 @@ layer("GitHubPullRequestApi.layer", (it) => {
       description: "base-only write",
       basePermission: "WRITE",
       sourcePermission: "READ",
-      headRef: { id: "REF" },
+      headRef: { id: "REF", refUpdateRule: null },
       expected: false,
       actionAllowed: false,
+      maintainerCanModify: true,
+      canPushHead: true,
+    },
+    {
+      description: "base-only write without maintainer edits",
+      basePermission: "WRITE",
+      sourcePermission: "READ",
+      headRef: { id: "REF", refUpdateRule: null },
+      expected: false,
+      actionAllowed: false,
+      maintainerCanModify: false,
+      canPushHead: false,
+    },
+    {
+      description: "read-only access",
+      basePermission: "READ",
+      sourcePermission: "READ",
+      headRef: { id: "REF", refUpdateRule: null },
+      expected: false,
+      actionAllowed: false,
+      maintainerCanModify: true,
+      canPushHead: false,
     },
     {
       description: "source-only write",
       basePermission: "READ",
       sourcePermission: "WRITE",
-      headRef: { id: "REF" },
+      headRef: { id: "REF", refUpdateRule: null },
       expected: true,
       actionAllowed: true,
+      maintainerCanModify: false,
+      canPushHead: true,
+    },
+    {
+      description: "source write on a protected branch",
+      basePermission: "WRITE",
+      sourcePermission: "WRITE",
+      headRef: { id: "REF", refUpdateRule: { viewerCanPush: false } },
+      expected: true,
+      actionAllowed: true,
+      maintainerCanModify: true,
+      canPushHead: false,
     },
   ])(
     "uses source branch access in both permission reads for $description",
-    ({ basePermission, sourcePermission, headRef, expected, actionAllowed }) =>
+    ({
+      basePermission,
+      sourcePermission,
+      headRef,
+      expected,
+      actionAllowed,
+      maintainerCanModify,
+      canPushHead,
+    }) =>
       Effect.gen(function* () {
         const answer = coreResponse({
           headRepository:
@@ -2453,15 +2495,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
               ? null
               : { nameWithOwner: "acme/web", viewerPermission: sourcePermission },
           headRef,
+          maintainerCanModify,
         });
         answer.data.repository.viewerPermission = basePermission;
         mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
         expect((yield* cli.getViewerAccess(input)).canDeleteBranch).toBe(actionAllowed);
-        expect((yield* cli.getPullRequestDetail(input)).viewerAccess.canDeleteBranch).toBe(
-          expected,
-        );
+        const { viewerAccess } = yield* cli.getPullRequestDetail(input);
+        expect(viewerAccess.canDeleteBranch).toBe(expected);
+        expect(viewerAccess.canPushHead).toBe(canPushHead);
         expect(variablesOf("ViewerPermissions")).toHaveLength(1);
         expect(variablesOf("PullRequestOverview")).toHaveLength(1);
       }),

@@ -391,7 +391,7 @@ export function ThreadDetailsPrRow({
                     </div>
                   </div>
                 ) : null}
-                {detail.isDraft && conflicting ? (
+                {conflicting && (detail.isDraft || rowAction === null) ? (
                   <div className="flex min-w-0 items-start gap-2 text-destructive">
                     <TriangleAlertIcon
                       aria-hidden
