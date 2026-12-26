@@ -939,9 +939,10 @@ export const OpenCodeDriver: ProviderDriver<
                           ),
                         ),
                       listOpenCode2Workspace(cwd).pipe(
-                        // Leaves room for the reads around the scan wait, which uses the same override.
+                        // Leaves room for a server start's lock probe (up to two of these), then
+                        // the scan wait, which uses the same override, and the reads around it.
                         Effect.timeout(
-                          2 * resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv),
+                          4 * resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv),
                         ),
                         Effect.mapError(
                           (cause) =>
