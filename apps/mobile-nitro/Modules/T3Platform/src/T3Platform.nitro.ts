@@ -172,7 +172,7 @@ export declare class T3Platform extends HybridObject {
   /** The newer version code Google Play offers. Rejects when Play did not install the app. */
   readPlayStoreUpdate(): Promise<number | undefined>;
 
-  /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
+  /** Puts `text` on the clipboard, with a light haptic like apps/mobile's copyTextWithHaptic. */
   copyText(text: string): void;
 
   /** The clipboard's text, or undefined when it holds none (iOS may ask the user first). */

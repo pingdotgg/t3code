@@ -344,7 +344,7 @@ export function confirmAction(input: {
   );
 }
 
-/** Puts `text` on the clipboard with apps/mobile's success haptic. */
+/** Puts `text` on the clipboard with apps/mobile's light haptic. */
 export function copyText(text: string): void {
   copyPlatformText(text);
 }

@@ -640,6 +640,13 @@ static void T3SyncCodeBlockViewport(ENRMCodeBlockContainerView *codeBlock, ENRMV
   [codeBlock updateViewportInVisibleArea:area];
 }
 
+/** Copies with the same light haptic as T3Platform's copyText. */
+static void T3CopyText(NSString *text)
+{
+  UIPasteboard.generalPasteboard.string = text;
+  [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+}
+
 static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL forceLayout, BOOL refresh)
 {
   if ([view isKindOfClass:[ENRMCodeBlockContainerView class]]) {
@@ -833,7 +840,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     }
     codeBlock.dynamicProps = _dynamicBlockProps;
     codeBlock.onCopyPress = ^(NSString *code, NSString *language) {
-      UIPasteboard.generalPasteboard.string = code;
+      T3CopyText(code);
     };
     [codeBlock updateViewportInVisibleArea:_visibleArea];
   } else if ([view isKindOfClass:[ENRMBlockquoteContainerView class]]) {
@@ -847,7 +854,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
     quote.onLinkPress = ^(NSString *url) { [weakSelf emitLinkPress:url]; };
     quote.onImagePress = ^(NSString *url, NSString *altText) { [weakSelf emitImagePress:url]; };
     quote.onCopyPress = ^(NSString *code, NSString *language) {
-      UIPasteboard.generalPasteboard.string = code;
+      T3CopyText(code);
     };
   }
 #if ENRICHED_MARKDOWN_MATH
@@ -1266,7 +1273,7 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
   if ([itemText isEqualToString:[_style label:@"openLink" fallback:@"Open link"]]) {
     [self emitLinkPress:url];
   } else if ([itemText isEqualToString:[_style label:@"copyLink" fallback:@"Copy link"]]) {
-    UIPasteboard.generalPasteboard.string = url;
+    T3CopyText(url);
   } else {
     [self shareURL:url];
   }

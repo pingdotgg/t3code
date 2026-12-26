@@ -27,6 +27,7 @@ import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
 import android.util.TypedValue
 import android.view.ActionMode
+import android.view.HapticFeedbackConstants
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
@@ -39,6 +40,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
+import com.margelo.nitro.app.t3platform.canWriteClipboard
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -622,16 +624,30 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
 
   private fun copyCode() {
     val shown = segment ?: return
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    try {
-      clipboard.setPrimaryClip(ClipData.newPlainText("Code", shown.code))
-    } catch (_: Throwable) {
-      return
-    }
+    if (!copyWithHaptic(this, "Code", shown.code)) return
     showCopied(true)
     removeCallbacks(clearCopied)
     postDelayed(clearCopied, COPIED_MS)
   }
+}
+
+/** Copies `text`. False when the clipboard did not take it. */
+internal fun copyToClipboard(context: Context, label: String, text: String): Boolean {
+  val clipboard =
+    context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+  try {
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+  } catch (_: Throwable) {
+    return false
+  }
+  return canWriteClipboard(context)
+}
+
+/** Copies `text` with a haptic on `view`. False, with no haptic, when the clipboard did not take it. */
+internal fun copyWithHaptic(view: View, label: String, text: String): Boolean {
+  if (!copyToClipboard(view.context, label, text)) return false
+  view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+  return true
 }
 
 /** Draws a table's shared grid and takes the taps on the links in its cells. */
@@ -929,9 +945,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
                 } else {
                   view.text.subSequence(start, end).toString()
                 }
-                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                  ClipData.newPlainText(style.copyMarkdownLabel, text),
-                )
+                copyWithHaptic(view, style.copyMarkdownLabel, text)
               }
               mode.finish()
               true

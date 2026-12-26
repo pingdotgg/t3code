@@ -1,7 +1,5 @@
 package com.margelo.nitro.app.t3markdown
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -269,9 +267,7 @@ private constructor(
           true
         }
         menu.add(style.copyLinkLabel).setOnMenuItemClickListener {
-          val clipboard =
-            anchor.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-          clipboard?.setPrimaryClip(ClipData.newPlainText(url, url))
+          copyWithHaptic(anchor, url, url)
           true
         }
       }
