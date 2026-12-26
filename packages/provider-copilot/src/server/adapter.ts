@@ -474,6 +474,21 @@ function mcpServers(session: McpProviderSession.McpProviderSessionConfig): McpSe
   ]);
 }
 
+const T3_TOOLS_UNASKED: ReadonlySet<string> = new Set(
+  McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS,
+);
+const T3_TOOLS_UNASKED_OR_REFUSED: ReadonlySet<string> = new Set(
+  McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS,
+);
+
+function t3ToolRunsUnasked({ policy, applied }: ThreadState, tool: string): boolean {
+  if (policy.runtimeMode !== "full-access" || policy.interactionMode === "plan") {
+    return T3_TOOLS_UNASKED_OR_REFUSED.has(tool);
+  }
+  // A company policy can refuse Full access while T3's server still grants it to the thread.
+  return applied.permissionMode === "full-access" || T3_TOOLS_UNASKED.has(tool);
+}
+
 interface SessionConfig {
   readonly cwd: string;
   readonly trusted: boolean;
@@ -1950,7 +1965,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             return false;
           switch (promptRequest?.kind) {
             case "mcp":
-              return promptRequest.serverName === T3_MCP_SERVER;
+              return (
+                promptRequest.serverName === T3_MCP_SERVER &&
+                t3ToolRunsUnasked(state, promptRequest.toolName)
+              );
             // Accepting edits leaves the folder out of Copilot's own list, which would open it to writes.
             case "read":
               return isAttachment(promptRequest.resolvedPath ?? promptRequest.path);

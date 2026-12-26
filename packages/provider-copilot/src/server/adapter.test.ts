@@ -541,6 +541,55 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect.each([
+      { mode: "approval-required", tool: "t3_thread_list", refused: false, asks: false },
+      { mode: "auto-accept-edits", tool: "pull_request_merge", refused: false, asks: true },
+      { mode: "full-access", tool: "pull_request_merge", refused: false, asks: false },
+      // A company policy refuses Full access, but T3's server would still run the tool.
+      { mode: "full-access", tool: "t3_project_delete", refused: true, asks: true },
+    ] as const)(
+      "asks about T3's $tool in $mode (refused by policy: $refused): $asks",
+      ({ mode, tool, refused, asks }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            let result: string | undefined;
+            const { copilot, thread } = yield* open({
+              runtimeMode: mode,
+              onSend: (session, message) => {
+                session.readPrompt(message);
+                const promptRequest = {
+                  kind: "mcp",
+                  toolCallId: "mcp-1",
+                  serverName: "t3-code",
+                  toolName: tool,
+                  toolTitle: tool,
+                };
+                const answer = session.options.permissions?.onRequest?.(
+                  promptRequest as never,
+                  {
+                    sessionId: session.sessionId,
+                    requestId: "permission-1",
+                    promptRequest,
+                  } as never,
+                );
+                void Promise.resolve(answer).then((given) => {
+                  result = given?.kind === "attributed" ? given.result.kind : given?.kind;
+                  session.idle();
+                });
+              },
+            });
+            copilot.refusesFullAccess = refused;
+            const turn = yield* thread.startTurn("Use the tool");
+            if (asks) {
+              const pending = yield* turn.awaitRequest();
+              yield* turn.respond({ requestId: pending.id, decision: "decline" });
+            }
+            yield* turn.awaitTerminal();
+            assert.equal(result, asks ? "reject" : "approve-once");
+          }),
+        ),
+    );
+
     it.effect("asks for the consent an MCP server wants and passes the answer on", () =>
       Effect.scoped(
         Effect.gen(function* () {

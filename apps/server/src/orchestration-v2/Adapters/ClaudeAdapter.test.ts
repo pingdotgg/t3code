@@ -56,7 +56,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
@@ -94,15 +94,23 @@ import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { agentTools, resolveAgentTools } from "../../mcp/resolveAgentTools.ts";
 import { StdioRoutes } from "../../mcp/StdioMcp.ts";
 import { prepareClaudeStdio } from "./ClaudeStdio.ts";
+import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
+import { DeviceScreenshotTool, DeviceStandardToolkit } from "../../mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
+import { FeedbackToolkit } from "../../mcp/toolkits/feedback/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
+import { IssuesToolkit } from "../../mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
+import { PreviewSnapshotTool, PreviewStandardToolkit } from "../../mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import { PullRequestsToolkit } from "../../mcp/toolkits/pullRequests/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
 import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
+import { ToolSearchToolkit } from "../../mcp/toolkits/toolSearch/tools.ts";
+import { WorkflowToolkit } from "../../mcp/toolkits/workflow/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -928,6 +936,140 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
   });
 
+  it("pre-approves only T3 tools that stay in the thread below Full access", () => {
+    const allowedFor = (
+      policy: Pick<ProviderAdapter.ProviderAdapterRuntimePolicy, "runtimeMode" | "interactionMode">,
+      bypassDisabled = false,
+    ) => {
+      const queryPolicy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+        ProviderAdapter.ProviderAdapterRuntimePolicy.make({ ...policy, cwd: "/workspace" }),
+        { bypassDisabled, autoDisabled: false },
+      );
+      return ClaudeAdapter.claudeMcpQueryOverrides({
+        mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp-below-full-access")),
+        readOnlySandbox: false,
+        fullAccess: queryPolicy.permissionMode === "bypassPermissions",
+        serverRefusesEnvironmentWrites:
+          policy.runtimeMode !== "full-access" || policy.interactionMode === "plan",
+      }).allowedTools;
+    };
+    const named = (tools: ReadonlyArray<string>) => tools.map((tool) => `mcp__t3-code__${tool}`);
+    const restricted = named(McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS);
+    for (const runtimeMode of ["approval-required", "auto-accept-edits", "auto"] as const) {
+      assert.deepEqual(allowedFor({ runtimeMode, interactionMode: "default" }), restricted);
+    }
+    assert.deepEqual(
+      allowedFor({ runtimeMode: "full-access", interactionMode: "plan" }),
+      restricted,
+    );
+    assert.deepEqual(allowedFor({ runtimeMode: "full-access", interactionMode: "default" }), [
+      ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD,
+    ]);
+    // Claude's settings rule out bypass, but the server still accepts environment writes.
+    assert.deepEqual(
+      allowedFor({ runtimeMode: "full-access", interactionMode: "default" }, true),
+      named(McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS),
+    );
+  });
+
+  it("classifies every served T3 tool for approval below Full access", () => {
+    const asksFirst = [
+      "preview_act",
+      "preview_dialog",
+      "preview_evaluate",
+      "pull_request_create",
+      "pull_request_update",
+      "pull_request_respond",
+      "pull_request_review",
+      "pull_request_merge",
+      "link_pull_request",
+      "link_pull_requests",
+      "unlink_pull_request",
+      "unlink_pull_requests",
+      "watch_pull_request",
+      "unwatch_pull_request",
+      "ci_rerun",
+      "write_pull_request_guides",
+      "create_issue",
+      "comment_on_issue",
+      "set_issue_state",
+      "link_issue",
+      "unlink_issue",
+      "create_threads",
+      "t3_thread_launch",
+      "t3_thread_import",
+      "t3_thread_handoff",
+      "t3_thread_send",
+      "t3_thread_send_attachments",
+      "t3_thread_update",
+      "t3_thread_interrupt",
+      "t3_thread_force_stop",
+      "t3_thread_organize",
+      "t3_thread_group",
+      "t3_queue",
+      "t3_pending_request",
+      "t3_thread_configure",
+      "t3_thread_transfer",
+      "t3_workflow",
+      "t3_workflow_stop",
+      "t3_worktree_handoff",
+      "schedule_task",
+      "delete_scheduled_task",
+      "t3_widget_set",
+      "t3_widget_delete",
+      "t3_feedback",
+      "device_open",
+      "device_close",
+      "delegate_task",
+      "task_cancel",
+    ];
+    const served = [
+      ...Object.values(OrchestratorToolkit.tools),
+      ...Object.values(ThreadToolkit.tools),
+      ...Object.values(WorkflowToolkit.tools),
+      ...Object.values(WorktreeToolkit.tools),
+      ...Object.values(ProjectToolkit.tools),
+      ...Object.values(EnvironmentToolkit.tools),
+      ...Object.values(ThemeToolkit.tools),
+      ...Object.values(HomeWidgetToolkit.tools),
+      ...Object.values(PreviewControlsToolkit.tools),
+      ...Object.values(PreviewStandardToolkit.tools),
+      PreviewSnapshotTool,
+      ...Object.values(DeviceStandardToolkit.tools),
+      DeviceScreenshotTool,
+      ...Object.values(HtmlToolkit.tools),
+      ...Object.values(MessageToolkit.tools),
+      ...Object.values(AttachmentToolkit.tools),
+      ...Object.values(FeedbackToolkit.tools),
+      ...Object.values(PullRequestsToolkit.tools),
+      ...Object.values(IssuesToolkit.tools),
+      ...Object.values(ToolSearchToolkit.tools),
+    ].map((tool) => tool.name);
+    assert.deepEqual(
+      [
+        ...McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS,
+        ...asksFirst,
+      ].sort(),
+      served.sort(),
+    );
+
+    // A tool the server stops refusing must not stay pre-approved.
+    const toolkitsRoot = NodePath.resolve(import.meta.dirname, "../../mcp/toolkits");
+    const writesEnvironment = NodeFS.readdirSync(toolkitsRoot)
+      .map((name) => NodePath.join(toolkitsRoot, name, "handlers.ts"))
+      .filter((path) => NodeFS.existsSync(path))
+      .flatMap((path) => [
+        ...NodeFS.readFileSync(path, "utf8").matchAll(
+          /^\s+(\w+):\s*McpToolAccess\.writesEnvironment\(/gm,
+        ),
+      ])
+      .map((match) => match[1]);
+    assert.deepEqual(
+      [...McpProviderSession.T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS].sort(),
+      writesEnvironment.sort(),
+    );
+  });
+
   it("invalidates live-query reuse when MCP credentials rotate or tracked folders change", () => {
     const threadId = ThreadId.make("thread-claude-mcp-credential-rotation");
     const mcpSession = makeMcpSession(threadId);
@@ -1008,6 +1150,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
       readOnlySandbox: false,
+      fullAccess: true,
     });
     assert.deepEqual<unknown>(overrides, {
       allowedTools: [ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD],

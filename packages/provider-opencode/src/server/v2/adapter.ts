@@ -336,6 +336,8 @@ interface ThreadState {
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
   readonly grants: Array<Rule>;
+  /** Session approvals of T3's own tools; these must follow the T3 server's `ask` rule. */
+  readonly t3Grants: Array<Rule>;
   readonly calls: Map<string, SubagentCall>;
   /** When a stored thread was loaded; T3 does not track children created before it. */
   loadedAt?: DateTime.Utc;
@@ -462,12 +464,12 @@ const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId
 });
 
 /**
- * The rules that keep T3's MCP servers to their own thread, after the mode's:
- * the last matching rule wins, so every thread's T3 server is denied and then
- * this thread's own is allowed again, in every mode. A subagent's session
- * inherits the thread's.
+ * The last matching rule wins: every thread's T3 server is denied, then this thread's own is
+ * opened again. Session approvals must follow its `ask`. A subagent inherits the thread's rules.
  */
 const mcpRules = (
+  policy: RulesPolicy,
+  t3Grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userMcpServers: ReadonlyArray<string>,
   staleUserMcpServers: ReadonlyArray<string>,
@@ -476,7 +478,15 @@ const mcpRules = (
     ? []
     : [
         { action: "t3-code-*", resource: "*", effect: "deny" as const },
-        { action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const },
+        ...(policy.runtimeMode === "full-access" && policy.interactionMode !== "plan"
+          ? [rule(`${mcpServerName}_*`, "allow")]
+          : [
+              rule(`${mcpServerName}_*`, "ask"),
+              ...McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS.map((tool) =>
+                rule(`${mcpServerName}_${tool}`, "allow"),
+              ),
+              ...t3Grants,
+            ]),
       ]),
   // Registrations are shared per directory, so another thread's user servers
   // are denied even when this thread has none of its own.
@@ -511,6 +521,7 @@ const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
+  t3Grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userTools: UserToolRules,
 ): ReadonlyArray<Rule> => [
@@ -534,7 +545,7 @@ const sessionRules = (
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
-  ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
+  ...mcpRules(policy, t3Grants, mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
   ...(userTools.denyNativeBrowser ? [rule("browser", "deny")] : []),
   ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
   // Skills the user switched off follow every allow, including saved grants.
@@ -1177,6 +1188,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       rules: undefined,
       policy: input.runtimePolicy,
       grants: [],
+      t3Grants: [],
       calls: new Map(),
       subagent,
       wakes: [],
@@ -5273,7 +5285,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const rulesFor = Effect.fnUntraced(function* (
-      thread: Pick<ThreadState, "directory" | "agent" | "grants">,
+      thread: Pick<ThreadState, "directory" | "agent" | "grants" | "t3Grants">,
       policy: RulesPolicy,
       appThreadId: string | null,
       registered: ReadonlyArray<{ readonly name: string }> = [],
@@ -5298,6 +5310,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         policy,
         paths,
         policy.runtimeMode === "full-access" ? [] : thread.grants,
+        thread.t3Grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
           // An external server may be that desktop app, so its browser stays.
@@ -6456,7 +6469,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
           const permissions = yield* rulesFor(
-            { directory, agent: "build", grants: [] },
+            { directory, agent: "build", grants: [], t3Grants: [] },
             policy,
             threadInput.threadId,
           );
@@ -7186,13 +7199,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             (decision === "acceptForSession" || decision === "acceptAlways")
           ) {
             const state = asker;
+            const grants = native.action.startsWith("t3-code-") ? state.t3Grants : state.grants;
             for (const resource of native.save) {
               if (
-                !state.grants.some(
+                !grants.some(
                   (grant) => grant.action === native.action && grant.resource === resource,
                 )
               ) {
-                state.grants.push({ action: native.action, resource, effect: "allow" });
+                grants.push({ action: native.action, resource, effect: "allow" });
               }
             }
             yield* writeRules(state, rootOf(state).policy).pipe(Effect.ignore({ log: true }));

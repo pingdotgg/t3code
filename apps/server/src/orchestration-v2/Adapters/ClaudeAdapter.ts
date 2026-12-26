@@ -3340,44 +3340,31 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
     );
 });
 
-export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
-
-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
-export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
-  "mcp__t3-code__orchestrator_capabilities",
-  "mcp__t3-code__list_scheduled_tasks",
-  "mcp__t3-code__t3_background_wait",
-  "mcp__t3-code__t3_thread_list",
-  "mcp__t3-code__t3_thread_wait",
-  "mcp__t3-code__t3_worktree_status",
-  "mcp__t3-code__t3_worktree_list",
-  "mcp__t3-code__t3_project_list",
-  "mcp__t3-code__t3_project_read",
-  "mcp__t3-code__t3_thread_search",
-  "mcp__t3-code__t3_preview_list",
-  "mcp__t3-code__t3_environment_read",
-  "mcp__t3-code__t3_environment_links",
-  "mcp__t3-code__t3_mcp_servers_read",
-  "mcp__t3-code__t3_theme_read",
-  "mcp__t3-code__t3_widget_list",
-  "mcp__t3-code__html_preview",
-  "mcp__t3-code__html_render",
-  "mcp__t3-code__send_to_user",
-  "mcp__t3-code__t3_submit_output",
-];
-
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.
 const CLAUDE_T3_MCP_SERVER = "t3-code";
+
+export const CLAUDE_T3_MCP_TOOL_WILDCARD = `mcp__${CLAUDE_T3_MCP_SERVER}__*`;
+
+const claudeT3McpTools = (tools: ReadonlyArray<string>): ReadonlyArray<string> =>
+  tools.map((tool) => `mcp__${CLAUDE_T3_MCP_SERVER}__${tool}`);
+
+export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS = claudeT3McpTools(
+  McpProviderSession.T3_MCP_READ_ONLY_TOOLS,
+);
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
-// allowedTools pre-approves calls; tools controls availability. Pre-approve T3 tools for headless modes,
-// limited to annotated read-only tools in read-only sandboxes.
+// allowedTools pre-approves calls; tools controls availability. Below Full access, T3 tools that
+// act outside the thread are left out, so Claude's permission mode decides about them.
 
 export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly readOnlySandbox: boolean;
+  /** Whether Claude really runs without prompts; its own settings can rule that out. */
+  readonly fullAccess?: boolean;
+  /** Whether the thread's own mode makes the server refuse `writesEnvironment` tools. */
+  readonly serverRefusesEnvironmentWrites?: boolean;
   readonly allowedTools?: ReadonlyArray<string>;
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
@@ -3391,7 +3378,13 @@ export function claudeMcpQueryOverrides(input: {
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
-    : [CLAUDE_T3_MCP_TOOL_WILDCARD];
+    : input.fullAccess === true
+      ? [CLAUDE_T3_MCP_TOOL_WILDCARD]
+      : claudeT3McpTools(
+          input.serverRefusesEnvironmentWrites === true
+            ? McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS
+            : McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS,
+        );
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.
   return {
@@ -16783,6 +16776,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             mcpSession,
             readOnlySandbox:
               sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
+            fullAccess: queryPolicy.permissionMode === "bypassPermissions",
+            serverRefusesEnvironmentWrites:
+              turnInput.runtimePolicy.runtimeMode !== "full-access" ||
+              turnInput.runtimePolicy.interactionMode === "plan",
             ...(queryPolicy.allowedTools === undefined
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
