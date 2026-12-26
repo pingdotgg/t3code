@@ -85,6 +85,37 @@ jobs:
           git sparse-checkout set --no-cone --stdin <<< "$SPARSE_PATTERNS"
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
+      - name: Require co-authors in the last paragraph
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          COMMITS: ${{ github.event.pull_request.commits }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          find_misplaced_coauthors() {
+            git log -z --first-parent --no-merges --format='%h %n%B' "$@" |
+              { grep -ziP '(?s)\nco-authored-by:.*\n\s*\n\s*\S' || test "$?" = 1; } |
+              cut -zd ' ' -f1 | tr '\0' ' '
+          }
+
+          # Use Git to preserve the shared GitHub API quota. One extra level keeps merge parents visible.
+          git fetch --quiet --no-tags --filter=tree:0 --depth="$((COMMITS + 1))" origin "$HEAD_SHA"
+          commits="$(find_misplaced_coauthors -n "$COMMITS" "$HEAD_SHA")"
+          test -n "$commits" || exit 0
+
+          # The PR count includes side branches, so a first-parent walk can reach base commits after a merge.
+          merge="$(git rev-list --first-parent --merges -1 "$HEAD_SHA")"
+          if test -n "$merge"; then
+            git fetch --quiet --no-tags --filter=tree:0 --unshallow origin "$BASE_SHA" "$HEAD_SHA"
+            commits="$(find_misplaced_coauthors "$BASE_SHA..$HEAD_SHA")"
+          fi
+
+          if test -n "$commits"; then
+            echo "::error::GitHub will ignore co-authors in ${commits% }. Put all Co-authored-by lines together in the last paragraph of each commit message."
+            exit 1
+          fi
+
       - name: Reject repository-owned PR assets
         run: |
           files="$(git ls-files .github/pr-assets)"
