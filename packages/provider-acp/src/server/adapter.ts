@@ -575,6 +575,8 @@ export interface AcpAdapterFlavor {
   readonly modelOptionArrivesLate?: boolean;
   /** Reopen a session with `session/resume` when the agent offers both it and `session/load`. */
   readonly preferResumeSession?: boolean;
+  /** Compare a stopped turn's request with the history `session/load` replays. */
+  readonly findsDroppedPrompts?: boolean;
   /** How long an idle session stays open before T3 releases the agent process. */
   readonly idleTimeoutMs?: number;
   /**
@@ -3138,6 +3140,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const activeSessionId = yield* Ref.make<string | null>(null);
         // Tracks a session reopened via `session/resume` until its first non-continuation prompt.
         const resumedSessionAwaitingFirstPrompt = yield* Ref.make<string | null>(null);
+        // The session `session/load` replayed, until its next turn.
+        let replayedSessionId: string | null = null;
         // Reported through hasPendingBackgroundWorkForThread so the run keeps ingesting their replies.
         const trailingTranscriptDrains = new Set<ActiveAcpSubagent>();
         // Outliving subagents (e.g. swarm workers) that parked at idle and may wake in a later turn.
@@ -10387,6 +10391,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? started.sessionId
             : null,
         );
+        if (
+          started.sessionId === input.initialNativeThreadId &&
+          (yield* Ref.get(resumedSessionAwaitingFirstPrompt)) === null
+        ) {
+          replayedSessionId = started.sessionId;
+        }
         yield* Ref.set(loadingSessionId, null);
         yield* setActiveSessionSetup(started);
         rememberTerminalEnvironment(
@@ -10442,6 +10452,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               resumedSessionAwaitingFirstPrompt,
               usedResume ? activatedSession.sessionId : null,
             );
+            replayedSessionId = usedResume ? null : activatedSession.sessionId;
             return activatedSession;
           }).pipe(
             Effect.onError(() => Ref.set(loadingSessionId, null)),
@@ -12748,6 +12759,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             const startedAt = yield* DateTime.now;
             const nativeTurnId = `${requestedSessionId}:turn:${turnInput.providerTurnOrdinal}`;
+            replayedSessionId = null;
             const providerTurnId = deriveProviderTurnId(nativeTurnId);
             const completed = yield* Deferred.make<void, never>();
             const promptWireSettled = yield* Deferred.make<void, never>();
@@ -13749,6 +13761,42 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
               ),
           ),
+          ...(flavor.findsDroppedPrompts === true
+            ? {
+                nativeTurnKept: Effect.fn("AcpAdapter.nativeTurnKept")(function* (turn: {
+                  readonly providerThread: OrchestrationV2ProviderThread;
+                  readonly nativeTurnId: string;
+                  readonly requestTexts?: ReadonlyArray<string>;
+                }) {
+                  const squash = (text: string) => text.replace(/\s+/gu, " ").trim();
+                  const sent = (turn.requestTexts ?? []).map(squash);
+                  const request = sent.pop()?.slice(0, 200) ?? "";
+                  const nativeId = turn.providerThread.nativeThreadRef?.nativeId;
+                  if (
+                    nativeId !== replayedSessionId ||
+                    nativeId !== (yield* Ref.get(activeSessionId)) ||
+                    request === "" ||
+                    // Agents replay a command as the prompt it stands for.
+                    request.startsWith("/")
+                  )
+                    return true;
+                  yield* runtime.drainEvents;
+                  const { messages, uncutUserText } = yield* Ref.get(snapshot);
+                  const replayed = [...messages].flatMap(([key, message]) =>
+                    message.role === "user"
+                      ? [squash(unwrapLoadedUserText(message.text, uncutUserText.get(key)))]
+                      : [],
+                  );
+                  // An agent that replays nothing despite earlier requests may not replay at all.
+                  if (messages.size === 0) return sent.length > 0;
+                  // Otherwise only a replay that ends at an earlier request proves this one is missing.
+                  const last = replayed.at(-1);
+                  return (
+                    !last || !sent.includes(last) || replayed.some((text) => text.includes(request))
+                  );
+                }),
+              }
+            : {}),
           startTurn,
           ...(compactsContext
             ? {

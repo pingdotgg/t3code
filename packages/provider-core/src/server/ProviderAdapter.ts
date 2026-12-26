@@ -986,6 +986,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly nativeTurnKept?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTurnId: string;
+    /** What this provider thread was sent, less what it dropped, ending with this turn's request; empty after a Stop. */
+    readonly requestTexts?: ReadonlyArray<string>;
   }) => Effect.Effect<boolean, ProviderAdapterError>;
   /** Excludes turn-scoped options from native thread load matching. */
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;

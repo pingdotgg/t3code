@@ -131,6 +131,7 @@ import {
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
+import { restartStopRequested } from "./RestartContinuation.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -1908,16 +1909,42 @@ export const layer: Layer.Layer<
       // A cut turn the provider did not keep may itself have carried an earlier stopped request,
       // which is lost with it, so keep asking back to a turn the provider kept.
       const droppedCutTurns: Array<NonNullable<typeof cutTurn>> = [];
+      const requestKept = Effect.fnUntraced(function* (cut: NonNullable<typeof cutTurn>) {
+        if (session.nativeTurnKept === undefined) return true;
+        const stopped = yield* restartStopRequested(
+          projectionStore.getThreadRecords,
+          projection.thread,
+          cut.run,
+        ).pipe(Effect.orElseSucceed(() => true));
+        const messageIds = projection.runs.flatMap((sent) =>
+          !stopped &&
+          sent.ordinal <= cut.run.ordinal &&
+          sent.providerThreadId === providerThread.id &&
+          deliveredRunIds().has(sent.id)
+            ? [sent.userMessageId]
+            : [],
+        );
+        const messages = yield* projectionStore
+          .getMessagesById(threadId, messageIds)
+          .pipe(Effect.orElseSucceed(() => new Map<MessageId, typeof message>()));
+        // As when the turn ends: an unknown answer resends the request rather than losing it.
+        return yield* session
+          .nativeTurnKept({
+            providerThread,
+            nativeTurnId: cut.nativeTurnId,
+            requestTexts: messageIds.map((id) => {
+              const sent = messages.get(id);
+              return projectComposerContextForProvider({
+                text: sent?.text ?? "",
+                records: sent?.context?.records ?? [],
+              });
+            }),
+          })
+          .pipe(Effect.orElseSucceed(() => false));
+      });
       for (
         let candidate = cutTurn;
-        candidate !== undefined &&
-        session.nativeTurnKept !== undefined &&
-        !(yield* (
-          session
-            .nativeTurnKept({ providerThread, nativeTurnId: candidate.nativeTurnId })
-            // As when the turn ends: an unknown answer resends the request rather than losing it.
-            .pipe(Effect.orElseSucceed(() => false))
-        ));
+        candidate !== undefined && !(yield* requestKept(candidate));
         candidate = unsettledStoppedProviderTurn(
           { runs: projection.runs, providerTurns },
           candidate.run,
