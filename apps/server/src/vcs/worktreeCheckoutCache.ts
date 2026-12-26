@@ -115,6 +115,15 @@ class WorktreeCheckoutCacheError extends Schema.TaggedError<WorktreeCheckoutCach
   }
 }
 
+class WorktreeVacateError extends Schema.TaggedError<WorktreeVacateError>()("WorktreeVacateError", {
+  worktreePath: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "Could not remove the empty worktree directory.";
+  }
+}
+
 interface CacheEntry {
   readonly directory: string;
   readonly tree: string;
@@ -679,29 +688,31 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const index = path.join(yield* gitDirOf(worktreePath), "index");
     const gitFile = path.join(worktreePath, ".git");
     const stagedGitFile = path.join(staged.files, ".git");
-    // Windows cannot rename over an existing directory. Only remove the now-empty
-    // registration folder, and put its .git file back if the swap fails.
-    const vacate = windows
+    // Git can unregister a missing worktree, but refuses an existing folder without
+    // its .git file. Restore the file only if the original directory is still there.
+    const restoreGitFile = () =>
+      fileSystem
+        .rename(stagedGitFile, gitFile)
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("could not restore the worktree .git file", { worktreePath, cause }),
+          ),
+        );
+    const move = renameDirectory(staged.files, worktreePath);
+    // Windows cannot rename over an existing directory, even an empty one.
+    const replace = windows
       ? Effect.tryPromise({
           try: () => NodeFSP.rmdir(worktreePath),
-          catch: (cause) =>
-            new WorktreeCheckoutCacheError({ detail: `could not vacate the worktree: ${cause}` }),
-        })
-      : Effect.void;
-    yield* fileSystem.rename(gitFile, stagedGitFile).pipe(
-      Effect.andThen(
-        vacate.pipe(
-          Effect.andThen(renameDirectory(staged.files, worktreePath)),
-          Effect.onError(() =>
-            fileSystem
-              .makeDirectory(worktreePath, { recursive: true })
-              .pipe(Effect.andThen(fileSystem.rename(stagedGitFile, gitFile)), Effect.ignore),
-          ),
-        ),
-      ),
-      Effect.andThen(writeIndex(index, staged.index)),
-      Effect.uninterruptible,
-    );
+          catch: (cause) => new WorktreeVacateError({ worktreePath, cause }),
+        }).pipe(Effect.onError(restoreGitFile), Effect.andThen(move))
+      : move.pipe(Effect.onError(restoreGitFile));
+    yield* fileSystem
+      .rename(gitFile, stagedGitFile)
+      .pipe(
+        Effect.andThen(replace),
+        Effect.andThen(writeIndex(index, staged.index)),
+        Effect.uninterruptible,
+      );
   });
 
   /**

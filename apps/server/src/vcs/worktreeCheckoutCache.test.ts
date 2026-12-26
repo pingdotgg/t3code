@@ -337,19 +337,21 @@ describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () =>
           ...fs,
           rename: (from, to) =>
             Effect.suspend(() => {
-              if (NodePath.basename(from) === "files") {
-                const target = NodePath.basename(to);
-                if (target === "locked") denied++;
-                if (target === "locked" || (target === "retry" && busy++ === 0)) {
-                  return Effect.fail(
-                    PlatformError.systemError({
-                      _tag: target === "locked" ? "PermissionDenied" : "Busy",
-                      module: "FileSystem",
-                      method: "rename",
-                      pathOrDescriptor: from,
-                    }),
-                  );
-                }
+              // A persistent lock also blocks moving .git back into a recreated folder.
+              const target = NodePath.basename(to);
+              const locked =
+                target === "locked" ||
+                (target === ".git" && NodePath.basename(NodePath.dirname(to)) === "locked");
+              if (locked) denied++;
+              if (locked || (target === "retry" && busy++ === 0)) {
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: locked ? "PermissionDenied" : "Busy",
+                    module: "FileSystem",
+                    method: "rename",
+                    pathOrDescriptor: from,
+                  }),
+                );
               }
               return fs.rename(from, to);
             }),

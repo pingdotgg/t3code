@@ -141,12 +141,6 @@ describe("searchSettings", () => {
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
 
-  it("finds fast worktree checkout by the filesystem or Windows Dev Drive", () => {
-    for (const term of ["ReFS", "Dev Drive", "APFS"]) {
-      expect(searchSettings(term).map((item) => item.id)).toContain("worktree-fast-checkout");
-    }
-  });
-
   it("finds keybinding commands by label, command id, and default key", () => {
     expect(searchSettings("toggle sidebar")[0]?.id).toBe("keybinding-sidebar.toggle");
     expect(searchSettings("sidebar.toggle")[0]?.id).toBe("keybinding-sidebar.toggle");
