@@ -771,8 +771,8 @@ interface FileRevealState {
   restoreFrameId: number | null;
   /** False while the render shows only part of a file that is still downloading. */
   complete: boolean;
-  /** A saved offset the partial file could not reach, kept until the reader scrolls. */
-  heldRestore: { top: number; clampedTop: number; release: () => void } | null;
+  /** A saved offset the partial file could not reach, and where the view was left instead. */
+  heldRestore: { top: number; clampedTop: number } | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
@@ -820,7 +820,7 @@ function useFileLineReveal(
         cancelAnimationFrame(state.restoreFrameId);
         state.restoreFrameId = null;
       }
-      state.heldRestore?.release();
+      state.heldRestore = null;
     };
 
     const restoreScroll = (scroller: HTMLElement, top: number, from: number, attempt: number) => {
@@ -834,19 +834,8 @@ function useFileLineReveal(
           return;
         }
         scroller.scrollTop = top;
-        if (fits || state.complete) return;
         // The download has not reached the offset, so it was clamped; later text can reach it.
-        const clampedTop = scroller.scrollTop;
-        const release = () => {
-          scroller.removeEventListener("scroll", onScroll);
-          if (state.heldRestore === held) state.heldRestore = null;
-        };
-        const onScroll = () => {
-          if (scroller.scrollTop !== clampedTop) release();
-        };
-        const held = { top, clampedTop, release };
-        scroller.addEventListener("scroll", onScroll, { passive: true });
-        state.heldRestore = held;
+        if (!fits && !state.complete) state.heldRestore = { top, clampedTop: scroller.scrollTop };
       });
     };
 
@@ -897,16 +886,16 @@ function useFileLineReveal(
         restoreScroll(scrollContainer, savedScrollTop, 0, 0);
       }
     } else if (scrollContainer && state.heldRestore && state.restoreFrameId === null) {
-      const { top, clampedTop, release } = state.heldRestore;
-      if (scrollContainer.scrollTop !== clampedTop) {
-        release();
-      } else if (state.complete) {
-        // The whole file is here but may not be sized yet.
-        release();
-        restoreScroll(scrollContainer, top, clampedTop, 0);
-      } else if (scrollContainer.scrollHeight - scrollContainer.clientHeight >= top) {
-        release();
+      const { top, clampedTop } = state.heldRestore;
+      const fits = scrollContainer.scrollHeight - scrollContainer.clientHeight >= top;
+      // A view that is no longer where the restore left it belongs to the reader.
+      const moved = scrollContainer.scrollTop !== clampedTop;
+      if (moved || fits || state.complete) state.heldRestore = null;
+      if (!moved && fits) {
         scrollContainer.scrollTop = top;
+      } else if (!moved && state.complete) {
+        // The whole file is here but may not be sized yet.
+        restoreScroll(scrollContainer, top, clampedTop, 0);
       }
     }
 
