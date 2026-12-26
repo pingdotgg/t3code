@@ -1124,6 +1124,7 @@
   "08a29ac62ed7b44d": "Unpin",
   "912fa18b4e5bb780": "Unsettle",
   "1fd83569bffef27c": "Unsnooze",
+  "a92b135796dc1fd3": "Newer messages were sent in this thread before this one could be delivered. Send it again if it still applies.",
   "0311ad49db915a1c": "Repositories",
   "ffb70d35dc17a8fa": "Choose repositories",
   "3b547051bce84063": "No repositories",

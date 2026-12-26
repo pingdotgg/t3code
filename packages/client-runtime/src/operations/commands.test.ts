@@ -26,6 +26,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -784,6 +785,55 @@ describe("V2 environment commands", () => {
       expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "EnvironmentRpcUnavailableError" });
       expect(left).toEqual(["held"]);
       expect(commands.map((command) => command.commandId)).toEqual(["held"]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("gives back a held message when another client wrote in the thread meanwhile", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const left: string[] = [];
+      const writtenMeanwhile = {
+        id: MessageId.make("from-desktop"),
+        role: "user",
+        text: "do this instead",
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: DateTime.makeUnsafe(5_000),
+      } as unknown as OrchestrationV2ThreadProjection["messages"][number];
+      const supervisor = yield* makeSupervisor({
+        commands,
+        projects: [],
+        projection: { ...v2Projection, messages: [writtenMeanwhile] },
+      });
+      const nextSession = yield* SubscriptionRef.get(supervisor.session);
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const held = yield* startThreadTurn({
+        commandId: CommandId.make("held"),
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("held"),
+          role: "user",
+          text: "hello",
+          attachments: [],
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        waitForSession: true,
+        onSent: () => left.push("held"),
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.exit,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("10 seconds");
+      yield* SubscriptionRef.set(supervisor.session, nextSession);
+      const exit = yield* Fiber.join(held);
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toMatchObject({
+        message: expect.stringContaining("Newer messages were sent in this thread"),
+      });
+      expect(left).toEqual([]);
+      expect(commands).toEqual([]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 

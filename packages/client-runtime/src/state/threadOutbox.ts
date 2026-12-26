@@ -11,6 +11,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
+import { msg } from "gt-i18n";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
@@ -60,12 +61,17 @@ export interface QueuedThreadMessagePlace {
   readonly behind?: { readonly messageId: MessageId; readonly atMs: number };
 }
 
-export type ThreadOutboxStaleness = "current" | "moved-on" | "ask";
+/** Shown with a message that goes back to its sender because its thread moved on meanwhile. */
+export const threadMovedOnMessage = msg(
+  "Newer messages were sent in this thread before this one could be delivered. Send it again if it still applies.",
+);
+
+export type ThreadOutboxStaleness = "current" | "ask";
 
 /**
- * Whether someone wrote in the thread after a queued message, as far as its shell row can tell.
- * "ask" when only the thread's messages can: the row is not synchronized, or it may show the
- * message this client delivered ahead of the queued one.
+ * Whether a thread's shell row rules out a user message newer than a queued one. The row names
+ * no author, so a newer time is "ask": it may be the queued message itself, accepted with its
+ * reply lost, and only the thread's messages can tell.
  */
 export function resolveThreadOutboxStaleness(
   input: QueuedThreadMessagePlace & {
@@ -76,11 +82,13 @@ export function resolveThreadOutboxStaleness(
   if (!input.rowCurrent) return "ask";
   const latestMs = Date.parse(input.latestUserAuthoredMessageAt ?? "");
   if (!(latestMs > input.writtenAtMs)) return "current";
-  if (input.behind === undefined) return "moved-on";
-  return latestMs > input.behind.atMs ? "ask" : "current";
+  return input.behind !== undefined && latestMs <= input.behind.atMs ? "current" : "ask";
 }
 
-/** The same question answered from the thread's messages, which name their authors. */
+/**
+ * Whether someone else wrote in the thread after a queued message, from the thread's messages.
+ * A message the host already holds is not stale: its resend replays the stored receipt.
+ */
 export function threadMessagesMovedOn(
   messages: ReadonlyArray<
     Pick<
@@ -97,6 +105,7 @@ export function threadMessagesMovedOn(
   >,
   place: QueuedThreadMessagePlace,
 ): boolean {
+  if (messages.some((message) => message.id === place.messageId)) return false;
   const behindId = place.behind?.messageId;
   const behindMessage = messages.find((message) => message.id === behindId);
   const sinceMs = Math.max(
@@ -111,7 +120,6 @@ export function threadMessagesMovedOn(
       message.createdBy === "user" &&
       message.scheduledTaskId === undefined &&
       idleCompactionOf(message) === undefined &&
-      message.id !== place.messageId &&
       message.id !== behindId &&
       DateTime.toEpochMillis(message.createdAt) > sinceMs,
   );

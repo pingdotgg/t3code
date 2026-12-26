@@ -1,6 +1,12 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
-import { threadMessagesMovedOn, type QueuedThreadMessagePlace } from "../state/threadOutbox.ts";
+import {
+  threadMessagesMovedOn,
+  threadMovedOnMessage,
+  type QueuedThreadMessagePlace,
+} from "../state/threadOutbox.ts";
+import { toServerClock } from "../clock.ts";
+import * as Clock from "effect/Clock";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import {
@@ -405,11 +411,14 @@ const nextSession = (
     (supervisor.closed ?? Effect.never).pipe(Effect.as(Option.none())),
   ]);
 
+/** Whether the send had to wait: meanwhile its sender saw nothing of the thread. */
 const awaitSession = Effect.fn("EnvironmentCommands.awaitSession")(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  if (Option.isNone(yield* SubscriptionRef.get(supervisor.session)))
+  const waited = Option.isNone(yield* SubscriptionRef.get(supervisor.session));
+  if (waited)
     yield* nextSession(supervisor, Option.none()).pipe(Effect.timeoutOption(UNSENT_MESSAGE_WAIT));
-  return yield* currentSession();
+  yield* currentSession();
+  return waited;
 });
 
 const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(function* <
@@ -903,7 +912,27 @@ const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
 export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
   input: StartThreadTurnInput,
 ) {
-  if (input.waitForSession) yield* awaitSession();
+  if (input.waitForSession) {
+    const heldAtMs = yield* Clock.currentTimeMillis;
+    if ((yield* awaitSession()) && input.bootstrap?.createThread === undefined) {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const { environmentId } = supervisor.target;
+      // A host that cannot answer still decides the send itself.
+      const movedOn = yield* threadMovedOnSince({
+        threadId: input.threadId,
+        place: {
+          messageId: input.message.messageId,
+          writtenAtMs: toServerClock(environmentId, heldAtMs),
+        },
+      }).pipe(Effect.orElseSucceed(() => false));
+      if (movedOn) {
+        return yield* new EnvironmentRpcUnavailableError({
+          environmentId,
+          ...translatableMessage(threadMovedOnMessage),
+        });
+      }
+    }
+  }
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
     input.threadId,

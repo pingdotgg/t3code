@@ -26,10 +26,11 @@ describe("resolveThreadOutboxStaleness", () => {
   it("decides from a synchronized row", () => {
     expect(resolveThreadOutboxStaleness({ ...queued, ...row(null) })).toBe("current");
     expect(resolveThreadOutboxStaleness({ ...queued, ...row("09:59:59") })).toBe("current");
-    expect(resolveThreadOutboxStaleness({ ...queued, ...row("10:00:01") })).toBe("moved-on");
   });
 
   it("asks when the row cannot tell", () => {
+    // The newer time may be the queued message itself, accepted with its reply lost.
+    expect(resolveThreadOutboxStaleness({ ...queued, ...row("10:00:01") })).toBe("ask");
     expect(resolveThreadOutboxStaleness({ ...queued, ...row("09:00:00"), rowCurrent: false })).toBe(
       "ask",
     );
@@ -39,8 +40,13 @@ describe("resolveThreadOutboxStaleness", () => {
 });
 
 describe("threadMessagesMovedOn", () => {
+  it("leaves a message the host already holds to its receipt", () => {
+    const accepted = [authored("queued", "10:00:01"), authored("other", "12:00:00")];
+    expect(threadMessagesMovedOn(accepted, queued)).toBe(false);
+  });
+
   it("counts only another author's later message", () => {
-    const own = [authored("first", "11:00:09"), authored("queued", "11:00:10")];
+    const own = [authored("first", "11:00:09")];
     expect(threadMessagesMovedOn(own, { ...queued, behind })).toBe(false);
     expect(threadMessagesMovedOn([authored("wake", "12:00:00", "agent")], queued)).toBe(false);
     expect(threadMessagesMovedOn([authored("earlier", "09:00:00")], queued)).toBe(false);

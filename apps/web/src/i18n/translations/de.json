@@ -1162,6 +1162,7 @@
   "08a29ac62ed7b44d": "Loslösen",
   "912fa18b4e5bb780": "Erledigt aufheben",
   "1fd83569bffef27c": "Zurückstellen aufheben",
+  "a92b135796dc1fd3": "In diesem Thread wurden neuere Nachrichten gesendet, bevor diese zugestellt werden konnte. Sende sie erneut, wenn sie noch zutrifft.",
   "0311ad49db915a1c": "Repositorys",
   "ffb70d35dc17a8fa": "Repositorys auswählen",
   "3b547051bce84063": "Keine Repositorys",

@@ -7,7 +7,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import {
+  threadMessagesMovedOn,
+  type QueuedThreadMessagePlace,
+} from "@t3tools/client-runtime/state/thread-outbox";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
@@ -25,6 +30,8 @@ const state = vi.hoisted(() => ({
   } | null,
   start: vi.fn(),
   movedOn: vi.fn(),
+  // The thread's messages as the host holds them; null derives them from the shell row.
+  hostMessages: null as ReadonlyArray<{ id: string; at: string }> | null,
   metadata: vi.fn(),
   runtime: vi.fn(),
   interaction: vi.fn(),
@@ -285,7 +292,34 @@ beforeEach(() => {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
   state.start.mockResolvedValue(AsyncResult.success({}));
-  state.movedOn.mockReset().mockResolvedValue(AsyncResult.success(false));
+  state.hostMessages = null;
+  state.movedOn
+    .mockReset()
+    .mockImplementation(async ({ input }: { input: { place: QueuedThreadMessagePlace } }) => {
+      const [row] = appAtomRegistry.get(state.threadShells) as ReadonlyArray<{
+        latestUserAuthoredMessageAt?: string;
+      }>;
+      const held =
+        state.hostMessages ??
+        (row?.latestUserAuthoredMessageAt
+          ? [{ id: "other-client", at: row.latestUserAuthoredMessageAt }]
+          : []);
+      return AsyncResult.success(
+        threadMessagesMovedOn(
+          held.map(({ id, at }) => ({
+            id: MessageId.make(id),
+            role: "user" as const,
+            text: "",
+            createdBy: "user" as const,
+            creationSource: "web" as const,
+            scheduledTaskId: undefined,
+            idleCompaction: undefined,
+            createdAt: DateTime.makeUnsafe(at),
+          })),
+          input.place,
+        ),
+      );
+    });
   state.prepare.mockReset().mockImplementation(({ attachments }) =>
     Effect.succeed({
       status: "ready",
@@ -687,6 +721,24 @@ describe("queued delivery timing", () => {
     expect(state.start).not.toHaveBeenCalled();
     expect(remaining()).toEqual([]);
     expect(state.draftText).toContain("Keep this queued");
+  });
+
+  it("resends a message the host already accepted, though another client wrote after it", async () => {
+    setOperateGrant("secondary", true);
+    const newerMessageAt = "2026-09-05T02:00:00.000Z";
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestUserAuthoredMessageAt: newerMessageAt },
+    ]);
+    state.hostMessages = [
+      { id: "message", at: "2026-09-05T00:00:01.000Z" },
+      { id: "other-client", at: newerMessageAt },
+    ];
+    await state.manager.enqueue(message());
+    await runDrain();
+    expect(state.movedOn).toHaveBeenCalledOnce();
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toBe("Keep this draft separate");
   });
 
   it("sends the next queued message after delivering the one ahead of it", async () => {

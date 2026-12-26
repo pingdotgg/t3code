@@ -5,6 +5,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   resolveThreadOutboxStaleness,
+  threadMovedOnMessage,
   type QueuedThreadMessagePlace,
 } from "@t3tools/client-runtime/state/thread-outbox";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
@@ -912,6 +913,7 @@ export function createThreadOutboxDelivery(): {
   /** Whether someone else wrote in the thread after this message was; it then goes back unsent. */
   const threadMovedOn = Effect.fn("ThreadOutbox.threadMovedOn")(function* (
     queuedMessage: QueuedThreadMessage,
+    thread: EnvironmentThreadShell,
   ) {
     const { environmentId, threadId, messageId, deliveredBehind } = queuedMessage;
     const place: QueuedThreadMessagePlace = {
@@ -931,12 +933,9 @@ export function createThreadOutboxDelivery(): {
       rowCurrent:
         appAtomRegistry.get(threadOutboxShellStatusesAtom).get(environmentId) === "live" &&
         !failedMessageIds.has(messageId),
-      latestUserAuthoredMessageAt: findThread(
-        appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-        queuedMessage,
-      )?.latestUserAuthoredMessageAt,
+      latestUserAuthoredMessageAt: thread.latestUserAuthoredMessageAt,
     });
-    if (staleness !== "ask") return staleness === "moved-on";
+    if (staleness === "current") return false;
     const answer = yield* deliveryCommand(threadEnvironment.movedOnSince, {
       environmentId,
       input: { threadId, place },
@@ -997,16 +996,9 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
-    if (yield* threadMovedOn(queuedMessage)) {
+    if (yield* threadMovedOn(queuedMessage, thread)) {
       if (!hasAccess()) return;
-      return yield* restoreQueuedMessage(
-        queuedMessage,
-        initialMessages(
-          msg(
-            "Newer messages were sent in this thread before this one could be delivered. Send it again if it still applies.",
-          ),
-        ),
-      );
+      return yield* restoreQueuedMessage(queuedMessage, initialMessages(threadMovedOnMessage));
     }
     const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
     if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
