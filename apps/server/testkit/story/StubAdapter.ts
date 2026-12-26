@@ -248,10 +248,10 @@ export const make = (input: {
             messageId: turn.message.messageId,
             text: turn.message.text,
             attachments: turn.message.attachments.map((attachment) => attachment.name),
-            typedByUser: turn.message.typedByUser === true,
-            inlineContext: turn.inlineContextLength !== undefined,
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
+            typedByUser: turn.message.typedByUser === true,
+            inlineContext: turn.inlineContextLength !== undefined,
             providerThreadId: turn.providerThread.id,
             pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
               (task) => task.taskId,
