@@ -3556,6 +3556,7 @@
   "05ab80fdd16c028c": "Visualização modificada",
   "9970a739c4907e43": [["list", "select", { "other": "Renomear visualização de issues", "pullRequest": "Renomear visualização de PR" }]],
   "3ddb2a7139c59fb9": [["list", "select", { "other": "Salvar visualização de issues", "pullRequest": "Salvar visualização de PR" }]],
+  "73dad4e1f0c806ab": "Limpar visualização",
   "3392a38671707f35": "Salvar visualização atual…",
   "7f83c202ed65ec81": "Atualizar visualização salva",
   "312bd60d71430ff8": "Renomear visualização…",

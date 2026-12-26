@@ -52,7 +52,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
-import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { filterGroup, NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -293,6 +293,7 @@ export function IssuesScreen() {
   const [project, setProject] = useState<IssueProjectFilter | null>(null);
   const [sort, setSort] = useState<IssueListSort>("updated");
   const [query, setQuery] = useState("");
+  const searchField = useSearchField();
   const [pulled, setPulled] = useState(false);
 
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -491,6 +492,22 @@ export function IssuesScreen() {
       resetPages();
     },
   );
+  const applyView = (view: IssueSavedViewScope) => {
+    setState(view.state);
+    setInvolvement(view.involvement);
+    setProject(
+      view.projectId !== undefined && view.projectEnvironmentId !== undefined
+        ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
+        : null,
+    );
+    setSort(view.sort);
+    setFilters({ labels: view.labels, assignee: view.assignee });
+    const viewQuery = view.query.trim();
+    searchField.setText(viewQuery);
+    setQuery(viewQuery);
+    resetPages();
+  };
+
   // apps/mobile's issue filter row: saved views, state, involvement, project, labels, assignee, sort.
   const filtersNode = (
     <ChipRow>
@@ -508,20 +525,17 @@ export function IssuesScreen() {
           projectEnvironmentId: project?.environmentId,
         }}
         suggestedName={involvement === "assigned" ? m(msg("Issues Assigned to Me")) : ""}
-        onApply={(view) => {
-          setState(view.state);
-          setInvolvement(view.involvement);
-          setProject(
-            view.projectId !== undefined && view.projectEnvironmentId !== undefined
-              ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
-              : null,
-          );
-          setSort(view.sort);
-          setFilters({ labels: view.labels, assignee: view.assignee });
-          // The native search field keeps its text; the list follows the view's query.
-          setQuery(view.query.trim());
-          resetPages();
-        }}
+        onClear={() =>
+          applyView({
+            query: "",
+            state: "open",
+            involvement: "all",
+            sort: "updated",
+            labels: [],
+            assignee: null,
+          })
+        }
+        onApply={applyView}
       />
       <FilterMenuChip
         label={label(states, state)}
@@ -658,6 +672,7 @@ export function IssuesScreen() {
           title={forgeTitle}
           railCompose
           search={{
+            field: searchField,
             debounceMs: 300,
             placeholder: m(msg("Search issues")),
             onChange: (text) => {

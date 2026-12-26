@@ -3592,6 +3592,7 @@
   "05ab80fdd16c028c": "Vista modificada",
   "9970a739c4907e43": [["list", "select", { "other": "Cambiar nombre de la vista de issues", "pullRequest": "Cambiar nombre de la vista de PR" }]],
   "3ddb2a7139c59fb9": [["list", "select", { "other": "Guardar vista de issues", "pullRequest": "Guardar vista de PR" }]],
+  "73dad4e1f0c806ab": "Restablecer vista",
   "3392a38671707f35": "Guardar vista actual…",
   "7f83c202ed65ec81": "Actualizar vista guardada",
   "312bd60d71430ff8": "Cambiar nombre de la vista…",

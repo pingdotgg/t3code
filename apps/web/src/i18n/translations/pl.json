@@ -4075,6 +4075,7 @@
   "05ab80fdd16c028c": "Zmodyfikowany widok",
   "9970a739c4907e43": [["list", "select", { "other": "Zmień nazwę widoku zgłoszenia", "pullRequest": "Zmień nazwę widoku PR" }]],
   "3ddb2a7139c59fb9": [["list", "select", { "other": "Zapisz widok zgłoszenia", "pullRequest": "Zapisz widok PR" }]],
+  "73dad4e1f0c806ab": "Wyczyść widok",
   "3392a38671707f35": "Zapisz bieżący widok…",
   "7f83c202ed65ec81": "Zaktualizuj zapisany widok",
   "312bd60d71430ff8": "Zmień nazwę widoku…",

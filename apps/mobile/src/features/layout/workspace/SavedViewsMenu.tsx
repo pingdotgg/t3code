@@ -24,6 +24,7 @@ export function SavedViewsMenu<Scope extends object>({
   list,
   suggestedName,
   scope,
+  onClear,
   matches,
   onApply,
 }: {
@@ -33,6 +34,7 @@ export function SavedViewsMenu<Scope extends object>({
   list: "pullRequest" | "issue";
   suggestedName: string;
   scope: Scope;
+  onClear?: () => void;
   matches: (view: Scope, scope: Scope) => boolean;
   onApply: (view: Scope & SavedViewIdentity) => Promise<void> | void;
 }) {
@@ -45,12 +47,14 @@ export function SavedViewsMenu<Scope extends object>({
   const views: ReadonlyArray<View> = AsyncResult.isSuccess(preferences)
     ? (read(preferences.value) ?? EMPTY_SAVED_VIEWS)
     : EMPTY_SAVED_VIEWS;
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null | false>(null);
   const [busy, setBusy] = useState(false);
   const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
     matches(view, scope),
   );
-  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
+  if (selectedId !== false && (selectedView?.id ?? null) !== selectedId) {
+    setSelectedId(selectedView?.id ?? null);
+  }
 
   // These avoid `finally`, which the React Compiler cannot lower; every path clears `busy`.
   async function applyView(view: View) {
@@ -141,6 +145,7 @@ export function SavedViewsMenu<Scope extends object>({
       title: view.name,
       state: selectedView?.id === view.id && !modified ? ("on" as const) : ("off" as const),
     })),
+    ...(selectedView && onClear ? [{ id: "clear", title: gt`Clear view` }] : []),
     { id: "save", title: gt`Save current view…` },
     ...(selectedView
       ? [
@@ -177,7 +182,10 @@ export function SavedViewsMenu<Scope extends object>({
           void applyView(view);
           return;
         }
-        if (id === "save") editName();
+        if (id === "clear" && selectedView && onClear) {
+          setSelectedId(false);
+          onClear();
+        } else if (id === "save") editName();
         else if (id === "rename" && selectedView) editName(selectedView);
         else if (id === "update" && selectedView)
           void persist((current) =>

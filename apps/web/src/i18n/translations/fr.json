@@ -3618,6 +3618,7 @@
   "05ab80fdd16c028c": "Vue modifiée",
   "9970a739c4907e43": [["list", "select", { "other": "Renommer la vue de tickets", "pullRequest": "Renommer la vue de PR" }]],
   "3ddb2a7139c59fb9": [["list", "select", { "other": "Enregistrer la vue de tickets", "pullRequest": "Enregistrer la vue de PR" }]],
+  "73dad4e1f0c806ab": "Réinitialiser la vue",
   "3392a38671707f35": "Enregistrer la vue actuelle…",
   "7f83c202ed65ec81": "Mettre à jour la vue enregistrée",
   "312bd60d71430ff8": "Renommer la vue…",

@@ -296,6 +296,26 @@ export function IssuesScreen(
   const scrollToTop = () =>
     void listRef.current?.scrollToOffset({ offset: -contentTopInset, animated: false });
 
+  const applyView = (view: IssueSavedViewScope) => {
+    setState(view.state);
+    setInvolvement(view.involvement);
+    setProject(
+      view.projectId !== undefined && view.projectEnvironmentId !== undefined
+        ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
+        : null,
+    );
+    setSort(view.sort);
+    setFilters({ labels: view.labels, assignee: view.assignee });
+    const viewQuery = view.query.trim();
+    workspace.dispatch(
+      viewQuery
+        ? { type: "search", tab: "issues" }
+        : { type: "cancel", tab: "issues", scrollToTop: true },
+    );
+    workspace.dispatch({ type: "query", tab: "issues", query: viewQuery });
+    scrollToTop();
+  };
+
   const customized =
     state !== "open" ||
     involvement !== "all" ||
@@ -472,25 +492,17 @@ export function IssuesScreen(
                   projectId: project?.projectId,
                   projectEnvironmentId: project?.environmentId,
                 }}
-                onApply={(view) => {
-                  setState(view.state);
-                  setInvolvement(view.involvement);
-                  setProject(
-                    view.projectId !== undefined && view.projectEnvironmentId !== undefined
-                      ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
-                      : null,
-                  );
-                  setSort(view.sort);
-                  setFilters({ labels: view.labels, assignee: view.assignee });
-                  const viewQuery = view.query.trim();
-                  workspace.dispatch(
-                    viewQuery
-                      ? { type: "search", tab: "issues" }
-                      : { type: "cancel", tab: "issues", scrollToTop: true },
-                  );
-                  workspace.dispatch({ type: "query", tab: "issues", query: viewQuery });
-                  scrollToTop();
-                }}
+                onClear={() =>
+                  applyView({
+                    query: "",
+                    state: "open",
+                    involvement: "all",
+                    sort: "updated",
+                    labels: [],
+                    assignee: null,
+                  })
+                }
+                onApply={applyView}
               />
               <ListFilterMenu
                 label={messages(STATES[state])}
