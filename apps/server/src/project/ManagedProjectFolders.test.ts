@@ -134,6 +134,8 @@ const layerFirstGitCheckTimesOut = Layer.effect(
 const withScratch = <A, E>(
   body: (input: {
     readonly baseDir: string;
+    /** Outside the data folder, for picked folders. */
+    readonly home: string;
   }) => Effect.Effect<
     A,
     E,
@@ -148,7 +150,8 @@ const withScratch = <A, E>(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-managed-folders-" });
-    return yield* body({ baseDir }).pipe(Effect.provide(layer(baseDir, options)));
+    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-managed-home-" });
+    return yield* body({ baseDir, home }).pipe(Effect.provide(layer(baseDir, options)));
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
@@ -596,21 +599,21 @@ it.effect("starts a named project as a committed repository, and suffixes a take
 
 it.effect("starts a named project in a chosen folder without touching what is already there", () =>
   withScratch(
-    ({ baseDir }) =>
+    ({ home }) =>
       withGitEnv(
         TEST_IDENTITY,
         Effect.gen(function* () {
           const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const parentDirectory = path.join(yield* fileSystem.realPath(baseDir), "code");
+          const parentDirectory = path.join(yield* fileSystem.realPath(home), "code");
           const owned = path.join(parentDirectory, "pinball-stats", "notes.txt");
           yield* fileSystem.makeDirectory(path.dirname(owned), { recursive: true });
           yield* fileSystem.writeFileString(owned, "mine");
 
           const created = yield* folders
             .createNamedProject({ name: "Pinball Stats", parentDirectory: "~/code" })
-            .pipe(Effect.provideService(HostProcess.HomeDirectory, baseDir));
+            .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
           assert.equal(created.workspaceRoot, path.join(parentDirectory, "pinball-stats-2"));
           assert.equal(
             yield* gitOutput(created.workspaceRoot, ["log", "--format=%s"]),
@@ -622,7 +625,7 @@ it.effect("starts a named project in a chosen folder without touching what is al
             .pipe(Effect.exit);
           assert.isTrue(Exit.isFailure(failed));
 
-          for (const invalid of [path.join(baseDir, "missing"), owned, "code"]) {
+          for (const invalid of [path.join(home, "missing"), owned, "code"]) {
             const error = yield* folders
               .createNamedProject({ name: "Nowhere", parentDirectory: invalid })
               .pipe(Effect.flip);
@@ -639,7 +642,7 @@ it.effect("starts a named project in a chosen folder without touching what is al
             assert.equal(error._tag, "NamedProjectParentError");
             assert.equal("cause" in error && error.cause !== undefined, platform === "linux");
           }
-          assert.isFalse(yield* fileSystem.exists(path.join(baseDir, "missing")));
+          assert.isFalse(yield* fileSystem.exists(path.join(home, "missing")));
           assert.isFalse(yield* fileSystem.exists(folders.namedProjectsRoot));
           assert.sameMembers(yield* fileSystem.readDirectory(parentDirectory), [
             "pinball-stats",
@@ -658,27 +661,40 @@ it.effect("starts a named project in a chosen folder without touching what is al
   ),
 );
 
-it.effect("refuses to start a project in T3 Code's own data folder", () =>
-  withScratch(({ baseDir }) =>
-    Effect.gen(function* () {
-      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const link = path.join(baseDir, "link");
-      yield* fileSystem.symlink(baseDir, link);
-      for (const parentDirectory of [baseDir, link]) {
-        const error = yield* folders
-          .createNamedProject({ name: "Workflows", parentDirectory })
-          .pipe(Effect.flip);
-        assert.equal(error._tag, "NamedProjectParentError");
-      }
-      assert.isFalse(yield* fileSystem.exists(path.join(baseDir, "workflows")));
-    }),
+it.effect("starts projects in T3 Code's own data folder only where it keeps projects", () =>
+  withScratch(({ baseDir, home }) =>
+    withGitEnv(
+      TEST_IDENTITY,
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const link = path.join(home, "link");
+        yield* fileSystem.symlink(baseDir, link);
+        const internal = path.join(baseDir, "internal");
+        for (const folder of [internal, folders.namedProjectsRoot]) {
+          yield* fileSystem.makeDirectory(folder);
+        }
+        for (const parentDirectory of [baseDir, link, internal, path.join(link, "internal")]) {
+          const error = yield* folders
+            .createNamedProject({ name: "Secrets", parentDirectory })
+            .pipe(Effect.flip);
+          assert.equal(error._tag, "NamedProjectParentError", parentDirectory);
+        }
+        assert.isFalse(yield* fileSystem.exists(path.join(baseDir, "secrets")));
+        assert.deepEqual(yield* fileSystem.readDirectory(internal), []);
+        const created = yield* folders.createNamedProject({
+          name: "Secrets",
+          parentDirectory: folders.namedProjectsRoot,
+        });
+        assert.equal(path.basename(created.workspaceRoot), "secrets");
+      }),
+    ),
   ),
 );
 
 it.effect("finds a folder's owner however the owner's path reaches it", () =>
-  withScratch(({ baseDir }) =>
+  withScratch(({ home }) =>
     withGitEnv(
       TEST_IDENTITY,
       Effect.gen(function* () {
@@ -686,9 +702,9 @@ it.effect("finds a folder's owner however the owner's path reaches it", () =>
         const projects = yield* ProjectService.ProjectService;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const code = path.join(yield* fileSystem.realPath(baseDir), "code");
+        const code = path.join(yield* fileSystem.realPath(home), "code");
         // On macOS this is already the same folder in other letter case.
-        const alias = path.join(baseDir, "CODE");
+        const alias = path.join(home, "CODE");
         yield* fileSystem.makeDirectory(code);
         yield* fileSystem.symlink(code, folders.namedProjectsRoot);
         if (!(yield* fileSystem.exists(alias))) yield* fileSystem.symlink(code, alias);
@@ -737,14 +753,14 @@ it.effect("leaves whatever takes a new project's place alone", () =>
         return pending;
       });
     yield* withScratch(
-      ({ baseDir }) =>
+      ({ home }) =>
         withGitEnv(
           TEST_IDENTITY,
           Effect.gen(function* () {
             const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
             const projects = yield* ProjectService.ProjectService;
             const fileSystem = yield* FileSystem.FileSystem;
-            const realBaseDir = yield* fileSystem.realPath(baseDir);
+            const realHome = yield* fileSystem.realPath(home);
             for (const [index, [replacement, step, owned]] of (
               [
                 ["file", "claim", false],
@@ -757,9 +773,9 @@ it.effect("leaves whatever takes a new project's place alone", () =>
               ] as const
             ).entries()) {
               const label = `${replacement} after ${step}, owned: ${owned}`;
-              const parentDirectory = path.join(realBaseDir, `parent-${index}`);
+              const parentDirectory = path.join(realHome, `parent-${index}`);
               const app = path.join(parentDirectory, "app");
-              const other = path.join(realBaseDir, `other-${index}`);
+              const other = path.join(realHome, `other-${index}`);
               yield* fileSystem.makeDirectory(parentDirectory);
               yield* fileSystem.makeDirectory(other);
               yield* fileSystem.writeFileString(path.join(other, "app"), "mine");
@@ -831,16 +847,16 @@ it.effect("removes only the folder it made when a creation is cancelled", () =>
   Effect.gen(function* () {
     let entered = yield* Deferred.make<void>();
     yield* withScratch(
-      ({ baseDir }) =>
+      ({ home }) =>
         withGitEnv(
           TEST_IDENTITY,
           Effect.gen(function* () {
             const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
             const fileSystem = yield* FileSystem.FileSystem;
             const path = yield* Path.Path;
-            const code = path.join(baseDir, "code");
-            const other = path.join(baseDir, "other");
-            const link = path.join(baseDir, "link");
+            const code = path.join(home, "code");
+            const other = path.join(home, "other");
+            const link = path.join(home, "link");
             for (const parent of [code, other]) yield* fileSystem.makeDirectory(parent);
             yield* fileSystem.symlink(code, link);
             const cancelAfter = <A, E, R>(change: Effect.Effect<A, E, R>) =>
@@ -903,7 +919,7 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
     let entered = yield* Deferred.make<void>();
     const failOnce = new Set<string>();
     yield* withScratch(
-      ({ baseDir }) =>
+      ({ home }) =>
         withGitEnv(
           TEST_IDENTITY,
           Effect.gen(function* () {
@@ -911,8 +927,8 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
             const projects = yield* ProjectService.ProjectService;
             const fileSystem = yield* FileSystem.FileSystem;
             const path = yield* Path.Path;
-            const code = path.join(yield* fileSystem.realPath(baseDir), "code");
-            const link = path.join(baseDir, "link");
+            const code = path.join(yield* fileSystem.realPath(home), "code");
+            const link = path.join(home, "link");
             yield* fileSystem.makeDirectory(code);
             yield* fileSystem.symlink(code, link);
             for (const [name, ownerRoot] of [
@@ -932,7 +948,21 @@ it.effect("keeps a folder whose owner cannot be looked up", () =>
               });
               failOnce.add(ownerRoot);
               yield* Fiber.interrupt(cancelled);
-              assert.isTrue(yield* fileSystem.exists(path.join(code, name, "README.md")), name);
+              const folder = path.join(code, name);
+              assert.isTrue(yield* fileSystem.exists(path.join(folder, "README.md")), name);
+
+              // A new project does not take the place of the owner's missing folder either.
+              yield* fileSystem.remove(folder, { recursive: true });
+              failOnce.clear();
+              if (ownerRoot !== folder) failOnce.add(ownerRoot);
+              entered = yield* Deferred.make<void>();
+              const next = yield* folders
+                .createNamedProject({ name, parentDirectory: code })
+                .pipe(Effect.forkChild);
+              yield* Deferred.await(entered);
+              assert.isTrue(yield* fileSystem.exists(`${folder}-2`), name);
+              assert.isFalse(yield* fileSystem.exists(folder), name);
+              yield* Fiber.interrupt(next);
             }
           }),
         ),

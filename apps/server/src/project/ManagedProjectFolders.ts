@@ -6,6 +6,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   foldLatinDiacritics,
+  isSameOrInsideProjectPath,
   isUncPath,
   isWslSharePath,
   newProjectFolderName,
@@ -585,12 +586,16 @@ const make = Effect.gen(function* () {
       const target = yield* realPath(chosen).pipe(
         Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })),
       );
-      // A project in the data folder could take over a folder T3 Code uses itself.
+      // Elsewhere in the data folder, a project could take over a folder T3 Code uses itself.
       const baseDir = yield* realPath(config.baseDir).pipe(
         Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })),
       );
-      if (isSamePath(target, baseDir))
+      if (
+        isSameOrInsideProjectPath(baseDir, target) &&
+        !isSameOrInsideProjectPath(path.join(baseDir, "projects"), target)
+      ) {
         return yield* new NamedProjectParentError({ parentDirectory });
+      }
       return { root: withDriveLetter(chosen, target), target };
     },
   );
@@ -608,8 +613,8 @@ const make = Effect.gen(function* () {
   });
 
   // Projects keep the path they were added with, which can reach a folder through another link or,
-  // on macOS, in other letter case. A missing one does not lead to an existing folder; `whenUnsure`
-  // answers for one whose real path cannot be found.
+  // on macOS, in other letter case. A missing one does not lead to an existing folder. One whose real
+  // path cannot be found owns a folder of the same name, and any folder if `whenUnsure`.
   const isOwned = Effect.fn("ManagedProjectFolders.isOwned")(function* (
     folder: Pick<ClaimedFolder, "workspaceRoot" | "target">,
     whenUnsure: boolean,
@@ -631,7 +636,9 @@ const make = Effect.gen(function* () {
           Effect.timeout("2 seconds"),
           Effect.catch((error) =>
             Effect.succeed(
-              error._tag === "FolderRealPathError" && isMissingFolder(error) ? false : whenUnsure,
+              !(error._tag === "FolderRealPathError" && isMissingFolder(error)) &&
+                (whenUnsure ||
+                  path.basename(root).toLowerCase() === path.basename(folder.target).toLowerCase()),
             ),
           ),
         ),

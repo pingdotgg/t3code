@@ -577,15 +577,17 @@ function LocalFolderScreen(props: {
     parentDirectory: string,
   ) => {
     const { newProjectParents } = readPreferences();
-    await savePreferences({
+    return savePreferences({
       newProjectParents: rememberNewProjectParent(
         newProjectParents,
         environmentId,
         parentDirectory,
         newProjectsRoot,
       ),
-    }).catch(() => undefined);
-    return null;
+    }).then(
+      () => null,
+      (cause) => formatQueryError(Cause.fail(cause)),
+    );
   };
   const pickParent = async (pick: () => Promise<string | null>) => {
     setError(null);

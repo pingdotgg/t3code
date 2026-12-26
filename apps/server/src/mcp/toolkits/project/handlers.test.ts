@@ -1048,8 +1048,7 @@ it.effect("an agent starts a project in the default folder, or in the one it nam
       const fs = Context.get(built, FileSystem.FileSystem);
       const path = Context.get(built, Path.Path);
       const { baseDir } = Context.get(built, ServerConfig.ServerConfig);
-      const parentDirectory = path.join(baseDir, "code");
-      yield* fs.makeDirectory(parentDirectory);
+      const parentDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-picked-folder-" });
       const create = (args: {
         readonly parentDirectory?: string;
         readonly workspaceRoot?: string;
