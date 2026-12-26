@@ -74,7 +74,6 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
-import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -1909,11 +1908,18 @@ export function createServerEnvironmentAtoms<R, E>(
             (cause) =>
               old !== null && (!refreshNames || old.fromThreads !== 1)
                 ? Effect.succeed(old)
-                : readWrappedThreadHistory().pipe(
-                    Effect.mapError((error) =>
-                      isEnvironmentRpcUnavailable(error)
-                        ? error
-                        : new WrappedReadError({ cause: error }),
+                : Effect.tryPromise({
+                    try: () => import("./wrappedThreadHistory.ts"),
+                    catch: (cause) => new WrappedReadError({ cause }),
+                  }).pipe(
+                    Effect.flatMap(({ readWrappedThreadHistory }) =>
+                      readWrappedThreadHistory().pipe(
+                        Effect.mapError((error) =>
+                          isEnvironmentRpcUnavailable(error)
+                            ? error
+                            : new WrappedReadError({ cause: error }),
+                        ),
+                      ),
                     ),
                     Effect.filterOrElse(
                       (history) => history !== null,

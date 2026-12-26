@@ -1,27 +1,21 @@
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { EVERYONE } from "@t3tools/shared/wrappedEveryone";
-import {
-  retiredVendorName,
-  WRAPPED_OPENCODE_GO_MODELS,
-  WRAPPED_VENDOR_NAMES,
-  wrappedModelName,
-} from "@t3tools/shared/wrappedReport";
 
-import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
-import { listsVendorModels, modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
+// This public file also backs manifest updates for installed servers.
+import manifest from "../../../apps/server/src/provider/model-manifest.json" with { type: "json" };
+import { listsVendorModels, modelIdCandidates } from "./model.ts";
+import { EVERYONE } from "./wrappedEveryone.ts";
+import { retiredVendorName, WRAPPED_VENDOR_NAMES, wrappedModelName } from "./wrappedReport.ts";
 
 interface NamedModel {
   readonly slug: string;
   readonly name: string;
 }
 
-const byId = (
-  models: ReadonlyArray<{
-    slug: string;
-    name: string;
-    aliases?: ReadonlyArray<string> | undefined;
-  }>,
-): ReadonlyMap<string, NamedModel> =>
+interface CatalogModel extends NamedModel {
+  readonly aliases?: ReadonlyArray<string> | undefined;
+}
+
+const byId = (models: ReadonlyArray<CatalogModel>): ReadonlyMap<string, NamedModel> =>
   new Map(
     models.flatMap(({ slug, name, aliases = [] }) =>
       [slug, ...aliases].map((id) => [id, { slug, name }] as const),
@@ -29,8 +23,16 @@ const byId = (
   );
 
 const PUBLIC_MODELS = byId([
-  ...Array.from(WRAPPED_OPENCODE_GO_MODELS, ([slug, name]) => ({ slug, name })),
-  ...Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) => catalog.models),
+  // OpenCode can list private names. Use only the published Go IDs, including
+  // the previous Flash model available during the Wrapped year.
+  { slug: "opencode-go/deepseek-v4-flash", name: "DeepSeek V4 Flash" },
+  {
+    slug: "opencode-go/deepseek-v4.1-flash",
+    name: "DeepSeek V4.1 Flash",
+    aliases: ["opencode-go/deepseek-v4.1-flash-fast"],
+  },
+  { slug: "opencode-go/deepseek-v4-pro", name: "DeepSeek V4 Pro" },
+  ...Object.values(manifest.providers).flatMap<CatalogModel>((catalog) => catalog.models),
 ]);
 
 /**
