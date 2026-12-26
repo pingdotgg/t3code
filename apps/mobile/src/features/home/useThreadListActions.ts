@@ -567,7 +567,11 @@ export function useThreadListActions(): {
       const sent = {
         kind: "snooze",
         threadKey: key,
-        saved: reply.then((result) => result._tag === "Success"),
+        // An Undo waiting on this wakes the thread, which the in-flight key would turn away.
+        saved: reply.then((result) => {
+          snoozeInFlightThreadKeys.current.delete(key);
+          return result._tag === "Success";
+        }),
       } as const;
       const early = parkShowsBeforeReply(
         thread,

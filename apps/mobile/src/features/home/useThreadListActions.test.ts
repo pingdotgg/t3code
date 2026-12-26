@@ -415,6 +415,22 @@ describe("thread action undo", () => {
     });
   });
 
+  it("wakes a snoozed thread when Undo is tapped before the snooze is saved", async () => {
+    const thread = makeThread();
+    const reply = Promise.withResolvers<void>();
+    state.heldActions.set("snooze", reply.promise);
+    const snoozed = useThreadListActions().snoozeThread(thread, "2099-01-01T09:00:00.000Z");
+    expect(readThreadUndoNotice()?.action).toBe("Snoozed");
+    const undone = readThreadUndoNotice()!.undo();
+    await Promise.resolve();
+    expect(state.requests.map(({ action }) => action)).toEqual(["snooze"]);
+
+    reply.resolve();
+    expect(await snoozed).toBe(true);
+    await undone;
+    expect(state.requests.map(({ action }) => action)).toEqual(["snooze", "unsnooze"]);
+  });
+
   it.each(["2099-01-01T09:00:00.000Z"])(
     "restores an unpinned thread's previous position and unexpired snooze (%s)",
     async (snoozedUntil) => {

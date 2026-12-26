@@ -82,8 +82,11 @@ export async function offerParkUndo<
   const early = entries.length > 0 && entries.every((entry) => entry.early);
   if (early) offer(entries);
   const results = await Promise.all(entries.map((entry) => entry.sent.saved));
-  const saved = entries.filter((_, index) => results[index]);
-  for (const entry of entries) if (!saved.includes(entry)) entry.claim.finish();
+  const saved: Entry[] = [];
+  entries.forEach((entry, index) => {
+    if (results[index]) saved.push(entry);
+    else entry.claim.finish();
+  });
   if (!early) {
     if (saved.length > 0) offer(saved);
     return saved;
