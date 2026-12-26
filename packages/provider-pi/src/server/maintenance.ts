@@ -79,6 +79,34 @@ const bunBinaryReleaseDir = Effect.fn("PiMaintenance.bunBinaryReleaseDir")(funct
   return target === undefined ? null : yield* releaseDir(target);
 });
 
+/**
+ * Whether a launcher script runs a Pi npm package outside every global root. Pi only updates global
+ * installs: npm keeps them in `lib/node_modules`, and pnpm, Yarn and Bun below a `global` folder.
+ */
+const launchesProjectLocalPackage = Effect.fn("PiMaintenance.launchesProjectLocalPackage")(
+  function* (commandPath: string) {
+    const script = yield* readWrapperScript(commandPath);
+    if (!script.startsWith("#!")) return false;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const targets = script
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("#"))
+      .flatMap((line) => [...line.matchAll(/"(\/[^"]+)"|'(\/[^']+)'|(?<!\S)(\/[^\s"';&|]+)/g)])
+      .map((match) => match[1] ?? match[2] ?? match[3] ?? "")
+      .filter((target) => target.includes("/node_modules/"));
+    let found = false;
+    for (const target of targets) {
+      const real = yield* fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => ""));
+      if (!real.includes(`/node_modules/${NPM_PACKAGE_NAME}/`)) continue;
+      // Pi accepts the install when either its entrypoint or its real path is global.
+      if ([target, real].some((file) => /\/(?:lib\/node_modules|global)\//.test(file)))
+        return false;
+      found = true;
+    }
+    return found;
+  },
+);
+
 const decodeReleaseManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({ piConfig: Schema.optional(Schema.Struct({ name: Schema.String })) }),
@@ -106,10 +134,13 @@ const resolvePiProviderMaintenance = Effect.fn("resolvePiProviderMaintenance")(f
   if (!context || update?.lockKey !== `${DRIVER_KIND}-native`) return capabilities;
   // The package-managed resolver may follow a shim, so check the executable it will run.
   const releaseDir = yield* bunBinaryReleaseDir(update.executable);
-  if (releaseDir === null) return capabilities;
-  const packageName = (yield* isRebrandedRelease(releaseDir)) ? null : NPM_PACKAGE_NAME;
+  if (releaseDir === null && !(yield* launchesProjectLocalPackage(update.executable))) {
+    return capabilities;
+  }
+  const packageName =
+    releaseDir !== null && (yield* isRebrandedRelease(releaseDir)) ? null : NPM_PACKAGE_NAME;
   if (yield* hasConfiguredSelfUpdateCommand(context)) return { ...capabilities, packageName };
-  // `pi update --self` always refuses the bun-binary release.
+  // `pi update --self` always refuses the bun-binary release and project-local npm installs.
   return makeManualOnlyProviderMaintenanceCapabilities({
     provider: DRIVER_KIND,
     packageName,

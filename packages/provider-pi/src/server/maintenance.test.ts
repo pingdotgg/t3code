@@ -94,12 +94,25 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\nexec node ${cli} "$@"\n`);
         yield* fileSystem.chmod(binaryPath, 0o755);
 
-        const pi = yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
-          binaryPath,
-          env: { PATH: "", PI_CODING_AGENT_DIR: path.join(root, "agent") },
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        const resolve = (env?: NodeJS.ProcessEnv) =>
+          resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
+            binaryPath,
+            env: { PATH: "", PI_CODING_AGENT_DIR: path.join(root, "agent"), ...env },
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
-        assert.isNull(pi.update);
+        assert.isNull((yield* resolve()).update);
+        const configured = yield* resolve({ PI_SELF_UPDATE_COMMAND: "my-updater" });
+        assert.deepEqual(configured.update?.args, ["update", "--self"]);
+
+        // Pi can update the same package from npm's global root.
+        yield* fileSystem.makeDirectory(path.join(root, "lib"));
+        yield* fileSystem.rename(
+          path.join(root, "node_modules"),
+          path.join(root, "lib", "node_modules"),
+        );
+        const globalCli = cli.replace(root, path.join(root, "lib"));
+        yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\nexec node ${globalCli} "$@"\n`);
+        assert.deepEqual((yield* resolve()).update?.args, ["update", "--self"]);
       }).pipe(Effect.scoped),
   );
 });
