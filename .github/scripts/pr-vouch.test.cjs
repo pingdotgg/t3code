@@ -25,3 +25,21 @@ test("a trust-list push stays within GitHub's 256-job matrix limit", async () =>
   const jobs = JSON.parse(outputs.targets).length;
   assert.ok(jobs <= 256, `the label matrix has ${jobs} jobs`);
 });
+
+test("a trust-list push selects the open PRs of every author whose line changed", async (t) => {
+  const logins = ["Added", "removed", "denounced", "unchanged", "added"];
+  const pulls = logins.map((login, index) => ({ number: index + 1, user: { login } }));
+  process.env.CHANGED_TRUST_LINES =
+    "# unchanged\n-github:Denounced spam from unchanged\n\tgithub:added\ngithub:Removed";
+  t.after(() => delete process.env.CHANGED_TRUST_LINES);
+  const outputs = {};
+  await collect(
+    { eventName: "push", repo: { owner: "pingdotgg", repo: "t3code" }, payload: {} },
+    { paginate: async () => pulls, rest: { pulls: { list: () => {} } } },
+    { setOutput: (name, value) => (outputs[name] = value) },
+  );
+  assert.deepEqual(
+    JSON.parse(outputs.targets).map((target) => target.number),
+    [1, 2, 3, 5],
+  );
+});
