@@ -391,20 +391,23 @@ function steeringNotePrefixLength(text: string): number {
 
 /**
  * After an injected steer, Kiro's model ends its reply with a `[STEERING steer-…: …]`
- * note meant for Kiro's own UI. This drops it from the streamed text, holding back a
- * chunk end that may be the start of the note until the next chunk shows otherwise.
+ * note meant for Kiro's own UI. `strip` drops it, holding back a chunk end that may be
+ * its start until the next chunk; `takeHeld` returns that text once the reply ended.
  */
 function makeKiroSteeringNoteFilter() {
   const sessions = new Map<string, { held: string; inNote: boolean }>();
-  return (
+  const strip = (
     notification: EffectAcpSchema.SessionNotification,
   ): EffectAcpSchema.SessionNotification => {
     const { update } = notification;
     if (update.sessionUpdate === "session_info_update") {
       const kind = Option.getOrUndefined(decodeKiroSteeringInfo(update._meta))?.kiro.kind;
       if (kind === "steering_injected") {
-        sessions.set(notification.sessionId, { held: "", inNote: false });
-      } else if (kind === "steering_cleared") sessions.delete(notification.sessionId);
+        const held = sessions.get(notification.sessionId)?.held ?? "";
+        sessions.set(notification.sessionId, { held, inNote: false });
+      } else if (kind === "steering_cleared" && !sessions.get(notification.sessionId)?.held) {
+        sessions.delete(notification.sessionId);
+      }
       return notification;
     }
     const state = sessions.get(notification.sessionId);
@@ -443,6 +446,12 @@ function makeKiroSteeringNoteFilter() {
       update: { ...update, content: { ...update.content, text: visible } },
     };
   };
+  const takeHeld = (sessionId: string): string => {
+    const held = sessions.get(sessionId)?.held ?? "";
+    sessions.delete(sessionId);
+    return held;
+  };
+  return { strip, takeHeld };
 }
 
 const decodeKiroAgentSubtask = Schema.decodeUnknownOption(
@@ -512,7 +521,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor
         environment: { ...options.environment, ...processEnvironment },
       });
     });
-  const stripSteeringNote = makeKiroSteeringNoteFilter();
+  const steeringNote = makeKiroSteeringNoteFilter();
   return {
     driver: KIRO_PROVIDER,
     runtimeHarness: "Kiro",
@@ -526,7 +535,8 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor
     promptFailure: kiroPromptFailure,
     ignoreSessionUpdate: makeKiroCloudConfigFilter(),
     normalizeSessionUpdate: (notification) =>
-      stripSteeringNote(normalizeKiroSessionUpdate(notification)),
+      steeringNote.strip(normalizeKiroSessionUpdate(notification)),
+    takeHeldReplyText: steeringNote.takeHeld,
     extractSubagentUpdate: extractKiroSubagentUpdate,
     // See applyKiroModelSelection: `model` arrives after session/new.
     modelOptionArrivesLate: true,

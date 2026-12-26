@@ -1083,6 +1083,82 @@ describe("KiroAdapter MCP tools", () => {
   );
 });
 
+describe("KiroAdapter steering note", () => {
+  // Update order recorded in fixtures/kiro_message_steering: Kiro clears the steer
+  // after the reply's last chunk and before it answers the prompt.
+  const steer = (kind: "steering_injected" | "steering_cleared") =>
+    update({
+      sessionUpdate: "session_info_update",
+      _meta: { kiro: { kind, messageId: "steer-1" } },
+    });
+  const reply = (text: string) =>
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+
+  it.effect.each([
+    {
+      name: "keeps a reply's last characters when they look like the note's start",
+      scenario: "steering-held-tail",
+      updates: [steer("steering_injected"), reply("Use arr"), reply("[")],
+      expected: "Use arr[",
+    },
+    {
+      name: "keeps held characters when the steer is cleared before the turn ends",
+      scenario: "steering-held-cleared",
+      updates: [steer("steering_injected"), reply("Use arr["), steer("steering_cleared")],
+      expected: "Use arr[",
+    },
+    {
+      name: "keeps held characters when a second steer lands",
+      scenario: "steering-held-resteered",
+      updates: [
+        steer("steering_injected"),
+        reply("Use arr["),
+        steer("steering_injected"),
+        reply("0]"),
+        steer("steering_cleared"),
+      ],
+      expected: "Use arr[0]",
+    },
+    {
+      name: "still drops a note split across chunks",
+      scenario: "steering-note-split",
+      updates: [
+        steer("steering_injected"),
+        reply("Done["),
+        reply("STEERING steer-1: Updated response.]"),
+        steer("steering_cleared"),
+      ],
+      expected: "Done",
+    },
+  ])("$name", ({ scenario, updates, expected }) =>
+    runKiroScript({
+      scenario,
+      frames: [
+        ...openSessionFrames({
+          initialize: KIRO_V3_INITIALIZE,
+          configOptions: [modeOption, autopilotOption("on")],
+        }),
+        turnPrompt,
+        ...updates,
+        answer("session/prompt", { stopReason: "end_turn" }),
+        ...closeSession,
+      ],
+      drive: ({ events, startTurn }) =>
+        Effect.gen(function* () {
+          yield* startTurn;
+          const turn = yield* collectTurn(events);
+          const replies = turn.flatMap((event) =>
+            event.type === "message.updated" && event.message.role === "assistant"
+              ? [event.message.text]
+              : [],
+          );
+          assert.equal(replies.at(-1), expected);
+          assert.equal(terminalStatus(turn), "completed");
+        }),
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
 describe("KiroAdapter unknown model", () => {
   // Recorded live from Kiro 2.27.0 with the thread on a model id the account
   // lacks. Kiro has not advertised `model` yet, so T3 sends the id; Kiro
