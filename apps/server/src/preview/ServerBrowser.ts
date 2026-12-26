@@ -2985,10 +2985,12 @@ const make = Effect.gen(function* () {
   /** A link that answers with a file opens a tab that never starts; its agent can still close it. */
   const closeUnstartedTab = async (request: PreviewAutomationRequest) => {
     const { threadId, tabId, agentSessionId } = request;
-    if (!tabId || !agentSessionId || tabs.has(tabKey(threadId, tabId))) return false;
+    if (!tabId || !agentSessionId) return false;
     const { sessions } = await runPromise(manager.list({ threadId }));
     const snapshot = sessions.find((session) => session.tabId === tabId);
     if (snapshot?.automationOwner !== agentSessionId) return false;
+    // Checked after the wait: a tab that started meanwhile may be under a person's control.
+    if (tabs.has(tabKey(threadId, tabId))) return false;
     await runPromise(manager.close({ threadId, tabId }));
     return true;
   };
