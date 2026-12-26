@@ -31,7 +31,6 @@ const cutOffAnswer = Effect.succeed(
 const SIGNED_IN: Record<string, unknown> = {
   authenticated: true,
   account: { email: "dev@example.test" },
-  sessionBinding: "dpop",
 };
 
 /** Origin CLI 2026.12.10 with the login it makes by default, whose token is bound to a key. */
@@ -142,6 +141,10 @@ describe("a login bound to a key on this machine", () => {
       const notRenewed = yield* Effect.flip(read("/not-renewed"));
       assert.strictEqual(notRenewed.reason, "failed");
 
+      const unsent = yield* Effect.flip(read("/unsent"));
+      assert.strictEqual(unsent.reason, "failed");
+      assert.notInclude(unsent.message, "/private/config");
+
       const offline = yield* Effect.flip(read("/offline"));
       assert.strictEqual(offline.detail, "Could not reach Cursor Origin.");
     }).pipe(
@@ -165,6 +168,8 @@ describe("a login bound to a key on this machine", () => {
               });
             case "/cut-off":
               return cutOffAnswer;
+            case "/unsent":
+              return Effect.succeed(failed(1, "Error: /private/config was not found\n"));
             case "/not-renewed":
               return Effect.succeed(
                 failed(
@@ -188,7 +193,7 @@ describe("a login bound to a key on this machine", () => {
   it.effect("still names its account once its token has lapsed", () =>
     Effect.gen(function* () {
       const cli = yield* OriginCli.OriginCli;
-      assert.strictEqual(yield* cli.viewer("/repo"), "dev@example.test");
+      assert.strictEqual(yield* cli.viewer, "dev@example.test");
     }).pipe(
       Effect.provide(
         keyBoundOrigin(
@@ -202,7 +207,7 @@ describe("a login bound to a key on this machine", () => {
   it.effect("is signed out once Origin refuses it", () =>
     Effect.gen(function* () {
       const cli = yield* OriginCli.OriginCli;
-      assert.strictEqual((yield* Effect.flip(cli.viewer("/repo"))).reason, "unauthenticated");
+      assert.strictEqual((yield* Effect.flip(cli.viewer)).reason, "unauthenticated");
       const discovery = yield* OriginSourceControlProvider.makeDiscovery;
       const { auth } = yield* discovery.probe("/repo");
       assert.strictEqual(auth.status, "unauthenticated");

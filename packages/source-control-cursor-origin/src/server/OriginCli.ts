@@ -39,17 +39,14 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-/**
- * How long a failed sign-in is shared. A burst of requests, or one lookup across many checkouts,
- * then asks once, and `origin auth login` is still noticed right away.
- */
-const FAILED_SESSION_TTL_MS = 2_000;
+/** How long a failed sign-in is shared, so a burst of requests asks once. */
+const FAILED_SESSION_TTL_MS = 10_000;
 /**
  * How long a session is trusted before the CLI is asked again, as the GitHub and GitCafe
  * credentials are. Reading it also renews a token that expires within five minutes, so a longer
  * time here would let one lapse in between.
  */
-const SESSION_TTL_MS = 5 * 60_000;
+export const SESSION_TTL_MS = 5 * 60_000;
 const MAX_OUTPUT_BYTES = 8_000_000;
 const API_BASE_URL = "https://api.cursor.com";
 
@@ -61,7 +58,6 @@ const OriginAuthStatusSchema = Schema.Struct({
   account: Schema.optional(
     Schema.NullOr(Schema.Struct({ email: Schema.optional(Schema.NullOr(Schema.String)) })),
   ),
-  sessionBinding: Schema.optional(Schema.NullOr(Schema.String)),
 });
 type OriginAuthStatus = typeof OriginAuthStatusSchema.Type;
 
@@ -155,8 +151,8 @@ export class OriginCli extends Context.Service<
       input: OriginApiInput,
       schema: S,
     ) => Effect.Effect<S["Type"], OriginCliError>;
-    /** The signed-in account, read from the CLI on every call. */
-    readonly viewer: (cwd: string) => Effect.Effect<string, OriginCliError>;
+    /** The signed-in account, held until the session is refused. */
+    readonly viewer: Effect.Effect<string, OriginCliError>;
     /** The signed-in user's own namespace slug, which owns their repositories and pull requests. */
     readonly personalNamespace: (cwd: string) => Effect.Effect<string, OriginCliError>;
     /** `owner/repo` for the checkout, from the caller's remote or the checkout's primary remote. */
@@ -222,14 +218,9 @@ const make = Effect.gen(function* () {
         return { kind: "bearer", token: Redacted.make(token) } satisfies OriginSession;
       return yield* signedOut();
     }
-    // The refusal for a key-bound login also suggests `origin auth login`, so its text reads as
-    // signed out. A CLI too old to know this field has no such logins.
-    const status = yield* run(
-      { cwd: home, operation: "authStatus" },
-      { args: originAuthStatusArgs("authenticated", "sessionBinding") },
-    );
-    if (parseOriginAuthStatus(status.stdout)?.sessionBinding === "dpop")
-      return { kind: "cli" } satisfies OriginSession;
+    // The refusal for a key-bound login names DPoP. Should another failure name it too, the request
+    // sent through the CLI says what is wrong.
+    if (/\bdpop\b/iu.test(result.stderr)) return { kind: "cli" } satisfies OriginSession;
     return yield* OriginCliError.fromExit(tokenRead, result);
   });
 
@@ -246,6 +237,8 @@ const make = Effect.gen(function* () {
       sessions,
       undefined,
       (kept) => Result.isSuccess(kept) && kept.success === refused,
+    ).pipe(
+      Effect.tap((forgotten) => (forgotten ? Cache.invalidate(viewers, undefined) : Effect.void)),
     );
   const rememberRefusal = (refused: OriginSession) =>
     forgetRefused(refused).pipe(
@@ -344,14 +337,19 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // Opens the API connection while the CLI is still answering, so the request that follows starts
-  // warm. The API's root takes no credentials and counts against no limit. Waiting to learn that a
-  // login is key-bound, which has no use for the connection, would slow every other login.
-  const warmUp = httpClient.execute(HttpClientRequest.get(API_BASE_URL)).pipe(
-    Effect.flatMap((response) => response.text),
-    Effect.timeout(DEFAULT_TIMEOUT_MS),
-    Effect.ignore,
-  );
+  // Reads the session and opens the API connection while the CLI is still naming the account, so
+  // the request that follows starts warm. The API's root takes no credentials and counts against no
+  // limit. Waiting to learn that a login is key-bound, which has no use for the connection, would
+  // slow every other login.
+  const warmUp = Effect.all(
+    [
+      currentSession,
+      httpClient
+        .execute(HttpClientRequest.get(API_BASE_URL))
+        .pipe(Effect.flatMap((response) => response.text)),
+    ],
+    { concurrency: "unbounded", discard: true },
+  ).pipe(Effect.timeout(DEFAULT_TIMEOUT_MS), Effect.ignore);
 
   const listNamespaces = (cwd: string) =>
     api(
@@ -359,27 +357,30 @@ const make = Effect.gen(function* () {
       OriginNamespaceListSchema,
     );
 
-  const viewer: OriginCli["Service"]["viewer"] = Effect.fn("OriginCli.viewer")(function* (cwd) {
+  const readViewer = Effect.fn("OriginCli.viewer")(function* () {
     yield* Effect.forkIn(warmUp, scope);
-    const [, early] = yield* Effect.all([currentSession, authStatus(cwd)], {
-      concurrency: "unbounded",
-    });
-    // `origin auth status` names no account when the login's token has lapsed, which reading the
-    // session has renewed by now, or when Origin refuses the login, which only a request reveals.
-    const status =
-      early.authenticated && !early.account
-        ? yield* listNamespaces(cwd).pipe(Effect.andThen(authStatus(cwd)))
-        : early;
+    let status = yield* authStatus(home);
+    // `origin auth status` names no account when the login's token has lapsed, which a request
+    // renews, or when Origin refuses the login, which only a request reveals.
+    if (status.authenticated && !status.account) {
+      yield* listNamespaces(home);
+      status = yield* authStatus(home);
+    }
     const account = status.account?.email?.trim();
     if (account) return account;
     return yield* new OriginCliError({
       operation: "viewer",
-      cwd,
+      cwd: home,
       ...(status.authenticated
         ? { reason: "failed", detail: "Cursor Origin did not say which account is signed in." }
         : { reason: "unauthenticated", detail: UNAUTHENTICATED_DETAIL }),
     });
   });
+  const viewers = yield* Cache.makeWith((_: void) => readViewer(), {
+    capacity: 1,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? SESSION_TTL_MS : 0),
+  });
+  const viewer = Cache.get(viewers, undefined);
 
   const resolveRepository: OriginCli["Service"]["resolveRepository"] = Effect.fn(
     "OriginCli.resolveRepository",

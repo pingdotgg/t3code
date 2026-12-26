@@ -25,12 +25,13 @@ export const UNREACHABLE_DETAIL = "Could not reach Cursor Origin.";
 export const CUT_OFF_DETAIL =
   "The connection to Cursor Origin was lost partway through its answer.";
 export const TOO_LARGE_DETAIL = "Cursor Origin sent a response too large to read.";
+const RATE_LIMITED_DETAIL = "Cursor Origin API rate limit exceeded.";
 export const UNAUTHENTICATED_DETAIL =
   "Cursor Origin CLI is not signed in. Run `origin auth login` and retry.";
 
 /** Why `origin` exited with an error. The order matters: most messages suggest a new login. */
 function explainExit(
-  operation: string,
+  input: OriginOperation,
   stdout: string,
   stderr: string,
 ): Pick<OriginCliError, "reason" | "detail"> {
@@ -62,8 +63,14 @@ function explainExit(
     )
   )
     return { reason: "unauthenticated", detail: UNAUTHENTICATED_DETAIL };
+  const rateLimited = /rate.?limit|too many requests|\b429\b/iu.test(text);
+  // A request the CLI gave up on before sending it, so nothing here is Origin's answer.
+  if (input.method !== undefined)
+    return rateLimited
+      ? { reason: "rate-limited", detail: RATE_LIMITED_DETAIL }
+      : { reason: "failed", detail: "Cursor Origin CLI could not send the request." };
   const detail =
-    operation === "authToken"
+    input.operation === "authToken"
       ? "Cursor Origin CLI could not hand over a session token. Check `origin auth status`."
       : (errorBodyMessage(stdout) ??
         stderr
@@ -72,8 +79,7 @@ function explainExit(
           .find((line) => line.length > 0)
           ?.replace(/^Error:\s*/u, "") ??
         "Cursor Origin CLI command failed.");
-  if (/rate.?limit|too many requests|\b429\b/iu.test(text))
-    return { reason: "rate-limited", detail };
+  if (rateLimited) return { reason: "rate-limited", detail };
   if (/\bnot[_ ]found\b/iu.test(text)) return { reason: "not-found", detail };
   return { reason: "failed", detail };
 }
@@ -132,7 +138,7 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
     return new OriginCliError({
       operation: input.operation,
       cwd: input.cwd,
-      ...explainExit(input.operation, output.stdout, output.stderr),
+      ...explainExit(input, output.stdout, output.stderr),
       cause: output.stderr.trim(),
     });
   }
@@ -167,7 +173,7 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
         reason === "unauthenticated"
           ? UNAUTHENTICATED_DETAIL
           : reason === "rate-limited"
-            ? "Cursor Origin API rate limit exceeded."
+            ? RATE_LIMITED_DETAIL
             : (errorBodyMessage(response.body) ??
               `Cursor Origin request failed (HTTP ${response.status}).`),
     });

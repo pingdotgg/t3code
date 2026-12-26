@@ -1,4 +1,6 @@
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -61,6 +63,11 @@ const discovery = {
 export const makeDiscovery = Effect.gen(function* () {
   const cli = yield* OriginCli.OriginCli;
   const { process } = yield* SourceControlHost.SourceControlHost;
+  // Thread views run discovery too, and must not wait on Origin's API every time.
+  const namespaces = yield* Cache.makeWith(cli.personalNamespace, {
+    capacity: 1,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? OriginCli.SESSION_TTL_MS : 0),
+  });
   return {
     type: "managed-cli",
     kind: discovery.kind,
@@ -70,7 +77,7 @@ export const makeDiscovery = Effect.gen(function* () {
       const item = yield* probeSourceControlProvider({ cwd, process, spec: discovery });
       if (item.status !== "available" || item.auth.status !== "authenticated") return item;
       // The status only says that a login is stored. A request shows whether it still works.
-      const namespace = yield* Effect.result(cli.personalNamespace(cwd));
+      const namespace = yield* Effect.result(Cache.get(namespaces, cwd));
       if (Result.isFailure(namespace) && namespace.failure.reason === "unauthenticated")
         return {
           ...item,

@@ -605,7 +605,7 @@ export const make = Effect.gen(function* () {
             scope,
           );
         }
-        return yield* cli.viewer(input.cwd);
+        return yield* cli.viewer;
       },
       Effect.mapError(fail("getViewer")),
     ),
