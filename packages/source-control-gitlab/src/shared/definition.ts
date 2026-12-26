@@ -113,6 +113,7 @@ export const definition = defineSourceControl({
   // Bot users, unlike GitHub's, have real profile pages.
   authorProfileUrl: ({ login }, repositoryUrl) =>
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
+  changeRequestSigil: "!",
   referenceAutolinks: gitLabReferenceAutolinks,
   githubEmoji: true,
   referenceFormat: REFERENCE_FORMAT,

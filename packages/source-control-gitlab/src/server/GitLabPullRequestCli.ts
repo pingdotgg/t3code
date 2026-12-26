@@ -920,6 +920,7 @@ function graphqlListQuery(input: {
   const filters = input.filters ?? {};
   const { required, excluded } = listableLabels(filters);
   const search = input.query?.trim() ?? "";
+  const iid = referencedIid(search);
   const author =
     input.involvement === "authored"
       ? input.viewer
@@ -932,7 +933,11 @@ function graphqlListQuery(input: {
     ...(input.involvement === "reviewing"
       ? [["reviewerUsername", "String", input.viewer] as const]
       : []),
-    ...(search.length === 0 ? [] : [["search", "String", search] as const]),
+    ...(iid !== undefined
+      ? [["iids", "[String!]", [iid]] as const]
+      : search.length === 0
+        ? []
+        : [["search", "String", search] as const]),
     ...(required.length === 0 ? [] : [["labels", "[String!]", required] as const]),
     ...(filters.draft === undefined
       ? []
@@ -982,6 +987,11 @@ const RESUME_AFTER_PATTERN = /^[\w.:~+-]{1,128}$/u;
 
 function diffCursorPage(cursor: string): number | null {
   return /^[1-9][0-9]{0,6}$/.test(cursor) ? Number(cursor) : null;
+}
+
+/** The merge request `!12` names. GitLab's text search cannot match a number. */
+function referencedIid(search: string | undefined): string | undefined {
+  return /^!([1-9]\d*)$/.exec(search?.trim() ?? "")?.[1];
 }
 
 function searchParams(search: string | undefined): ReadonlyArray<readonly [string, string]> {
@@ -1153,13 +1163,14 @@ export const make = Effect.gen(function* () {
     const skipOnFirstPage = input.page === firstPage ? delivered % perPage : 0;
     // Bound raw pages to stop recursion on entirely malformed results.
     const lastPage = Math.floor((delivered + input.limit) / perPage) + 1;
+    const iid = referencedIid(input.query);
     return api({
       cwd: input.cwd,
       host: input.host,
       path: `projects/${projectPath(input.repository)}/merge_requests?${query([
         ["state", stateParam(input.state)],
         ...involvementParams(input),
-        ...searchParams(input.query),
+        ...(iid === undefined ? searchParams(input.query) : [["iids[]", iid] as const]),
         ...filterParams(input),
         ["order_by", "updated_at"],
         ["sort", "desc"],

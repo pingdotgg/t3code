@@ -176,6 +176,9 @@ describe("ranking what a search found", () => {
     expect(matchesPullRequestQuery(pr, "bitbucket comm")).toBe(true);
     expect(matchesPullRequestQuery(pr, "commit   octo")).toBe(true);
     expect(matchesPullRequestQuery(pr, "bitbucket missing")).toBe(false);
+    expect(matchesPullRequestQuery(pr, "!42")).toBe(false);
+    expect(matchesPullRequestQuery(pr, "!42", "!")).toBe(true);
+    expect(matchesPullRequestQuery(pr, "#42", "!")).toBe(true);
   });
 });
 
