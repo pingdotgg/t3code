@@ -554,26 +554,32 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   }
   if (containingMatch?.absent) return containingMatch.project;
 
-  const resolveTrackedFolder = Effect.fnUntraced(function* () {
-    const depths = yield* Effect.forEach(projects, (project) =>
+  const resolveTrackedFolder = Effect.fnUntraced(function* (linkedTargets: readonly string[] = []) {
+    const tracked = yield* Effect.forEach(projects, (project) =>
       Effect.gen(function* () {
         const trackedRoots = yield* Effect.forEach(
           (project.trackedFolders ?? []).filter((folder) => folder.discovered !== true),
           (folder) => realPath(folder.path),
         );
-        const depth = trackedRoots.reduce(
-          (longest, root) =>
-            contains(root, checkoutTarget) ? Math.max(longest, root.length) : longest,
-          0,
-        );
-        return { project, depth };
+        return { project, trackedRoots };
       }),
     );
-    const deepest = Math.max(0, ...depths.map(({ depth }) => depth));
-    if (deepest === 0) return yield* projectNotFound();
-    const [match, ...others] = depths
-      .filter(({ depth }) => depth === deepest)
-      .map(({ project }) => project);
+    const matches = new Map<ProjectId, (typeof projects)[number]>();
+    for (const candidate of [checkoutTarget, ...linkedTargets]) {
+      let deepest = 0;
+      const closest = [];
+      for (const { project, trackedRoots } of tracked) {
+        for (const root of trackedRoots) {
+          if (root.length < deepest || !contains(root, candidate)) continue;
+          if (root.length > deepest) closest.length = 0;
+          deepest = root.length;
+          closest.push(project);
+        }
+      }
+      for (const project of closest) matches.set(project.id, project);
+      if (candidate === checkoutTarget && matches.size > 0) break;
+    }
+    const [match, ...others] = matches.values();
     if (match === undefined) return yield* projectNotFound();
     if (others.length > 0) {
       const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
@@ -594,9 +600,11 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   if (ownCheckout === undefined) return yield* resolveTrackedFolder();
   const relative = path.relative(ownCheckout, checkoutTarget);
   const matches = new Map<ProjectId, (typeof projects)[number]>();
-  for (const checkout of listed) {
-    if (checkout === ownCheckout) continue;
-    const checkoutMatches = containingRoots(path.join(checkout, relative));
+  const linkedTargets = listed
+    .filter((checkout) => checkout !== ownCheckout)
+    .map((checkout) => path.join(checkout, relative));
+  for (const candidate of linkedTargets) {
+    const checkoutMatches = containingRoots(candidate);
     const deepestLength = checkoutMatches[0]?.root.length;
     for (const { project, root } of checkoutMatches) {
       if (root.length !== deepestLength) break;
@@ -604,7 +612,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     }
   }
   const [match, ...others] = matches.values();
-  if (match === undefined) return yield* resolveTrackedFolder();
+  if (match === undefined) return yield* resolveTrackedFolder(linkedTargets);
   if (others.length > 0) {
     const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
     return yield* new ThreadUsageError({
