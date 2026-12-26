@@ -48,7 +48,7 @@ export const DESKTOP_AGENT_WORK_PATH = "/.well-known/t3/desktop-agent-work";
 export const DesktopAgentWork = Schema.Struct({
   /** Agents with work that goes on without a person. */
   working: NonNegativeInt,
-  /** Threads that wait on a person. Read only once nothing works. */
+  /** Agents that can only go on after a person answers. */
   needsInput: NonNegativeInt,
 });
 export type DesktopAgentWork = typeof DesktopAgentWork.Type;

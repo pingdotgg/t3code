@@ -698,11 +698,13 @@ describe("MessagesTimeline work rows", () => {
           "## Follow-up\n**Result:** `#` starts a comment in <Config>",
         ),
       ];
-      using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
-        Atom.make({
-          projection: { subagents: tasks, turnItems: [], visibleTurnItems: [] },
-        }) as never,
-      );
+      using _threadOutlineAtom = vi
+        .spyOn(environmentThreadDetails, "threadOutlineAtom")
+        .mockReturnValue(
+          Atom.make({
+            projection: { subagents: tasks, turnItems: [], visibleTurnItems: [] },
+          }) as never,
+        );
       const onOpenThread = vi.fn();
       await using screen = await renderTimeline(
         (source === "delegated" ? ["continued", "follow-up"] : [source]).map((id) =>
@@ -742,8 +744,8 @@ describe("MessagesTimeline work rows", () => {
 
   it("keeps the work disclosure per thread when a fork shares its agents", async () => {
     setup();
-    using _threadAtom = vi
-      .spyOn(environmentThreadDetails, "threadAtom")
+    using _threadOutlineAtom = vi
+      .spyOn(environmentThreadDetails, "threadOutlineAtom")
       .mockReturnValue(Atom.make({ projection: { subagents: [] } }) as never);
     const subagent = (id: string) =>
       ({
@@ -975,6 +977,42 @@ describe("MessagesTimeline work rows", () => {
       expect(details?.textContent).not.toMatch(/L\d+-\d+/);
     },
   );
+
+  it("does not keep showing the full provider retry delay while the wait runs down", async () => {
+    setup();
+    using _timers = fakeTimers();
+    vi.setSystemTime(CREATED_AT);
+    const at = DateTime.makeUnsafe(CREATED_AT);
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("error", {
+            runId: null,
+            status: "running",
+            startedAt: at,
+            updatedAt: at,
+            failure: {
+              class: "transport_error",
+              message: "Provider unreachable.",
+              code: null,
+              retryable: true,
+            },
+            retry: { attempt: 6, maxAttempts: 10, retryDelayMs: 30_000 },
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+    );
+    await click(screen.button(/Retrying provider/));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    await click(screen.buttons(/Retrying provider/).at(-1)!);
+    expect(screen.text()).toContain("Provider unreachable.");
+
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+
+    expect(screen.text()).toContain("Provider unreachable.");
+    expect(screen.text()).not.toContain("Retrying in 30s");
+  });
 
   it("toggles an answered feedback report from the keyboard", async () => {
     setup();

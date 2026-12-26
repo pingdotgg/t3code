@@ -19,6 +19,7 @@ import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopQuitUi from "../window/DesktopQuitUi.ts";
+import * as DesktopTray from "../window/DesktopTray.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 function layerElectronApp(
@@ -111,8 +112,14 @@ function layerDesktopWindow(
   });
 }
 
-function layerQuitServices(quitUi: Partial<DesktopQuitUi.DesktopQuitUi["Service"]> = {}) {
+function layerQuitServices(
+  quitUi: Partial<DesktopQuitUi.DesktopQuitUi["Service"]> = {},
+  tray: Partial<DesktopTray.DesktopTray["Service"]> = {
+    setWorkingAgents: () => Effect.succeed(false),
+  },
+) {
   return Layer.mergeAll(
+    Layer.mock(DesktopTray.DesktopTray, tray),
     Layer.mock(DesktopQuitUi.DesktopQuitUi, quitUi),
     Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, { onSimpleEvent: () => Effect.void }),
   );
@@ -357,29 +364,40 @@ describe("DesktopLifecycle", () => {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
       const events: string[] = [];
       const record = (event: string) => Effect.sync(() => void events.push(event));
-      const agentWork = yield* Ref.make({ working: 2, needsInput: 0, complete: true });
+      const agentWork = yield* Ref.make<DesktopState.AgentWork>({
+        ...DesktopState.NO_AGENT_WORK,
+        working: 2,
+      });
       const requestQuit = () =>
         appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners, Effect.sync(requestQuit))),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(
-          layerQuitServices({
-            ask: (agents, onOpen) =>
-              record(`ask ${agents}`).pipe(
-                Effect.andThen(dialogOpens),
-                Effect.andThen(Effect.sync(onOpen)),
-                Effect.andThen(answer),
-              ),
-            showTray: () =>
-              Effect.succeed({
-                setAgents: (agents: number) => void events.push(`tray ${agents}`),
-                remove: () => void events.push("remove tray"),
-                hideWindows: record("hide").pipe(Effect.andThen(hideWindows)),
-                restoreWindows: () => void events.push("restore windows"),
-              }),
-            notifyFinished: (needsInput) => record(`notify ${needsInput}`),
-          }),
+          layerQuitServices(
+            {
+              ask: (agents, onOpen) =>
+                record(`ask ${agents}`).pipe(
+                  Effect.andThen(dialogOpens),
+                  Effect.andThen(Effect.sync(onOpen)),
+                  Effect.andThen(answer),
+                ),
+              hideWindows: (isWanted) =>
+                hideWindows.pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      if (isWanted()) events.push("hide");
+                      return [];
+                    }),
+                  ),
+                ),
+              showWindows: () => record("show"),
+              notifyFinished: (needsInput) => record(`notify ${needsInput}`),
+            },
+            {
+              setWorkingAgents: (agents) => record(`tray ${agents}`).pipe(Effect.as(true)),
+            },
+          ),
         ),
         Layer.provideMerge(layerElectronWindow(record("destroy"))),
         Layer.provideMerge(layerDesktopWindow({ activate: record("activate") })),
@@ -405,21 +423,30 @@ describe("DesktopLifecycle", () => {
       Effect.gen(function* () {
         const { events, agentWork, requestQuit } = yield* setup(Effect.succeed("background"));
         requestQuit();
-        assert.deepEqual(events, ["ask 2", "hide"]);
+        assert.deepEqual(events, ["ask 2", "hide", "tray 2"]);
 
-        yield* Ref.set(agentWork, { working: 1, needsInput: 0, complete: true });
+        yield* Ref.set(agentWork, { ...DesktopState.NO_AGENT_WORK, working: 1 });
         yield* TestClock.adjust("5 seconds");
         // One idle answer can be the gap before a parent agent reads its delegate's result.
-        yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: true });
+        yield* Ref.set(agentWork, DesktopState.NO_AGENT_WORK);
         yield* TestClock.adjust("5 seconds");
         // A backend that restarts resumes its threads.
-        yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: false });
+        yield* Ref.set(agentWork, { ...DesktopState.NO_AGENT_WORK, starting: true });
         yield* TestClock.adjust("1 minute");
-        assert.deepEqual(events, ["ask 2", "hide", "tray 1"]);
+        assert.deepEqual(events, ["ask 2", "hide", "tray 2", "tray 1"]);
 
-        yield* Ref.set(agentWork, { working: 0, needsInput: 1, complete: true });
+        yield* Ref.set(agentWork, { ...DesktopState.NO_AGENT_WORK, needsInput: 1 });
         yield* TestClock.adjust("10 seconds");
-        assert.deepEqual(events, ["ask 2", "hide", "tray 1", "notify 1", "remove tray", "destroy"]);
+        assert.deepEqual(events.slice(4), ["notify 1", "tray null", "destroy"]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("asks when a backend does not say whether agents work", () =>
+      Effect.gen(function* () {
+        const { events, agentWork, requestQuit } = yield* setup(Effect.succeed("cancel"));
+        yield* Ref.set(agentWork, { ...DesktopState.NO_AGENT_WORK, unknown: true });
+        requestQuit();
+        assert.deepEqual(events, ["ask 0", "activate"]);
       }).pipe(Effect.scoped),
     );
 
@@ -440,9 +467,9 @@ describe("DesktopLifecycle", () => {
         );
         requestQuit();
         show();
-        yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: true });
+        yield* Ref.set(agentWork, DesktopState.NO_AGENT_WORK);
         yield* TestClock.adjust("1 minute");
-        assert.deepEqual(events, ["ask 2", "hide", "remove tray", "restore windows"]);
+        assert.deepEqual(events, ["ask 2", "hide", "tray 2", "show", "tray null"]);
       }).pipe(Effect.scoped),
     );
 
@@ -456,9 +483,9 @@ describe("DesktopLifecycle", () => {
         requestQuit();
         appListeners.get("activate")?.();
         yield* Deferred.succeed(leftFullScreen, undefined);
-        yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: true });
+        yield* Ref.set(agentWork, DesktopState.NO_AGENT_WORK);
         yield* TestClock.adjust("1 minute");
-        assert.deepEqual(events, ["ask 2", "hide", "remove tray", "restore windows", "activate"]);
+        assert.deepEqual(events, ["ask 2", "show", "tray null", "activate"]);
       }).pipe(Effect.scoped),
     );
 
@@ -477,7 +504,7 @@ describe("DesktopLifecycle", () => {
         yield* TestClock.adjust("1 second");
         assert.deepEqual(events, ["ask 2"]);
         requestQuit();
-        assert.deepEqual(events, ["ask 2", "destroy"]);
+        assert.deepEqual(events, ["ask 2", "tray null", "destroy"]);
       }).pipe(Effect.scoped),
     );
   });

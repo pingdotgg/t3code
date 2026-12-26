@@ -1,21 +1,18 @@
-import { Message, MessageType, sessionBus } from "dbus-next";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 import { getLocale, msg, part, plural } from "gt-i18n";
 
-import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { postMacNotification } from "../electron/MacNotification.ts";
 import { m } from "../i18n/messages.ts";
-import { closeBus, openBus } from "../telemetry/DesktopLowPowerMode.ts";
 import styles from "./frontend.css?raw";
+import { linuxTrayHostAvailable } from "./LinuxTrayHost.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
 import quitDialogTemplate from "./quitDialog.html?raw";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
@@ -23,83 +20,35 @@ import { makeQuitShortcutHandler } from "./QuitHold.ts";
 const DIALOG_SIZE = { width: 340, height: 240 } as const;
 // Buttons submit to this host; will-navigate cancels the load and reads the answer.
 const ACTION_ORIGIN = "https://quit.invalid";
-const TRAY_PROBE_TIMEOUT = "1 second";
 const LEAVE_FULL_SCREEN_TIMEOUT = "3 seconds";
 
 export type QuitAnswer = "background" | "stop" | "cancel";
-
-export class DesktopTrayError extends Schema.TaggedError<DesktopTrayError>()("DesktopTrayError", {
-  cause: Schema.Defect(),
-}) {
-  override get message(): string {
-    return "Could not show the tray icon.";
-  }
-}
-
-export interface BackgroundTray {
-  readonly setAgents: (agents: number) => void;
-  readonly remove: () => void;
-  /** Hides every window and the Dock icon, unless the icon is removed first. */
-  readonly hideWindows: Effect.Effect<void>;
-  /** Puts back the windows and the Dock icon. */
-  readonly restoreWindows: () => void;
-}
 
 export class DesktopQuitUi extends Context.Service<
   DesktopQuitUi,
   {
     /**
-     * Asks what to do about working agents. Closing the dialog is a cancel. The quit shortcut
-     * requests another quit. `onOpen` runs right before the dialog shows; when it returns false,
-     * the app already exits another way and the answer is "stop".
+     * Asks what to do about working agents. Zero means their number is not known. Closing the
+     * dialog is a cancel. The quit shortcut requests another quit. `onOpen` runs right before the
+     * dialog shows; when it returns false, the app already exits another way and the answer is
+     * "stop".
      */
     readonly ask: (
       agents: number,
       onOpen: () => boolean,
     ) => Effect.Effect<QuitAnswer, ElectronWindow.ElectronWindowCreateError>;
-    readonly showTray: (input: {
-      readonly agents: number;
-      readonly open: () => void;
-      readonly stop: () => void;
-    }) => Effect.Effect<BackgroundTray, DesktopTrayError>;
+    /**
+     * Hides every window a person can see and the Dock icon, and returns the windows. Leaving full
+     * screen takes seconds, so it hides nothing when `isWanted` turned false meanwhile.
+     */
+    readonly hideWindows: (
+      isWanted: () => boolean,
+    ) => Effect.Effect<ReadonlyArray<Electron.BrowserWindow>>;
+    /** Brings back the Dock icon and these windows. */
+    readonly showWindows: (windows: ReadonlyArray<Electron.BrowserWindow>) => Effect.Effect<void>;
     readonly notifyFinished: (needsInput: number) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopQuitUi") {}
-
-/** Without a host a tray icon is invisible, and the app would run with no way to see or stop it. */
-const linuxTrayHostAvailable = Effect.acquireUseRelease(
-  Effect.try({ try: () => openBus(sessionBus), catch: () => null }),
-  ({ bus, lost }) =>
-    Effect.tryPromise({
-      try: async () => {
-        const call = bus.call(
-          new Message({
-            destination: "org.kde.StatusNotifierWatcher",
-            path: "/StatusNotifierWatcher",
-            interface: "org.freedesktop.DBus.Properties",
-            member: "Get",
-            signature: "ss",
-            body: ["org.kde.StatusNotifierWatcher", "IsStatusNotifierHostRegistered"],
-          }),
-        );
-        const reply = await Promise.race([call, lost]);
-        return reply?.type === MessageType.METHOD_RETURN && reply.body[0]?.value === true;
-      },
-      catch: () => null,
-    }),
-  (connection) => Effect.sync(() => closeBus(connection)),
-).pipe(
-  Effect.timeout(TRAY_PROBE_TIMEOUT),
-  Effect.orElseSucceed(() => false),
-);
-
-const working = (count: number) =>
-  m(
-    msg`${plural(
-      { count },
-      { one: part`${{ count }} agent working`, other: part`${{ count }} agents working` },
-    )}`,
-  );
 
 function dialogHtml(agents: number, platform: NodeJS.Platform, canHide: boolean) {
   const button = (answer: QuitAnswer, label: string, attributes = "", hint = "") =>
@@ -110,15 +59,17 @@ function dialogHtml(agents: number, platform: NodeJS.Platform, canHide: boolean)
     origin: ACTION_ORIGIN,
     styles,
     title: escapeHtml(
-      m(
-        msg`${plural(
-          { count: agents },
-          {
-            one: part`${{ count: agents }} agent is still working`,
-            other: part`${{ count: agents }} agents are still working`,
-          },
-        )}`,
-      ),
+      agents === 0
+        ? m(msg("Agents may still be working"))
+        : m(
+            msg`${plural(
+              { count: agents },
+              {
+                one: part`${{ count: agents }} agent is still working`,
+                other: part`${{ count: agents }} agents are still working`,
+              },
+            )}`,
+          ),
     ),
     description: escapeHtml(
       !canHide
@@ -142,55 +93,8 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronApp = yield* ElectronApp.ElectronApp;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
-  const assets = yield* DesktopAssets.DesktopAssets;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const { platform } = environment;
-
-  const trayImage = Effect.gen(function* () {
-    if (platform === "win32") return Option.getOrNull((yield* assets.iconPaths).ico);
-    const path =
-      platform === "darwin"
-        ? yield* assets.resolveResourcePath("trayTemplate.png")
-        : (yield* assets.iconPaths).png;
-    if (Option.isNone(path)) return null;
-    const image = Electron.nativeImage.createFromPath(path.value);
-    if (image.isEmpty()) return null;
-    if (platform === "darwin") {
-      image.setTemplateImage(true);
-      return image;
-    }
-    return image.resize({ width: 32, height: 32 });
-  }).pipe(
-    Effect.mapError((cause) => new DesktopTrayError({ cause })),
-    Effect.filterOrFail(
-      (image) => image !== null,
-      () => new DesktopTrayError({ cause: "The icon is missing." }),
-    ),
-  );
-
-  /** Hides the windows a person can see and returns them. */
-  const hideVisibleWindows = Effect.fn("desktop.quitUi.hideVisibleWindows")(function* (
-    isWanted: () => boolean,
-  ) {
-    const windows = Electron.BrowserWindow.getAllWindows().filter(
-      (window) => window.isVisible() || window.isMinimized(),
-    );
-    yield* Effect.forEach(
-      windows.filter((window) => platform === "darwin" && window.isFullScreen()),
-      (window) =>
-        // macOS ignores hide() on a full screen window and leaves its empty space behind.
-        Effect.callback<void>((resume) => {
-          window.once("leave-full-screen", () => resume(Effect.void));
-          window.setFullScreen(false);
-        }).pipe(Effect.timeoutOption(LEAVE_FULL_SCREEN_TIMEOUT)),
-      { concurrency: "unbounded", discard: true },
-    );
-    // Leaving full screen takes seconds, in which a person can open the app again or quit it.
-    if (!isWanted()) return [];
-    for (const window of windows) if (!window.isDestroyed()) window.hide();
-    Electron.app.dock?.hide();
-    return windows;
-  });
 
   return DesktopQuitUi.of({
     ask: Effect.fn("desktop.quitUi.ask")(function* (agents, onOpen) {
@@ -253,19 +157,15 @@ export const make = Effect.gen(function* () {
           if (!dialog.isDestroyed()) dialog.setContentSize(DIALOG_SIZE.width, size.height);
         });
         dialog.once("closed", () => answer("cancel"));
-        let opened = false;
-        const open = () => {
-          if (opened || dialog.isDestroyed()) return;
-          opened = true;
+        // Not `ready-to-show`: Linux may never report it for a hidden window, and every other quit
+        // request is ignored until the dialog opens.
+        dialog.webContents.once("did-finish-load", () => {
+          if (dialog.isDestroyed()) return;
           if (!onOpen()) return answer("stop");
           // A held quit may have concealed the windows before an agent started.
           for (const window of Electron.BrowserWindow.getAllWindows()) window.setOpacity(1);
           runFork(electronWindow.reveal(dialog));
-        };
-        dialog.once("ready-to-show", open);
-        // Every other quit request is ignored until the dialog opens, and Linux may never report a
-        // hidden window as ready.
-        if (platform === "linux") dialog.webContents.once("did-finish-load", open);
+        });
         dialog.webContents.once("render-process-gone", () => answer("cancel"));
         void dialog
           .loadURL(
@@ -280,53 +180,32 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    showTray: Effect.fn("desktop.quitUi.showTray")(function* ({ agents, open, stop }) {
-      const image = yield* trayImage;
-      const tray = yield* Effect.try({
-        try: () => new Electron.Tray(image),
-        catch: (cause) => new DesktopTrayError({ cause }),
+    hideWindows: Effect.fn("desktop.quitUi.hideWindows")(function* (isWanted) {
+      // The first use asks for permission to notify. Ask while someone is here to answer.
+      if (platform === "darwin") void Electron.Notification.getHistory().catch(() => {});
+      const windows = Electron.BrowserWindow.getAllWindows().filter(
+        (window) => window.isVisible() || window.isMinimized(),
+      );
+      yield* Effect.forEach(
+        windows.filter((window) => platform === "darwin" && window.isFullScreen()),
+        (window) =>
+          // macOS ignores hide() on a full screen window and leaves its empty space behind.
+          Effect.callback<void>((resume) => {
+            window.once("leave-full-screen", () => resume(Effect.void));
+            window.setFullScreen(false);
+          }).pipe(Effect.timeoutOption(LEAVE_FULL_SCREEN_TIMEOUT)),
+        { concurrency: "unbounded", discard: true },
+      );
+      if (!isWanted()) return [];
+      for (const window of windows) if (!window.isDestroyed()) window.hide();
+      Electron.app.dock?.hide();
+      return windows;
+    }),
+    showWindows: Effect.fn("desktop.quitUi.showWindows")(function (windows) {
+      return Effect.sync(() => {
+        void Electron.app.dock?.show();
+        for (const window of windows) if (!window.isDestroyed()) window.showInactive();
       });
-      let shown: number | undefined;
-      const setAgents = (count: number) => {
-        // A new menu closes the one a person has open.
-        if (count === shown) return;
-        shown = count;
-        const label = working(count);
-        tray.setToolTip(label);
-        tray.setContextMenu(
-          Electron.Menu.buildFromTemplate([
-            { label, enabled: false },
-            { type: "separator" },
-            {
-              label: m(msg({ context: "tray menu item, shows the app's window" })`Open`),
-              click: open,
-            },
-            { label: m(msg("Stop and quit")), click: stop },
-          ]),
-        );
-      };
-      setAgents(agents);
-      if (platform === "darwin") {
-        // The first use asks for permission to notify. Ask while someone is here to answer.
-        void Electron.Notification.getHistory().catch(() => {});
-      } else {
-        // On macOS a click opens the menu instead.
-        tray.on("click", open);
-      }
-      let windows: ReadonlyArray<Electron.BrowserWindow> = [];
-      return {
-        setAgents,
-        remove: () => tray.destroy(),
-        hideWindows: hideVisibleWindows(() => !tray.isDestroyed()).pipe(
-          Effect.map((hidden) => {
-            windows = hidden;
-          }),
-        ),
-        restoreWindows: () => {
-          void Electron.app.dock?.show();
-          for (const window of windows) if (!window.isDestroyed()) window.showInactive();
-        },
-      };
     }),
     notifyFinished: Effect.fn("desktop.quitUi.notifyFinished")(function* (needsInput) {
       const title =

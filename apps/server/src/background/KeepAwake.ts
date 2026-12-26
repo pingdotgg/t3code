@@ -26,14 +26,15 @@ import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
 const RELEASE_GRACE = Duration.seconds(60);
 
-// Long enough for most commands that print nothing while another part of the agent waits.
+// Longer than most single commands take while another part of the agent waits on a person.
 const QUIET_WITH_OPEN_REQUEST = Duration.minutes(5);
 
-// Events that can change whether any run, background task or checks-pending watch is holding work.
+// Events that can change whether a run, native subagent, background task or watch is holding work.
 const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
   "run.created",
   "run.updated",
   "provider-thread.updated",
+  "subagent.updated",
   "thread.pull-request-synced",
   "thread.pull-request-link-updated",
   // Carries a pull request unlink made through `thread.metadata.update`.
@@ -162,10 +163,10 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
-// Threads with background work `backgroundWorkHoldsCompletion` holds them for.
-const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
-        SELECT provider_thread.thread_id
-        FROM orchestration_v2_projection_provider_threads AS provider_thread
+// Background work `backgroundWorkHoldsCompletion` holds a thread for, or a running native subagent.
+const backgroundWork = (sql: SqlClient.SqlClient) => sql`
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
           INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
         WHERE (CASE WHEN json_valid(provider_thread.payload_json)
                THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
@@ -184,12 +185,21 @@ const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
             WHERE json_extract(task.value, '$.awaited') = 1
               OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
           )
+      )
+      -- Claude's background agents outlive their run without appearing in pendingBackgroundTasks.
+      OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_subagents AS agent
+          INDEXED BY orchestration_v2_projection_subagents_running_native_idx
+        JOIN orchestration_v2_projection_threads AS owner ON owner.thread_id = agent.thread_id
+        WHERE agent.origin = 'provider_native' AND agent.status = 'running'
+          AND owner.deleted_at IS NULL AND owner.archived_at IS NULL
+      )
 `;
 
-// An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
-// request watch with checks running (or unanswered after a push). One waiting on a person must not
-// hold: it can stay open for days. Payload filters match their partial indexes; json_each throws on
-// a payload that is not JSON, which would stop run detection too.
+// An active run, background work, or a pull request watch with checks running (or unanswered
+// after a push). One waiting on a person must not hold: it can stay open for days. Payload filters
+// match their partial indexes; json_each throws on a payload that is not JSON, which would stop run
+// detection too.
 export const hasActiveWork = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly active: number }>`
@@ -201,7 +211,7 @@ export const hasActiveWork = Effect.gen(function* () {
         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
           AND status IN ('preparing', 'starting', 'running')
       )
-      OR EXISTS (${pendingBackgroundWork(sql)})
+      OR ${backgroundWork(sql)}
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
           INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
@@ -235,108 +245,42 @@ export const hasProviderWork = Effect.gen(function* () {
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs
         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          -- A held message waits until the queue resumes.
+          AND NOT (status = 'queued' AND json_valid(payload_json)
+            AND json_extract(payload_json, '$.queueHeld') IS 1)
       )
-      OR EXISTS (${pendingBackgroundWork(sql)})
+      OR ${backgroundWork(sql)}
     ) AS active
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.active === 1;
 });
 
 /**
- * Threads a restart would cut off. A thread waiting on a person counts: its approval or question
- * ends with the process, and it does not continue by itself. A queued message counts because
- * recovery pauses the queue, unless it is paused already.
+ * How many agents work without a person, and how many wait on one. Providers do not record which
+ * part of an agent a request holds up, so one with an open request works until all of it is quiet.
  */
-export const restartBlockers = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly threads: number; readonly needsInput: number }>`
-    WITH blocked AS (
-      SELECT run.thread_id
-      FROM orchestration_v2_projection_runs AS run
-        INDEXED BY orchestration_v2_projection_runs_recovery_idx
-      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
-      WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-        AND thread.deleted_at IS NULL
-        AND (
-          run.status != 'queued'
-          OR (
-            thread.archived_at IS NULL
-            AND CASE WHEN json_valid(run.payload_json)
-                THEN json_extract(run.payload_json, '$.queueHeld') END IS NOT 1
-          )
-        )
-      UNION
-      ${pendingBackgroundWork(sql)}
-      UNION
-      -- Not every provider lists a subagent that outlives its turn as background work.
-      SELECT subagent.thread_id FROM orchestration_v2_projection_subagents AS subagent
-        INDEXED BY orchestration_v2_projection_subagents_settled_idx
-      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = subagent.thread_id
-      WHERE subagent.origin = 'provider_native'
-        AND subagent.status IN ('pending', 'running', 'waiting')
-        AND thread.deleted_at IS NULL
-    )
-    SELECT
-      COUNT(*) AS threads,
-      COUNT(*) FILTER (WHERE EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
-        WHERE request.status = 'pending'
-          AND request.kind NOT IN ('dynamic_tool_call', 'auth_refresh')
-          AND (request.thread_id = blocked.thread_id OR request.thread_id IN (
-            -- A Codex subagent asks in its own thread.
-            SELECT child_thread_id FROM orchestration_v2_projection_subagents
-            WHERE thread_id = blocked.thread_id AND origin = 'provider_native'
-              AND status IN ('pending', 'running', 'waiting')
-          ))
-      ) OR EXISTS (
-        SELECT 1
-        FROM orchestration_v2_projection_provider_threads AS provider_thread,
-          json_each(
-            CASE WHEN json_valid(provider_thread.payload_json)
-            THEN provider_thread.payload_json ELSE '{}' END,
-            '$.pendingBackgroundTasks'
-          ) AS task
-        WHERE provider_thread.thread_id = blocked.thread_id
-          AND json_extract(task.value, '$.needsUserAction') = 1
-      ) OR EXISTS (
-        -- A run that asked for a secret stays running. The IN term must match the partial index.
-        SELECT 1 FROM orchestration_v2_projection_turn_items AS secret
-          INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
-        JOIN orchestration_v2_projection_runs AS run ON run.run_id = secret.run_id
-        WHERE secret.thread_id = blocked.thread_id
-          AND secret.status IN ('pending', 'running', 'waiting')
-          AND secret.type = 'secret_request' AND secret.status = 'waiting'
-          AND run.status IN ('preparing', 'starting', 'running', 'waiting')
-      )) AS "needsInput"
-    FROM blocked
-  `.pipe(NodeSqliteClient.readOnly);
-  return rows[0] ?? { threads: 0, needsInput: 0 };
-});
-
-/**
- * How many agents have work that goes on without a person. Providers do not record which part of an
- * agent a request holds up, so one with an open request counts until everything in it is quiet.
- */
-export const workingThreads = Effect.gen(function* () {
+export const agentWork = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const now = yield* DateTime.now;
   const quietSince = DateTime.formatIso(DateTime.subtractDuration(now, QUIET_WITH_OPEN_REQUEST));
-  const rows = yield* sql<{ readonly working: number }>`
+  const rows = yield* sql<{ readonly working: number; readonly needsInput: number }>`
     WITH RECURSIVE
     subagent AS MATERIALIZED (
-      SELECT thread_id, child_thread_id FROM orchestration_v2_projection_subagents
-        INDEXED BY orchestration_v2_projection_subagents_settled_idx
-      WHERE origin = 'provider_native' AND status IN ('pending', 'running', 'waiting')
+      SELECT agent.thread_id, agent.child_thread_id
+      FROM orchestration_v2_projection_subagents AS agent
+        INDEXED BY orchestration_v2_projection_subagents_running_native_idx
+      JOIN orchestration_v2_projection_threads AS owner ON owner.thread_id = agent.thread_id
+      WHERE agent.origin = 'provider_native' AND agent.status = 'running'
+        AND owner.archived_at IS NULL
     ),
     -- Each active thread with every thread above it. A subagent writes, and can ask, in its own.
-    active(thread_id, owner_id) AS (
-      SELECT thread_id, thread_id FROM (
-        SELECT run.thread_id FROM orchestration_v2_projection_runs AS run
+    active(thread_id, owner_id, waits) AS (
+      SELECT thread_id, thread_id, waits FROM (
+        SELECT run.thread_id, run.status = 'waiting' AS waits
+        FROM orchestration_v2_projection_runs AS run
           INDEXED BY orchestration_v2_projection_runs_recovery_idx
         JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
-        -- The IN term must match the partial index.
         WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-          AND run.status != 'waiting'
           -- A queued message starts once the last run's checkpoint is captured. Any other one
           -- without a live run waits for a person, a usage limit or a pull request.
           AND (run.status != 'queued' OR (
@@ -350,11 +294,11 @@ export const workingThreads = Effect.gen(function* () {
             )
           ))
         UNION
-        SELECT thread_id FROM subagent
+        SELECT thread_id, 0 FROM subagent
         UNION
-        SELECT child_thread_id FROM subagent WHERE child_thread_id IS NOT NULL
+        SELECT child_thread_id, 0 FROM subagent WHERE child_thread_id IS NOT NULL
         UNION
-        SELECT provider_thread.thread_id
+        SELECT provider_thread.thread_id, json_extract(task.value, '$.needsUserAction') IS 1
         FROM orchestration_v2_projection_provider_threads AS provider_thread
           INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx,
           json_each(provider_thread.payload_json, '$.pendingBackgroundTasks') AS task
@@ -363,25 +307,16 @@ export const workingThreads = Effect.gen(function* () {
           ELSE 0 END
           AND (json_extract(task.value, '$.awaited') = 1
             OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task'))
-          AND json_extract(task.value, '$.needsUserAction') IS NOT 1
       )
       UNION
-      SELECT active.thread_id, parent.thread_id
+      SELECT active.thread_id, parent.thread_id, active.waits
       FROM active JOIN orchestration_v2_projection_subagents AS parent
         ON parent.child_thread_id = active.owner_id AND parent.origin = 'provider_native'
     )
-    SELECT COUNT(*) AS working FROM (
-      SELECT owner.thread_id FROM active
-      JOIN orchestration_v2_projection_threads AS owner ON owner.thread_id = active.owner_id
-      JOIN orchestration_v2_projection_threads AS part
-        ON part.thread_id IN (active.thread_id, active.owner_id)
-      WHERE owner.deleted_at IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_subagents
-          WHERE child_thread_id = owner.thread_id AND origin = 'provider_native'
-        )
-      GROUP BY owner.thread_id
-      HAVING MAX(part.updated_at) > ${quietSince} OR NOT MAX(
+    SELECT COUNT(*) FILTER (WHERE works) AS working,
+      COUNT(*) FILTER (WHERE NOT works) AS "needsInput"
+    FROM (
+      SELECT NOT MIN(active.waits) AND (MAX(part.updated_at) > ${quietSince} OR NOT MAX(
         EXISTS (
           SELECT 1 FROM orchestration_v2_projection_runtime_requests
           WHERE thread_id = part.thread_id AND status = 'pending'
@@ -395,14 +330,25 @@ export const workingThreads = Effect.gen(function* () {
             INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
           JOIN orchestration_v2_projection_runs AS run ON run.run_id = secret.run_id
           WHERE secret.thread_id = part.thread_id
+            -- The first IN term must match the partial index.
             AND secret.status IN ('pending', 'running', 'waiting')
             AND secret.type = 'secret_request' AND secret.status = 'waiting'
             AND run.status IN ('preparing', 'starting', 'running', 'waiting')
         )
-      )
+      )) AS works
+      FROM active
+      JOIN orchestration_v2_projection_threads AS owner ON owner.thread_id = active.owner_id
+      JOIN orchestration_v2_projection_threads AS part
+        ON part.thread_id IN (active.thread_id, active.owner_id)
+      WHERE owner.deleted_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents
+          WHERE child_thread_id = owner.thread_id AND origin = 'provider_native'
+        )
+      GROUP BY owner.thread_id
     )
   `.pipe(NodeSqliteClient.readOnly);
-  return rows[0]?.working ?? 0;
+  return rows[0] ?? { working: 0, needsInput: 0 };
 });
 
 /** Whether this server has active work, read again on every event that can change it. */
@@ -419,17 +365,41 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
   return Stream.unwrap(
     events.latestApplicationSequence.pipe(
       retryWithBackoff("keep-awake could not read the event cursor"),
-      Effect.map((afterSequence) =>
-        Stream.concat(
+      Effect.map((afterSequence) => {
+        const runningAgents = new Set<string>();
+        return Stream.concat(
           Stream.succeed(undefined),
           // Filter before the live buffer so streaming message updates are never queued or sized.
-          events.streamProjectedApplicationEvents({
-            afterSequence,
-            filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
-            project: ({ sequence }) => ({ sequence }),
-          }),
-        ),
-      ),
+          events
+            .streamProjectedApplicationEvents({
+              afterSequence,
+              filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
+              project: (stored) => ({
+                sequence: stored.sequence,
+                agent:
+                  "event" in stored && stored.event.type === "subagent.updated"
+                    ? {
+                        id: stored.event.payload.id,
+                        running: stored.event.payload.status === "running",
+                      }
+                    : undefined,
+              }),
+            })
+            .pipe(
+              // An agent also updates on every progress note; only starting or ending changes work.
+              Stream.filter(({ agent }) => {
+                if (agent === undefined) return true;
+                if (!agent.running) {
+                  runningAgents.delete(agent.id);
+                  return true;
+                }
+                const started = !runningAgents.has(agent.id);
+                runningAgents.add(agent.id);
+                return started;
+              }),
+            ),
+        );
+      }),
     ),
   ).pipe(
     Stream.mapEffect(() => hasWork),

@@ -55,12 +55,28 @@ export interface VcsCaptureHeadCheckpointInput {
   readonly seenAt?: number;
 }
 
+export interface VcsPrepareRestoreInput {
+  readonly cwd: string;
+  readonly checkpointRef: CheckpointRef;
+  /** Folders below `cwd` the restore leaves as they are, as in a capture. */
+  readonly excludePaths?: ReadonlyArray<string>;
+}
+
+/** Opaque pre-restore workspace probe produced by `prepareRestore` and consumed by `restoreCheckpoint`. */
+export interface VcsPreparedRestore {
+  readonly _brand: "VcsPreparedRestore";
+}
+
 export interface VcsRestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Checkpoint ref just captured from the workspace under the same lock, for diff-based restore. */
+  readonly currentCheckpointRef?: CheckpointRef;
+  /** Read-only workspace probe collected under the same lock by `prepareRestore`. */
+  readonly prepared?: VcsPreparedRestore;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
@@ -132,6 +148,9 @@ export interface VcsCheckpointOps {
       readonly excludePaths?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<boolean, VcsError>;
+  readonly prepareRestore?: (
+    input: VcsPrepareRestoreInput,
+  ) => Effect.Effect<VcsPreparedRestore | undefined>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;

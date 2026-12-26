@@ -18,9 +18,18 @@ export interface AgentWork {
   readonly working: number;
   /** Threads waiting on a person, which alone does not keep the app open. */
   readonly needsInput: number;
-  /** False while a backend that should be running cannot answer. */
-  readonly complete: boolean;
+  /** A backend is not up yet. Threads it resumes may still start to work. */
+  readonly starting: boolean;
+  /** A running backend did not answer, so its agents may be working. */
+  readonly unknown: boolean;
 }
+
+export const NO_AGENT_WORK: AgentWork = {
+  working: 0,
+  needsInput: 0,
+  starting: false,
+  unknown: false,
+};
 
 export class DesktopState extends Context.Service<
   DesktopState,
@@ -36,6 +45,8 @@ export class DesktopState extends Context.Service<
     readonly agentWork: Ref.Ref<Effect.Effect<AgentWork>>;
     // Set by DesktopUpdates.configure, which runs before the first backend start.
     readonly canInstallUpdates: Ref.Ref<boolean>;
+    /** True only while keepRunningInTray is on and a tray icon exists. */
+    readonly closeToTray: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
   }
@@ -46,10 +57,9 @@ const make = Effect.all({
   quitting: Ref.make(false),
   quitClosedWindows: Ref.make(false),
   quitPending: Ref.make(false),
-  agentWork: Ref.make<Effect.Effect<AgentWork>>(
-    Effect.succeed({ working: 0, needsInput: 0, complete: true }),
-  ),
+  agentWork: Ref.make(Effect.succeed(NO_AGENT_WORK)),
   canInstallUpdates: Ref.make(false),
+  closeToTray: Ref.make(false),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
 });

@@ -24,10 +24,18 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 
 The desktop app does not need this service to finish what is already running. When you quit it, or close its last window on Windows or Linux, while agents are working on this computer, it asks what to do:
 
-- **Finish in background** hides the app and shows an icon in the menu bar or system tray. When no agent is working anymore, you get a notification and the app quits. Work you start from your phone in the meantime is finished too. Choose **Open** in the icon's menu, or open T3 Code again, to bring the app back and keep it running.
+- **Finish in background** hides the app and shows an icon in the menu bar or system tray. When no agent is working anymore, you get a notification and the app quits. Work you start from your phone in the meantime is finished too. Open T3 Code again, from the icon or as usual, to bring the app back and keep it running.
 - **Stop and quit** stops the agents. Pressing the quit shortcut again does the same.
 
 Agents waiting for your approval or an answer do not keep the app running. Neither do dev servers, open terminals, watched pull requests, or agents on your other machines. On Linux, **Finish in background** needs a desktop with a system tray.
+
+With [**Keep running in tray**](./remote-access.md) on, closing the window never asks, because the app keeps running. Quitting still asks, and **Finish in background** still quits the app when the agents are done.
+
+## Use the desktop app on the same computer
+
+Only one server can use a T3 home at a time. If the service is already running when you open the desktop app, choose **Turn off and open**. This turns off **Settings → Environments → Local environment** and leaves the service running.
+
+If your projects don't appear, sign in to T3 Connect, or run `t3 pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `t3 service uninstall`, then turn **Local environment** back on.
 
 ## Local network access
 
