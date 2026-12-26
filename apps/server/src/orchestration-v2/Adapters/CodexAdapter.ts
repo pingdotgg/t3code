@@ -132,6 +132,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import { parse as parseToml } from "smol-toml";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -2433,6 +2434,59 @@ const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* 
   );
 });
 
+// Codex sends the built-in MCP requests from the app-server. Its HTTP client
+// can use the macOS system proxy without honoring the system's exceptions.
+const codexMcpLaunch = Effect.fnUntraced(function* (
+  env: NodeJS.ProcessEnv,
+  args: ReadonlyArray<string>,
+) {
+  const platform = yield* HostProcess.Platform;
+  const name = env.NO_PROXY === undefined && env.no_proxy !== undefined ? "no_proxy" : "NO_PROXY";
+  const bypass = env[name] ?? "";
+  const proxy = [
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+  ].some((key) => env[key]?.trim());
+  // With no explicit list on Windows, Codex reads the registry's exceptions.
+  if (platform === "win32" ? !bypass.trim() : !proxy && platform !== "darwin") return { env, args };
+
+  const hosts = new Set(
+    bypass
+      .toLowerCase()
+      .split(",")
+      .map((host) => host.trim()),
+  );
+  const missing = ["127.0.0.1", "localhost", "::1"].filter((host) => !hosts.has(host));
+  if (missing.length === 0) return { env, args };
+  const updated = { ...env, [name]: [bypass, ...missing].filter(Boolean).join(",") };
+  // A lone nonempty *_proxy makes Python skip macOS system proxy discovery.
+  // And while Codex needs explicit hosts even with "*", some shell tools
+  // recognize that wildcard only when it is the entire value.
+  const restoreWildcard = bypass.trim() === "*";
+  if (!restoreWildcard && (platform !== "darwin" || proxy || bypass.trim()))
+    return { env: updated, args };
+
+  // Restore only the spelling we changed, keeping explicit shell settings.
+  const home = env.CODEX_HOME || `${yield* HostProcess.HomeDirectory}/.codex`;
+  const config = yield* (yield* FileSystem.FileSystem)
+    .readFileString(`${home}/config.toml`)
+    .pipe(Effect.orElseSucceed(() => ""));
+  const parsed = Option.liftThrowable(parseToml)(config);
+  if (
+    Option.isNone(parsed) ||
+    readCodexProtocolPath(parsed.value, "shell_environment_policy", "set", name) !== undefined
+  )
+    return { env: updated, args };
+
+  // Keep explicit launch arguments last so they still win.
+  const restore = `shell_environment_policy.set.${name}="${restoreWildcard ? "*" : ""}"`;
+  return { env: updated, args: ["app-server", "-c", restore, ...args.slice(1)] };
+});
+
 export const openCodexAppServerClient: (
   input: CodexAppServerClientOpenInput,
 ) => Effect.Effect<
@@ -2463,8 +2517,7 @@ export const openCodexAppServerClient: (
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
-    args,
-    env: environment,
+    ...(yield* codexMcpLaunch(environment, args)),
     threadId: input.threadId,
   }).pipe(Effect.provideService(AgentScope, agentScope));
   // Finalizers run in reverse order: reap detached work after terminating the app-server.
