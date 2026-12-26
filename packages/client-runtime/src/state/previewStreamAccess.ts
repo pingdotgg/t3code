@@ -49,13 +49,17 @@ export function createPreviewStreamAccessAtoms<R, E>(input: {
           return yield* resolveDeviceHubAccess({
             prepared,
             hubBasePath: PREVIEW_STREAM_BASE_PATH,
-          });
-        }).pipe(
-          // With no access to keep, the next connection tries again.
-          Effect.tapError(() =>
-            Effect.sync(() => get.subscribe(preparedAtom, () => get.refreshSelf())),
-          ),
-        );
+          }).pipe(
+            // With no access to keep, the next connection tries again. It can already be here.
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                const current = Option.getOrNull(get.once(preparedAtom));
+                if (current !== null && current !== prepared) get.refreshSelf();
+                else get.subscribe(preparedAtom, () => get.refreshSelf());
+              }),
+            ),
+          );
+        });
       })
       .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
   );
