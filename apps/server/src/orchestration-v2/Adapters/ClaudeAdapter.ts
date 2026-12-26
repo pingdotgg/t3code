@@ -8146,6 +8146,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
         const absorbedWakes = yield* Ref.make(new Set<string>());
         const heldProposedPlansByToolUseId = new Map<string, string>();
+        const capturedPlanToolUseIds = new Set<string>();
         // /clear or a start-up retry moves a live process to a new native session id; keep the
         // old -> current mapping so stale snapshots and racing calls still resolve to it.
         const clearedNativeSessions = new Map<string, string>();
@@ -13890,17 +13891,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 if (held.size === 0)
                   heldTurnNotificationsByNativeThread.delete(liveQuery.nativeThreadId);
               }
-              // A wake's tool call can start before this turn's prompt reaches Claude and return after.
-              // Its result joins the buffered call, or the wake's run would replay the call as failed.
-              const resultIds = new Set(
-                claudeToolResultBlocksFromUserMessage(message).map((block) => block.tool_use_id),
-              );
+            }
+            // A wake's tool call can start before this turn's prompt reaches Claude and end after.
+            // Its result or block joins the buffered call, or the wake's run would replay the call
+            // as failed and this turn would take the block.
+            const endedCallIds =
+              message.type === "system" && message.subtype === "permission_denied"
+                ? [message.tool_use_id]
+                : message.type === "user" && message.parent_tool_use_id == null
+                  ? claudeToolResultBlocksFromUserMessage(message).map((block) => block.tool_use_id)
+                  : [];
+            if (endedCallIds.length > 0 && !bufferedWakeSources.has(message)) {
               const buffered = (yield* Ref.get(wakeBuffers)).get(liveQuery.nativeThreadId);
               if (
-                !bufferedWakeSources.has(message) &&
                 buffered?.messages.some((entry) =>
                   claudeToolUseBlocksFromAssistantMessage(entry).some((toolUse) =>
-                    resultIds.has(toolUse.id),
+                    endedCallIds.includes(toolUse.id),
                   ),
                 )
               ) {
@@ -15172,8 +15178,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const toolName = findToolCall(context, toolResult.tool_use_id)?.toolName ?? "";
             if (
               batch !== undefined &&
-              // T3 declines a presented plan to end the turn, but the plan is what the turn was for.
-              (toolName === "ExitPlanMode" || !isClaudeToolResultError(toolResult)) &&
+              // T3 declines a plan it captured to end the turn, but the plan is what the turn was for.
+              (capturedPlanToolUseIds.has(toolResult.tool_use_id) ||
+                !isClaudeToolResultError(toolResult)) &&
               !CLAUDE_BOOKKEEPING_TOOL_NAMES.has(toolName)
             ) {
               passClaudeBlockedCalls(context, batch);
@@ -15906,6 +15913,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // What was not held of the other turn has already reached this one.
             context.fastModeReplySpeed = undefined;
             context.fastModeRefusal = undefined;
+            context.blockedToolCalls.clear();
             if (liveQuery.promptEchoMode === "early") {
               yield* Effect.logInfo("orchestration-v2.claude-wake-turn-before-prompt", {
                 providerTurnId: context.providerTurnId,
@@ -16174,6 +16182,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (toolName === "ExitPlanMode") {
             const markdown = claudeProposedPlan(nativeToolInput);
+            if (markdown !== null) capturedPlanToolUseIds.add(nativeRequestId);
             if (markdown !== null && heldToolUseIds(context).has(nativeRequestId)) {
               heldProposedPlansByToolUseId.set(nativeRequestId, markdown);
             } else if (markdown !== null) {
@@ -18412,6 +18421,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               unseenClaudeAppContext(appContext, seenAppContext),
               pdfReservation,
             );
+            const direct =
+              turnInput.message.scheduledTaskId === undefined &&
+              turnInput.message.createdBy === "user" &&
+              (turnInput.message.creationSource === "web" ||
+                turnInput.message.creationSource === "mobile");
             // `offer` may call this twice; a second call must not restore notes compaction cleared.
             let offerCommitted = false;
             const appContextBefore = currentTurn.appContextOffered;
@@ -18424,6 +18438,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (appContextOffered !== undefined) {
                 currentTurn.appContextOffered = appContextOffered;
               }
+              // The user has spoken since those calls were blocked. A later block still counts.
+              if (direct) passClaudeBlockedCalls(currentTurn);
             };
             if (liveSteerSelection !== undefined) {
               yield* applySelectionLive(existing, liveSteerSelection);
@@ -18453,11 +18469,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 messageId,
                 text: turnInput.message.text,
                 requeuedIfUnread,
-                direct:
-                  turnInput.message.scheduledTaskId === undefined &&
-                  turnInput.message.createdBy === "user" &&
-                  (turnInput.message.creationSource === "web" ||
-                    turnInput.message.creationSource === "mobile"),
+                direct,
                 liveQuery: existing,
                 pdfReservation,
                 appContextOffered,
@@ -18471,10 +18483,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* emitSteerStatus(currentTurn, messageId, "pending");
               const command = claudeCommandName(userMessage);
               if (command !== undefined && hookSkills.has(command)) existing.hasSkillHooks = true;
-              // The user has spoken since those calls were blocked. A later block still counts.
-              if (currentTurn.pendingSteers.get(steerUuid)?.direct === true) {
-                passClaudeBlockedCalls(currentTurn);
-              }
               yield* existing.query.offer(userMessage, commitOffer);
             }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY));
             yield* Effect.uninterruptibleMask((restore) =>
