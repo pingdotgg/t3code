@@ -27,6 +27,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -56,6 +57,8 @@ type LocalModel = {
   readonly name: string;
   readonly description: string;
   readonly recommended?: boolean;
+  readonly cpuOnly?: boolean;
+  readonly disableVulkanMmvq?: boolean;
   readonly file: SpeechModelStore.ModelFile;
   /** Whether the model honors the speed option; clients speed up playback for the rest. */
   readonly appliesSpeed: boolean;
@@ -302,6 +305,31 @@ const KITTEN_2_VOICES = [
   return name === id ? { id } : { id, name };
 });
 
+const KITTEN_2_SETTINGS = {
+  disableVulkanMmvq: true,
+  takesLanguage: false,
+  appliesSpeed: false,
+  voices: KITTEN_2_VOICES,
+  languages: [
+    "en",
+    "ar",
+    "zh",
+    "fr",
+    "de",
+    "hi",
+    "it",
+    "pt",
+    "ru",
+    "es",
+    "nl",
+    "id",
+    "ja",
+    "ko",
+    "pl",
+    "tr",
+  ],
+} as const;
+
 // Japanese and Chinese Kokoro voices need the multilingual package's dictionaries.
 const KOKORO_VOICES = [
   ...[
@@ -343,6 +371,12 @@ const KOKORO_VOICES = [
   "pm_santa",
 ];
 
+const ESPEAK_DATA = {
+  id: "pingdotgg/audio.cpp",
+  revision: AUDIO_CPP_VERSION,
+  ...AUDIO_CPP_ESPEAK_DATA,
+};
+
 // The first model is the default, and each model's first voice is its default.
 const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
   {
@@ -360,11 +394,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     appliesSpeed: true,
     voices: KOKORO_VOICES.map((id) => ({ id })),
     languages: ["en", "es", "fr", "hi", "it", "pt"],
-    espeakData: {
-      id: "pingdotgg/audio.cpp",
-      revision: AUDIO_CPP_VERSION,
-      ...AUDIO_CPP_ESPEAK_DATA,
-    },
+    espeakData: ESPEAK_DATA,
   },
   {
     id: "qwen3-tts-1.7b",
@@ -576,6 +606,102 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     languages: ["en", "zh", "ja", "ko", "de", "fr", "ru", "pt", "es", "it"],
   },
   {
+    id: "chotu-tts-0.3",
+    name: "Chotu TTS 0.3",
+    description: "Eight English voices in a small CPU model.",
+    file: {
+      id: "estebanstifli/Chotu-TTS-v0.3-GGUF",
+      revision: "4bac501eaae9134ea196d81b868121ca2e665a93",
+      filename: "chotu-tts-v0.3-f32.gguf",
+      size: 3_691_648,
+      sha256: "0d99610252c3f4a46e4ca758e3d87ed17ff2f0ae69a767a7d52b11e7c10ca317",
+    },
+    cpuOnly: true,
+    appliesSpeed: false,
+    voices: [
+      "af_heart",
+      "af_bella",
+      "af_nicole",
+      "am_adam",
+      "am_fenrir",
+      "am_michael",
+      "bf_emma",
+      "bm_lewis",
+    ].map((id) => ({ id })),
+    languages: ["en"],
+    espeakData: ESPEAK_DATA,
+  },
+  {
+    id: "gigaedge-tts",
+    name: "GigaEdge TTS",
+    description: "Two Russian voices. Runs on the CPU.",
+    file: {
+      id: "amx-community/GigaEdge-TTS-GGUF",
+      revision: "dd803565303cc04039d1d35c599b16e125a43db0",
+      filename: "gigaedge-tts-f16.gguf",
+      size: 207_949_472,
+      sha256: "0017363fcf5738574f1f7e65e96d599868820d344387a235f60c58184181d770",
+    },
+    // Metal can return silent buffers even after a successful load.
+    cpuOnly: true,
+    takesLanguage: false,
+    appliesSpeed: true,
+    voices: [
+      { id: "voice_1", name: "Voice 1" },
+      { id: "voice_2", name: "Voice 2" },
+    ],
+    languages: ["ru"],
+  },
+  {
+    id: "libra-tts",
+    name: "Libra TTS",
+    description: "Eight voices that speak 16 languages.",
+    file: {
+      id: AUDIO_CPP_GGUF,
+      revision: "6cfb9fb92f11caa4c99665eff95f9ed44daad818",
+      filename: "Libra-TTS-GGUF/libra-tts-q8_0.gguf",
+      size: 761_771_616,
+      sha256: "3e6cf66008bae1bd03ac70131300d024cb300051dbed81649e028efa9d1fc740",
+    },
+    appliesSpeed: false,
+    voices: ["nina", "sofia", "aliya", "omar", "jon", "bob", "maya", "sam"].map((id) => ({ id })),
+    languages: [
+      "en",
+      "zh",
+      "ja",
+      "ko",
+      "de",
+      "fr",
+      "es",
+      "it",
+      "pt",
+      "ru",
+      "ar",
+      "hi",
+      "pa",
+      "bn",
+      "ur",
+      "id",
+    ],
+  },
+  {
+    id: "longcat-audiodit2",
+    name: "LongCat AudioDiT2",
+    description: "Generates a voice from English or Chinese text. Needs a GPU.",
+    file: {
+      id: "audio-cpp/LongCat-AudioDiT2-GGUF",
+      revision: "89bc6572ab532086ff3eee80116cbd429d551a82",
+      filename: "longcat-audiodit2-nar-3.5b-dmdr-q8_0.gguf",
+      size: 4_757_110_720,
+      sha256: "80785ed7031ac954f6ff3d0cd7e82e187df0bb10c0fa53eebdd6e008b4f8251e",
+    },
+    takesLanguage: false,
+    appliesSpeed: false,
+    voiceOption: false,
+    voices: [{ id: "default", name: "Default" }],
+    languages: ["en", "zh"],
+  },
+  {
     id: "piper-lessac",
     name: "Piper",
     description: "One English voice. Tiny, and fast on any computer.",
@@ -588,11 +714,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     voices: [{ id: "lessac", name: "Lessac" }],
     voiceOption: false,
     languages: ["en"],
-    espeakData: {
-      id: "pingdotgg/audio.cpp",
-      revision: AUDIO_CPP_VERSION,
-      ...AUDIO_CPP_ESPEAK_DATA,
-    },
+    espeakData: ESPEAK_DATA,
   },
   {
     id: "inflect-micro-v2",
@@ -607,11 +729,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     voices: [{ id: "default", name: "Default" }],
     voiceOption: false,
     languages: ["en"],
-    espeakData: {
-      id: "pingdotgg/audio.cpp",
-      revision: AUDIO_CPP_VERSION,
-      ...AUDIO_CPP_ESPEAK_DATA,
-    },
+    espeakData: ESPEAK_DATA,
   },
   {
     id: "kitten-tts-mini",
@@ -628,11 +746,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
       id,
     })),
     languages: ["en"],
-    espeakData: {
-      id: "pingdotgg/audio.cpp",
-      revision: AUDIO_CPP_VERSION,
-      ...AUDIO_CPP_ESPEAK_DATA,
-    },
+    espeakData: ESPEAK_DATA,
   },
   {
     id: "pocket-tts-small",
@@ -699,27 +813,18 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
       2_638_763_488,
       "bbbef13230061a886adb0c38eecc84a4297ed8d965d3f014ac08f22f1c0f8658",
     ),
-    takesLanguage: false,
-    appliesSpeed: false,
-    voices: KITTEN_2_VOICES,
-    languages: [
-      "en",
-      "ar",
-      "zh",
-      "fr",
-      "de",
-      "hi",
-      "it",
-      "pt",
-      "ru",
-      "es",
-      "nl",
-      "id",
-      "ja",
-      "ko",
-      "pl",
-      "tr",
-    ],
+    ...KITTEN_2_SETTINGS,
+  },
+  {
+    id: "kitten-tts-2-q8",
+    name: "Kitten TTS 2 Q8",
+    description: "The same multilingual voices with higher precision and a larger download.",
+    file: gguf(
+      "KittenTTS2-GGUF/kitten-tts2-20261021-q8_0.gguf",
+      3_343_404_128,
+      "cd67d70466344b41e5e6c7fa317d09e88f499d2973e030d35c969dc8c7c84ff5",
+    ),
+    ...KITTEN_2_SETTINGS,
   },
   {
     id: "voxtral-4b",
@@ -1042,11 +1147,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     ].map(capitalized),
     languages: ["en"],
     // Reads words outside its lexicon, such as numbers, through eSpeak-ng.
-    espeakData: {
-      id: "pingdotgg/audio.cpp",
-      revision: AUDIO_CPP_VERSION,
-      ...AUDIO_CPP_ESPEAK_DATA,
-    },
+    espeakData: ESPEAK_DATA,
   },
   {
     id: "kale-tts-1-tiny",
@@ -1072,11 +1173,7 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
       "magnus",
     ].map(capitalized),
     languages: ["en"],
-    espeakData: {
-      id: "pingdotgg/audio.cpp",
-      revision: AUDIO_CPP_VERSION,
-      ...AUDIO_CPP_ESPEAK_DATA,
-    },
+    espeakData: ESPEAK_DATA,
   },
   {
     id: "gradium-phonon-multilingual",
@@ -1308,6 +1405,11 @@ const make = Effect.gen(function* () {
   const libraryPath = runtime && path.join(runtimeDirectory, runtime.library);
   // audio.cpp unpacks eSpeak's data package here on first use.
   const espeakCache = path.join(config.stateDir, "speech", "cache");
+  // eSpeak 1.52 truncates the data directory at 160 bytes on Unix and 230 on Windows.
+  // audio.cpp appends its own subdirectories and a fingerprint to our cache path.
+  const shortCache = yield* Effect.cached(
+    fs.makeTempDirectoryScoped({ prefix: "t3-voice-" }).pipe(Scope.provide(scope)),
+  );
   // Written last, so a directory without it is an interrupted extraction.
   const completeMarker = path.join(runtimeDirectory, ".t3-complete");
 
@@ -1409,7 +1511,8 @@ const make = Effect.gen(function* () {
     const missing = yield* Effect.filter(files, (file) =>
       store.isReady(file).pipe(Effect.map((fileReady) => !fileReady)),
     );
-    if (ready && missing.length === 0) {
+    // A runtime bump changes the library and eSpeak filenames, not the installed voices.
+    if (runtime && missing.every((file) => file === ESPEAK_DATA)) {
       const linkedFrom = linked && (yield* store.linkedFrom(linked));
       return {
         state: "installed",
@@ -1471,8 +1574,12 @@ const make = Effect.gen(function* () {
       : findModel(modelId).pipe(Effect.map(modelFiles));
 
   // Publishes the transfer before forking: a cached file can finish before forkIn returns.
-  const reserve = Effect.fn("LocalSpeechSynthesis.reserve")(function* (modelId: string) {
-    const files = yield* findFiles(modelId);
+  const reserve = Effect.fn("LocalSpeechSynthesis.reserve")(function* (
+    modelId: string,
+    runtimeOnly = false,
+  ) {
+    const assets = yield* findFiles(modelId);
+    const files = runtimeOnly ? assets.filter((file) => file === ESPEAK_DATA) : assets;
     if (!runtimeFile || !runtime) return yield* new LocalSynthesisUnsupportedPlatform();
     // Checked and claimed without yielding, so a concurrent download or removal cannot interleave.
     if (changing || (transfer && transfer.modelId !== modelId))
@@ -1550,6 +1657,22 @@ const make = Effect.gen(function* () {
     return yield* catalog;
   });
 
+  // Speech and word timing can first need the new runtime at the same time.
+  const upgrade = yield* Semaphore.make(1);
+  const ensureRuntime = Effect.fn("LocalSpeechSynthesis.ensureRuntime")(
+    function* (modelId: string, espeak?: SpeechModelStore.ModelFile) {
+      if (transfer?.fiber && transfer.modelId !== modelId) yield* Fiber.await(transfer.fiber);
+      if ((yield* runtimeReady) && (!espeak || (yield* store.installedPath(espeak)))) return;
+      const exit = yield* Fiber.await(yield* reserve(modelId, true));
+      if (Exit.isFailure(exit))
+        return yield* new LocalSynthesisInstallFailed({ cause: Cause.squash(exit.cause) });
+    },
+    upgrade.withPermits(1),
+    Effect.mapError(
+      (cause) => new SpeechSynthesisError({ provider: "local", reason: "unavailable", cause }),
+    ),
+  );
+
   // One native request at a time; the worker process holds a single loaded model.
   const permit = yield* Semaphore.make(1);
   let worker: { readonly modelId: string; readonly model: LocalSynthesisModel } | undefined;
@@ -1597,8 +1720,9 @@ const make = Effect.gen(function* () {
     request: Parameters<LocalAlignmentModel["align"]>[0],
   ) {
     const modelPath = yield* store.installedPath(SPEECH_ALIGNER_FILE);
-    if (!runtime || !libraryPath || !modelPath || !(yield* runtimeReady))
+    if (!runtime || !libraryPath || !modelPath)
       return yield* new SpeechSynthesisError({ provider: "local", reason: "missing-model" });
+    if (!(yield* runtimeReady)) yield* ensureRuntime(WORD_TIMING_MODEL_ID);
     return yield* alignerPermit.withPermits(1)(
       Effect.gen(function* () {
         if (!aligner?.alive) {
@@ -1747,16 +1871,31 @@ const make = Effect.gen(function* () {
       return yield* new SpeechSynthesisError({ provider: "local", reason: "unavailable" });
     if (worker?.model.alive && worker.modelId === definition.id) return worker.model;
     yield* unloadWorker;
+    const cache =
+      paths.espeakPath && Buffer.byteLength(espeakCache) + 60 >= (platform === "win32" ? 230 : 160)
+        ? yield* shortCache.pipe(
+            Effect.mapError(
+              (cause) =>
+                new SpeechSynthesisError({ provider: "local", reason: "unavailable", cause }),
+            ),
+          )
+        : espeakCache;
     // Uninterruptible, so a stream stopped mid-load still records the process it started.
     const loaded = yield* Effect.tryPromise({
       try: () =>
         loadLocalSynthesisModel({
           libraryPath,
-          backend: runtime.backend,
+          backend: definition.cpuOnly ? "cpu" : runtime.backend,
           modelPath: paths.modelPath,
-          ...(paths.espeakPath && {
-            env: { AUDIOCPP_ESPEAK_DATA: paths.espeakPath, AUDIOCPP_ESPEAK_CACHE: espeakCache },
-          }),
+          env: {
+            ...(paths.espeakPath && {
+              AUDIOCPP_ESPEAK_DATA: paths.espeakPath,
+              AUDIOCPP_ESPEAK_CACHE: cache,
+            }),
+            // Kitten 2 can produce non-finite logits on Vulkan's quantized matrix-vector path.
+            ...(runtime.backend === "vulkan" &&
+              definition.disableVulkanMmvq && { GGML_VK_DISABLE_MMVQ: "1" }),
+          },
           threads: Math.max(1, Math.min(8, NodeOS.availableParallelism() - 1)),
           signal: lifetime.signal,
         }),
@@ -1800,12 +1939,19 @@ const make = Effect.gen(function* () {
     const definition = findDefinition(request.model);
     if (!definition)
       return yield* new SpeechSynthesisError({ provider: "local", reason: "model-unavailable" });
-    const paths = yield* loadablePaths(definition);
     const voice =
       definition.voices.find((entry) => entry.id === request.voice) ?? definition.voices[0]!;
     const voiceFile = voice.file ?? voice.clip?.file;
     const voicePath = voiceFile && (yield* store.installedPath(voiceFile));
-    if (!paths || (voiceFile && !voicePath))
+    if (voiceFile && !voicePath)
+      return yield* new SpeechSynthesisError({ provider: "local", reason: "missing-model" });
+    let paths = yield* loadablePaths(definition);
+    // Only explicit playback with verified weights can fetch a missing runtime or eSpeak data.
+    if (!paths && (yield* store.installedPath(definition.file))) {
+      yield* ensureRuntime(definition.id, definition.espeakData);
+      paths = yield* loadablePaths(definition);
+    }
+    if (!paths)
       return yield* new SpeechSynthesisError({ provider: "local", reason: "missing-model" });
     // Held until the stream ends, after any cancelled synthesis has stopped.
     // Interruptible, so a request abandoned while waiting stops waiting.
