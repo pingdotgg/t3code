@@ -45,6 +45,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
+import { testWorkerLimit } from "../packages/shared/src/testing/workerLimit.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
 
 const GiB = 1024 ** 3;
@@ -357,11 +358,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // macOS counts its file cache as used, so available memory there would
   // starve a large Mac. Elsewhere availableMemory() honors a cgroup limit.
   const platform = yield* HostProcess.Platform;
+  const cores = NodeOS.availableParallelism();
   const concurrency = Option.getOrElse(
     yield* override("concurrency", input.concurrency, "CHECK_CHANGED_CONCURRENCY"),
     () =>
       defaultConcurrency(
-        NodeOS.availableParallelism(),
+        cores,
         platform === "darwin" ? NodeOS.totalmem() : process.availableMemory(),
       ),
   );
@@ -548,6 +550,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests, platform);
+  // A test step can fan out to one process per core even when the outer
+  // budget only allows one step. Only lower the runners' normal limits.
+  const vitest = ["test", "run"];
+  if (concurrency < (testWorkerLimit(cores).maxWorkers ?? cores)) {
+    vitest.push(`--maxWorkers=${concurrency}`);
+  }
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -706,8 +714,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [
           {
             ...command(`test (${vitestTests.length} files)`, [
-              "test",
-              "run",
+              ...vitest,
               "--passWithNoTests",
               ...vitestTests,
             ]),
@@ -721,6 +728,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             "exec",
             "node",
             "--test",
+            ...(concurrency < cores ? [`--test-concurrency=${concurrency}`] : []),
             ...nodeTests,
           ]),
         ]
@@ -729,8 +737,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [
           {
             ...command(`react compiler (${compilerFiles} files)`, [
-              "test",
-              "run",
+              ...vitest,
               ...compilerApps.map((app) => app.test),
               "-t",
               compilerApps.flatMap((app) => app.pattern).join("|"),
@@ -801,7 +808,7 @@ export const checkChangedCommand = Command.make(
     ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(
-        "Budget of parallel steps and typecheck workers; also CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
+        "Limit parallel steps and workers per test runner. Also set by CHECK_CHANGED_CONCURRENCY. Defaults to one per two cores and per 6 GiB of available memory.",
       ),
       Flag.optional,
     ),
