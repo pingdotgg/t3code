@@ -7919,21 +7919,40 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
-          if (context === null || notification.sessionId !== context.nativeThreadId) {
-            if (next.exitStatus !== undefined) releaseAgentTerminalOutput(terminalKey);
-            return true;
-          }
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)
               : next.exitStatus.exitCode === 0
                 ? ("completed" as const)
                 : ("failed" as const);
+          const syntheticToolCallId = `acp-agent-terminal:${update.terminalId}`;
+          const released = (yield* Ref.get(detachedUnawaitedTools)).get(syntheticToolCallId);
+          if (released?.nativeThreadId === notification.sessionId) {
+            const tool = released.tools.get(syntheticToolCallId);
+            if (
+              next.exitStatus !== undefined &&
+              tool !== undefined &&
+              toolStatus(tool.status) === "running"
+            ) {
+              yield* emitTool(
+                released,
+                setToolOutputText(
+                  { ...tool, status },
+                  next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                ),
+              );
+              yield* reportKeptCommandEnded(released);
+              releaseAgentTerminalOutput(terminalKey);
+            }
+            return true;
+          }
+          if (context === null || notification.sessionId !== context.nativeThreadId) {
+            if (next.exitStatus !== undefined) releaseAgentTerminalOutput(terminalKey);
+            return true;
+          }
           const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
           const linked = embeddedToolCallIds !== undefined && embeddedToolCallIds.size > 0;
-          const projectedToolCallIds = linked
-            ? [...embeddedToolCallIds]
-            : [`acp-agent-terminal:${update.terminalId}`];
+          const projectedToolCallIds = linked ? [...embeddedToolCallIds] : [syntheticToolCallId];
           const chunk =
             update.sessionUpdate === "terminal_output_chunk" && next.exitStatus === undefined
               ? decodeAcpAgentTerminalChunk(before, update)
@@ -10979,6 +10998,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
         const quarantineStoppedRun = Effect.fnUntraced(function* () {
+          yield* endReleasedTools("interrupted");
           yield* continuationPermit.withPermit(
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
@@ -14085,7 +14105,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           }
                           // Client terminals belong to the session, so the runtime scope leaves them running.
                           if (clientTerminals !== undefined) yield* clientTerminals.disposeAll;
-                          yield* endReleasedTools("interrupted");
                           const orphanCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
                           yield* quarantineStoppedRun();
                           yield* cancelPendingRuntimeRequests();

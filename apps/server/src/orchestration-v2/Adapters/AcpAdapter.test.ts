@@ -965,23 +965,32 @@ describe("AcpAdapter", () => {
       follows: true,
       status: "completed" as const,
     },
+    { ending: "exits as a terminal", follows: true, terminal: true, status: "completed" as const },
     { ending: "is stopped", follows: false, status: "interrupted" as const },
+    {
+      ending: "is stopped on an agent that reports its work state",
+      follows: true,
+      status: "interrupted" as const,
+    },
   ])(
     "ends the row of a command that outlives its prompt's RPC error when it $ending",
-    ({ follows, status }) =>
+    ({ follows, terminal: isTerminal = false, status }) =>
       Effect.gen(function* () {
+        const itemId = isTerminal ? "acp-agent-terminal:late-command" : "late-command";
         const acp = yield* openAcpHarness({
           continuation: follows,
           flavor: { followAgentWorkState: follows, enablePostSettleContinuation: follows },
           runtime: {
             onPrompt: Effect.fn("lateCommand.onPrompt")(function* (_p, _o, ctrl) {
               yield* ctrl.emitSessionUpdate(
-                u.tcu("late-command", {
-                  title: "bun run build",
-                  kind: "execute",
-                  status: "in_progress",
-                  rawInput: { command: "bun run build" },
-                }),
+                isTerminal
+                  ? u.term("late-command", { command: "bun run build" })
+                  : u.tcu("late-command", {
+                      title: "bun run build",
+                      kind: "execute",
+                      status: "in_progress",
+                      rawInput: { command: "bun run build" },
+                    }),
               );
               return yield* acpRequestError({ code: -32603, message: "RPC failure" });
             }),
@@ -989,8 +998,7 @@ describe("AcpAdapter", () => {
         });
         const { terminal } = yield* acp.thread.turn("turn 1");
         assert.equal(terminal.status, "failed");
-        const rows = () =>
-          acp.items().filter((item) => item.nativeItemRef?.nativeId === "late-command");
+        const rows = () => acp.items().filter((item) => item.nativeItemRef?.nativeId === itemId);
         assert.equal(rows().at(-1)?.status, "running");
         // The failed run keeps reading, but a command that never ends must not pin the agent.
         assert.isTrue(
@@ -1005,7 +1013,13 @@ describe("AcpAdapter", () => {
             requestRuntimeRestart: true,
           });
         }
-        yield* acp.controller().emitSessionUpdate(u.done("late-command"));
+        yield* acp
+          .controller()
+          .emitSessionUpdate(
+            isTerminal
+              ? u.term("late-command", { exitStatus: { exitCode: 0 } })
+              : u.done("late-command"),
+          );
         // Lets the failed run stop reading; sent after the row's last update.
         yield* acp.harness.awaitEventOf(
           "provider_thread.updated",
