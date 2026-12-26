@@ -3859,6 +3859,84 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect.each([{ host: "github.com" }, { host: "github.example.com" }])(
+    "lists the checks when a token can read them but not their workflow runs: $host",
+    ({ host }) =>
+      Effect.gen(function* () {
+        // GitHub answers the rest and nulls each workflow run a token without Actions can't read.
+        const answer = {
+          ...coreResponse({
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    statusCheckRollup: {
+                      state: "FAILURE",
+                      contexts: {
+                        nodes: [
+                          {
+                            __typename: "StatusContext",
+                            context: "deploy",
+                            state: "SUCCESS",
+                            targetUrl: null,
+                            createdAt: "2026-07-01T00:00:00Z",
+                            description: null,
+                          },
+                          checkRun({
+                            name: "build",
+                            conclusion: "FAILURE",
+                            completedAt: "2026-07-01T00:00:00Z",
+                            detailsUrl: "https://github.com/acme/repo/actions/runs/1/job/1",
+                          }),
+                          // Another workflow's check of the same name must not replace the failure.
+                          checkRun({
+                            name: "build",
+                            conclusion: "SUCCESS",
+                            completedAt: "2026-07-01T00:01:00Z",
+                            detailsUrl: "https://github.com/acme/repo/actions/runs/2/job/2",
+                          }),
+                        ],
+                        pageInfo: { hasNextPage: false, endCursor: null },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          }),
+        };
+        const refusedRuns = [1, 2].map((index) =>
+          refusedChecks(
+            ["nodes", index, "checkSuite", "workflowRun"],
+            "Resource not accessible by integration",
+          ),
+        );
+        mockedExecute.mockImplementation((call) => {
+          const variables = call.kind === "graphql" ? call.variables : undefined;
+          // One read can also be refused its requested reviewers.
+          const errors =
+            (variables?.["requestedReviewers"] ?? 0) === 0
+              ? refusedRuns
+              : [refusedReviewer, ...refusedRuns];
+          return Effect.succeed(
+            output(encodeJson(matches(call, "contexts(") ? { ...answer, errors } : answer)),
+          );
+        });
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const detail = yield* cli.getPullRequestDetail({
+          ...pullRequestInput,
+          repository: "acme/workflow-runs-refused",
+          host,
+        });
+        expect(detail.checksState).toBe("failing");
+        expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
+          ["build", "failure"],
+          ["deploy", "success"],
+          ["build", "success"],
+        ]);
+      }),
+  );
+
   it.effect.each([
     { name: "generic-forbidden", errors: [refusedChecks([], "Forbidden")] },
     { name: "unrelated-path", errors: [refusedChecks(["totalCount"])] },
