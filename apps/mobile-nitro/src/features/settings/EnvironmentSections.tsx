@@ -71,7 +71,10 @@ function failureText(
 }
 
 /** The saved routes in the order the client tries them, reorderable and removable. */
-export function RoutesSection(props: { readonly environmentId: EnvironmentId }) {
+export function RoutesSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onAddRoute: () => void;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const entry = useAtomValue(environmentCatalog.catalogValueAtom).entries.get(props.environmentId);
@@ -204,6 +207,7 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
           />
         );
       })}
+      <ActionRow icon="plus" title={m(msg("Add route"))} onPress={props.onAddRoute} />
     </GroupedSection>
   );
 }

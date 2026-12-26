@@ -81,7 +81,10 @@ export function EnvironmentScreen() {
           onChange={(pinned) => setEnvironmentPinned(environmentId, pinned)}
         />
       </GroupedSection>
-      <RoutesSection environmentId={environmentId} />
+      <RoutesSection
+        environmentId={environmentId}
+        onAddRoute={() => navigation.push("AddEnvironment", { routeFor: environmentId })}
+      />
       <GroupedSection>
         <GroupedRow
           icon="person.2"
