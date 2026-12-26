@@ -126,6 +126,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsItem } from "./SettingsItem";
 import { FieldProblem } from "./SettingsItemRow";
@@ -1367,13 +1368,24 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     }
   };
 
+  const profileReach =
+    environments.length > 1 ? (
+      <>
+        {" "}
+        {gt`This affects ${{ machines: environments.map((environment) => settingsScopeEnvironmentLabel(environment, environments)).join(", ") }}.`}
+      </>
+    ) : null;
   const atProfileLimit = userProfiles.length >= BROWSER_PROFILE_MAX_COUNT;
 
   return (
     <SettingsSection
       id={searchableSetting("browser-profiles").id}
       title={gt`Profiles`}
-      description={gt`Each profile has its own cookies and logins. Incognito data is cleared when the app closes.`}
+      description={
+        environments.length > 1
+          ? gt`Each profile has its own cookies and logins, shared across all your machines. Incognito data is cleared when the app closes.`
+          : gt`Each profile has its own cookies and logins. Incognito data is cleared when the app closes.`
+      }
       headerAction={
         <Menu onOpenChange={(open) => open && loadSources()}>
           <MenuTrigger
@@ -1479,7 +1491,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                   <MenuItem
                     disabled={!removalAvailable}
                     onClick={() => {
-                      if (serverProfileData.environmentIds.length > 0) {
+                      if (serverProfileData.environmentIds.length > 0 || environments.length > 1) {
                         setProfilePendingClear(profile);
                       } else clearProfileData(profile.id, profile.name);
                     }}
@@ -1539,6 +1551,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                 Its cookies and logins are deleted. Desktop tabs already open in this profile stay
                 open until you close them; server browser tabs close now.
               </T>
+              {profileReach}
             </AlertDialogDescription>
             {profileRemovalError ? (
               <SettingsNote tone="danger">{profileRemovalError}</SettingsNote>
@@ -1587,6 +1600,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
               <T>
                 You are signed out of its sites. Server browser tabs open in this profile close now.
               </T>
+              {profileReach}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

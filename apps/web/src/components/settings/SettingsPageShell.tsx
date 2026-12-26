@@ -1,11 +1,12 @@
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Link, useRouter } from "@tanstack/react-router";
-import { useGT, useMessages } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import { ArrowLeftIcon, ChevronDownIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 
 import { isElectron } from "../../env";
+import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
@@ -151,6 +152,19 @@ export function SettingsPageShell({
       <div className="@container/settings-page relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="relative bg-background">
           <WorkspaceBreadcrumb ariaLabel={gt`Settings breadcrumb`}>
+            {isOverview ? (
+              <WorkspaceBreadcrumbItem>
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  className="[-webkit-app-region:no-drag]"
+                  onClick={() => void navigateToMainApp()}
+                >
+                  <ArrowLeftIcon />
+                  <T>Back</T>
+                </Button>
+              </WorkspaceBreadcrumbItem>
+            ) : null}
             {layout === "overview" && !isOverview ? (
               <>
                 <WorkspaceBreadcrumbItem>
@@ -173,7 +187,11 @@ export function SettingsPageShell({
             ) : detail ? (
               <>
                 <WorkspaceBreadcrumbItem>
-                  <button type="button" className={CRUMB_LINK_CLASS_NAME} onClick={detail.onBack}>
+                  <button
+                    type="button"
+                    className={cn(CRUMB_LINK_CLASS_NAME, "block max-w-[40cqw] truncate")}
+                    onClick={detail.onBack}
+                  >
                     {detail.parentLabel ?? m(label ?? SETTINGS_LABEL)}
                   </button>
                 </WorkspaceBreadcrumbItem>

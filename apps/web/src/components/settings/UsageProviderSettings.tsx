@@ -8,7 +8,7 @@ import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { LinkIcon, NetworkIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 
 import {
   updateClientSettings,
@@ -27,7 +27,7 @@ import {
 } from "./SettingsItemRow";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsEmpty } from "./SettingsEmpty";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsMachineGroupContext, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const KIND_ICONS = { cliproxy: NetworkIcon, http: LinkIcon };
 
@@ -156,9 +156,13 @@ export function UsageShownRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const machine = useContext(SettingsMachineGroupContext);
+  // One choice for this device, so it shows once and not under every machine.
+  if (machine && !machine.first) return null;
   return (
     <SettingsRow
       {...searchableSetting("usage-limits-show-used")}
+      devicePreference
       description={gt`Limit bars fill up as you use them, instead of draining.`}
       control={
         <Switch

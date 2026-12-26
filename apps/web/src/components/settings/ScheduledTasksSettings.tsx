@@ -2459,6 +2459,9 @@ function ScheduledTaskEditorForm({
                     <div className="space-y-2 p-3">
                       <WebhookEndpointField environmentId={environmentId} task={liveTask} />
                       <p className="text-xs text-muted-foreground">
+                        {draft.enabled ? null : (
+                          <>{gt`Turned off, so requests don't run it yet.`} </>
+                        )}
                         {gt`Each request runs the prompt. Use ${{ bodyPath: "{{body.path}}" }}, ${{ headerName: "{{headers.name}}" }}, ${{ queryName: "{{query.name}}" }}, ${{ body: "{{body}}" }} or ${{ request: "{{request}}" }} in the prompt; only what it names reaches the agent.`}
                       </p>
                     </div>

@@ -745,7 +745,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "worktree-fast-checkout",
     title: msg("Fast worktree checkout"),
     to: "/settings/worktrees",
-    scope: "environment",
+    scope: "environment-defaults",
     fastWorktreeCheckoutOnly: true,
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
   },
@@ -828,7 +828,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "speech-post-processing-model",
     title: msg("Cleanup model"),
     to: "/settings/voice",
-    scope: "environment",
+    scope: "environment-defaults",
     searchTerms: [msg("speech voice transcript cleanup provider model post-processing")],
   },
   {
@@ -1467,7 +1467,6 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "mcp-servers",
     title: msg("MCP servers"),
     to: "/settings/tools",
-    scope: "environment",
     // One entry: Found in your agents is hidden from connections that can't add servers.
     searchTerms: [
       msg("Found in your agents"),
