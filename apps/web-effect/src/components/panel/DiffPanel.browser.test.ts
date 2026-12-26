@@ -8,10 +8,11 @@ import * as Layer from "effect/Layer";
 import { expect as expectElement } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { AppNoDeps } from "../App.ts";
+import { AppNoDeps, appHostLayer } from "../App.ts";
 import { AppRoute } from "../../routes.ts";
 import { thread } from "../../../testkit/FakeServer.ts";
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
+import { savedRightPanels } from "../../../testkit/fixtures/RightPanel.ts";
 
 const LINES = 80;
 const lines = Array.from(
@@ -91,4 +92,82 @@ it.live(
         }),
       ),
     ),
+);
+
+/** How far `path`'s added line sits below the sticky file header; null while it is not drawn. */
+const belowHeader = (path: string, line: number) => {
+  const list = document.querySelector<HTMLElement>("[data-diff-scroll]");
+  const shown = row(path, line);
+  if (list === null || shown === null) return null;
+  return Math.round(shown.getBoundingClientRect().top - list.getBoundingClientRect().top - 32);
+};
+
+const openThread = (title: string) =>
+  Effect.promise(async () => {
+    const sidebarRow = () =>
+      document.querySelector<HTMLElement>(`[data-sidebar-row][aria-label^="${title},"]`);
+    await poll(sidebarRow).not.toBeNull();
+    await userEvent.click(sidebarRow()!);
+  });
+
+it.live("the Diff comes back to the line it left in its scope, as apps/web (#65788)", () =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    container.style.cssText = "height: 700px; width: 1400px; display: flex;";
+    yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+    const list = () => document.querySelector<HTMLElement>("[data-diff-scroll]");
+    yield* Effect.promise(() =>
+      poll(() => {
+        const offset = belowHeader("src/f1.ts", 36);
+        if (list() !== null) list()!.scrollTop += offset ?? 300;
+        return offset;
+      }).toBe(0),
+    );
+    // One row down, then the thread is left in the frame its scroll reports in, well before the
+    // scroll settles: only the list's unmount can save line 37.
+    const leaving = () =>
+      document.querySelector<HTMLElement>('[data-sidebar-row][aria-label^="Port the sidebar,"]');
+    yield* Effect.promise(() => poll(leaving).not.toBeNull());
+    yield* Effect.promise(async () => {
+      list()!.scrollTop += belowHeader("src/f1.ts", 37)!;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      leaving()!.click();
+    });
+    yield* Effect.promise(() =>
+      poll(() => document.querySelector('[aria-label="src/f1.ts"]')).toBeNull(),
+    );
+    yield* openThread("Try Effect UI");
+    yield* Effect.promise(() => poll(() => belowHeader("src/f1.ts", 37)).toBe(0));
+  }).pipe(
+    Effect.provide(
+      makeBrowserApp({
+        url: "/local/thread-1",
+        primary: {
+          shell: {
+            threads: [
+              thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" }),
+              thread({ id: "thread-2", projectId: "proj-1", title: "Port the sidebar" }),
+            ],
+          },
+          review: { branch: { files: files.slice(0, 3) } },
+        },
+        storage: {
+          local: {
+            "t3code:client-settings:v1": `{"diffFilesCollapsed":false}`,
+            ...savedRightPanels({
+              "local:thread-1": {
+                surfaces: [{ id: "diff", kind: "diff" }],
+                activeSurfaceId: "diff",
+                isOpen: true,
+              },
+            }),
+          },
+        },
+      }).pipe(Layer.merge(appHostLayer)),
+    ),
+  ),
 );

@@ -42,8 +42,12 @@ export interface PanelView {
   readonly anchors: Readonly<Record<string, CodeTop>>;
 }
 
-/** What a panel saves: its folds and anchors, replacing what the session holds for it. */
-export type DiffViewChange = { readonly panelKey: string } & PanelView;
+/** What a panel saves: its folds, replacing what the session holds for it, or one scope's place. */
+export type DiffViewChange = {
+  readonly panelKey: string;
+  readonly collapsed?: PanelView["collapsed"];
+  readonly anchor?: { readonly scope: string; readonly top: CodeTop };
+};
 
 /** A file id's scope and path: the scope is `branch`, `unstaged` or `<kind>:<id>`. */
 const scopeOf = (id: string) => {
@@ -73,9 +77,14 @@ export const panelViewOf = (session: DiffViewSessionState, panelKey: string): Pa
 
 const withPanelView = (
   session: DiffViewSessionState,
-  { panelKey, collapsed, anchors }: DiffViewChange,
+  { panelKey, collapsed, anchor }: DiffViewChange,
 ): DiffViewSessionState => {
   const prefix = `${panelKey}:`;
+  const anchorByScopeKey =
+    anchor === undefined
+      ? session.anchorByScopeKey
+      : { ...session.anchorByScopeKey, [`${prefix}${anchor.scope}`]: anchor.top };
+  if (collapsed === undefined) return { ...session, anchorByScopeKey };
   const others = <A>(record: Readonly<Record<string, A>>) =>
     Object.fromEntries(Object.entries(record).filter(([key]) => !key.startsWith(prefix)));
   const known: Record<string, Array<string>> = {};
@@ -90,18 +99,13 @@ const withPanelView = (
   return {
     collapsedFileKeysByScopeKey: { ...others(session.collapsedFileKeysByScopeKey), ...folded },
     knownFileKeysByScopeKey: { ...others(session.knownFileKeysByScopeKey), ...known },
-    anchorByScopeKey: {
-      ...others(session.anchorByScopeKey),
-      ...Object.fromEntries(
-        Object.entries(anchors).map(([scope, anchor]) => [`${prefix}${scope}`, anchor]),
-      ),
-    },
+    anchorByScopeKey,
   };
 };
 
 const sessionAtom = Atom.make<DiffViewSessionState>(EMPTY_DIFF_VIEW_SESSION).pipe(Atom.keepAlive);
 
-/** The session's folds and anchors; `set` replaces one panel's with a `DiffViewChange`. */
+/** The session's folds and anchors; `set` applies a `DiffViewChange`. */
 export const DiffViewSession = UiAtom.share(
   Atom.writable(
     (get) => get(sessionAtom),
