@@ -50,7 +50,7 @@ test(
       await screen.getByRole("combobox", "Destination thread").tap();
       await screen.getByRole("option", "Waiting scheduled thread").tap();
       await screen.getByRole("textbox", "Prompt").fill("Scheduled check prompt");
-      await screen.getByRole("button", "Every interval").tap();
+      await screen.getByRole("button", "Interval").tap();
       await screen.getByRole("spinbutton", "Run every").fill("1");
       await screen.getByRole("button", "Create task").tap();
 

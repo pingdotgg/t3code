@@ -72,7 +72,8 @@ import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { PlusIcon } from "lucide-react";
+import { SettingsListIntro } from "./SettingsListIntro";
+import { BlocksIcon, PlusIcon } from "lucide-react";
 import { type ComponentProps, useContext, useRef, useState, type ReactNode } from "react";
 import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
 
@@ -745,12 +746,16 @@ export function EnvironmentProviderSettings({
   return (
     <>
       {readOnlyNotice}
-      {projectIds.length > 0 && supportsProjectProviderOverrides ? (
-        <SettingsNote>
-          <T>
-            The switches apply to this project. Everything else applies to the whole environment.
-          </T>
-        </SettingsNote>
+      {rows.length > 0 ? (
+        <SettingsListIntro
+          icon={<BlocksIcon />}
+          title={gt`Choose a provider`}
+          description={
+            projectIds.length > 0 && supportsProjectProviderOverrides
+              ? gt`Switches apply to this project. Account and model settings apply to the whole environment.`
+              : gt`Manage accounts, colors and models. Turn a provider off to hide it from the model picker.`
+          }
+        />
       ) : null}
       <SettingsSection {...searchableSetting("providers")} hideTitle>
         {rows.length === 0 ? (

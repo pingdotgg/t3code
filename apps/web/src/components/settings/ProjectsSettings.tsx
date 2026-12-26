@@ -2,7 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { EmptyMedia } from "../ui/empty";
+import { SettingsListIntro } from "./SettingsListIntro";
 import { FolderOpenIcon, PinIcon, PlusIcon } from "lucide-react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
@@ -32,6 +32,7 @@ import {
 } from "./settingsScopeAxis";
 
 export function ProjectsSettings() {
+  const gt = useGT();
   const { search: value, scope, selectScope } = useSettingsScope();
   const projectMissing =
     scope.kind === "unavailable" &&
@@ -89,19 +90,11 @@ export function ProjectsSettings() {
         </Button>
       }
     >
-      <div className="flex items-center gap-4 py-1">
-        <EmptyMedia variant="icon" className="mb-0">
-          <FolderOpenIcon />
-        </EmptyMedia>
-        <div>
-          <h2 className="text-sm font-medium">
-            <T>Choose a project</T>
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            <T>Manage its name, icon, checkouts and actions.</T>
-          </p>
-        </div>
-      </div>
+      <SettingsListIntro
+        icon={<FolderOpenIcon />}
+        title={gt`Choose a project`}
+        description={gt`Manage its name, icon, checkouts and actions.`}
+      />
       <ProjectList />
       <ProjectActionsSettings />
       <NewProjectsSection />

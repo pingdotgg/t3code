@@ -104,7 +104,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "../ui/dialog";
-import { ChoiceTile, ChoiceTileGroup } from "./ChoiceTile";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -159,10 +159,7 @@ export function SidebarRowLayoutRow() {
                 <T>Thread rows</T>
               </DialogTitle>
               <DialogDescription>
-                <T>
-                  Drag items to arrange each line. Move them to Hidden to take them out of the
-                  sidebar.
-                </T>
+                <T>Drag items between lines or use the arrow keys to move them.</T>
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -381,7 +378,7 @@ function SidebarRowLayoutEditor({
       onDragEnd={handleDragEnd}
       onDragCancel={endDrag}
     >
-      <div ref={rootRef} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div ref={rootRef} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
         <div aria-live="polite" className="sr-only">
           {announcement}
         </div>
@@ -389,12 +386,12 @@ function SidebarRowLayoutEditor({
           <section className="flex flex-col gap-2">
             <div className="flex min-h-7 items-center justify-between gap-2">
               <h3 className="text-sm font-medium">
-                <T>Lines</T>
+                <T>Layout</T>
               </h3>
               <Button
                 type="button"
                 size="xs"
-                variant="ghost-muted"
+                variant="outline"
                 onClick={() =>
                   saveLayout(
                     insertSidebarRowSpacer(layout, "bottom", Number.POSITIVE_INFINITY).layout,
@@ -405,7 +402,7 @@ function SidebarRowLayoutEditor({
                 <T context="flexible empty space in a layout">Spacer</T>
               </Button>
             </div>
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col divide-y divide-border/60 rounded-xl border border-border/70">
               {LINES.map((line) => (
                 <Lane
                   key={line}
@@ -478,8 +475,8 @@ function Lane(props: {
       role="group"
       aria-label={props.label}
       className={cn(
-        "flex min-h-12 items-center gap-2 rounded-lg border bg-muted/25 px-3 py-2",
-        hidden ? "border-dashed border-border" : "border-border/60",
+        "flex min-h-15 items-center gap-2 px-3 py-3 first:rounded-t-xl last:rounded-b-xl",
+        hidden && "bg-muted/40",
         props.insertAt !== null && "bg-accent/50 ring-1 ring-ring/50 ring-inset",
         props.refusesDrag && "opacity-50",
       )}
@@ -487,9 +484,9 @@ function Lane(props: {
       <span className="w-14 shrink-0 text-xs font-medium text-muted-foreground">{props.label}</span>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {nodes}
-        {hidden && props.tokens.length === 0 && props.insertAt === null ? (
+        {props.tokens.length === 0 && props.insertAt === null ? (
           <span className="text-xs text-muted-foreground">
-            <T>Drop an item here to hide it.</T>
+            {hidden ? <T>Drop an item here to hide it.</T> : <T>Drop items here</T>}
           </span>
         ) : null}
       </div>
@@ -518,7 +515,7 @@ function DraggableChip(props: {
       data-layout-item-line={props.line}
       aria-label={gt`Move ${{ item: name }}`}
       className={cn(
-        "cursor-grab touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
+        "min-w-0 cursor-grab touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
         props.token.id === "spacer" && "min-w-16 flex-1",
         props.dragging && props.token.form === null && "opacity-40",
       )}
@@ -537,7 +534,7 @@ function DraggableChip(props: {
   return (
     <span
       className={cn(
-        "inline-flex h-7 items-center rounded-md border border-border bg-background pe-0.5",
+        "inline-flex h-7 max-w-full items-center rounded-md border border-foreground/15 bg-background pe-0.5 shadow-xs",
         props.dragging && "opacity-40",
       )}
     >
@@ -616,9 +613,9 @@ function ItemChip(props: { token: SidebarRowToken; lifted?: boolean; joined?: bo
   return (
     <span
       className={cn(
-        "inline-flex h-7 max-w-52 items-center gap-1.5 rounded-md border border-border bg-background ps-1 pe-2 text-xs",
+        "inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-foreground/15 bg-background ps-1 pe-2 text-xs shadow-xs",
         props.lifted && "shadow-md",
-        props.joined && "h-6 border-0 bg-transparent pe-0.5",
+        props.joined && "h-6 border-0 bg-transparent pe-0.5 shadow-none",
       )}
     >
       <GripVerticalIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/50" />
@@ -727,21 +724,20 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
     <>
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <h3 className="text-sm font-medium text-foreground">
-          <T>Preview</T>
+          <T>Machines</T>
         </h3>
         <span className="flex flex-wrap items-center gap-1">
-          {[false, true].map((value) => (
-            <Button
-              key={String(value)}
-              type="button"
-              size="xs"
-              variant={showsEnvironments === value ? "secondary" : "ghost-muted"}
-              aria-pressed={showsEnvironments === value}
-              onClick={() => setSeveral(value)}
-            >
-              {value ? gt`Several machines` : gt`One machine`}
-            </Button>
-          ))}
+          <ToggleGroup
+            variant="segmented"
+            aria-label={gt`Preview machines`}
+            value={[showsEnvironments ? "several" : "one"]}
+            onValueChange={([next]) => {
+              if (next) setSeveral(next === "several");
+            }}
+          >
+            <Toggle value="one">{gt`One`}</Toggle>
+            <Toggle value="several">{gt`Several`}</Toggle>
+          </ToggleGroup>
           <Button
             type="button"
             variant="ghost-muted"
@@ -754,93 +750,95 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
           </Button>
         </span>
       </div>
-      {/* The whole box scrolls, so the wheel works anywhere over the preview. */}
-      <div className="flex h-48 justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-sidebar px-4 py-3 lg:absolute lg:inset-x-0 lg:top-9 lg:bottom-0 lg:h-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div
-          className="relative h-fit max-w-full shrink-0 rounded-md bg-sidebar text-sidebar-foreground"
-          style={{ width }}
-        >
-          {/* Rows hover like the sidebar's, but a click only selects one: caught here before
-              any row control (Settle, Snooze, a pull request link) can act on a sample thread. */}
-          <ul
-            role="presentation"
-            className="flex flex-col p-1"
-            onClickCapture={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              const row = (event.target as Element).closest<HTMLElement>("[data-thread-item]");
-              const id = row?.dataset.threadItem?.split(":").at(-1) ?? null;
-              setSelectedId((current) => (current === id ? null : id));
-            }}
-            onContextMenuCapture={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onDoubleClickCapture={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
+      <div className="relative min-h-0 flex-1">
+        {/* The whole box scrolls, so the wheel works anywhere over the preview. */}
+        <div className="flex h-48 justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/40 px-4 py-3 lg:absolute lg:inset-0 lg:h-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div
+            className="relative h-fit max-w-full shrink-0 rounded-lg bg-sidebar text-sidebar-foreground shadow-sm ring-1 ring-border/70"
+            style={{ width }}
           >
-            {threads.map((sample) => (
-              <SidebarThreadRow
-                key={sample.thread.id}
-                preview
-                thread={sample.thread}
-                variant="card"
-                layout={layout}
-                variantAction="settle"
-                settlementSupported
-                snoozeSupported
-                pinningSupported
-                multiplePullRequestsSupported={multiplePullRequestsSupported}
-                isPinned={sample.pinned}
-                dropVerb={null}
-                dragOverPinned={false}
-                sweepAction={null}
-                snoozedUntil={null}
-                wokeAt={sample.wokeAt}
-                isActive={sample.thread.id === selectedId}
-                isRouteThread={false}
-                readOpensPullRequestsInRightPanel={() => false}
-                jumpLabel={null}
-                environmentLabel={
-                  showsEnvironments && sample.remote
-                    ? gt({ context: "sample computer name" })`Studio Mac`
-                    : localLabel
-                }
-                environmentMachine={
-                  showsEnvironments && sample.remote
-                    ? "laptop"
-                    : (machines.get(environmentId) ?? "server")
-                }
-                project={sample.project}
-                projectDisplayName={sample.project.title}
-                providerEntryByInstanceId={entries}
-                timestampFormat={timestampFormat}
-                onThreadClick={noop}
-                onThreadActivate={noop}
-                onStartRename={noop}
-                onRenameTitleChange={noop}
-                onCommitRename={noop}
-                onCancelRename={noop}
-                isRenaming={false}
-                renamingTitle=""
-                onContextMenu={noop}
-                onSettle={noop}
-                onActionSweepStart={noop}
-                onUnsettle={noop}
-                onSnooze={noop}
-                onUnsnooze={noop}
-                onUnpin={noop}
-                onAcknowledgeWoke={noop}
-              />
-            ))}
-          </ul>
-          <PreviewWidthHandle
-            width={width}
-            onWidthChange={(next) => setWidth(Math.max(PREVIEW_MIN_WIDTH, Math.round(next)))}
-            onReset={() => setWidth(readSidebarWidth())}
-          />
+            {/* Rows hover like the sidebar's, but a click only selects one: caught here before
+              any row control (Settle, Snooze, a pull request link) can act on a sample thread. */}
+            <ul
+              role="presentation"
+              className="flex flex-col p-1"
+              onClickCapture={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                const row = (event.target as Element).closest<HTMLElement>("[data-thread-item]");
+                const id = row?.dataset.threadItem?.split(":").at(-1) ?? null;
+                setSelectedId((current) => (current === id ? null : id));
+              }}
+              onContextMenuCapture={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onDoubleClickCapture={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            >
+              {threads.map((sample) => (
+                <SidebarThreadRow
+                  key={sample.thread.id}
+                  preview
+                  thread={sample.thread}
+                  variant="card"
+                  layout={layout}
+                  variantAction="settle"
+                  settlementSupported
+                  snoozeSupported
+                  pinningSupported
+                  multiplePullRequestsSupported={multiplePullRequestsSupported}
+                  isPinned={sample.pinned}
+                  dropVerb={null}
+                  dragOverPinned={false}
+                  sweepAction={null}
+                  snoozedUntil={null}
+                  wokeAt={sample.wokeAt}
+                  isActive={sample.thread.id === selectedId}
+                  isRouteThread={false}
+                  readOpensPullRequestsInRightPanel={() => false}
+                  jumpLabel={null}
+                  environmentLabel={
+                    showsEnvironments && sample.remote
+                      ? gt({ context: "sample computer name" })`Studio Mac`
+                      : localLabel
+                  }
+                  environmentMachine={
+                    showsEnvironments && sample.remote
+                      ? "laptop"
+                      : (machines.get(environmentId) ?? "server")
+                  }
+                  project={sample.project}
+                  projectDisplayName={sample.project.title}
+                  providerEntryByInstanceId={entries}
+                  timestampFormat={timestampFormat}
+                  onThreadClick={noop}
+                  onThreadActivate={noop}
+                  onStartRename={noop}
+                  onRenameTitleChange={noop}
+                  onCommitRename={noop}
+                  onCancelRename={noop}
+                  isRenaming={false}
+                  renamingTitle=""
+                  onContextMenu={noop}
+                  onSettle={noop}
+                  onActionSweepStart={noop}
+                  onUnsettle={noop}
+                  onSnooze={noop}
+                  onUnsnooze={noop}
+                  onUnpin={noop}
+                  onAcknowledgeWoke={noop}
+                />
+              ))}
+            </ul>
+            <PreviewWidthHandle
+              width={width}
+              onWidthChange={(next) => setWidth(Math.max(PREVIEW_MIN_WIDTH, Math.round(next)))}
+              onReset={() => setWidth(readSidebarWidth())}
+            />
+          </div>
         </div>
       </div>
     </>
@@ -878,14 +876,16 @@ function RowHeightChoice(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
   const fixed = props.layout.keepLines.length > 0;
   return (
-    <section className="flex flex-col gap-2">
+    <section className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-sm font-medium">
         <T>Row height</T>
       </h3>
-      <ChoiceTileGroup
-        label={gt`Row height`}
-        value={fixed ? "same" : "fit"}
-        onValueChange={(value) => {
+      <ToggleGroup
+        variant="segmented"
+        aria-label={gt`Row height`}
+        value={[fixed ? "same" : "fit"]}
+        onValueChange={([value]) => {
+          if (!value) return;
           const kept = value === "same";
           saveLayout(
             setSidebarRowLineKept(
@@ -896,9 +896,9 @@ function RowHeightChoice(props: { layout: SidebarRowLayout }) {
           );
         }}
       >
-        <ChoiceTile value="fit" title={gt`Fit each thread`} />
-        <ChoiceTile value="same" title={gt`Same height`} />
-      </ChoiceTileGroup>
+        <Toggle value="fit">{gt`Fit each thread`}</Toggle>
+        <Toggle value="same">{gt`Same height`}</Toggle>
+      </ToggleGroup>
     </section>
   );
 }
