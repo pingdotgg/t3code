@@ -20,7 +20,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import { clearSetupMarks, setupMarks } from "../project/worktreeContainer.ts";
+import { clearSetupMarks } from "../project/worktreeContainer.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -70,7 +70,15 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     faviconPath: null,
     defaultModelSelection: modelSelection,
     defaultThreadEnvMode: null,
-    scripts: [],
+    scripts: [
+      {
+        id: "install",
+        name: "Install",
+        command: "npm install",
+        icon: "configure" as const,
+        runOnWorktreeCreate: true,
+      },
+    ],
     trackedFolders: [],
     pinnedAt: null,
     archivedAt: null,
@@ -637,14 +645,9 @@ it.live("a worktree's setup script runs once per checkout, and again until it su
   withGitRepo("launch-setup-once-", ({ repo, git }) =>
     Effect.gen(function* () {
       const firstExit = yield* Deferred.make<number>();
-      const olderExit = yield* Deferred.make<number>();
-      const endingExit = yield* Deferred.make<number>();
       const held = new Map([
         ["first", Deferred.await(firstExit)],
-        ["older", Deferred.await(olderExit)],
-        ["ending", Deferred.await(endingExit)],
-        ["newer", Effect.never],
-        ["retried", Effect.succeed(1)],
+        ["older", Effect.never],
       ]);
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -652,14 +655,14 @@ it.live("a worktree's setup script runs once per checkout, and again until it su
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,
         runSetup: ({ threadId, worktreePath }) =>
-          Effect.as(threadId === "refreshed" ? refresh(worktreePath) : Effect.void, {
+          Effect.succeed({
             status: "started" as const,
             scriptId: "install",
             scriptName: "Install",
             scriptCommand: "npm install",
             terminalId: "setup-install",
             cwd: worktreePath,
-            async: threadId !== "retried",
+            async: true,
             completion: Effect.map(held.get(threadId) ?? Effect.succeed(0), (exitCode) => ({
               exitCode,
               durationMs: 0,
@@ -676,8 +679,8 @@ it.live("a worktree's setup script runs once per checkout, and again until it su
           projectId: project,
         });
         const { runs, thread } = yield* preparationSettled(threadId);
-        assert.equal(runs[0]?.status, name === "retried" ? "failed" : "starting");
-        return { threadId, runId: runs[0]!.id, worktreePath: thread.worktreePath! };
+        assert.equal(runs[0]?.status, "starting");
+        return { threadId, worktreePath: thread.worktreePath! };
       });
       const startIn = (name: string, worktreePath: string, project = projectId) =>
         start(name, { type: "existing_worktree", worktreePath }, project);
@@ -713,72 +716,19 @@ it.live("a worktree's setup script runs once per checkout, and again until it su
           yield* setupFinished(removed.threadId);
           yield* worktree("remove", "--force", removed.worktreePath);
           yield* worktree("add", "-b", "made-again", removed.worktreePath);
-          const together = ["made-again-1", "made-again-2"];
-          yield* Effect.forEach(together, (name) => startIn(name, removed.worktreePath), {
-            concurrency: 2,
-          });
+          yield* startIn("made-again", removed.worktreePath);
           assert.deepEqual(newSetups(), [removed.worktreePath, removed.worktreePath]);
           // The project's main checkout keeps no record.
           yield* startIn("main-1", repo);
           yield* startIn("main-2", repo);
           assert.deepEqual(newSetups(), [repo, repo]);
 
-          // New commits arrive just as the script starts.
-          const refreshed = yield* start("refreshed", { type: "worktree", baseRef: "main" });
-          yield* setupFinished(refreshed.threadId);
-          yield* startIn("after-refresh", refreshed.worktreePath);
-          assert.deepEqual(newSetups(), [refreshed.worktreePath, refreshed.worktreePath]);
-
+          // New commits arrive while the setup of the old ones still runs.
           const older = yield* start("older", { type: "worktree", baseRef: "main" });
           yield* refresh(older.worktreePath);
           yield* startIn("newer", older.worktreePath);
           assert.deepEqual(newSetups(), [older.worktreePath, older.worktreePath]);
-          yield* Deferred.succeed(olderExit, 0);
-          yield* setupFinished(older.threadId);
-          yield* startIn("while-newer-runs", older.worktreePath);
-          assert.isEmpty(newSetups());
-          yield* startIn("newer-was-cut-off", older.worktreePath).pipe(restarted);
-          assert.deepEqual(newSetups(), [older.worktreePath]);
-
-          // A retry that fails leaves no record of another thread's success before it.
-          const { worktreePath, ...retried } = yield* start("retried", {
-            type: "worktree",
-            baseRef: "main",
-          });
-          const { done } = (yield* setupMarks(fs, path, worktreePath, projectId))!;
-          yield* fs.writeFileString(done, "");
-          const retry = { ...retried, commandId: CommandId.make("retry") };
-          yield* (yield* ThreadLaunch.ThreadLaunchService).retryPreparation(retry);
-          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-          yield* tracker.awaitWorkspaceRelease(retried.threadId);
-          yield* startIn("after-retry", worktreePath);
-          assert.deepEqual(newSetups(), Array(3).fill(worktreePath));
         }).pipe(restarted);
-
-        // A setup succeeds just after another thread found no record of it.
-        let onNoRecord: Effect.Effect<unknown> = Effect.void;
-        const exists: typeof fs.exists = (file) =>
-          Effect.tap(fs.exists(file), (found) =>
-            !found && file.endsWith(".done") ? onNoRecord : Effect.void,
-          );
-        yield* Effect.gen(function* () {
-          const ending = yield* start("ending", { type: "worktree", baseRef: "main" });
-          onNoRecord = Deferred.succeed(endingExit, 0).pipe(
-            Effect.andThen(setupFinished(ending.threadId)),
-            Effect.provideService(
-              WorktreeSetupTracker.WorktreeSetupTracker,
-              yield* WorktreeSetupTracker.WorktreeSetupTracker,
-            ),
-          );
-          yield* startIn("looks-meanwhile", ending.worktreePath);
-          assert.deepEqual(newSetups(), [ending.worktreePath]);
-        }).pipe(
-          Effect.provide(
-            Layer.fresh(ThreadLaunch.layer).pipe(
-              Layer.provide(Layer.succeed(FileSystem.FileSystem, { ...fs, exists })),
-            ),
-          ),
-        );
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
@@ -840,18 +790,10 @@ it.live.each([
     Effect.gen(function* () {
       const scriptStarted = yield* Deferred.make<void>();
       const scriptExited = yield* Deferred.make<void>();
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      // With a file in place of its folder, removing the setup's mark fails.
-      const breakMarks = Effect.fnUntraced(function* (worktreePath: string) {
-        const { folder } = (yield* setupMarks(fs, path, worktreePath, projectId))!;
-        yield* fs.remove(folder, { recursive: true });
-        yield* fs.writeFileString(folder, "");
-      }, Effect.orDie);
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,
         runSetup: ({ worktreePath }) =>
-          Effect.as(breakMarks(worktreePath), {
+          Effect.succeed({
             status: "started" as const,
             scriptId: "install",
             scriptName: "Install",

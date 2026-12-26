@@ -18,34 +18,29 @@ export const parseGitfileTarget = (contents: string): string | undefined => {
  * becomes `done`. Kept in the worktree's Git admin folder: it outlasts a restart and leaves
  * with the worktree. Null for any other folder.
  */
-export const setupMarks = (
+export const setupMarks = Effect.fn("worktreeContainer.setupMarks")(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   worktreePath: string,
   projectId: string,
-) =>
-  fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
+) {
+  const dir = yield* fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
     Effect.map(parseGitfileTarget),
-    Effect.map((dir) => {
-      if (dir === undefined) return null;
-      const folder = path.resolve(worktreePath, dir, "t3-setup");
-      return { folder, done: path.join(folder, `${encodeURIComponent(projectId)}.done`) };
-    }),
-    Effect.orElseSucceed(() => null),
+    Effect.orElseSucceed(() => undefined),
   );
+  if (dir === undefined) return null;
+  const folder = path.resolve(worktreePath, dir, "t3-setup");
+  return { folder, done: path.join(folder, `${encodeURIComponent(projectId)}.done`) };
+});
 
 /** Makes every project's next thread run setup again. A setup still running records no success. */
-export const clearSetupMarks = (
-  fileSystem: FileSystem.FileSystem,
-  path: Path.Path,
-  worktreePath: string,
-) =>
-  setupMarks(fileSystem, path, worktreePath, "").pipe(
-    Effect.flatMap((marks) =>
-      marks ? fileSystem.remove(marks.folder, { recursive: true, force: true }) : Effect.void,
-    ),
-    Effect.ignore({ log: true }),
-  );
+export const clearSetupMarks = Effect.fn("worktreeContainer.clearSetupMarks")(
+  function* (fileSystem: FileSystem.FileSystem, path: Path.Path, worktreePath: string) {
+    const marks = yield* setupMarks(fileSystem, path, worktreePath, "");
+    if (marks !== null) yield* fileSystem.remove(marks.folder, { recursive: true, force: true });
+  },
+  Effect.ignore({ log: true }),
+);
 
 const splitNul = (stdout: string) => stdout.split("\0").filter((entry) => entry !== "");
 

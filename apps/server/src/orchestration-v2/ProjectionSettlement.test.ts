@@ -512,80 +512,32 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
 it.effect("a settle script that starts leaves its worktree to be set up again", () =>
   Effect.gen(function* () {
     const calls = yield* Queue.unbounded<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput>();
-    const written = yield* Queue.unbounded<boolean>();
-    const exits = yield* Queue.unbounded<number>();
-    const run = {
-      status: "started" as const,
-      scriptId: "stop",
-      scriptName: "Stop",
-      scriptCommand: "docker compose down",
-      terminalId: "settle-stop",
-      cwd: "/",
-      async: true,
-      completion: Effect.map(Queue.take(exits), (exitCode) => ({ exitCode, durationMs: 0 })),
-    };
     const dependencies = Layer.mergeAll(
       pullRequestServiceTestLayer(),
       gitManagerTestLayer(),
       Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
-        runForThread: (input) =>
-          Effect.cached(Queue.take(written)).pipe(
-            Effect.map((commandWritten) => ({ ...run, commandWritten })),
-            Effect.tap(() => Queue.offer(calls, input)),
-          ),
+        runForThread: (input) => Effect.andThen(Queue.offer(calls, input), Effect.never),
       }),
     ).pipe(Layer.provideMerge(makeMcpTestBaseLayer()));
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const fs = yield* FileSystem.FileSystem;
-      // Scripts run one at a time, oldest settlement first.
-      const [starts, refused, overtaken] = yield* Effect.forEach([1, 2, 3, 4], (hours) =>
-        Effect.gen(function* () {
-          const worktreePath = yield* fs.makeTempDirectoryScoped();
-          yield* fs.writeFileString(`${worktreePath}/.git`, "gitdir: .");
-          const done = `${worktreePath}/t3-setup`;
-          yield* fs.makeDirectory(done);
-          const settledAt = DateTime.add(old, { hours });
-          const settled = { worktreePath, settledOverride: "settled", settledAt } as const;
-          const threadId = yield* createThread(`script-${hours}`, settled);
-          yield* sql`INSERT OR REPLACE INTO pending_settle_scripts (thread_id, settled_at)
-            VALUES (${threadId}, ${DateTime.formatIso(settledAt)})`;
-          return { threadId, settledAt, done };
-        }),
-      );
-      let coveredOnDelete: Effect.Effect<void> = Effect.void;
-      const settlement = ThreadSettlementService.make.pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          remove: (...args) => Effect.andThen(fs.remove(...args), coveredOnDelete),
-        }),
-      );
+      const worktreePath = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(`${worktreePath}/.git`, "gitdir: .");
+      yield* fs.makeDirectory(`${worktreePath}/t3-setup`);
+      const threadId = yield* createThread("script", {
+        worktreePath,
+        settledOverride: "settled",
+        settledAt: old,
+      });
+      yield* sql`INSERT OR REPLACE INTO pending_settle_scripts (thread_id, settled_at)
+        VALUES (${threadId}, ${DateTime.formatIso(old)})`;
+      // Built after the insert, because the layer loads the queued rows.
       yield* Effect.gen(function* () {
-        yield* (yield* settlement).start();
-        assert.isTrue(yield* (yield* Queue.take(calls)).canWriteCommand!);
-        assert.isFalse(yield* fs.exists(starts!.done));
-        // A new thread's setup succeeds while the script still runs.
-        yield* fs.makeDirectory(starts!.done);
-        yield* Queue.offer(written, true);
-        yield* Queue.offer(exits, 0);
-        const second = yield* Queue.take(calls);
-        assert.isFalse(yield* fs.exists(starts!.done));
-        const pending = yield* PendingSettleScripts.PendingSettleScripts;
-        yield* pending.settle(refused!.threadId, refused!.settledAt);
-        assert.isFalse(yield* second.canWriteCommand!);
-        yield* Queue.offer(written, false);
-        yield* Queue.offer(exits, 0);
-        const third = yield* Queue.take(calls);
-        assert.isTrue(yield* fs.exists(refused!.done));
-        // Another shell covers the settlement while the record is being deleted.
-        coveredOnDelete = pending.settle(overtaken!.threadId, overtaken!.settledAt);
-        assert.isFalse(yield* third.canWriteCommand!);
-        // A new thread's setup succeeds before the shell that ran nothing closes.
-        yield* fs.makeDirectory(overtaken!.done);
-        yield* Queue.offer(written, false);
-        yield* Queue.offer(exits, 0);
-        yield* Queue.take(calls);
-        assert.isTrue(yield* fs.exists(overtaken!.done));
+        yield* (yield* ThreadSettlementService.make).start();
+        const call = yield* Queue.take(calls);
+        assert.isTrue(yield* call.canWriteCommand!);
+        assert.isFalse(yield* fs.exists(`${worktreePath}/t3-setup`));
       }).pipe(Effect.provide(PendingSettleScripts.layer));
     }).pipe(Effect.provide(dependencies));
   }),

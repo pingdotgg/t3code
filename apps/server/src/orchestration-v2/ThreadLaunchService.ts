@@ -60,6 +60,7 @@ import {
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
 } from "@t3tools/shared/git";
+import { resolveProjectScripts, setupProjectScript } from "@t3tools/shared/projectScripts";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -1234,14 +1235,29 @@ const make = Effect.gen(function* () {
       }
 
       const permitted = worktreePath !== null && (yield* projectCommandsNow) === "permitted";
+      const hasSetupScript =
+        permitted &&
+        setupProjectScript(
+          resolveProjectScripts(
+            yield* serverSettings.getSettings.pipe(
+              Effect.mapError(mapError(input, "run-setup-script", threadId)),
+            ),
+            project,
+          ),
+        ) !== null;
       // Null in a project's main checkout or outside Git, where setup runs for every launch that
       // names the folder.
-      const marks = worktreePath
-        ? yield* setupMarks(fileSystem, path, worktreePath, project.id)
-        : null;
-      const runningMark = marks && path.join(marks.folder, yield* randomUuidV4);
+      const marks =
+        worktreePath !== null && hasSetupScript
+          ? yield* setupMarks(fileSystem, path, worktreePath, project.id)
+          : null;
+      const exists = (mark: string) =>
+        fileSystem.exists(mark).pipe(Effect.orElseSucceed(() => false));
+      const recorded = !tracked && marks !== null && (yield* exists(marks.done));
+      const runningMark =
+        marks !== null && !recorded ? path.join(marks.folder, yield* randomUuidV4) : null;
       // Made before the script can start, so whatever undoes this setup also finds its mark.
-      if (permitted && runningMark !== null)
+      if (runningMark !== null)
         yield* Effect.acquireRelease(
           fileSystem.makeDirectory(marks!.folder).pipe(
             Effect.ignore, // Already there when a setup ran before.
@@ -1255,17 +1271,16 @@ const make = Effect.gen(function* () {
               .pipe(Effect.ignore({ log: true }));
           },
         );
-      const exists = (mark: string) =>
-        fileSystem.exists(mark).pipe(Effect.orElseSucceed(() => false));
       // A setup without its mark was undone: by newer commits, a settle script or a new worktree.
       for (const [mark, done] of runningSetups)
         if (!tracked && done === marks?.done && !(yield* exists(mark))) runningSetups.delete(mark);
       const isRunning = () => runningSetups.values().some((done) => done === marks?.done);
       // A setup that succeeds between the two looks leaves the list only once its record is there.
       const setupDone =
-        !tracked && marks !== null && (isRunning() || (yield* exists(marks.done)) || isRunning());
+        recorded ||
+        (!tracked && marks !== null && (isRunning() || (yield* exists(marks.done)) || isRunning()));
       // No wait since the last look at the running setups, or two threads could both start one.
-      if (permitted && !setupDone && runningMark !== null) {
+      if (!setupDone && runningMark !== null) {
         runningSetups.set(runningMark, marks!.done);
         // A retry can find a record of an earlier success, which says nothing about how it ends.
         if (tracked)
