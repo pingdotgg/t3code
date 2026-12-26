@@ -643,6 +643,31 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const reloadIgnoringCache = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.RELOAD_IGNORING_CACHE_CHANNEL,
+  payload: Schema.Undefined,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.reloadIgnoringCache")(function* (_input, event) {
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const window = yield* electronWindow.main;
+    if (
+      event === undefined ||
+      Option.isNone(window) ||
+      window.value.isDestroyed() ||
+      window.value.webContents.id !== event.sender.id
+    ) {
+      return false;
+    }
+    const webContents = window.value.webContents;
+    yield* Effect.promise(() => webContents.session.clearCache().catch(() => undefined)).pipe(
+      Effect.timeoutOption("2 seconds"),
+    );
+    if (window.value.isDestroyed()) return false;
+    webContents.reloadIgnoringCache();
+    return true;
+  }),
+});
+
 export const flushLocalStorage = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.FLUSH_LOCAL_STORAGE_CHANNEL,
   payload: Schema.Undefined,

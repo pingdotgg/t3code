@@ -1177,6 +1177,8 @@ export interface DesktopBridge {
    * only the main process can spend a notification click's activation token.
    */
   revealWindow: () => Promise<void>;
+  /** Clears the window's HTTP cache before reloading so a poisoned script cache entry is bypassed. */
+  reloadIgnoringCache?: () => Promise<boolean>;
   /**
    * A thread pop-out is an empty window this page draws into. The main process refuses
    * `window.open`, so this lets the next `window.open("about:blank", name)` through.
