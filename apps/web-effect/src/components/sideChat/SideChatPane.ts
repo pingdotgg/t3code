@@ -1522,9 +1522,17 @@ const SideChatPaneBase = Html.component({
                               ? { windowsDrivePaths: false }
                               : {}),
                             environmentId: props.environmentId,
+                            // apps/web: a side chat starts no side chats, so its pages offer Cite.
+                            htmlRenderSelection: "cite",
                           },
                           onEmit: (event) => {
                             switch (event._tag) {
+                              case "SelectedHtmlRenderText":
+                                return event.action === "cite"
+                                  ? SideChatPaneMessage.CitedSelection({
+                                      citation: event.citation,
+                                    })
+                                  : undefined;
                               case "DecidedApproval":
                                 return SideChatPaneMessage.PressedApprovalDecision({
                                   requestId: event.requestId,
