@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import {
+  type RelayAgentActivityAggregateRow,
   RelayAgentActivityState,
   RelayAgentActivityAggregateState,
   RelayAgentAwarenessPreferences,
@@ -26,10 +27,13 @@ import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayl
 import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
 import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
+  activityAlertDelivery,
+  activityAlertHistory,
   alertForActivityRows,
-  attentionTransitionRows,
-  terminalTransitionRows,
+  alertHistoryRow,
+  environmentCanAlert,
   shouldAlertForActivity,
+  silentDeliveryBaseline,
 } from "./agentActivityAlerts.ts";
 
 export const FcmDeliveryJob = Schema.Struct({
@@ -57,6 +61,10 @@ export class FcmDeliveryError extends Schema.TaggedError<FcmDeliveryError>()("Fc
   }
 }
 
+function androidAlertKey(row: RelayAgentActivityState | RelayAgentActivityAggregateRow) {
+  return [row.environmentId, row.threadId, row.phase, row.runCompletedAt ?? row.updatedAt];
+}
+
 export function androidAlertForState(
   state: RelayAgentActivityState,
   preferences: RelayAgentAwarenessPreferences,
@@ -65,7 +73,7 @@ export function androidAlertForState(
   if (!shouldAlertForActivity({ ...state, preferences, nowMs })) return null;
   const notification = notificationForActivity({ ...state, status: statusForPhase(state.phase) });
   return {
-    alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
+    alert_id: JSON.stringify(androidAlertKey(state)),
     alert_group: JSON.stringify([state.environmentId, state.threadId]),
     alert_title: notification.title,
     alert_body: notification.body,
@@ -73,25 +81,14 @@ export function androidAlertForState(
   };
 }
 
-export function androidAlertForAggregate(input: {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
-  readonly nextAggregate: RelayAgentActivityAggregateState;
-  readonly preferences: RelayAgentAwarenessPreferences;
-  readonly nowMs: number;
-}) {
-  if (!input.preferences.notificationsEnabled) return null;
-  const attention = attentionTransitionRows(input);
-  const activities =
-    attention.length > 0
-      ? attention
-      : terminalTransitionRows({ ...input, includeUnobserved: true });
+function androidAlertForRows(activities: ReadonlyArray<RelayAgentActivityAggregateRow>) {
   const first = activities[0];
   const alert = alertForActivityRows(activities);
   if (!first || !alert) return null;
   if (activities.length === 1) {
     const notification = notificationForActivity(first);
     return {
-      alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
+      alert_id: JSON.stringify(androidAlertKey(first)),
       alert_group: JSON.stringify([first.environmentId, first.threadId]),
       alert_title: notification.title,
       alert_body: notification.body,
@@ -102,7 +99,7 @@ export function androidAlertForAggregate(input: {
     // Stable group IDs let the native handler deduplicate across jobs, retries, and row orders.
     alert_id: JSON.stringify(
       activities
-        .map((row) => [row.environmentId, row.threadId, row.phase, row.updatedAt])
+        .map(androidAlertKey)
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     ),
     alert_title: alert.title,
@@ -218,7 +215,8 @@ const make = Effect.gen(function* () {
       const states = preferences.value.liveActivitiesEnabled
         ? yield* rows.listForUser({ userId: job.userId })
         : [];
-      const aggregate = makeAggregateState({
+      const canAlert = environmentCanAlert(states);
+      const displayedAggregate = makeAggregateState({
         activeStates: states,
         terminalState: null,
         nowMs: now.epochMilliseconds,
@@ -227,10 +225,25 @@ const make = Effect.gen(function* () {
       // an empty card so the first job cannot silently acknowledge another thread's alert.
       const previousAggregate = target.last_aggregate_json
         ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
-        : target.last_live_activity_delivery_at && aggregate
+        : target.last_live_activity_delivery_at && displayedAggregate
           ? { activities: [] }
           : null;
-      let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
+      const aggregate =
+        displayedAggregate &&
+        activityAlertHistory(displayedAggregate, states, now.epochMilliseconds, previousAggregate);
+      let baseline =
+        displayedAggregate &&
+        aggregate &&
+        silentDeliveryBaseline({
+          previousAggregate,
+          nextAggregate: aggregate,
+          card: displayedAggregate,
+          canAlert,
+          preferences: preferences.value,
+          nowMs: now.epochMilliseconds,
+        });
+      let alertedRows: ReadonlyArray<RelayAgentActivityAggregateRow> = [];
+      let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForRows> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
       if (job.state && preferences.value.notificationsEnabled) {
@@ -264,33 +277,16 @@ const make = Effect.gen(function* () {
           previousAggregate &&
           aggregate
         ) {
-          const environmentIds = [...new Set(aggregate.activities.map((row) => row.environmentId))];
-          const allowedEnvironments = new Set<string>();
-          for (const environmentId of environmentIds) {
-            const environmentLink = yield* links.getForUser({
-              userId: job.userId,
-              environmentId,
-            });
-            if (!environmentLink) continue;
-            const users = yield* links.listDeliveryUsersForEnvironment({
-              environmentId,
-              environmentPublicKey: environmentLink.environmentPublicKey,
-            });
-            if (users.some((user) => user.userId === job.userId && user.notificationsEnabled)) {
-              allowedEnvironments.add(environmentId);
-            }
-          }
-          alert = androidAlertForAggregate({
+          const delivery = activityAlertDelivery({
             previousAggregate,
-            nextAggregate: {
-              ...aggregate,
-              activities: aggregate.activities.filter((row) =>
-                allowedEnvironments.has(row.environmentId),
-              ),
-            },
+            nextAggregate: aggregate,
+            canAlert,
             preferences: preferences.value,
             nowMs: now.epochMilliseconds,
           });
+          alertedRows = delivery.rows;
+          alert = androidAlertForRows(alertedRows);
+          baseline = delivery.baseline;
         } else if (
           deliveryUser?.notificationsEnabled &&
           state?.phase === job.state.phase &&
@@ -298,9 +294,11 @@ const make = Effect.gen(function* () {
           !isExpiredAgentActivityState(state, now.epochMilliseconds)
         ) {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
+          if (alert && aggregate) {
+            alertedRows = [alertHistoryRow(state)];
+          }
         }
       }
-      const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
       if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;
       const data: Record<string, string> = {
@@ -345,8 +343,9 @@ const make = Effect.gen(function* () {
           userId: job.userId,
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
-          // Retain terminal rows as the baseline so finished-card replays cannot alert again.
-          aggregate: preferences.value.liveActivitiesEnabled ? aggregate : null,
+          aggregate: baseline,
+          expectedBaseline: target,
+          alertedRows,
           deliveredAt: DateTime.formatIso(now),
         });
       }

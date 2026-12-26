@@ -22,6 +22,7 @@ import {
   relayLiveActivities,
   relayMobileDevices,
 } from "../persistence/schema.ts";
+import { reconcileAndroidAlerts } from "./agentActivityAlerts.ts";
 import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
 export class LiveActivityRegistrationPersistenceError extends Schema.TaggedError<LiveActivityRegistrationPersistenceError>()(
@@ -175,6 +176,11 @@ export class LiveActivities extends Context.Service<
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly aggregate: RelayAgentActivityAggregateState | null;
+      readonly alertedRows?: RelayAgentActivityAggregateState["activities"];
+      readonly expectedBaseline?: Pick<
+        LiveActivityRow,
+        "last_live_activity_delivery_at" | "last_aggregate_json"
+      >;
       readonly deliveredAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
@@ -459,7 +465,7 @@ const make = Effect.gen(function* () {
                 Effect.map(Function.cast<unknown, RelayAgentActivityAggregateState>),
               );
 
-        yield* db
+        const [written] = yield* db
           .insert(relayLiveActivities)
           .values({
             userId: input.userId,
@@ -474,6 +480,14 @@ const make = Effect.gen(function* () {
           })
           .onConflictDoUpdate({
             target: [relayLiveActivities.userId, relayLiveActivities.deviceId],
+            // Separate FCM batches can overlap. Compare both fields because two
+            // deliveries can share a millisecond but acknowledge different alerts.
+            ...(input.expectedBaseline && {
+              setWhere: sql`
+                ${relayLiveActivities.lastLiveActivityDeliveryAt} is not distinct from ${input.expectedBaseline.last_live_activity_delivery_at}
+                and ${relayLiveActivities.lastAggregateJson} is not distinct from ${input.expectedBaseline.last_aggregate_json}::jsonb
+              `,
+            }),
             set: {
               activityPushToken:
                 input.kind === "live_activity_update"
@@ -492,7 +506,32 @@ const make = Effect.gen(function* () {
               lastLiveActivityDeliveryAt: input.deliveredAt,
               updatedAt: input.deliveredAt,
             },
-          });
+          })
+          .returning({ deviceId: relayLiveActivities.deviceId });
+
+        const { alertedRows } = input;
+        if (written || !alertedRows?.length || !aggregateJson) return;
+
+        // Only contended alerts need a lock. Never hold it across the FCM request.
+        const device = and(
+          eq(relayLiveActivities.userId, input.userId),
+          eq(relayLiveActivities.deviceId, input.deviceId),
+        );
+        yield* db.$client.withTransaction(
+          Effect.gen(function* () {
+            const [current] = yield* db
+              .select({ aggregate: relayLiveActivities.lastAggregateJson })
+              .from(relayLiveActivities)
+              .where(device)
+              .for("update");
+            if (!current) return;
+            const baseline = current.aggregate ?? { ...aggregateJson, activities: [] };
+            yield* db
+              .update(relayLiveActivities)
+              .set({ lastAggregateJson: reconcileAndroidAlerts(baseline, alertedRows) })
+              .where(device);
+          }),
+        );
       }).pipe(
         Effect.mapError(
           (cause) =>
