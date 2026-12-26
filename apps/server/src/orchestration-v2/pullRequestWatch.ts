@@ -55,19 +55,23 @@ const isFailedCheck = (check: PullRequestCheck) =>
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
-const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
-// A held run lists no jobs yet, and any of them may be required. A check without a URL could be
-// such a run. Another app's URL can name a run in its query, so only the path counts.
-const mayHideJobs = ({ url }: PullRequestCheck) => {
-  const path = url?.replace(/[?#].*/s, "") ?? null;
-  return path === null || (workflowRunOf(path) !== null && !/\/runs\/\d+\/job/.test(path));
-};
+// A check without a URL could be a run and is saved under its bare name, as older versions saved
+// another app's check too. Reads can omit either, so that one is told apart. No name holds a line
+// break.
+const APP_HOLD = "app\n";
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
-// Older versions saved the bare run URL for both.
-const approvalKey = (check: PullRequestCheck) => {
-  const run = workflowRunOf(check.url);
-  if (run === null) return check.name;
-  return isRunJob(check) ? `${run} ${check.name}` : `${run}/`;
+// Older versions saved the bare run URL for both. Another app's URL can name a run in its query,
+// so only the path counts.
+const approvalKey = ({ name, url }: PullRequestCheck) => {
+  const path = url?.replace(/[?#].*/s, "") ?? null;
+  const run = workflowRunOf(path);
+  if (run === null) return path === null ? name : `${APP_HOLD}${name}`;
+  return /\/runs\/\d+\/job/.test(path ?? "") ? `${run} ${name}` : `${run}/`;
+};
+// A held run lists no jobs yet, and any of them may be required.
+const mayHideJobs = (key: string) => {
+  const run = workflowRunOf(key);
+  return run === null ? !key.startsWith(APP_HOLD) : key === `${run}/`;
 };
 
 const runningReview = Schema.Struct({
@@ -214,7 +218,9 @@ export function evaluatePullRequestWatch(
       awaitingNow.add(key);
       // v0.1.17 saved a bare run URL even when it silently recorded the initial hold.
       if (awaitingApproval.includes(workflowRunOf(key) ?? "")) passedEarlier = true;
-      if (!awaitingApproval.includes(key)) newlyAwaiting.push(check);
+      // An older version told of another app's hold under its bare name.
+      const told = key.startsWith(APP_HOLD) ? [key, check.name] : [key];
+      if (!told.some((saved) => awaitingApproval.includes(saved))) newlyAwaiting.push(check);
     }
 
     // Reads can omit a hold. Keep a run's until its jobs show up, and a check's until it has a
@@ -244,7 +250,7 @@ export function evaluatePullRequestWatch(
       ...awaitingApproval.filter((key) => {
         const run = workflowRunOf(key);
         if (awaitingNow.has(key)) return false;
-        if (run === null) return nameUnfinished(key);
+        if (run === null) return nameUnfinished(key.replace(APP_HOLD, ""));
         if (key.startsWith(`${run} `)) return nameUnfinished(key.slice(run.length + 1));
         return !finished.has(run) && !held.some((check) => workflowRunOf(check.url) === run);
       }),
@@ -259,8 +265,10 @@ export function evaluatePullRequestWatch(
     const waits = new Map<string, boolean>();
     for (const check of checks) {
       const key = approvalKey(check);
-      const wait = required.length > 0 && (check.required === true || mayHideJobs(check));
+      const wait = required.length > 0 && (check.required === true || mayHideJobs(key));
       waits.set(key, wait || waits.get(key) === true);
+      // Without required checks nothing waits, also not for a bare name an older version saved.
+      if (required.length === 0 && key.startsWith(APP_HOLD)) waits.set(check.name, false);
     }
     return awaitingApproval.every((key) => waits.get(key) === false);
   };

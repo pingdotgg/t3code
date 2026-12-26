@@ -475,7 +475,8 @@ describe("evaluatePullRequestWatch", () => {
       }
     }
 
-    // A hold without a URL may be a workflow run, whatever else carries its name.
+    // A hold without a URL may be a workflow run, whatever else carries its name, also in a read
+    // that misses it. An older version saved another app's hold under the same bare name.
     const workflow = { ...check("CI", "action-required"), url: null };
     const named = [check("CI", "pending"), workflow];
     const unlisted = evaluatePullRequestWatch(
@@ -486,6 +487,8 @@ describe("evaluatePullRequestWatch", () => {
     for (const checks of [
       named,
       [check("CI", "pending"), { ...workflow, status: "pending" as const }],
+      [check("CI", "pending")],
+      [check("CI", "action-required")],
     ]) {
       const blocked = evaluatePullRequestWatch(
         unlisted.next,
