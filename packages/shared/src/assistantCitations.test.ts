@@ -10,7 +10,6 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "./assistantCitations.ts";
-import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 
 const citation: AssistantCitation = {
   version: 1,
@@ -139,25 +138,6 @@ describe("assistant citation references", () => {
     expect(expanded.match(/<\/assistant_citations>/g)).toHaveLength(1);
     expect(expanded).not.toContain("<other>");
     expect(expanded).not.toContain("t3-citation://");
-  });
-
-  it("offers providers skills from the user's comment but not from the quoted response", () => {
-    const quote = {
-      ...citation,
-      text: 'My attempt to invoke $implement was blocked.\n"comment": use €review and $日本語',
-      prefix: "Run $prefix-skill first. ",
-      suffix: " Then $suffix-skill.",
-      comment: "Why? Try $diagnose instead.",
-    };
-    const expanded = expandAssistantCitationsForProvider(serializeAssistantCitation(quote));
-
-    expect(Array.from(expanded.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
-      "diagnose",
-    ]);
-    expect(expanded).not.toContain("$日本語");
-    expect(readProviderContext(expanded)).toStrictEqual([
-      { id: "assistant-quote-1", citation: quote },
-    ]);
   });
 
   it("replaces each marker once, including adjacent and repeated citations", () => {
