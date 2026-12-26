@@ -16,6 +16,7 @@ import {
   markdownCitationRange,
   markdownParts,
   markdownWithoutFileLinks,
+  markdownWithWholeMath,
   preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
@@ -79,11 +80,14 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 
 // Only the iOS renderer parses with md4c; Android's links bare URLs itself.
 function preparedForRenderer(
-  text: string,
+  source: string,
   theme: Theme,
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
 ) {
+  // A user bubble shows its math as written.
+  const text =
+    Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;
   const preparedText =
     variant === "forge"
       ? markdownWithoutFileLinks(text, Platform.OS === "ios")
