@@ -670,6 +670,24 @@ it("follows the environment's word timings on the audio clock and estimates them
     expect(unspaced.secondsAt(tapped)).toBeUndefined();
     unspaced.stop();
 
+    // A word left without a timing reads again from itself instead of jumping to the next one.
+    const gapped = createTimedWords({
+      text: "one two three.",
+      load: async () => ({
+        words: [
+          { start: 0, end: 3, startSeconds: 0, endSeconds: 1 },
+          { start: 8, end: 14, startSeconds: 2, endSeconds: 3 },
+        ],
+        done: true,
+      }),
+      clock,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gapped.secondsAt(0)).toBe(0);
+    expect(gapped.secondsAt(4)).toBeUndefined();
+    expect(gapped.secondsAt(9)).toBe(2);
+    gapped.stop();
+
     seconds = 2.5;
     const estimated = createTimedWords({
       text: "one two three.",
