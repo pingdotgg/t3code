@@ -261,6 +261,9 @@ export function resolveTranscriptCommit(
       /[\p{L}\p{M}]\)?$/u.test(before) && /^\p{L}/u.test(after);
     // Text right behind the marks means a path, code or a number, such as `file.ts` or `[id]/page`.
     const closingMark = /^[.!?,;:…“”।॥؟،؛۔\p{Pe}][.!?,;…“"'\p{Pe}\p{Pf}]*(?:\s|$)/u;
+    // So does text right before the opening mark, such as `app/[id]` or `f(user)`.
+    const insideCode = /[^\s\p{Ps}\p{Pi}"']\p{Ps}+[^\s\p{Ps}\p{Pe}]*$/u;
+    const opensCode = /^[^\s\p{Ps}\p{Pe}]+\p{Pe}+[/\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
@@ -269,7 +272,9 @@ export function resolveTranscriptCommit(
       (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
       (!right ||
         /^\s/.test(right) ||
-        (closingMark.test(right) && separatesWords(left, replacement)));
+        (closingMark.test(right) &&
+          separatesWords(left, replacement) &&
+          !insideCode.test(text.slice(0, caret))));
     const rightNeedsBoundary =
       (!auto ||
         /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
@@ -278,7 +283,9 @@ export function resolveTranscriptCommit(
       (rightEdge.test(right) || opensQuote.test(right)) &&
       (!left ||
         /\s$/.test(left) ||
-        (/(?:^|\s)[\p{Ps}\p{Pi}]$/u.test(left) && separatesWords(replacement, right)));
+        (/(?:^|\s)[\p{Ps}\p{Pi}]$/u.test(left) &&
+          separatesWords(replacement, right) &&
+          !opensCode.test(right)));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 

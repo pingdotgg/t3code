@@ -314,6 +314,8 @@ describe("resolveTranscriptCommit", () => {
     ["after an opening bracket", "Fix (page)", 5, "label and", "auto", "Fix (label and page)"],
     ["number before its unit", "Set the width (px)", 15, "10", "en-US", "Set the width (10px)"],
     ["end of a bracket in a path", "app/[user]/page", 9, "ID", "en-US", "app/[userID]/page"],
+    ["end of a path's last bracket", "Use app/[user]", 13, "ID", "auto", "Use app/[userID]"],
+    ["start of a path's first bracket", "Use [id]/page", 5, "user", "auto", "Use [userid]/page"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
   ])(
     "inserts at a caret with the recorded language's word spacing: %s",
