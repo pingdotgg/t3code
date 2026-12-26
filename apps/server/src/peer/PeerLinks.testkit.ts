@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -88,6 +89,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const bearers = yield* Ref.make<ReadonlyArray<string>>([]);
     const probes = yield* Ref.make(0);
     const asleep = yield* Ref.make(false);
+    const quietOnKeptConnections = yield* Ref.make(false);
+    const seenConnections = new WeakSet<object>();
     const unanswered = yield* Queue.unbounded<void>();
     const wake = yield* Deferred.make<void>();
     const layerEnvironment = Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -101,7 +104,10 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
           const request = yield* HttpServerRequest.HttpServerRequest;
           if (request.url.startsWith("/.well-known/t3/environment")) {
             yield* Ref.update(probes, (count) => count + 1);
-            if (yield* Ref.get(asleep)) {
+            const connection = NodeHttpServerRequest.toIncomingMessage(request).socket;
+            const kept = seenConnections.has(connection);
+            seenConnections.add(connection);
+            if ((yield* Ref.get(asleep)) || (kept && (yield* Ref.get(quietOnKeptConnections)))) {
               yield* Queue.offer(unanswered, undefined);
               yield* Deferred.await(wake);
               return yield* Effect.die("the peer was closed while asleep");
@@ -159,7 +165,12 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       probes,
       /** While set, its descriptor never answers, as a machine that is asleep. */
       asleep,
-      /** One entry per descriptor request it left unanswered while asleep. */
+      /**
+       * While set, its descriptor answers only the first request of each connection, as a path
+       * that stops delivering what a kept connection sends.
+       */
+      quietOnKeptConnections,
+      /** One entry per descriptor request it left unanswered. */
       unanswered,
       /** The sessions linking created there, which its Connections lists. */
       linkedSessions: auth

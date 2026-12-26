@@ -31,7 +31,6 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -64,7 +63,8 @@ export const probeTimeout = (origin: string) =>
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 /**
  * One failing peer holds up the whole listing, so this is shorter than a real call's retry delay.
- * It must still outlast a network drop of up to 0.4 s, or a live peer lists as unreachable.
+ * It counts from the first try's start, and must still outlast a network drop of up to 0.4 s
+ * that fails that try at once, or a live peer lists as unreachable.
  */
 const LIST_PROBE_RETRY_DELAY = Duration.millis(500);
 
@@ -310,33 +310,54 @@ const make = Effect.gen(function* () {
       (resolver) => Effect.sync(resolver.close),
     ));
   const peerNames = PeerNameLookup.make(peerNameResolver, () => clock.currentTimeMillisUnsafe());
-  const peerFetch = yield* Effect.acquireRelease(
+  const acquirePeerFetch = Effect.acquireRelease(
     Effect.sync(() => PeerNameLookup.makeFetch(peerNames.lookup)),
     (made) => Effect.promise(() => made.close()),
   );
-  const peerHttpClient = HttpClient.transform(httpClient, (response) =>
-    response.pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch),
-    ),
-  );
+  const sharedFetch = yield* acquirePeerFetch;
 
-  const clientFor = (origin: string) =>
-    HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
+  const clientFor = (origin: string, peerFetch = sharedFetch) => {
+    const peerHttpClient = HttpClient.transform(httpClient, (response) =>
+      response.pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch),
+      ),
+    );
+
+    return HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
       Effect.provideService(HttpClient.HttpClient, peerHttpClient),
     );
+  };
 
   /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
   const probe = (origin: string, retryDelay = Duration.seconds(1)) => {
     const timeout = probeTimeout(origin);
-    return clientFor(origin).pipe(
-      Effect.flatMap((client) => client.metadata.descriptor()),
-      // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
-      Effect.retry({
-        times: 1,
-        schedule: Schedule.spaced(retryDelay),
-        while: (error) => certificateErrorCode(error) === undefined,
+    // A brief network drop must not list a live peer as down, and neither must a kept connection
+    // that went quiet: its request would use up the deadline and leave no time for another.
+    // So the second try starts beside the first, on a connection of its own. Only this read is
+    // safe to send twice, never a pairing or tool request.
+    const attempt = (peerFetch: typeof sharedFetch) =>
+      clientFor(origin, peerFetch).pipe(
+        Effect.flatMap((client) => client.metadata.descriptor()),
+        Effect.map(Result.succeed),
+        // A rejected certificate is final, even if the other attempt could succeed.
+        Effect.catchIf(
+          (error) => certificateErrorCode(error) !== undefined,
+          (error) => Effect.succeed(Result.fail(error)),
+        ),
+      );
+    const retry = acquirePeerFetch.pipe(
+      Effect.flatMap(attempt),
+      Effect.scoped,
+      Effect.delay(retryDelay),
+    );
+    return Effect.race(attempt(sharedFetch), retry).pipe(
+      // When both fail, the earlier failure may only describe a stale kept connection, so report the later.
+      Effect.catchCause((cause) => {
+        const last = cause.reasons.findLast(Cause.isFailReason);
+        return last === undefined ? Effect.failCause(cause) : Effect.fail(last.error);
       }),
+      Effect.flatMap(Effect.fromResult),
       Effect.timeout(timeout),
       // No cause: a decode error can carry the response body to the client.
       Effect.mapError((error) => probeFailure(origin, error, timeout)),
