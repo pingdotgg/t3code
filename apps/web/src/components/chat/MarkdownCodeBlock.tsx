@@ -224,9 +224,7 @@ export function MarkdownCodeBlock({
       wrapped={canWrap && wrapped}
       headerProps={{
         ...THREAD_FIND_IGNORE_PROPS,
-        className: canWrap
-          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)"
-          : undefined,
+        className: canWrap ? "sticky top-0 z-10 bg-code" : undefined,
       }}
       actions={
         <span
