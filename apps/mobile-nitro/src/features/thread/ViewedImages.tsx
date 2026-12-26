@@ -131,7 +131,7 @@ export function ViewedImages(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { environmentId, threadId } = props.threadRef;
   const projectId = useAtomValue(
-    environmentThreadDetails.threadAtom(props.threadRef),
+    environmentThreadDetails.threadOutlineAtom(props.threadRef),
     (thread) => thread?.projection.thread.projectId,
   );
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(props.threadRef));

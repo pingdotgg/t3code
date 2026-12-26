@@ -746,7 +746,7 @@ function runLinkMenuAction(
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   const projectId = useAtomValue(
-    environmentThreadDetails.threadAtom(threadRef),
+    environmentThreadDetails.threadOutlineAtom(threadRef),
     (thread) => thread?.projection.thread.projectId,
   );
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
