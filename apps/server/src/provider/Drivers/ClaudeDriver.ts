@@ -483,6 +483,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         const version = current.version;
         return yield* resetCreditCoordinator.redeem(
           configDir,
+          grantId,
           (requestId) =>
             ClaudeResetCredits.consumeClaudeResetCredit({
               configDir,

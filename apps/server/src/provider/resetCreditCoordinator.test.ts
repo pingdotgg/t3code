@@ -8,7 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 
 describe("ResetCreditCoordinator", () => {
-  it.effect("re-sends the same idempotency key after a failed attempt, then clears it", () =>
+  it.effect("re-sends a credit's idempotency key after a failed attempt, then clears it", () =>
     Effect.gen(function* () {
       const { redeem } = yield* ResetCreditCoordinator.ResetCreditCoordinator;
       const keys = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -21,16 +21,19 @@ describe("ResetCreditCoordinator", () => {
           return "reset" as const;
         });
 
-      const first = yield* redeem("acct", consume).pipe(Effect.result);
+      const first = yield* redeem("acct", "credit-a", consume).pipe(Effect.result);
       assert.isTrue(first._tag === "Failure");
-      const second = yield* redeem("acct", consume);
+      yield* redeem("acct", "credit-b", consume);
+      const second = yield* redeem("acct", "credit-a", consume);
       assert.strictEqual(second, "reset");
-      yield* redeem("acct", consume);
+      yield* redeem("acct", "credit-a", consume);
 
       const seen = yield* Ref.get(keys);
-      assert.strictEqual(seen.length, 3);
-      assert.strictEqual(seen[0], seen[1]);
-      assert.notStrictEqual(seen[1], seen[2]);
+      assert.strictEqual(seen.length, 4);
+      const [failed, otherCredit, retry, next] = seen;
+      assert.notStrictEqual(otherCredit, failed);
+      assert.strictEqual(retry, failed);
+      assert.notStrictEqual(next, retry);
     }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
   );
 
@@ -44,8 +47,8 @@ describe("ResetCreditCoordinator", () => {
         );
       const isSettled = (error: "cooldown") => error === "cooldown";
 
-      yield* redeem("acct", consume, isSettled).pipe(Effect.result);
-      yield* redeem("acct", consume, isSettled).pipe(Effect.result);
+      yield* redeem("acct", "credit-a", consume, isSettled).pipe(Effect.result);
+      yield* redeem("acct", "credit-a", consume, isSettled).pipe(Effect.result);
 
       const seen = yield* Ref.get(keys);
       assert.strictEqual(seen.length, 2);
@@ -68,8 +71,8 @@ describe("ResetCreditCoordinator", () => {
           return "reset" as const;
         });
 
-      const a = yield* redeem("acct", consume).pipe(Effect.forkChild);
-      const b = yield* redeem("acct", consume).pipe(Effect.forkChild);
+      const a = yield* redeem("acct", "credit-a", consume).pipe(Effect.forkChild);
+      const b = yield* redeem("acct", "credit-a", consume).pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(a);

@@ -94,24 +94,6 @@ const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 const DRIVER_KIND = ProviderDriverKind.make("codex");
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
 
-// Pin each pending idempotency key to its original creditId so an unsettled retry
-// after a snapshot refresh replays the same credit instead of switching targets.
-const pendingResetCredits = new WeakMap<
-  ResetCreditCoordinator.ResetCreditCoordinator["Service"],
-  Map<string, { readonly idempotencyKey: string; readonly creditId: string | undefined }>
->();
-
-function pendingResetCreditsFor(
-  coordinator: ResetCreditCoordinator.ResetCreditCoordinator["Service"],
-) {
-  let byAccount = pendingResetCredits.get(coordinator);
-  if (!byAccount) {
-    byAccount = new Map();
-    pendingResetCredits.set(coordinator, byAccount);
-  }
-  return byAccount;
-}
-
 function codexStandaloneHome(commandPath: string): string | null {
   // Slash replacement preserves indices; Unicode lowercasing can change the path length.
   const match = CODEX_STANDALONE_HOME_PATTERN.exec(commandPath.replaceAll("\\", "/"));
@@ -477,14 +459,16 @@ export const CodexDriver: ProviderDriver<
           );
 
     // Redemption spends account credit; serialize by the auth.json directory, keep one idempotency key
-    // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
+    // per credit until the outcome, and bound the wait so a hung app-server cannot hold the lock.
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = Effect.fn(
       "CodexDriver.consumeResetCredit",
     )(
       function* (requestedCreditId) {
-        const pendingByAccount = pendingResetCreditsFor(resetCreditCoordinator);
-        let settledIdempotencyKey: string | undefined;
-        const outcome = yield* resetCreditCoordinator.redeem(accountKey, (idempotencyKey) =>
+        // Older clients name no credit; without one Codex picks, and may spend a later-expiring one.
+        const creditId =
+          requestedCreditId ??
+          (yield* snapshot.getSnapshot).usageLimits?.resetCredits?.nextCreditId;
+        return yield* resetCreditCoordinator.redeem(accountKey, creditId, (idempotencyKey) =>
           Effect.gen(function* () {
             const { client } = yield* withCodexAppServerClient({
               binaryPath: effectiveConfig.binaryPath,
@@ -493,31 +477,13 @@ export const CodexDriver: ProviderDriver<
               cwd: process.cwd(),
               environment: processEnv,
             });
-            const pending = pendingByAccount.get(accountKey);
-            let creditId: string | undefined;
-            if (pending?.idempotencyKey === idempotencyKey) {
-              creditId = pending.creditId;
-            } else {
-              creditId =
-                requestedCreditId?.trim() ||
-                (yield* snapshot.getSnapshot).usageLimits?.resetCredits?.nextCreditId;
-              pendingByAccount.set(accountKey, { idempotencyKey, creditId });
-            }
             const response = yield* client.request("account/rateLimitResetCredit/consume", {
               idempotencyKey,
               ...(creditId ? { creditId } : {}),
             });
-            settledIdempotencyKey = idempotencyKey;
             return response.outcome;
           }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
         );
-        if (
-          settledIdempotencyKey !== undefined &&
-          pendingByAccount.get(accountKey)?.idempotencyKey === settledIdempotencyKey
-        ) {
-          pendingByAccount.delete(accountKey);
-        }
-        return outcome;
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.mapError(

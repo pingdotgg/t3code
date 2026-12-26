@@ -32,7 +32,7 @@ export interface CodexRateLimitSnapshot {
 export interface CodexResetCreditsSummary {
   readonly availableCount: number;
   readonly credits?: ReadonlyArray<{
-    readonly id?: string | null;
+    readonly id: string;
     readonly status: string;
     readonly expiresAt?: number | null;
   }> | null;
@@ -103,34 +103,15 @@ function codexResetCreditsToContract(
   summary: CodexResetCreditsSummary | null | undefined,
 ): ServerProviderResetCredits | undefined {
   if (!summary) return undefined;
-  const availableCount = Math.max(0, summary.availableCount);
-  if (availableCount === 0) return { availableCount: 0 };
-  let soonestExpiring:
-    | {
-        readonly credit: NonNullable<CodexResetCreditsSummary["credits"]>[number];
-        readonly expiresAtEpoch: number;
-        readonly expiresAtIso: string;
-      }
-    | undefined;
-  let firstAvailable: NonNullable<CodexResetCreditsSummary["credits"]>[number] | undefined;
-  for (const credit of summary.credits ?? []) {
-    if (credit.status !== "available") continue;
-    firstAvailable ??= credit;
-    const expiresAtIso = isoFromEpochSeconds(credit.expiresAt);
-    if (
-      expiresAtIso !== undefined &&
-      typeof credit.expiresAt === "number" &&
-      (soonestExpiring === undefined || credit.expiresAt < soonestExpiring.expiresAtEpoch)
-    ) {
-      soonestExpiring = { credit, expiresAtEpoch: credit.expiresAt, expiresAtIso };
-    }
+  let next: { readonly id: string; readonly expiresAt: number } | undefined;
+  for (const { id, status, expiresAt } of summary.credits ?? []) {
+    if (status !== "available" || typeof expiresAt !== "number") continue;
+    if (!next || expiresAt < next.expiresAt) next = { id, expiresAt };
   }
-  const chosen = soonestExpiring?.credit ?? firstAvailable;
-  const trimmedId = chosen?.id?.trim();
+  const nextExpiresAt = isoFromEpochSeconds(next?.expiresAt);
   return {
-    availableCount,
-    ...(soonestExpiring ? { nextExpiresAt: soonestExpiring.expiresAtIso } : {}),
-    ...(trimmedId ? { nextCreditId: trimmedId } : {}),
+    availableCount: Math.max(0, summary.availableCount),
+    ...(next && nextExpiresAt ? { nextExpiresAt, nextCreditId: next.id } : {}),
   };
 }
 

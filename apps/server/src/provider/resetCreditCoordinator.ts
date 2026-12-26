@@ -12,15 +12,19 @@ import * as Semaphore from "effect/Semaphore";
 
 interface AccountRedemptionState {
   readonly lock: Semaphore.Semaphore;
-  readonly pendingKey: Ref.Ref<string | null>;
+  readonly pendingKeys: Ref.Ref<ReadonlyMap<string | undefined, string>>;
 }
 
 export class ResetCreditCoordinator extends Context.Service<
   ResetCreditCoordinator,
   {
-    /** Reuse the idempotency key until an outcome or settled failure; timeouts keep it for retry. */
+    /**
+     * Reuse a credit's idempotency key until an outcome or settled failure; timeouts keep it for
+     * retry. Another credit gets its own key, so it is never answered with the earlier one's result.
+     */
     readonly redeem: <E, R>(
       accountKey: string,
+      creditId: string | undefined,
       consume: (idempotencyKey: string) => Effect.Effect<ProviderConsumeResetCreditOutcome, E, R>,
       isSettled?: (error: E) => boolean,
     ) => Effect.Effect<ProviderConsumeResetCreditOutcome, E | PlatformError.PlatformError, R>;
@@ -38,7 +42,7 @@ export const make = Effect.gen(function* () {
     if (existing) return existing;
     const candidate = {
       lock: yield* Semaphore.make(1),
-      pendingKey: yield* Ref.make<string | null>(null),
+      pendingKeys: yield* Ref.make<ReadonlyMap<string | undefined, string>>(new Map()),
     };
     return yield* Ref.modify(statesRef, (states) => {
       const current = states.get(accountKey);
@@ -51,19 +55,22 @@ export const make = Effect.gen(function* () {
 
   const redeem: ResetCreditCoordinator["Service"]["redeem"] = Effect.fn(
     "resetCreditCoordinator.redeem",
-  )(function* (accountKey, consume, isSettled) {
+  )(function* (accountKey, creditId, consume, isSettled) {
     const state = yield* stateFor(accountKey);
+    const settle = Ref.update(state.pendingKeys, (keys) => {
+      const next = new Map(keys);
+      next.delete(creditId);
+      return next;
+    });
     return yield* state.lock.withPermits(1)(
       Effect.gen(function* () {
-        const existing = yield* Ref.get(state.pendingKey);
+        const existing = (yield* Ref.get(state.pendingKeys)).get(creditId);
         const idempotencyKey = existing ?? (yield* random.uuidV4());
-        yield* Ref.set(state.pendingKey, idempotencyKey);
+        yield* Ref.update(state.pendingKeys, (keys) => new Map(keys).set(creditId, idempotencyKey));
         const outcome = yield* consume(idempotencyKey).pipe(
-          Effect.tapError((error) =>
-            isSettled?.(error) ? Ref.set(state.pendingKey, null) : Effect.void,
-          ),
+          Effect.tapError((error) => (isSettled?.(error) ? settle : Effect.void)),
         );
-        yield* Ref.set(state.pendingKey, null);
+        yield* settle;
         return outcome;
       }),
     );
