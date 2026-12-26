@@ -262,6 +262,7 @@ interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
   readonly supportsAudioInput: boolean;
+  /** The account the offered modes belong to, lowercased. Health checks can move `draft.auth.email` first. */
   readonly runtimeModesEmail: string | undefined;
 }
 
@@ -298,7 +299,9 @@ interface AntigravityProviderOptions {
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
   /** Last saved values, because passive health checks do not open an ACP session to observe slash commands, thinking levels, or unversioned overrides. */
-  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "models">;
+  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands" | "models"> & {
+    readonly accountEmail?: string | undefined;
+  };
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -360,7 +363,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     draft: initialDraft,
     authRevision: 0,
     supportsAudioInput: false,
-    runtimeModesEmail: undefined,
+    runtimeModesEmail: options.rememberedMetadata?.accountEmail?.toLowerCase(),
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -740,11 +743,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : {}),
         },
       } satisfies AntigravityProviderState;
-      const changedModes =
-        supportedRuntimeModes === draft.supportedRuntimeModes
-          ? undefined
-          : ([draft.supportedRuntimeModes, supportedRuntimeModes] as const);
-      return [changedModes, next] as const;
+      return [[draft.supportedRuntimeModes, supportedRuntimeModes] as const, next] as const;
     });
     // Only a health check publishes limits. Publish the cleared ones before any read of the new
     // account, so a failed read cannot leave the previous account's windows under this address.
