@@ -24,6 +24,7 @@ import {
   createHighlightCacheKey,
   estimateHighlightedSize,
   extractFenceLanguage,
+  FENCE_POSITION_REGEX,
   highlighterLanguageOf,
 } from "./MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
@@ -103,9 +104,10 @@ function MarkdownCodeBlockTitleContent({
 }) {
   const gt = useGT();
   if (fenceTitle) {
+    const filePath = fenceTitle.replace(FENCE_POSITION_REGEX, "");
     return (
       <>
-        <PierreEntryIcon pathValue={fenceTitle} kind="file" theme={theme} className="size-3.5" />
+        <PierreEntryIcon pathValue={filePath} kind="file" theme={theme} className="size-3.5" />
         <span dir="ltr" className="truncate">
           {fenceTitle}
         </span>
