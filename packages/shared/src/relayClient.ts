@@ -185,6 +185,42 @@ export function isPinnedManagedRelayClient(client: AvailableRelayClient): boolea
   return client.source === "managed" && client.version === CLOUDFLARED_VERSION;
 }
 
+/**
+ * The path to start a client from. Windows Firewall ties its answer to a program's path, so a
+ * managed client runs from a hard link that moves to each new release. The link can be replaced
+ * while an older release still runs from it. It sits in the state directory, which only one server
+ * can own, because servers on the same base directory may run different releases.
+ */
+export const relayClientLaunchPath = Effect.fn("cloudflared.launchPath")(
+  function* (client: AvailableRelayClient, stateDir: string) {
+    const { executablePath, source } = client;
+    if (source !== "managed" || (yield* HostProcess.Platform) !== "win32") return executablePath;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const launchPath = path.join(stateDir, path.basename(executablePath));
+    const release = yield* fileSystem.stat(executablePath);
+    const linked = yield* fileSystem.stat(launchPath).pipe(Effect.option);
+    if (
+      Option.isSome(linked) &&
+      linked.value.dev === release.dev &&
+      Option.getOrUndefined(linked.value.ino) === Option.getOrUndefined(release.ino)
+    ) {
+      return launchPath;
+    }
+    yield* fileSystem.remove(launchPath, { force: true });
+    yield* fileSystem.link(executablePath, launchPath);
+    return launchPath;
+  },
+  (effect, { executablePath }) =>
+    effect.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Starting the relay client from its versioned path", { cause }).pipe(
+          Effect.as(executablePath),
+        ),
+      ),
+    ),
+);
+
 export class RelayClient extends Context.Service<RelayClient, RelayClientShape>()(
   "@t3tools/shared/relayClient",
 ) {}
@@ -453,7 +489,14 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
   const pruneManagedVersions: RelayClientShape["pruneManagedVersions"] = Effect.gen(function* () {
     // Retain the newest older release for rollback or older servers that cannot redownload it.
     for (const version of (yield* olderManagedVersions).slice(1)) {
-      // Windows cannot delete another server's running connector; retry next prune.
+      // A second link to a release is another server's launch path. Windows would delete the release
+      // even while that server runs it.
+      const links = yield* fileSystem.stat(managedPathFor(version)).pipe(
+        Effect.map(({ nlink }) => Option.getOrElse(nlink, () => 1n)),
+        Effect.orElseSucceed(() => 1n),
+      );
+      if (platform === "win32" && links > 1n) continue;
+      // Windows cannot delete a connector running from its versioned path; retry next prune.
       yield* fileSystem.remove(path.join(managedRoot, version), { recursive: true }).pipe(
         Effect.tap(() => Effect.logInfo("Removed an older managed relay client", { version })),
         Effect.catch((cause) =>

@@ -1047,6 +1047,70 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  // Windows Firewall asks again for a program at a new path.
+  it.effect("starts each managed release from the same path on Windows", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-path-" });
+      const releases = yield* Effect.forEach(
+        ["2026.10.4", RelayClient.CLOUDFLARED_VERSION],
+        (version) =>
+          Effect.gen(function* () {
+            const folder = path.join(baseDir, "tools", "cloudflared", version, "win32-x64");
+            const executablePath = path.join(folder, "cloudflared.exe");
+            yield* fs.makeDirectory(folder, { recursive: true });
+            yield* fs.writeFileString(executablePath, version);
+            return { status: "available", source: "managed", executablePath, version } as const;
+          }),
+      );
+      let installed = releases[0]!;
+      const started: Array<{ readonly command: string; readonly release: string }> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (!ChildProcess.isStandardCommand(command)) {
+            throw new Error("Expected standard command.");
+          }
+          started.push({
+            command: command.command,
+            release: yield* fs.readFileString(command.command).pipe(Effect.orDie),
+          });
+          return makeHandle({ pid: 100 + started.length, onKill: () => {} });
+        }),
+      );
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        spawner,
+        Layer.succeed(
+          RelayClient.RelayClient,
+          RelayClient.RelayClient.of({
+            resolve: Effect.sync(() => installed),
+            install: Effect.never,
+            installWithProgress: () => Effect.never,
+            pruneManagedVersions: Effect.void,
+          }),
+        ),
+      );
+      const connect = (connectorToken: string) =>
+        runtime.applyConfig({ providerKind: "cloudflare_tunnel", connectorToken });
+
+      yield* connect("token-1");
+      installed = releases[1]!;
+      yield* connect("token-2");
+      yield* connect("token-3");
+
+      expect(started.map(({ release }) => release)).toEqual([
+        "2026.10.4",
+        RelayClient.CLOUDFLARED_VERSION,
+        RelayClient.CLOUDFLARED_VERSION,
+      ]);
+      expect(new Set(started.map(({ command }) => command)).size).toBe(1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provide(NodeServices.layer),
+    ),
+  );
+
   it.effect("supervises the active connector and restarts it after process exit", () =>
     Effect.gen(function* () {
       const spawned: Array<number> = [];
