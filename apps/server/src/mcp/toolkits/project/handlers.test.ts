@@ -35,19 +35,7 @@ import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
-const login: ServerProvider = {
-  instanceId: ProviderInstanceId.make("codex"),
-  driver: ProviderDriverKind.make("codex"),
-  enabled: true,
-  installed: true,
-  status: "ready",
-  version: null,
-  auth: { status: "authenticated", email: "user@example.com", workspaceId: "work" },
-  checkedAt: "2026-01-01T00:00:00Z",
-  models: [],
-  slashCommands: [],
-  skills: [],
-};
+const login = ProviderRegistryMock.codexLogin;
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
@@ -66,8 +54,8 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
-  /** A thread making the call, instead of a client. */
   readonly importedThread?: OrchestrationV2ThreadShell;
+  /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
   readonly onDeleteProject?: (projectId: ProjectId) => void;
@@ -757,18 +745,12 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     yield* fileSystem.makeDirectory(outside);
 
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const { projectId, modelSelection, built, call } = yield* clientLaunchHarness({
+    const { projectId, built, call } = yield* clientLaunchHarness({
       runtimeModeCeiling: "auto",
       launched,
       workspaceRoot: repo,
       linked: true,
-      providers: [
-        {
-          ...login,
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          driver: ProviderDriverKind.make("claudeAgent"),
-        },
-      ],
+      providers: [login],
       importThread: (input) => {
         expect(input.worktreePath).toBe(worktree);
         return Effect.succeed({
@@ -824,7 +806,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       },
       projectId,
       title: "Moved",
-      modelSelection,
+      modelSelection: { instanceId: login.instanceId, model: "gpt-5.4" },
       messages: [],
       worktreePath: alias,
     });
@@ -1101,135 +1083,62 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
   ),
 );
 
-it.effect("a move follows the account across instance IDs and refuses a different workspace", () =>
-  Effect.gen(function* () {
-    const captured: ModelSelection[] = [];
-    const source = {
-      environmentId: EnvironmentId.make("other"),
-      threadId: ThreadId.make("other-thread"),
-      handoffId: "move",
-    };
-    const crypto = yield* Digest.Digest;
-    const providerAccount = yield* handoffAccount(crypto, source.handoffId, login);
-    const { projectId, call } = yield* clientLaunchHarness({
-      runtimeModeCeiling: "full-access",
-      linked: true,
-      launched: [],
-      providers: [login],
-      importThread: (input) => {
-        captured.push(input.modelSelection);
-        return Effect.succeed({
-          threadId: ThreadId.make("thread:import:test"),
-          projectId: input.projectId,
-          created: true,
-          runId: null,
-        });
-      },
-    });
-    const modelSelection = {
-      instanceId: ProviderInstanceId.make("codex_personal"),
-      model: "gpt-5.4",
-    };
-    const input = { source, projectId, title: "Moved", modelSelection, messages: [] };
-    yield* call("t3_thread_import", { ...input, providerAccount: providerAccount! });
-    expect(captured).toEqual([{ ...modelSelection, instanceId: login.instanceId }]);
-    const other = yield* handoffAccount(crypto, source.handoffId, {
-      ...login,
-      auth: { ...login.auth, workspaceId: "another" },
-    });
-    const refused = yield* call("t3_thread_import", {
-      ...input,
-      modelSelection: { ...modelSelection, instanceId: login.instanceId },
-      providerAccount: other!,
-    });
-    expect(refused.at(-1)?.result).toMatchObject({ code: "invalid_request" });
-    expect((yield* call("t3_thread_import", input)).at(-1)?.result).toMatchObject({
-      code: "invalid_request",
-    });
-    expect(captured).toHaveLength(1);
-    const unprobed = {
-      ...login,
-      auth: { status: "authenticated" as const, email: login.auth.email },
-    };
-    const partial = yield* handoffAccount(crypto, source.handoffId, unprobed);
-    yield* call("t3_thread_import", { ...input, providerAccount: partial! });
-    expect(captured).toHaveLength(2);
-  }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
-);
+it("matches managed and CLI logins without guessing between accounts", () => {
+  const managed = {
+    ...login,
+    instanceId: ProviderInstanceId.make("managed"),
+    auth: { ...login.auth, profileId: "client" },
+  };
+  const other = { ...managed, auth: { ...managed.auth, profileId: "another" } };
+  const match = (from: ServerProvider, ...to: ServerProvider[]) =>
+    matchHandoffProvider("move", from.instanceId, handoffAccount("move", from), to);
+  expect(match(managed, login)).toBe(login);
+  expect(match(login, managed)).toBe(managed);
+  expect(match(managed, other)).toBeUndefined();
+  expect(match(login, managed, other)).toBeUndefined();
+  expect(match(managed, login, managed)).toBe(managed);
+  expect(
+    match(login, { ...login, auth: { ...login.auth, workspaceId: "another" } }),
+  ).toBeUndefined();
+  expect(match({ ...login, auth: { ...login.auth, workspaceId: undefined } }, login)).toBe(login);
+});
 
-it.effect("a limited link retries a saved mode but cannot set it on a new import", () =>
+it.effect("a move maps the login once and a limited retry keeps the saved mode", () =>
   Effect.gen(function* () {
-    const source = {
-      environmentId: EnvironmentId.make("other"),
-      threadId: ThreadId.make("remote"),
-      handoffId: "accepted",
-    };
+    const source = { environmentId, threadId: ThreadId.make("remote"), handoffId: "accepted" };
     const id = yield* ThreadImportService.importedThreadId(yield* Digest.Digest, source);
-    const modelSelection = {
-      instanceId: login.instanceId,
-      model: "gpt-5.4",
-      options: [{ id: "_t3/session-mode", value: "yolo" }],
-    };
+    const modelSelection = { instanceId: login.instanceId, model: "gpt-5.4" };
+    const saved = { ...modelSelection, options: [{ id: "_t3/session-mode", value: "yolo" }] };
+    const captured: ModelSelection[] = [];
     const { projectId, call } = yield* clientLaunchHarness({
       linked: true,
       runtimeModeCeiling: "auto",
       launched: [],
       providers: [login],
-      importedThread: { ...liveThreadShell(id), modelSelection },
-      importThread: (input) =>
-        Effect.succeed({ threadId: id, projectId: input.projectId, created: false, runId: null }),
+      importedThread: { ...liveThreadShell(id), modelSelection: saved },
+      importThread: (input) => {
+        captured.push(input.modelSelection);
+        return Effect.succeed({
+          threadId: id,
+          projectId: input.projectId,
+          created: input.source.handoffId !== source.handoffId,
+          runId: null,
+        });
+      },
     });
-    const input = { projectId, title: "Move", messages: [], modelSelection };
-    const retry = yield* call("t3_thread_import", {
-      ...input,
-      source,
-      modelSelection: { instanceId: login.instanceId, model: "gpt-5.4" },
+    const input = { projectId, title: "Move", messages: [], modelSelection, source };
+    const fresh = { ...input, source: { ...source, handoffId: "new" } };
+    const remote = {
+      ...fresh,
+      modelSelection: { ...modelSelection, instanceId: "codex_personal" },
+    };
+    yield* call("t3_thread_import", { ...remote, providerAccount: handoffAccount("new", login)! });
+    yield* call("t3_thread_import", input);
+    expect(captured).toEqual([modelSelection, saved]);
+    expect((yield* call("t3_thread_import", remote)).at(-1)?.result).toMatchObject({
+      code: "invalid_request",
     });
-    expect(retry.at(-1)?.result).toMatchObject({ threadId: id, created: false });
-    const fresh = yield* call("t3_thread_import", {
-      ...input,
-      source: { ...source, handoffId: "new" },
-    });
-    expect(fresh.at(-1)?.result).toMatchObject({ code: "runtime_mode_escalation_denied" });
+    const denied = yield* call("t3_thread_import", { ...fresh, modelSelection: saved });
+    expect(denied.at(-1)?.result).toMatchObject({ code: "runtime_mode_escalation_denied" });
   }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
-);
-
-it.effect("managed and CLI Codex match only when the reported account details agree", () =>
-  Effect.gen(function* () {
-    const crypto = yield* Digest.Digest;
-    const source = {
-      environmentId: EnvironmentId.make("other"),
-      threadId: ThreadId.make("remote"),
-      handoffId: "move",
-    };
-    const managed = {
-      ...login,
-      instanceId: ProviderInstanceId.make("managed"),
-      auth: { ...login.auth, profileId: "client" },
-    };
-    const other = { ...managed, auth: { ...managed.auth, profileId: "another" } };
-    const match = (from: ServerProvider, ...to: ServerProvider[]) =>
-      Effect.gen(function* () {
-        const providerAccount = yield* handoffAccount(crypto, source.handoffId, from);
-        return yield* matchHandoffProvider(
-          crypto,
-          {
-            source,
-            providerAccount,
-            title: "Move",
-            messages: [],
-            modelSelection: { instanceId: from.instanceId, model: "gpt-5.4" },
-          },
-          to,
-        );
-      });
-    expect(yield* match(managed, login)).toBe(login);
-    expect(yield* match(login, managed)).toBe(managed);
-    expect(yield* match(managed, other)).toBeUndefined();
-    expect(yield* match(login, managed, other)).toBeUndefined();
-    expect(yield* match(managed, login, managed)).toBe(managed);
-    expect(
-      yield* match(managed, { ...login, auth: { ...login.auth, workspaceId: "another" } }),
-    ).toBeUndefined();
-  }).pipe(Effect.provide(NodeCrypto.layer)),
 );

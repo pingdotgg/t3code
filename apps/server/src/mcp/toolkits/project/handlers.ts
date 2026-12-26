@@ -871,7 +871,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               p.auth.status !== "unauthenticated" &&
               resolveProjectProviderInstanceEnabled(settings, projectId, p.instanceId),
           );
-          const match = yield* matchHandoffProvider(crypto, input, candidates);
+          const match = matchHandoffProvider(
+            input.source.handoffId,
+            input.modelSelection.instanceId,
+            input.providerAccount,
+            candidates,
+          );
           if (!match)
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",

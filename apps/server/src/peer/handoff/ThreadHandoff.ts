@@ -866,8 +866,7 @@ const make = Effect.gen(function* () {
       const provider = (yield* registry.getProviders).find(
         (p) => p.instanceId === thread.modelSelection.instanceId,
       );
-      const providerAccount =
-        provider && (yield* handoffAccount(crypto, handoff.handoffId, provider));
+      const providerAccount = provider && handoffAccount(handoff.handoffId, provider);
       const importArgs = {
         ...(providerAccount ? { providerAccount } : {}),
         source: {
