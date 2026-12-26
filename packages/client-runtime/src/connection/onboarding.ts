@@ -66,6 +66,12 @@ export interface PairingConnectionInput {
   readonly expectedEnvironmentId?: EnvironmentId;
 }
 
+export interface PairingAddressCheck {
+  readonly host: string;
+  /** A new pairing has no expected machine yet. A route added to an existing one must match. */
+  readonly environmentId: EnvironmentId | null;
+}
+
 export interface SshConnectionInput {
   readonly target: DesktopSshEnvironmentTarget;
   readonly label?: string;
@@ -109,11 +115,8 @@ export class ConnectionOnboarding extends Context.Service<
     readonly updateBearer: (
       input: BearerConnectionUpdateInput,
     ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
-    /** Whether `host` answers this device as `environmentId`. Nothing is sent but the question. */
-    readonly reaches: (input: {
-      readonly host: string;
-      readonly environmentId: EnvironmentId;
-    }) => Effect.Effect<boolean>;
+    /** Reads only the public descriptor, without redeeming the pairing code. */
+    readonly reaches: (input: PairingAddressCheck) => Effect.Effect<boolean>;
   }
 >()("@t3tools/client-runtime/connection/onboarding/ConnectionOnboarding") {}
 
@@ -371,7 +374,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
 const REACHABILITY_TIMEOUT_MS = 6_000;
 
 const reachesEnvironment = Effect.fn("clientRuntime.connection.onboarding.reachesEnvironment")(
-  function* (input: { readonly host: string; readonly environmentId: EnvironmentId }) {
+  function* (input: PairingAddressCheck) {
     const httpBaseUrl = yield* Effect.try({
       try: () => normalizeHttpBaseUrl(input.host),
       catch: () =>
@@ -380,11 +383,14 @@ const reachesEnvironment = Effect.fn("clientRuntime.connection.onboarding.reache
           ...translatableDetail(msg("The environment URL is invalid.")),
         }),
     });
+    const url = new URL(httpBaseUrl);
+    if (url.username || url.password) return false;
     const descriptor = yield* fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: REACHABILITY_TIMEOUT_MS,
+      hedge: input.environmentId !== null,
     });
-    return descriptor.environmentId === input.environmentId;
+    return input.environmentId === null || descriptor.environmentId === input.environmentId;
   },
   Effect.orElseSucceed(() => false),
 );

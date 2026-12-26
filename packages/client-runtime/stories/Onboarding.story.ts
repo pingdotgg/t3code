@@ -1,5 +1,6 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -87,6 +88,26 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
         name: "pairing-security-and-compatibility-guards",
         hosts: [hostA, attacker, outdated, selfUpdatable],
       })(
+        Story.do("a pre-pairing check sends no code and verifies a known machine", (state) =>
+          Effect.gen(function* () {
+            const host = state.host(hostA);
+            const address = host.httpBaseUrl;
+            const onboarding = state.onboarding();
+            expect(
+              yield* onboarding.reaches({ host: `${address}#token=unused`, environmentId: null }),
+            ).toBe(true);
+            expect(
+              yield* onboarding.reaches({ host: address, environmentId: attacker.environmentId }),
+            ).toBe(false);
+            expect(host.httpRequests).toHaveLength(2);
+            for (const request of host.httpRequests) {
+              expect(request.url).toBe(new URL("/.well-known/t3/environment", address).href);
+              expect(request.method).toBe("GET");
+              expect(request.headers.authorization).toBeUndefined();
+              expect(request.body).toBeNull();
+            }
+          }),
+        ),
         Story.Client.pair(hostA, { pairingCode: "init-code" }),
         Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
 
