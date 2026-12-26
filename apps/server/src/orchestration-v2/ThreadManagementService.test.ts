@@ -634,6 +634,13 @@ it.effect(
           resultRun: { id: firstRun.id },
         });
       }
+
+      // Once the work settles, two simultaneous waits need one delegated work read.
+      reads.mockClear();
+      yield* Effect.all([wait, wait], { concurrency: "unbounded" }).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY),
+      );
+      expect(reads.mock.calls.filter(([, fields]) => fields.includes("subagents"))).toHaveLength(1);
     }).pipe(Effect.provide(layer));
   },
 );
