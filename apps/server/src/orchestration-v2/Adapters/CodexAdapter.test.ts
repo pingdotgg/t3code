@@ -3572,6 +3572,17 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: Codex loaded a Full access thread under the user's default permissions first
+  it.effect("resumes a Full access thread with its sandbox", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({ scenario: "codex-load-sandbox" });
+      yield* thread.resume({ runtimePolicy: { runtimeMode: "full-access" } });
+      const resume = controller.requests().find((r) => r.method === "thread/resume");
+      const params = resume?.params as { readonly sandbox?: string } | undefined;
+      assert.equal(params?.sandbox, "danger-full-access");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: a thread loaded without its effort ignored a higher turn/start effort
   it.effect("resumes and forks a thread at the selected reasoning effort", () =>
     Effect.gen(function* () {
