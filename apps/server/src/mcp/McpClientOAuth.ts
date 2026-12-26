@@ -377,7 +377,6 @@ const make = Effect.gen(function* () {
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
-      discovered.set(url, { at: now, value: null });
       return null;
     }
     const servers = protectedResource?.authorization_servers;
@@ -394,7 +393,8 @@ const make = Effect.gen(function* () {
         ? undefined
         : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
     const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
-    discovered.set(url, { at: now, value });
+    // Null can also mean an outage, so the next check asks again.
+    if (value !== null) discovered.set(url, { at: now, value });
     return value;
   });
 
