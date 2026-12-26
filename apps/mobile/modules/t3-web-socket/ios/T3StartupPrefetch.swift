@@ -109,8 +109,11 @@ final class T3StartupPrefetch {
       return
     }
     session.dataTask(with: requestUrl) { [weak self] data, response, error in
-      // JS asks again after any failure.
-      guard error == nil, (response as? HTTPURLResponse)?.statusCode == 200, let data else {
+      // JS asks again after any failure. URLSession follows redirects, and an answer from another
+      // address says nothing about the host the token would go to.
+      guard error == nil, let data, let response = response as? HTTPURLResponse,
+        response.statusCode == 200, response.url == requestUrl
+      else {
         self?.finish(entry, nil)
         return
       }
