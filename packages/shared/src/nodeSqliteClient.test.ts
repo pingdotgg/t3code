@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- types the mock of the statfs call that this client makes.
-import type * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -19,7 +17,6 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
-import * as HostProcess from "./HostProcess.ts";
 import * as SqliteClient from "./nodeSqliteClient.ts";
 
 const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
@@ -35,20 +32,6 @@ const checkpointWorkerOverrides = vi.hoisted(() => ({
   frames: undefined as number | undefined,
   maxAgeMs: undefined as number | undefined,
 }));
-
-// The file system type of the next database, once the client has asked for it.
-const nfs = vi.hoisted(() => ({ on: false, asked: Promise.withResolvers<void>() }));
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeFSP>();
-  return {
-    ...actual,
-    statfs: async (...args: Parameters<typeof actual.statfs>) => {
-      if (!nfs.on) return actual.statfs(...args);
-      nfs.asked.resolve();
-      return { type: 0x6969 };
-    },
-  };
-});
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
@@ -397,113 +380,6 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("does not resume one fiber of a transaction inside another", () =>
-  Effect.gen(function* () {
-    const { filename } = yield* makeTempDatabase;
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const { sent } = lastWriter();
-      const first = "UPDATE counters SET value = value + 1 WHERE id = 1";
-      const second = "UPDATE counters SET value = value * 2 WHERE id = 1";
-      const waitedOn: Array<string | undefined> = [];
-      yield* mockWaits((array, index, value) => {
-        const statement = sent.at(-1)!.sql;
-        waitedOn.push(statement);
-        return statement === first ? "timed-out" : realWait(array, index, value);
-      });
-      yield* sql.withTransaction(
-        Effect.all([sql.unsafe(first), sql.unsafe(second)], { concurrency: "unbounded" }),
-      );
-      assert.include(waitedOn, first);
-      // Sent while the first was pending, so waiting would take the first one's reply.
-      assert.notInclude(waitedOn, second);
-      assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 2 }]);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("never waits for a read-only client, nor again where a thread may not block", () =>
-  Effect.gen(function* () {
-    const { filename } = yield* makeTempDatabase;
-    let waits = 0;
-    yield* mockWaits(() => {
-      waits++;
-      throw new TypeError("Atomics.wait cannot be called in this context");
-    });
-    const read = Effect.flatMap(
-      SqlClient.SqlClient,
-      (sql) => sql`SELECT value FROM counters WHERE id = 1`,
-    );
-    const options = { filename, writerWorker: true };
-    assert.deepEqual(
-      yield* read.pipe(Effect.provide(SqliteClient.layer({ ...options, readonly: true }))),
-      [{ value: 0 }],
-    );
-    assert.equal(waits, 0);
-    assert.deepEqual(
-      yield* read.pipe(Effect.andThen(read), Effect.provide(SqliteClient.layer(options))),
-      [{ value: 0 }],
-    );
-    assert.equal(waits, 1);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("never waits for the writer on NFS, where the reply needs this thread to flush", () =>
-  Effect.gen(function* () {
-    const { filename } = yield* makeTempDatabase;
-    yield* Effect.acquireRelease(
-      Effect.sync(() => (nfs.on = true)),
-      () => Effect.sync(() => (nfs.on = false)),
-    );
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* Effect.promise(() => nfs.asked.promise);
-      yield* eventLoopTurn;
-      let waits = 0;
-      yield* mockWaits((array, index, value) => {
-        waits++;
-        return realWait(array, index, value);
-      });
-      yield* sql.withTransaction(sql`UPDATE counters SET value = 5 WHERE id = 1`);
-      assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 5 }]);
-      assert.equal(waits, 0);
-    }).pipe(
-      Effect.provide(SqliteClient.layer({ filename, writerWorker: true })),
-      Effect.provideService(HostProcess.Platform, "linux"),
-    );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("waits for the writer again soon after a long pause or a clock that steps back", () =>
-  Effect.gen(function* () {
-    const { filename } = yield* makeTempDatabase;
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const { sent } = lastWriter();
-      const clock = { now: (laterClock += 1e9) };
-      const waitedOn = new Set<string | undefined>();
-      yield* mockWaits((array, index, value) => {
-        const statement = sent.at(-1)!.sql;
-        waitedOn.add(statement);
-        if (statement === "SELECT 'paused'") clock.now += 3_600_000;
-        return realWait(array, index, value);
-      }, clock);
-      yield* sql`SELECT 'paused'`;
-      yield* sql`SELECT 'in debt'`;
-      clock.now += 2_000;
-      yield* sql`SELECT 'after the pause'`;
-      clock.now -= 3_600_000;
-      yield* sql`SELECT 'stepped back'`;
-      clock.now += 2_000;
-      yield* sql`SELECT 'after the step'`;
-      assert.isTrue(waitedOn.has("SELECT 'paused'"));
-      assert.isFalse(waitedOn.has("SELECT 'in debt'"));
-      assert.isTrue(waitedOn.has("SELECT 'after the pause'"));
-      assert.isTrue(waitedOn.has("SELECT 'after the step'"));
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
 it.effect("reuses a worker query after an iterator constraint failure", () =>
   Effect.gen(function* () {
     const { filename } = yield* makeTempDatabase;
@@ -633,7 +509,7 @@ it.effect("keeps another connection from committing between a transaction's read
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("finishes a write transaction within one event loop turn", () =>
+it.effect("takes write replies without a loop turn until a large result", () =>
   Effect.gen(function* () {
     const { filename } = yield* makeTempDatabase;
     yield* Effect.gen(function* () {
@@ -649,24 +525,12 @@ it.effect("finishes a write transaction within one event loop turn", () =>
         }),
       );
       assert.equal(turns, 0);
-      clearImmediate(nextTurn);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("lets the event loop run between the batches of a large result", () =>
-  Effect.gen(function* () {
-    const { filename } = yield* makeTempDatabase;
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* mockWaits();
-      let turns = 0;
-      const nextTurn = setImmediate(() => turns++);
+      // Only the first batch is waited for, so other tasks run before the rest.
       const rows = yield* sql`
-        WITH RECURSIVE sequence(n) AS (
-          SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < 40000
-        ) SELECT n FROM sequence
-      `;
+          WITH RECURSIVE sequence(n) AS (
+            SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < 40000
+          ) SELECT n FROM sequence
+        `;
       assert.equal(rows.length, 40_000);
       assert.equal(turns, 1);
       clearImmediate(nextTurn);

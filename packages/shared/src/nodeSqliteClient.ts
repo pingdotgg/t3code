@@ -495,8 +495,7 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
 
   const requested = yield* Latch.make(false);
   const files = new Map<string, NodeFSP.FileHandle>();
-  let onNfs = true;
-  let isNfs = false;
+  let onNfs: boolean | undefined;
   let waiting = 0;
 
   // Closing any descriptor of a file drops all of the process's locks on it, so these stay open
@@ -530,11 +529,8 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
         () => undefined,
       ),
     );
-    if (type !== NFS_SUPER_MAGIC) {
-      onNfs = false;
-      return;
-    }
-    isNfs = true;
+    onNfs = type === NFS_SUPER_MAGIC;
+    if (!onNfs) return;
     while (true) {
       yield* requested.await;
       yield* Effect.sleep(NFS_FLUSH_INTERVAL);
@@ -549,7 +545,7 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
   }).pipe(Effect.forkScoped);
 
   const whileWaiting: WhileWaiting = (effect) =>
-    onNfs
+    onNfs !== false
       ? Effect.acquireUseRelease(
           Effect.sync(() => {
             waiting++;
@@ -562,7 +558,7 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
             }),
         )
       : effect;
-  return { whileWaiting, isNfs: () => isNfs };
+  return { whileWaiting, isNfs: () => onNfs === true };
 });
 
 // Most writes finish in well under a millisecond, but a reply that arrives as an event waits for a
