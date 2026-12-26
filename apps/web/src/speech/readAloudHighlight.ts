@@ -501,7 +501,9 @@ function spokenText(block: HTMLElement, own = false): SpokenText {
 
 /** The offset in `text` of a DOM point, or of the first spoken text after it. */
 function textOffset(text: SpokenText, node: Node, offset: number) {
-  const at = document.createRange();
+  // A popped-out thread's nodes belong to its own document; a range rooted in
+  // another document makes comparePoint throw WrongDocumentError.
+  const at = (node.ownerDocument ?? document).createRange();
   at.setStart(node, offset);
   for (const entry of text.nodes) {
     if (entry.node === node && offset <= entry.from + entry.length)
