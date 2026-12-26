@@ -380,6 +380,7 @@ function rawChangeType(status: string): ReviewDiffChangeType {
 }
 
 interface ParsedReviewRawMeta {
+  readonly previousPath: string | null;
   readonly oldMode: string;
   readonly newMode: string;
   readonly oldOid: string;
@@ -406,11 +407,12 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
     if (field.startsWith(":")) {
       const parts = field.slice(1).split(" ");
       const status = parts[parts.length - 1] ?? "";
-      if (/^[RC]/.test(status)) index++;
+      const previousPath = /^[RC]/.test(status) ? fields[++index]! : null;
       const filePath = fields[++index]!;
       changeTypes.set(filePath, rawChangeType(status));
       if (parts.length >= 5) {
         rawByPath.set(filePath, {
+          previousPath,
           oldMode: parts[0]!,
           newMode: parts[1]!,
           oldOid: parts[2]!,
@@ -8455,7 +8457,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           encoded: entry.entries.join("\0"),
           filter: entry.filter,
           autoEol: entry.autoEol,
-          mayConvert: entry.mayConvert === true || entry.autoEol !== undefined,
+          mayConvert: entry.mayConvert === true,
         });
       }
       return parsed;
@@ -8686,6 +8688,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     };
     const indexEntries = makePathLookup(readIndexEntries);
+    // A file read already knows its paths, so its fingerprints' config and attributes load beside
+    // the stat. Both finish before the patch starts, so the read after it still catches a change.
+    const withConversionInputs = <A, E, R>(stat: Effect.Effect<A, E, R>, env?: NodeJS.ProcessEnv) =>
+      input.file === undefined || !input.includeFileFingerprints
+        ? stat
+        : Effect.all(
+            [
+              stat,
+              readConversionConfig(),
+              pathAttributes.read(
+                group
+                  .flatMap((file) => [file.path, ...(file.previousPath ? [file.previousPath] : [])])
+                  .toSorted(),
+                env,
+              ),
+            ],
+            { concurrency: "unbounded" },
+          ).pipe(Effect.map(([result]) => result));
     // Per-file helper covered by the enclosing GitVcsDriver.getReviewDiffPreview.fingerprints span.
     const readBoundedFile = Effect.fnUntraced(function* (
       fullPath: string,
@@ -8947,7 +8967,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         const conversions = new Map<
           ReviewDiffFileStat,
-          { payload: string; encoded: boolean; autoEol: boolean; mayConvert: boolean }
+          {
+            payload: string;
+            encoded: boolean;
+            autoEol: boolean;
+            convertsEol: boolean;
+            mayConvert: boolean;
+          }
         >();
         if (uniqueAttrPaths.size > 0) {
           const [conversionConfig, pathAttrs] = yield* Effect.all(
@@ -8991,7 +9017,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               payload,
               encoded: fileAttrs.encoded.includes(":working-tree-encoding="),
               autoEol: fileAttrs.autoEol ?? conversionConfig.autoCrlf,
-              mayConvert: fileAttrs.mayConvert || conversionConfig.autoCrlf,
+              convertsEol: fileAttrs.autoEol !== undefined || conversionConfig.autoCrlf,
+              mayConvert: fileAttrs.mayConvert,
             });
           }
         }
@@ -9114,7 +9141,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ? indexByPath?.get(entry.file.path)
                 : { entry: "", lfIndex: false };
             if (index == null) return entry.file;
-            const { payload: config, mayConvert } = conversions.get(entry.file)!;
+            const { payload: config, convertsEol, mayConvert } = conversions.get(entry.file)!;
             const payload = index.entry === "" ? config : config + "\0idx:" + index.entry;
             let hash = combinedConversionHashCache.get(payload);
             if (hash === undefined) {
@@ -9143,7 +9170,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               formatFingerprint(entry.oldTag, `wt-${content!.hash}`, hash, entry.status),
               {
                 bytes: content!.bytes,
-                filterPath: mayConvert ? entry.file.path : null,
+                // Newline conversion rewrites only CRLF, so it leaves bytes without a CR alone.
+                filterPath:
+                  mayConvert || (convertsEol && content!.bytes.includes(13))
+                    ? entry.file.path
+                    : null,
                 lfIndex: index.lfIndex,
               },
             );
@@ -9288,27 +9319,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--ignore-submodules=none",
         ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
       ];
-      const readCommitStats = executeGit(
-        "GitVcsDriver.getReviewDiffPreview.commitStat",
-        cwd,
-        [
-          ...diffArgs,
-          "--raw",
-          "--no-abbrev",
-          "--numstat",
-          "-z",
-          commit.parent,
-          commit.sha,
-          "--",
-          ...pathArgs,
-        ],
-        { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
-      ).pipe(
-        Effect.flatMap((stat) =>
-          attachFileFingerprints(parseReviewNumstatWithMeta(stat.stdout), {
-            comparesWorktree: false,
-          }),
+      const commitStat = yield* withConversionInputs(
+        executeGit(
+          "GitVcsDriver.getReviewDiffPreview.commitStat",
+          cwd,
+          [
+            ...diffArgs,
+            "--raw",
+            "--no-abbrev",
+            "--numstat",
+            "-z",
+            commit.parent,
+            commit.sha,
+            "--",
+            ...pathArgs,
+          ],
+          { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
         ),
+      );
+      const readCommitStats = attachFileFingerprints(
+        parseReviewNumstatWithMeta(commitStat.stdout),
+        { comparesWorktree: false },
       );
       const stats = yield* readCommitStats;
       const patch =
@@ -9364,25 +9395,61 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const readStats = Effect.fn("GitVcsDriver.getReviewDiffPreview.stat")(function* (
       ref: string,
       env?: NodeJS.ProcessEnv,
-      probeEol = true,
     ) {
-      const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
-      const result = yield* executeGit(
-        "GitVcsDriver.getReviewDiffPreview.stat",
-        cwd,
-        [...args, ref, "--", ...pathArgs],
-        { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
-      );
-      if (result.exitCode === 0) {
-        return {
-          ref,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(result.stdout), {
-            comparesWorktree: true,
-            probeEol,
-            env,
+      const rawArgs = [...diffArgs, "--raw", "--no-abbrev", "-z"];
+      const args = [...rawArgs, "--numstat"];
+      const statError = (exitCode: number) =>
+        new GitCommandError({
+          operation: "GitVcsDriver.getReviewDiffPreview.stat",
+          cwd,
+          command: "git diff --numstat",
+          detail: "Could not read complete diff statistics.",
+          exitCode,
+        });
+      const attach = Effect.fnUntraced(function* (statRef: string, stdout: string) {
+        const parsed = parseReviewNumstatWithMeta(stdout);
+        const options = { comparesWorktree: true, env };
+        // Fingerprints hash no line counts, so reading the ref, index and worktree again needs
+        // only the raw records, not a second content diff.
+        const restat = withConversionInputs(
+          executeGit(
+            "GitVcsDriver.getReviewDiffPreview.restat",
+            cwd,
+            [...rawArgs, statRef, "--", ...pathArgs],
+            { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+          ),
+          env,
+        ).pipe(
+          Effect.flatMap((result) => {
+            if (result.exitCode !== 0) {
+              // An orphan checkout during the read leaves no HEAD to confirm against.
+              return statRef === "HEAD" && isUnbornHeadStderr(result.stderr)
+                ? Effect.succeed([])
+                : Effect.fail(statError(result.exitCode));
+            }
+            const { rawByPath } = parseReviewNumstatWithMeta(result.stdout);
+            const files = parsed.files.filter(
+              (file) => rawByPath.get(file.path)?.previousPath === file.previousPath,
+            );
+            return attachFileFingerprints({ ...parsed, files, rawByPath }, options);
           }),
+        );
+        return {
+          ref: statRef,
+          files: yield* attachFileFingerprints(parsed, { ...options, probeEol: true }),
+          restat,
         };
-      }
+      });
+      const result = yield* withConversionInputs(
+        executeGit(
+          "GitVcsDriver.getReviewDiffPreview.stat",
+          cwd,
+          [...args, ref, "--", ...pathArgs],
+          { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+        ),
+        env,
+      );
+      if (result.exitCode === 0) return yield* attach(ref, result.stdout);
       if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
         const emptyTree = yield* readEmptyTreeHash(cwd);
         const stdout = yield* runGitStdoutWithOptions(
@@ -9391,22 +9458,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           [...args, emptyTree, "--", ...pathArgs],
           { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
         );
-        return {
-          ref: emptyTree,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout), {
-            comparesWorktree: true,
-            probeEol,
-            env,
-          }),
-        };
+        return yield* attach(emptyTree, stdout);
       }
-      return yield* new GitCommandError({
-        operation: "GitVcsDriver.getReviewDiffPreview.stat",
-        cwd,
-        command: "git diff --numstat",
-        detail: "Could not read complete diff statistics.",
-        exitCode: result.exitCode,
-      });
+      return yield* statError(result.exitCode);
     });
     // A file the preview did not list as new is stat-ed against the real index first. `git diff`
     // lists an indexed path as anything but deleted, and `ls-files --others` never lists one.
@@ -9472,12 +9526,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       const patch = yield* readPatch(stat.ref, env);
       if (input.file === undefined) return { ...patch, files: stat.files };
-      const files = yield* confirmFingerprints(
-        stat.files,
-        patch.stdout,
-        readStats(stat.ref, env, false).pipe(Effect.map((next) => next.files)),
-        env,
-      );
+      const files = yield* confirmFingerprints(stat.files, patch.stdout, stat.restat, env);
       return { ...patch, files };
     });
     const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
