@@ -12,6 +12,7 @@ import {
   goBackInActiveStack,
   openNewChatWithDraft,
   openTabDetail,
+  openThreadArrangement,
   toggleActiveInspector,
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
@@ -83,6 +84,7 @@ export function HardwareKeyboardCommandProvider() {
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
     commands.add("newTask");
+    commands.add("arrangeThreads");
     if (
       activeRoute.name !== "Chats" &&
       activeRoute.name !== "OverflowChats" &&
@@ -135,6 +137,11 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "newTask") {
         beginNewChat();
         openNewChatWithDraft();
+        return;
+      }
+
+      if (command === "arrangeThreads") {
+        openThreadArrangement();
         return;
       }
 

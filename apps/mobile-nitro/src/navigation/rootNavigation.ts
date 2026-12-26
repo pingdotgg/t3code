@@ -240,6 +240,11 @@ export function openNewChatWithDraft(): void {
   showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
 }
 
+/** Opens Arrange threads in Chats, or in Settings when Chats is in the overflow. */
+export function openThreadArrangement(): void {
+  openTabDetail(hasTab("Chats") ? "Chats" : "SettingsTab", "ThreadArrangement");
+}
+
 /** Opens a scheduled task in Settings, with the ScheduledTasks list underneath it. */
 export function openScheduledTask(environmentId: EnvironmentId, taskId: ScheduledTaskId): void {
   if (container === null || !container.isReady()) return;
