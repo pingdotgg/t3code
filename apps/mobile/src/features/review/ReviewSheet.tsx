@@ -546,8 +546,13 @@ export function ReviewSheet(props: ReviewSheetProps) {
     readonly key: string;
   } | null>(null);
   const repositoryGroups = selectedSection?.repositoryGroups;
+  // While following Latest turn, a repository pick outlives the turn it was made on.
+  const repositoryScopeId =
+    followsLatestTurn && selectedSection?.kind === "turn"
+      ? LATEST_TURN_SECTION_ID
+      : (selectedSection?.id ?? null);
   const selectedRepository =
-    repositorySelection !== null && repositorySelection.sectionId === selectedSection?.id
+    repositorySelection !== null && repositorySelection.sectionId === repositoryScopeId
       ? (repositoryGroups?.find((group) => group.key === repositorySelection.key) ?? null)
       : null;
   // A file link's Open diff names a file of one turn; it stays shown even as a hidden test file.
@@ -679,7 +684,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const handleSelectRepository = (key: string | null) => {
     commentSelection.clearSelection();
     setRepositorySelection(
-      key === null || !selectedSection ? null : { sectionId: selectedSection.id, key },
+      key === null || repositoryScopeId === null ? null : { sectionId: repositoryScopeId, key },
     );
   };
   const handleSelectFile = async (fileId: string | null) => {
