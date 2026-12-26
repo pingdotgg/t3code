@@ -16,6 +16,7 @@ import { ScreenHeaderButton } from "./ScreenHeaderButton";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType } from "../../native/native-layout-metrics";
+import { TitleMenuTapArea } from "../../native/TitleMenuTapArea.ios";
 import { isDuoDevice } from "../../lib/device-type";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/AdaptiveWorkspaceLayout";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
@@ -257,6 +258,7 @@ export function AppBar(props: AppBarProps) {
               : undefined),
         }}
       />
+      {props.titleMenu?.items.length ? <TitleMenuTapArea /> : null}
       {props.onClose ? (
         <Toolbar placement="left">
           <Toolbar.Button
