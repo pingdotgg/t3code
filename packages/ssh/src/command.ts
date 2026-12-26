@@ -458,25 +458,24 @@ export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(functi
     runSshCommand(login, { preHostArgs: ["-G"] }).pipe(
       Effect.map(({ stdout }) => parseSshResolveOutput(login, stdout)),
     );
-  return yield* inspect(base).pipe(
-    // We connect and save the discovered user explicitly. A Match user block
-    // before Host may select a different host, port or set of forwards then.
-    Effect.filterOrElse(
-      (config) => base.username !== null || config.target.username === null,
-      (config) => inspect({ ...base, username: config.target.username }),
+  const first = yield* inspect(base).pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("ssh.target.resolve.fallback", { alias: trimmedAlias, cause }),
     ),
-    Effect.tap(({ target }) =>
-      Effect.logDebug("ssh.target.resolve.succeeded", sshTargetLogFields(target)),
-    ),
-    Effect.catch((cause) =>
-      Effect.logDebug("ssh.target.resolve.fallback", { alias: trimmedAlias, cause }).pipe(
-        Effect.as({
-          target: base,
-          hasForwards: false,
-        }),
-      ),
-    ),
+    Effect.option,
   );
+  if (Option.isNone(first)) return { target: base, hasForwards: false };
+
+  // We connect and save the discovered user explicitly. Match user before Host
+  // can change the host, port or forwards. If that inspection fails, neither
+  // the alias nor the first pass describes the connection we're about to use.
+  const { username } = first.value.target;
+  const config =
+    base.username === null && username !== null
+      ? yield* inspect({ ...base, username })
+      : first.value;
+  yield* Effect.logDebug("ssh.target.resolve.succeeded", sshTargetLogFields(config.target));
+  return config;
 });
 
 export const resolveSshTarget = (alias: string) =>
