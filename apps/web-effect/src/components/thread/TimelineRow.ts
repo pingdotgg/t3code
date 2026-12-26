@@ -5079,38 +5079,42 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
       return renderDividerRow(h, m, row, props);
     case "HtmlRender":
       // apps/web HtmlRenderTimelineRow.
-      return h.div
-        .attr("data-timeline-row", "html-render")
-        .attr("aria-label", row.title)
-        .class("min-w-0 px-1")
-        .children(
-          HtmlRenderFrame(h, {
-            key: row.attachmentId,
-            props: {
-              src:
-                props.guestShareId === null
-                  ? ""
-                  : `${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(props.guestShareId)}&item=${encodeURIComponent(row.id)}`,
-              attachmentId: row.attachmentId,
-              title: row.title,
-              height: row.height,
-              theme: props.theme,
-              ...(props.guestShareId === null && props.environmentId !== undefined
-                ? { environmentId: props.environmentId }
-                : {}),
-              ...(props.readOnly || props.htmlRenderSelection === undefined
-                ? {}
-                : { selection: props.htmlRenderSelection }),
-            },
-            onEmit: (event) =>
-              event._tag === "SelectedText"
-                ? TimelineRowMessage.SelectedHtmlRenderText({
-                    text: event.text,
-                    action: event.action,
-                  })
-                : TimelineRowMessage.ChangedAppFullscreen({ fullscreen: event.fullscreen }),
-          }),
-        );
+      return (
+        h.div
+          .attr("data-timeline-row", "html-render")
+          // A quote from the page jumps to the page: its text sits in the frame, out of reach.
+          .attr("data-assistant-citation-source", row.id)
+          .attr("aria-label", row.title)
+          .class("min-w-0 px-1")
+          .children(
+            HtmlRenderFrame(h, {
+              key: row.attachmentId,
+              props: {
+                src:
+                  props.guestShareId === null
+                    ? ""
+                    : `${GUEST_RENDER_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(props.guestShareId)}&item=${encodeURIComponent(row.id)}`,
+                attachmentId: row.attachmentId,
+                title: row.title,
+                height: row.height,
+                theme: props.theme,
+                ...(props.guestShareId === null && props.environmentId !== undefined
+                  ? { environmentId: props.environmentId }
+                  : {}),
+                ...(props.readOnly || props.htmlRenderSelection === undefined
+                  ? {}
+                  : { selection: props.htmlRenderSelection }),
+              },
+              onEmit: (event) =>
+                event._tag === "SelectedText"
+                  ? TimelineRowMessage.SelectedHtmlRenderText({
+                      text: event.text,
+                      action: event.action,
+                    })
+                  : TimelineRowMessage.ChangedAppFullscreen({ fullscreen: event.fullscreen }),
+            }),
+          )
+      );
     case "McpApp":
       if (props.readOnly) {
         return Card.Root(h, { tone: "muted" })

@@ -1,5 +1,6 @@
 import * as HtmlFiles from "effect/ui/html/HtmlFiles";
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -63,8 +64,10 @@ import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import {
+  awaitCiteRelease,
   type HtmlRenderShortcuts,
   htmlRenderShortcuts,
+  isCiteShortcut,
   isHtmlRenderShortcut,
 } from "./htmlRenderShortcuts.ts";
 import {
@@ -160,6 +163,8 @@ export const MountHtmlRender = Mount.makeStream(
       containScroll: Schema.optional(Schema.Boolean),
       /** The page reports its selection, for the host's Cite and Ask in side chat. */
       selectable: Schema.optional(Schema.Boolean),
+      /** The host shows a selection it can cite: the Cite Selection shortcut reaches its menu. */
+      citeShortcut: Schema.optional(Schema.Boolean),
       /** The full-screen viewer's page: it takes focus and hands back the Escapes it leaves alone. */
       fullscreen: Schema.optional(Schema.Boolean),
       /** The thread's machine; an inline page there remembers the height it measured at its width. */
@@ -258,6 +263,20 @@ export const MountHtmlRender = Mount.makeStream(
           frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
         // apps/web forwards app shortcuts the focused page would otherwise keep.
         let shortcuts: HtmlRenderShortcuts = { shortcuts: [], blocked: [] };
+        let keybindings: {
+          readonly primary: ResolvedKeybindingsConfig;
+          readonly own: ResolvedKeybindingsConfig;
+        } = { primary: [], own: [] };
+        let citeShortcut = initial.citeShortcut === true;
+        const refreshShortcuts = () => {
+          shortcuts = htmlRenderShortcuts(
+            keybindings.primary,
+            view.navigator.platform,
+            keybindings.own,
+            citeShortcut,
+          );
+          postShortcuts();
+        };
         const postShortcuts = () => {
           const page = frame.contentWindow;
           if (page !== null) {
@@ -317,6 +336,13 @@ export const MountHtmlRender = Mount.makeStream(
           if (view.navigator.userActivation?.isActive === false) return;
           if (key !== undefined) {
             if (isHtmlRenderShortcut(key, shortcuts, view.navigator.platform)) {
+              if (citeShortcut && isCiteShortcut(key, keybindings.primary)) {
+                const menu = node.parentElement?.querySelector<HTMLElement>(
+                  `[${HTML_RENDER_SELECTION_MENU}]`,
+                );
+                if (menu != null) awaitCiteRelease(menu, key, keybindings.primary);
+                return;
+              }
               frame.dispatchEvent(
                 new view.KeyboardEvent("keydown", {
                   ...key,
@@ -372,18 +398,18 @@ export const MountHtmlRender = Mount.makeStream(
           Stream.zipLatest(primaryConfig, serverConfig.config),
           ([primary, own]) =>
             Effect.sync(() => {
-              shortcuts = htmlRenderShortcuts(
-                primary.keybindings,
-                view.navigator.platform,
-                own.keybindings,
-              );
-              postShortcuts();
+              keybindings = { primary: primary.keybindings, own: own.keybindings };
+              refreshShortcuts();
             }),
         ).pipe(Effect.forkScoped);
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             theme = renderTheme(next.theme);
             postTheme();
+            if ((next.citeShortcut === true) !== citeShortcut) {
+              citeShortcut = next.citeShortcut === true;
+              refreshShortcuts();
+            }
           }),
         ).pipe(Effect.forkScoped);
       }),

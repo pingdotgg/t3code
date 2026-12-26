@@ -9775,14 +9775,21 @@ export const ComposerNoDeps = ComposerDef.make({
       if (question !== null) {
         if (!answerTyping(question, $.props)) return $.model;
         // apps/web's trigger follows the answer, so its `@` menu searches as the prompt's does.
-        const { commands, fields } = triggerSearches($, value, cursor);
+        const continued = textChanged
+          ? continuedTriggerAfterEdit(
+              { ...$.model, draft: question.customAnswer, cursor: question.draft.cursor },
+              value,
+              cursor,
+            )
+          : $.model.continuedTrigger;
+        const { commands, fields } = triggerSearches($, value, cursor, continued);
         return (
           textChanged
             ? withdrawRestoredAnswer($, question, value, cursor).evolve({
                 selection,
                 menuIndex: 0,
-                continuedTrigger: null,
-                ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
+                continuedTrigger: continued,
+                ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger, continued),
               })
             : $.evolve({ questionDraft: { ...question.draft, cursor }, selection })
         )

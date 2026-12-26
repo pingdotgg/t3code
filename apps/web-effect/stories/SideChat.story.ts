@@ -16,6 +16,12 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { AppRoute, threadRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
+import { HtmlRenderEvent, MountHtmlRender } from "../src/components/thread/frames.ts";
+import * as ComposerApi from "../src/services/ComposerApi.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import * as Option from "effect/Option";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { savedRightPanels } from "../testkit/fixtures/RightPanel.ts";
@@ -122,44 +128,46 @@ const sideChatTurn = {
 };
 
 /** thread-1 with its side chat open in the panel, as a reload restores the panel's tabs. */
-const openSideChatApp = Layer.mergeAll(
-  makePlayApp({
-    url: "/local/thread-1",
-    storage: {
-      local: savedRightPanels({
-        "local:thread-1": {
-          surfaces: [{ id: `thread:${SIDE}`, kind: "thread", threadId: SIDE }],
-          activeSurfaceId: `thread:${SIDE}`,
-        },
-      }),
-    },
-    primary: {
-      shell: {
-        threads: [
-          thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" }),
-          thread({
-            id: SIDE,
-            projectId: "proj-1",
-            title: "Side chat",
-            lineage: {
-              rootThreadId: "thread-1",
-              parentThreadId: "thread-1",
-              relationshipToParent: "fork",
-              sideChat: true,
-            },
-          }),
-        ],
+const openSideChat = (sideTurn: typeof sideChatTurn = sideChatTurn) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url: "/local/thread-1",
+      storage: {
+        local: savedRightPanels({
+          "local:thread-1": {
+            surfaces: [{ id: `thread:${SIDE}`, kind: "thread", threadId: SIDE }],
+            activeSurfaceId: `thread:${SIDE}`,
+          },
+        }),
       },
-      threads: {
-        timelines: {
-          "thread-1": { projection: finishedTurn },
-          [SIDE]: { projection: sideChatTurn },
+      primary: {
+        shell: {
+          threads: [
+            thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" }),
+            thread({
+              id: SIDE,
+              projectId: "proj-1",
+              title: "Side chat",
+              lineage: {
+                rootThreadId: "thread-1",
+                parentThreadId: "thread-1",
+                relationshipToParent: "fork",
+                sideChat: true,
+              },
+            }),
+          ],
+        },
+        threads: {
+          timelines: {
+            "thread-1": { projection: finishedTurn },
+            [SIDE]: { projection: sideTurn },
+          },
         },
       },
-    },
-  }),
-  TestGlobalEvents.layer,
-);
+    }),
+    TestGlobalEvents.layer,
+  );
+const openSideChatApp = openSideChat();
 
 it.effect(
   "in a side chat, a sent file opens in the right panel, and a response forks into a regular thread (#59996)",
@@ -278,4 +286,54 @@ it.effect("a side chat deleted on the machine says so, and its composer goes", (
     // Focus recovery keeps focus in the pane, so the rest of a sentence stays out of the main chat.
     yield* play.expect(Locator.attr("data-side-chat-pane")).toHaveAttribute("tabindex", "-1");
   }).pipe(Effect.provide(openSideChatApp)),
+);
+
+/** The side chat's agent also published a page. */
+const sideChatWithPage = {
+  ...sideChatTurn,
+  visibleTurnItems: [
+    ...sideChatTurn.visibleTurnItems,
+    Timeline.item(SIDE, 2, {
+      id: "page-1",
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__html_render",
+      input: {},
+      output: { htmlRender: { attachmentId: "report", title: "Report", height: 240 } },
+    }),
+  ],
+};
+
+it.effect(
+  "text selected in a side chat's published page is cited in that side chat, as apps/web (#64466)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play
+        .expect(Locator.text("The notes cover the clamp helper.", { exact: false }))
+        .toExist();
+      yield* play.mounted(
+        MountHtmlRender,
+        HtmlRenderEvent.ChangedSelection({
+          selection: { text: "Quarterly revenue", left: 10, top: 20, bottom: 40 },
+        }),
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Cite selection in composer" }));
+      yield* play.expect(HtmlLocator.role("toolbar", { name: "Selection actions" })).toBeAbsent();
+      // The side chat has no side chats of its own.
+      yield* play.expect(HtmlLocator.role("button", { name: "Ask in side chat" })).toBeAbsent();
+      const draft = yield* (yield* ComposerApi.ComposerApi).loadDraft(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(SIDE) }),
+      );
+      assert.strictEqual(
+        Option.getOrNull(draft)?.text,
+        `${serializeAssistantCitation(
+          htmlRenderCitation(
+            { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(SIDE) },
+            "page-1",
+            "Quarterly revenue",
+          ),
+        )} `,
+      );
+    }).pipe(Effect.provide(openSideChat(sideChatWithPage))),
 );
