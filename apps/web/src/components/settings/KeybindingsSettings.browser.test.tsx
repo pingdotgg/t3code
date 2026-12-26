@@ -160,3 +160,24 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
+
+it("adds a condition row that changes nothing until a variable is picked", async () => {
+  await using screen = await render(
+    <RegistryProvider>
+      <KeybindingsSettingsPanel />
+    </RegistryProvider>,
+  );
+  const expression = screen.getByRole("textbox", { name: "When expression" });
+
+  await screen.getByRole("button", { name: "Edit when clause for Terminal: Toggle" }).click();
+  await userEvent.type(expression, "!terminalFocus");
+  await screen.getByRole("button", { name: "Condition" }).first().click();
+
+  await expect.element(expression).toHaveValue("!terminalFocus");
+  await expect.element(screen.getByRole("button", { name: "Negate condition" })).toBeVisible();
+
+  await screen.getByRole("combobox").last().click();
+  await screen.getByRole("option", { name: "terminalOpen" }).click();
+
+  await expect.element(expression).toHaveValue("!terminalFocus && terminalOpen");
+});
