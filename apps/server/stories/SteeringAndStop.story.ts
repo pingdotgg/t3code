@@ -846,7 +846,7 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.when(Thread.steer(t1, "too late")),
       Story.rejected("OrchestratorDispatchError", /is stopping and cannot be steered/),
       Story.when(
-        Thread.steer(t1, "agent too late", {
+        Thread.send(t1, "agent too late", {
           createdBy: "agent",
           creationSource: "mcp",
           deliveryIntent: "steer",
