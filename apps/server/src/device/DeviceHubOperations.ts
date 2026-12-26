@@ -18,10 +18,11 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
 
 const BOOT_TIMEOUT = Duration.minutes(3);
-// expo-device-hub 0.26.1 spawns the emulator before its own 180 s adb wait; outlast it so its
-// failure response, which carries the serial needed to stop that emulator, arrives.
+// expo-device-hub 0.30.0 starts its 180 s boot budget before port allocation and emulator spawn,
+// so its adb wait gets only the remaining time; outlast the budget so its failure response, which
+// carries the serial needed to stop that emulator, arrives.
 const HUB_BOOT_REQUEST_TIMEOUT = Duration.minutes(4);
-// expo-device-hub 0.26.1 waits 120 s on `xcrun simctl boot`; outlast it briefly so its error
+// expo-device-hub 0.30.0 waits 120 s on `xcrun simctl boot`; outlast it briefly so its error
 // arrives first, while staying inside the 3-minute MCP client timeout.
 const IOS_HUB_BOOT_REQUEST_TIMEOUT = Duration.seconds(130);
 const ANDROID_BOOT_COMPLETED_TIMEOUT = Duration.minutes(2);
@@ -35,7 +36,7 @@ const ANDROID_EXIT_PROBE_TIMEOUT = Duration.seconds(2);
 // Reserve two exit-confirmation probes plus their gap inside each deadline so exit checks never overshoot it.
 const ANDROID_EXIT_CONFIRM_RESERVE_MS =
   Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT) * 2 + Duration.toMillis(ANDROID_BOOT_POLL_INTERVAL);
-// expo-device-hub 0.26.1 serve-emu middleware.js returns 503 with this message during its 5 s SPAWN_RETRY_COOLDOWN_MS.
+// expo-device-hub 0.30.0 serve-emu middleware.js returns 503 with this message during its 5 s SPAWN_RETRY_COOLDOWN_MS.
 const SERVE_EMU_COOLING_DOWN = /cooling down after a failure/i;
 const EMULATOR_SERIAL = /^emulator-\d+$/;
 const SCREENSHOT_TIMEOUT = Duration.seconds(20);
@@ -52,7 +53,7 @@ const SIMULATOR_LIST_FAILED =
 // The hub passes numeric display IDs that Xcode 26 rejects; iOS 27 needs them for multiple displays.
 // expo-device-hub 0.22.1 returns no Android devices when avdmanager fails, before it runs adb.
 const AVDMANAGER_LIST_FAILED = "[android-utils] Failed to run `avdmanager list avd`";
-// expo-device-hub 0.26.1 starts its boot error with this when the emulator process already ended.
+// expo-device-hub 0.30.0 starts its boot error with this when the emulator process already ended.
 const HUB_EMULATOR_PROCESS_ENDED = "The emulator process for ";
 const GETPROP_LINE = /^\[([^\]]+)\]: \[(.*)\]$/;
 const runsOnXcode26Runtime = (version: string) => Number(/^iOS (\d+)/.exec(version)?.[1]) <= 26;

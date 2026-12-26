@@ -2241,7 +2241,7 @@ describe("Android boot and stream readiness", () => {
     }),
   );
 
-  it.effect("stops the emulator when the hub's own 180 s adb wait times out", () =>
+  it.effect("stops the emulator when the hub's own boot wait times out", () =>
     Effect.gen(function* () {
       const shutdowns: string[] = [];
       const bootStarted = yield* Deferred.make<void>();
@@ -2254,7 +2254,8 @@ describe("Android boot and stream readiness", () => {
               return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
             }
             yield* Deferred.succeed(bootStarted, undefined);
-            // expo-device-hub 0.26.1 spawns the emulator, then waits 180 s for adb to come online.
+            // expo-device-hub 0.30.0 starts its 180 s boot budget before allocating the port and
+            // spawning the emulator; the adb wait then lasts only the remainder.
             yield* Effect.sleep(Duration.seconds(185));
             return HttpClientResponse.fromWeb(
               request,
