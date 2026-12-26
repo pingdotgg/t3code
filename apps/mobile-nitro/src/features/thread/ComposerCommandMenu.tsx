@@ -71,6 +71,7 @@ import {
   normalizeSearchQuery,
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
+import { leftToRightPath } from "@t3tools/shared/textDirection";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -154,6 +155,7 @@ type CommandItem =
       readonly type: "path";
       readonly path: string;
       readonly kind: "file" | "directory";
+      readonly isProject?: true;
       readonly label: string;
       readonly description: string;
     }
@@ -707,6 +709,8 @@ function Row(props: {
 }) {
   const theme = useTheme();
   const { item } = props;
+  const label = item.type === "path" && !item.isProject ? leftToRightPath(item.label) : item.label;
+  const description = item.type === "path" ? leftToRightPath(item.description) : item.description;
   return (
     <Pressable
       onPress={props.onPress}
@@ -751,7 +755,7 @@ function Row(props: {
           iosRenderer="core-text"
           layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
         >
-          {item.label}
+          {label}
         </Text>
       )}
       {item.description === "" ? null : (
@@ -763,7 +767,7 @@ function Row(props: {
           ellipsizeMode="tail"
           layout={{ flex: 1, minWidth: 0 }}
         >
-          {item.description}
+          {description}
         </Text>
       )}
     </Pressable>

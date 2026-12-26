@@ -33,6 +33,7 @@ import {
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { leftToRightPath } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -48,6 +49,7 @@ export type ComposerCommandItem =
       type: "path";
       path: string;
       pathKind: ProjectEntry["kind"];
+      isProject?: true;
       searchTarget: ComposerPathSearchTarget;
       label: string;
       description: string;
@@ -318,19 +320,22 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
+  const isPath = props.item.type === "path";
+  const isPathLabel = props.item.type === "path" && !props.item.isProject;
+  const label = isPathLabel ? leftToRightPath(props.item.label) : props.item.label;
+  const description = isPath ? leftToRightPath(props.item.description) : props.item.description;
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const [descriptionTruncated, setDescriptionTruncated] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
   useLayoutEffect(() => {
-    const description = descriptionRef.current;
-    if (!props.isActive || !description) {
+    const element = descriptionRef.current;
+    if (!props.isActive || !element) {
       setDescriptionTruncated(false);
       return;
     }
-    const measure = () =>
-      setDescriptionTruncated(description.scrollWidth > description.clientWidth);
+    const measure = () => setDescriptionTruncated(element.scrollWidth > element.clientWidth);
     measure();
-    return observeResize(description, measure);
+    return observeResize(element, measure);
   }, [props.isActive]);
 
   return (
@@ -391,14 +396,17 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
+        <span
+          dir={isPathLabel ? "ltr" : undefined}
+          className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium"
+        >
           {isSlashSkill ? (
             <>
               <span className="text-secondary-label">/skill:</span>
               {formatProviderSkillDisplayName(isSlashSkill)}
             </>
           ) : (
-            props.item.label
+            label
           )}
         </span>
         <Tooltip open={descriptionTruncated && !props.descriptionDismissed}>
@@ -407,16 +415,14 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             render={
               <span
                 ref={descriptionRef}
-                dir={props.item.type === "path" ? "ltr" : "auto"}
+                dir={isPath ? "ltr" : "auto"}
                 className="min-w-0 flex-1 truncate text-left text-secondary-label text-xs"
               />
             }
           >
-            {props.item.description}
+            {description}
           </TooltipTrigger>
-          <TooltipPopup dir={props.item.type === "path" ? "ltr" : undefined}>
-            {props.item.description}
-          </TooltipPopup>
+          <TooltipPopup dir={isPath ? "ltr" : undefined}>{description}</TooltipPopup>
         </Tooltip>
         {skillSourceKind ? (
           <SkillSourceBadge

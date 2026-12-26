@@ -10,6 +10,7 @@ import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { useTheme } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { hasRightToLeftLetter, leftToRightPath, markPathSeparators } from "~/textDirection";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { Spinner } from "../ui/spinner";
@@ -32,20 +33,26 @@ function HighlightedFuzzyText(props: {
   readonly indices: ReadonlyArray<number>;
   readonly value: string;
 }) {
-  if (!props.active) return props.value;
+  if (!props.active) return leftToRightPath(props.value);
+
+  const isRightToLeft = hasRightToLeftLetter(props.value);
+  const slice = (start: number, end?: number) => {
+    const text = props.value.slice(start, end);
+    return isRightToLeft ? markPathSeparators(text) : text;
+  };
 
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const [start, end] of groupMatchRanges(props.indices)) {
-    if (cursor < start) parts.push(props.value.slice(cursor, start));
+    if (cursor < start) parts.push(slice(cursor, start));
     parts.push(
       <strong className="font-semibold text-foreground" key={start}>
-        {props.value.slice(start, end)}
+        {slice(start, end)}
       </strong>,
     );
     cursor = end;
   }
-  if (cursor < props.value.length) parts.push(props.value.slice(cursor));
+  if (cursor < props.value.length) parts.push(slice(cursor));
 
   return <span className="text-muted-foreground">{parts}</span>;
 }
@@ -124,6 +131,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
         indices={match.pathMatchIndices}
       />
     ),
+    pathText: true,
     icon: <PierreEntryIcon pathValue={match.path} kind="file" theme={resolvedTheme} />,
     run: async () => {
       useRightPanelStore.getState().openFile(target.threadRef, projectPanelPath(match.path));

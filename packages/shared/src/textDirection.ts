@@ -80,6 +80,20 @@ export function withTextDirectionMark(text: string, direction = textDirection(te
     : text;
 }
 
+/** For a piece of a right-to-left path; `leftToRightPath` takes a whole one. */
+export function markPathSeparators(text: string): string {
+  return text.replace(/[\\/]/g, `$&${DIRECTION_MARK.ltr}`);
+}
+
+/**
+ * Keeps a path or file name in folder-first order with its extension last. A left-to-right base
+ * alone is not enough: a slash between two right-to-left names joins them into one run, which puts
+ * the file before its folder. For display only: the marks are not part of the path.
+ */
+export function leftToRightPath(path: string): string {
+  return hasRightToLeftLetter(path) ? DIRECTION_MARK.ltr + markPathSeparators(path) : path;
+}
+
 // A run of tildes is a code fence only where it opens a line, after any quote and list markers;
 // anywhere else it is prose. Backticks open code wherever they stand.
 const TILDE_FENCE =

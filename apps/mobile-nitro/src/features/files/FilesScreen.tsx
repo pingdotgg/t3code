@@ -5,6 +5,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectEntry, ProjectListEntriesResult } from "@t3tools/contracts/project";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
+import { leftToRightPath } from "@t3tools/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -118,7 +119,7 @@ function EntryRow(props: Rows["entry"]) {
           iosRenderer="core-text"
           layout={{ flex: 1 }}
         >
-          {node.name}
+          {leftToRightPath(node.name)}
         </Text>
         {directory && expanded && loading ? (
           <ActivityIndicator layout={{ width: 16, height: 16 }} />

@@ -1729,6 +1729,10 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: [...activeThreadReferenceCopyTarget.paletteSearchTerms],
       title: activeThreadReferenceCopyTarget.paletteTitle,
       description: activeThreadReferenceCopyTarget.description,
+      ...(activeThreadReferenceCopyTarget.kind === "file" ||
+      activeThreadReferenceCopyTarget.kind === "folder"
+        ? { pathText: true }
+        : {}),
       icon: <LinkIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "thread.copyReference",
       run: copyActiveThreadReference,

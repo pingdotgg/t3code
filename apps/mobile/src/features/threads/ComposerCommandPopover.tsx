@@ -8,6 +8,7 @@ import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts
 import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import type { ComposerTriggerKind } from "@t3tools/shared/composerTrigger";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { leftToRightPath } from "@t3tools/shared/textDirection";
 import { type M, msg, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
@@ -36,6 +37,7 @@ export type ComposerCommandItem =
       readonly type: "path";
       readonly path: string;
       readonly kind: "file" | "directory";
+      readonly isProject?: true;
       readonly label: string;
       readonly description: string;
     }
@@ -189,6 +191,12 @@ const CommandRow = memo(function CommandRow(props: {
 }) {
   const m = useMessages();
   const iconName = itemIcon(props.item, m);
+  const label =
+    props.item.type === "path" && !props.item.isProject
+      ? leftToRightPath(props.item.label)
+      : props.item.label;
+  const description =
+    props.item.type === "path" ? leftToRightPath(props.item.description) : props.item.description;
 
   return (
     <Pressable
@@ -230,12 +238,12 @@ const CommandRow = memo(function CommandRow(props: {
             {formatProviderSkillDisplayName(props.item.skill)}
           </>
         ) : (
-          props.item.label
+          label
         )}
       </Text>
       {props.item.description ? (
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-          {props.item.description}
+          {description}
         </Text>
       ) : null}
     </Pressable>

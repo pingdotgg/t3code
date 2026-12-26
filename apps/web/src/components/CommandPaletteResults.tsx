@@ -8,7 +8,7 @@ import { type ComponentProps, Fragment, memo, type RefObject, useState } from "r
 import { T } from "gt-react";
 import { createStore, useStore } from "zustand";
 import { cn } from "~/lib/utils";
-import { textDirection } from "~/textDirection";
+import { leftToRightPath, textDirection } from "~/textDirection";
 import { shortcutLabelForCommand } from "../keybindings";
 import {
   type CommandPaletteActionItem,
@@ -291,19 +291,27 @@ function CommandPaletteResultContent({
           ) : (
             <span
               className="truncate"
-              dir={typeof title === "string" ? textDirection(title) : undefined}
+              dir={
+                item.pathText ? "ltr" : typeof title === "string" ? textDirection(title) : undefined
+              }
             >
-              {title}
+              {item.pathText && typeof title === "string" ? leftToRightPath(title) : title}
             </span>
           )}
           {inlineDescription ? (
             <span
               className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
               dir={
-                typeof inlineDescription === "string" ? textDirection(inlineDescription) : undefined
+                item.pathText
+                  ? "ltr"
+                  : typeof inlineDescription === "string"
+                    ? textDirection(inlineDescription)
+                    : undefined
               }
             >
-              {inlineDescription}
+              {item.pathText && typeof inlineDescription === "string"
+                ? leftToRightPath(inlineDescription)
+                : inlineDescription}
             </span>
           ) : null}
           {description ? <ThreadRowContext item={item} /> : null}
