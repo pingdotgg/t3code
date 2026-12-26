@@ -34,10 +34,7 @@ export const setupMarks = (
     Effect.orElseSucceed(() => null),
   );
 
-/**
- * Makes every project's next thread run setup again. A setup still running records no success, but
- * a thread started before it ends still skips its own.
- */
+/** Makes every project's next thread run setup again. A setup still running records no success. */
 export const clearSetupMarks = (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
