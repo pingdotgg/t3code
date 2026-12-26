@@ -206,6 +206,40 @@ export function resolveUsageLimitsAfterProbe(input: {
   return probed;
 }
 
+/** Whether a probe learned the account's usage, including that it has none to report. */
+export const isUsageRead = (limits: ServerProviderUsageLimits | undefined): boolean =>
+  limits !== undefined && limits.unavailable?.reason !== "probeFailed";
+
+/**
+ * A failed check cannot say which account it ran as. `undefined` limits clear the published ones;
+ * `probeFailed` retains them.
+ */
+export function attributeFailedCheck<Provider extends Pick<ServerProvider, "auth" | "usageLimits">>(
+  failed: Provider,
+  published: Pick<ServerProvider, "auth" | "usageLimits"> | undefined,
+  sameLogin: boolean,
+): Provider {
+  if (
+    failed.auth.status !== "unknown" ||
+    failed.usageLimits?.unavailable?.reason !== "probeFailed"
+  ) {
+    return failed;
+  }
+  const kept = published?.usageLimits;
+  if (!published || !kept) return failed;
+  const unsupported = kept.unavailable?.reason === "unsupported";
+  if (sameLogin) {
+    return {
+      ...failed,
+      auth: { ...published.auth, status: failed.auth.status },
+      usageLimits: unsupported ? kept : failed.usageLimits,
+    };
+  }
+  if (unsupported) return { ...failed, usageLimits: kept };
+  const hasLimits = !kept.unavailable || kept.windows.length > 0;
+  return hasLimits ? { ...failed, usageLimits: undefined } : failed;
+}
+
 /** What a provider reports when its limits need the user's usage access first. */
 const needsUsageAccessLimits: Effect.Effect<ServerProviderUsageLimits> = Effect.map(
   DateTime.now,

@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { CodexSettings } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -52,7 +53,11 @@ import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
 } from "../../watchDirectoryReplacements.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  makeManagedServerProvider,
+  unpackUsageLimitsProbe,
+} from "@t3tools/provider-core/server/managedProvider";
+import { attributeFailedCheck, isUsageRead } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -244,7 +249,16 @@ export const CodexDriver: ProviderDriver<
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
-    let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+    // The auth.json directory. Auth overlays use effectiveHomePath; the continuation key would
+    // conflate them with shared homes.
+    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
+    // `helperCurrent`: the warm helper no longer runs as an earlier login.
+    let login = { changed: Deferred.makeUnsafe<void>(), account: "", helperCurrent: true };
+    const rotateLogin = () => {
+      const previous = login.changed;
+      login = { changed: Deferred.makeUnsafe<void>(), account: "", helperCurrent: false };
+      Deferred.doneUnsafe(previous, Exit.void);
+    };
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
       instanceId,
@@ -351,10 +365,24 @@ export const CodexDriver: ProviderDriver<
     const codexHelper = yield* makeCodexAppServerHelper().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
-    const checkUsageLimits = probeCodexUsageLimits({
-      helper: codexHelper,
-      codexSettings: effectiveConfig,
-      environment: processEnv,
+    let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
+    let checkedLogin = login;
+    const checkUsageLimits = Effect.gen(function* () {
+      const checked = login;
+      const { helperCurrent } = checked;
+      const result = yield* probeCodexUsageLimits({
+        helper: codexHelper,
+        codexSettings: effectiveConfig,
+        environment: processEnv,
+      });
+      if (
+        helperCurrent &&
+        checked === login &&
+        isUsageRead(unpackUsageLimitsProbe(result).usageLimits)
+      ) {
+        checkedLogin = checked;
+      }
+      return result;
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CodexSettings>>({
@@ -377,7 +405,22 @@ export const CodexDriver: ProviderDriver<
         if (checked === login && email && workspaceId) {
           login.account = `${email}\0${workspaceId}`;
         }
-        return provider;
+        const current = yield* readCurrentSnapshot;
+        // A usage read already confirmed a newer login, whose own check is queued behind this one.
+        if (checked !== login && checkedLogin === login && current) return current;
+        if (isUsageRead(provider.usageLimits)) {
+          checkedLogin = checked;
+          return provider;
+        }
+        if (provider.auth.status !== "unknown") return provider;
+        // Only a login in this folder's own auth.json is observable: a new one rewrites or deletes
+        // that file, while the OS keyring or a symlink's target changes without an event here.
+        const observable = yield* Effect.zipWith(
+          fileSystem.realPath(pathService.join(accountKey, "auth.json")),
+          fileSystem.realPath(accountKey),
+          (file, home) => file === pathService.join(home, "auth.json"),
+        ).pipe(Effect.orElseSucceed(() => false));
+        return attributeFailedCheck(provider, current, observable && checkedLogin === login);
       }),
       checkUsageLimits,
       awaitEnrichmentOnRefresh: true,
@@ -403,9 +446,19 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
-    // The auth.json directory. Auth overlays use effectiveHomePath; the continuation key would
-    // conflate them with shared homes.
-    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
+    readCurrentSnapshot = snapshot.getSnapshot;
+    const refreshForNewLogin = Effect.suspend(() => {
+      const renewed = login;
+      return codexHelper.invalidateAll.pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            renewed.helperCurrent = true;
+          }),
+        ),
+        Effect.andThen(snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+      );
+    });
     const auth = yield* makeCodexCliAuth({
       instanceId,
       credentialKey: `codex:${accountKey}`,
@@ -415,10 +468,7 @@ export const CodexDriver: ProviderDriver<
         launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
         environment: processEnv,
       },
-      onChanged: codexHelper.invalidateAll.pipe(
-        Effect.andThen(snapshot.refresh),
-        Effect.ignoreCause({ log: true }),
-      ),
+      onChanged: Effect.sync(rotateLogin).pipe(Effect.andThen(refreshForNewLogin)),
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const textGeneration = yield* makeCodexTextGeneration(
       effectiveConfig,
@@ -547,20 +597,9 @@ export const CodexDriver: ProviderDriver<
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
         // A running app-server can keep using the previous login after auth.json changes.
-        Stream.tap(() =>
-          Effect.sync(() => {
-            const previous = login.changed;
-            login = { changed: Deferred.makeUnsafe<void>(), account: "" };
-            Deferred.doneUnsafe(previous, Exit.void);
-          }),
-        ),
+        Stream.tap(() => Effect.sync(rotateLogin)),
         Stream.debounce(Duration.millis(250)),
-        Stream.runForEach(() =>
-          codexHelper.invalidateAll.pipe(
-            Effect.andThen(snapshot.refresh),
-            Effect.ignoreCause({ log: true }),
-          ),
-        ),
+        Stream.runForEach(() => refreshForNewLogin),
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,
       );

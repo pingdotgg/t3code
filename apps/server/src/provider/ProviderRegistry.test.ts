@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
@@ -3718,6 +3719,47 @@ it.layer(
         const status = yield* Fiber.join(check);
         assert.strictEqual(status.version, "2.1.0");
         assert.strictEqual(status.status, "ready");
+      }),
+    );
+
+    it.effect.each([
+      ["version timeout", true],
+      ["version failure", true],
+      ["missing CLI", false],
+    ] as const)("a Claude check ending in %s reports failed limits: %s", ([outcome, reported]) =>
+      Effect.gen(function* () {
+        const spawner = ChildProcessSpawner.make(() => {
+          switch (outcome) {
+            case "version timeout":
+              return Effect.never;
+            case "missing CLI":
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "ChildProcess",
+                  method: "spawn",
+                }),
+              );
+            default:
+              return Effect.succeed(mockHandle({ stdout: "2.1.0\n", stderr: "", code: 1 }));
+          }
+        });
+        const check = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          () => Effect.never.pipe(Effect.timeout("20 seconds")),
+          {},
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 minute");
+        const status = yield* Fiber.join(check);
+        assert.strictEqual(status.auth.status, "unknown");
+        assert.strictEqual(status.installed, reported);
+        assert.deepStrictEqual(
+          status.usageLimits?.unavailable,
+          reported ? { reason: "probeFailed", message: status.message! } : undefined,
+        );
       }),
     );
 

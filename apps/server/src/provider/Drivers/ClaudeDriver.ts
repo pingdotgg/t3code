@@ -16,7 +16,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  attributeFailedCheck,
+  isUsageRead,
+  makeUnavailableUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -235,12 +239,27 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelRoutes.route,
     );
 
-    // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
-    const readOrganizationId = usageAccess.pipe(
+    // Claude's sign-in file; undefined without usage access, when T3 must not read it.
+    const readAccount = usageAccess.pipe(
       Effect.flatMap((allowed) =>
-        allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
+        allowed
+          ? Effect.map(ClaudeResetCredits.readClaudeOauthAccount(accountConfigPath), (account) => ({
+              workspaceId: account?.organizationUuid?.trim() || undefined,
+              email:
+                typeof account?.emailAddress === "string"
+                  ? account.emailAddress.toLowerCase()
+                  : undefined,
+            }))
+          : Effect.undefined,
       ),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
     );
+    const readOrganizationId = Effect.map(readAccount, (account) => account?.workspaceId);
+    const hasOtherEmail = (account: { readonly email: string | undefined }, email?: string) =>
+      account.email !== undefined && email !== undefined && account.email !== email.toLowerCase();
+    // T3's own sign-ins and sign-outs, and the one the published account was read under.
+    let loginGeneration = 0;
+    let publishedGeneration = 0;
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -264,9 +283,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               Effect.flatMap((capabilities) =>
                 capabilities === undefined
                   ? Effect.fail(error)
-                  : readOrganizationId.pipe(
-                      Effect.flatMap((workspaceId) =>
-                        workspaceId === capabilities.workspaceId
+                  : readAccount.pipe(
+                      Effect.flatMap((account) =>
+                        account?.workspaceId === capabilities.workspaceId &&
+                        !(account && hasOtherEmail(account, capabilities.email))
                           ? Effect.succeed({
                               _tag: "fallback" as const,
                               capabilities: withoutUsage(capabilities),
@@ -304,7 +324,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.map((result) => result.capabilities),
     );
 
-    const checkProvider = catalogService.refreshInBackground.pipe(
+    const checkStatus = catalogService.refreshInBackground.pipe(
       Effect.andThen(
         modelCatalog.pipe(
           Effect.flatMap((catalog) =>
@@ -345,8 +365,32 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
 
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
+    const checkProvider = Effect.gen(function* () {
+      const generation = loginGeneration;
+      const provider = yield* checkStatus;
+      if (provider.auth.status !== "unknown") {
+        publishedGeneration = generation;
+        return provider;
+      }
+      const current = yield* readCurrentSnapshot;
+      if (!current?.usageLimits) return provider;
+      const { email, workspaceId } = current.auth;
+      // A login T3 cannot identify keeps its limits: without usage access none can be.
+      const account = yield* readAccount;
+      const switched =
+        account !== undefined &&
+        ((workspaceId !== undefined && workspaceId !== account.workspaceId) ||
+          hasOtherEmail(account, email));
+      return attributeFailedCheck(
+        provider,
+        current,
+        !switched && publishedGeneration === loginGeneration,
+      );
+    });
+
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
+      const generation = loginGeneration;
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -398,6 +442,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
           ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
           : undefined;
+      if (isUsageRead(usageLimits)) publishedGeneration = generation;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
         ...(auth ? { auth } : {}),
@@ -458,7 +503,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       credentialKey: continuationGroupKey,
       binaryPath: effectiveConfig.binaryPath,
       environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
-      onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+      onChanged: Effect.sync(() => {
+        loginGeneration += 1;
+      }).pipe(
+        Effect.andThen(Ref.set(lastGoodCapabilities, undefined)),
+        Effect.andThen(Cache.invalidateAll(capabilitiesProbeCache)),
         Effect.andThen(snapshot.refresh),
         Effect.ignore,
       ),

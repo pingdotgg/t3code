@@ -19,11 +19,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Deferred from "effect/Deferred";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -223,6 +225,59 @@ it.layer(layerTest)("CursorDriver", (it) => {
         expect(openedKeys).toEqual(["instance-browser-key"]);
         expect(closed).toBe(1);
       }),
+  );
+
+  it.effect("keeps usage limits while the Cursor API is failing or hanging", () =>
+    Effect.gen(function* () {
+      let api: "ok" | "unavailable" | "hanging" = "ok";
+      const hungReads = yield* Queue.unbounded<void>();
+      const client = HttpClient.make((request) => {
+        const respond = (body: unknown, status = 200) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status })));
+        if (request.url.endsWith("/auth/exchange_user_api_key"))
+          return respond({ accessToken: "usage-token" });
+        if (request.url.endsWith("/GetCurrentPeriodUsage"))
+          return respond({ planUsage: { totalPercentUsed: 40 } });
+        if (api === "unavailable") return respond({ error: { message: "Unavailable" } }, 503);
+        if (!request.url.endsWith("/v1/me"))
+          return respond({ items: [{ id: "auto", displayName: "Auto" }] });
+        return api === "hanging"
+          ? Queue.offer(hungReads, undefined).pipe(Effect.andThen(Effect.never))
+          : respond({
+              apiKeyName: "T3 Code",
+              createdAt: "2026-01-01T00:00:00.000Z",
+              userEmail: "cursor@example.com",
+            });
+      });
+      const instance = yield* CursorDriver.create({
+        instanceId: ProviderInstanceId.make("cursor-kept-limits"),
+        displayName: "Grok Build",
+        enabled: true,
+        environment: [{ name: "CURSOR_API_KEY", value: "kept-limits-key", sensitive: true }],
+        config: CursorDriver.defaultConfig(),
+      }).pipe(Effect.provideService(HttpClient.HttpClient, client));
+      // The startup check queues behind the first refresh; a forked one queues behind both.
+      yield* instance.snapshot.refresh;
+      const ready = yield* Fiber.join(yield* Effect.forkChild(instance.snapshot.refresh));
+      expect(ready.status).toBe("ready");
+      expect(ready.usageLimits?.windows).toHaveLength(1);
+      const kept = {
+        status: "error",
+        auth: { status: "unknown", email: "cursor@example.com" },
+        usageLimits: ready.usageLimits,
+      };
+
+      api = "unavailable";
+      expect(yield* instance.snapshot.refresh).toMatchObject(kept);
+
+      api = "hanging";
+      const timedOut = yield* Effect.forkChild(instance.snapshot.refresh);
+      for (let read = 0; read < 2; read++) {
+        yield* Queue.take(hungReads);
+        yield* TestClock.adjust("15 seconds");
+      }
+      expect(yield* Fiber.join(timedOut)).toMatchObject(kept);
+    }),
   );
 
   it.effect("keeps the SDK session open after a turn start's own scope ends", () =>

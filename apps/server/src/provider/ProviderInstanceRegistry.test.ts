@@ -575,7 +575,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("scopes Claude's one-probe fallback to the logged-in organization", () =>
+  it.effect("scopes Claude's one-probe fallback to the logged-in account", () =>
     Effect.gen(function* () {
       if (yield* HostProcess.isWindows) return;
 
@@ -588,7 +588,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const fakeClaudePath = path.join(fixtures.claudeHomePath, "claude-probe-recovery.mjs");
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-a" } }),
+        JSON.stringify({
+          oauthAccount: { organizationUuid: "org-a", emailAddress: "account-a@example.com" },
+        }),
       );
       yield* fs.writeFileString(
         fakeClaudePath,
@@ -596,8 +598,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           "#!/usr/bin/env node",
           'import * as fs from "node:fs";',
           'import * as readline from "node:readline";',
-          'if (process.argv.includes("--version")) { process.stdout.write("claude 2.1.219\\n"); process.exit(0); }',
           `const statePath = ${JSON.stringify(probeStatePath)};`,
+          'if (process.argv.includes("--version")) { process.stdout.write("claude 2.1.219\\n"); process.exit(JSON.parse(fs.readFileSync(statePath, "utf8")).failVersion ? 1 : 0); }',
           `const logPath = ${JSON.stringify(probeLogPath)};`,
           "const lines = readline.createInterface({ input: process.stdin });",
           'lines.on("line", (line) => {',
@@ -630,6 +632,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* fs.chmod(fakeClaudePath, 0o755);
       const setProbeState = (state: {
         readonly fail: boolean;
+        readonly failVersion?: boolean;
         readonly command: string;
         readonly email: string;
       }) => fs.writeFileString(probeStatePath, JSON.stringify(state));
@@ -644,20 +647,18 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       });
       const claudeId = ProviderInstanceId.make("claude_probe_recovery");
 
-      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+      const claudeEntry = {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        config: makeClaudeConfig({
+          enabled: true,
+          binaryPath: fakeClaudePath,
+          homePath: fixtures.claudeHomePath,
+        }),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
         drivers: [ClaudeDriver],
-        configMap: {
-          [claudeId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            enabled: true,
-            usageAccess: "allowed",
-            config: makeClaudeConfig({
-              enabled: true,
-              binaryPath: fakeClaudePath,
-              homePath: fixtures.claudeHomePath,
-            }),
-          },
-        },
+        configMap: { [claudeId]: { ...claudeEntry, usageAccess: "allowed" } },
       });
       const claude = yield* registry.getInstance(claudeId);
       expect(claude).toBeDefined();
@@ -674,7 +675,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* TestClock.adjust("1 second");
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-b" } }),
+        JSON.stringify({
+          oauthAccount: { organizationUuid: "org-a", emailAddress: "account-b@example.com" },
+        }),
       );
       yield* claude!.invalidateCaches ?? Effect.void;
       yield* setProbeState({
@@ -705,7 +708,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const recovered = yield* claude!.snapshot.refresh;
       expect(recovered).toMatchObject({
         status: "ready",
-        auth: { status: "authenticated", email: "account-b@example.com", workspaceId: "org-b" },
+        auth: { status: "authenticated", email: "account-b@example.com", workspaceId: "org-a" },
         slashCommands: expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       });
       expect(recovered.usageLimits?.unavailable).toBeUndefined();
@@ -722,7 +725,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const sameAccountFailure = yield* claude!.snapshot.refresh;
       expect(sameAccountFailure).toMatchObject({
         status: "ready",
-        auth: { status: "authenticated", email: "account-b@example.com", workspaceId: "org-b" },
+        auth: { status: "authenticated", email: "account-b@example.com", workspaceId: "org-a" },
         slashCommands: expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       });
       expect(sameAccountFailure.usageLimits?.checkedAt).toBe(recovered.usageLimits?.checkedAt);
@@ -740,6 +743,45 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       );
       expect(yield* readProbeCount).toBeGreaterThan(sameAccountFailureProbeCount);
+      expect(repeatedFailure.usageLimits).toEqual(recovered.usageLimits);
+      expect(repeatedFailure.auth).toMatchObject({
+        email: "account-b@example.com",
+        workspaceId: "org-a",
+      });
+
+      yield* fs.writeFileString(
+        accountConfigPath,
+        JSON.stringify({
+          oauthAccount: { organizationUuid: "org-c", emailAddress: "account-b@example.com" },
+        }),
+      );
+      const switchedWhileFailing = yield* claude!.snapshot.refresh;
+      expect(switchedWhileFailing.usageLimits).toBeUndefined();
+      expect(switchedWhileFailing.auth).toEqual({ status: "unknown" });
+
+      const stillFailing = yield* claude!.snapshot.refresh;
+      expect(stillFailing.usageLimits).toMatchObject({
+        windows: [],
+        unavailable: { reason: "probeFailed", message: stillFailing.message },
+      });
+
+      // Without usage access T3 cannot identify the login, which is no evidence that it changed.
+      const unobservedId = ProviderInstanceId.make("claude_unobserved_login");
+      yield* setProbeState({ fail: false, command: "ready", email: "account-b@example.com" });
+      yield* mutator.reconcile({ [unobservedId]: claudeEntry });
+      const unobserved = (yield* registry.getInstance(unobservedId))!;
+      const observed = yield* unobserved.snapshot.refresh;
+      expect(observed.auth.email).toBe("account-b@example.com");
+      expect(observed.usageLimits?.windows).toHaveLength(1);
+      yield* setProbeState({
+        fail: false,
+        failVersion: true,
+        command: "ready",
+        email: "account-b@example.com",
+      });
+      const unobservedFailure = yield* unobserved.snapshot.refresh;
+      expect(unobservedFailure.auth.status).toBe("unknown");
+      expect(unobservedFailure.usageLimits).toEqual(observed.usageLimits);
     }).pipe(Effect.provide(layerTest)),
   );
 

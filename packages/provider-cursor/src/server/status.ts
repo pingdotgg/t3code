@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { cursorSdkParameterPriority, cursorSdkProviderOptionId } from "./sdkModel.ts";
 import {
   buildBooleanOptionDescriptor,
@@ -284,11 +285,21 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
         status: "error",
         auth: { status: failure.authenticationFailure ? "unauthenticated" : "unknown" },
         message,
+        ...(failure.authenticationFailure || failure.planRequired
+          ? {}
+          : {
+              usageLimits: makeUnavailableUsageLimits({
+                checkedAt,
+                reason: "probeFailed",
+                message,
+              }),
+            }),
       },
     });
   }
 
   if (Option.isNone(catalogResult.success)) {
+    const message = `Cursor SDK catalog request timed out after ${timeoutMs}ms.`;
     return buildServerProvider({
       presentation: CURSOR_PRESENTATION,
       enabled: cursorSettings.enabled,
@@ -299,7 +310,8 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: `Cursor SDK catalog request timed out after ${timeoutMs}ms.`,
+        message,
+        usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message }),
       },
     });
   }

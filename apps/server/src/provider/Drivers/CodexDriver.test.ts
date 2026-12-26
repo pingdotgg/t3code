@@ -128,6 +128,82 @@ const fromTimer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const silentParentWatcher = (_path: string, ready: Deferred.Deferred<void>) =>
   Stream.unwrap(Deferred.succeed(ready, undefined).pipe(Effect.as(Stream.never)));
 
+interface FakeCodexHelper {
+  closed: boolean;
+}
+interface FakeCodexRequest {
+  readonly id?: number;
+  readonly method: string;
+  readonly params?: { readonly cwds?: ReadonlyArray<string>; readonly forceReload?: boolean };
+}
+/** An app-server whose `answer` returns each result, or undefined to leave the request hanging. */
+const makeFakeCodexSpawner = (
+  answer: (request: FakeCodexRequest, helper: FakeCodexHelper) => unknown,
+) => {
+  let spawned = 0;
+  return ChildProcessSpawner.make((command) =>
+    Effect.gen(function* () {
+      // Maintenance and process-group probes also spawn here; only an app-server keeps running.
+      if (ChildProcess.isStandardCommand(command) && !command.args.includes("app-server")) {
+        const version = command.args.includes("--version") ? "codex-cli 0.156.1\n" : "";
+        const code = ChildProcessSpawner.ExitCode(0);
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(code),
+          exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.make(new TextEncoder().encode(version)),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }
+      const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const helper: FakeCodexHelper = { closed: false };
+      const close = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+        Effect.andThen(Queue.end(output)),
+        Effect.andThen(Effect.sync(() => (helper.closed = true))),
+        Effect.asVoid,
+      );
+      yield* Effect.addFinalizer(() => close);
+      const respond = (id: unknown, result: unknown) =>
+        Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(900_000 + ++spawned),
+        exitCode: Deferred.await(exited),
+        exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
+        isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
+        kill: () => close,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.forEach((chunk: string | Uint8Array) =>
+          Effect.forEach(
+            (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+              .split("\n")
+              .filter(Boolean),
+            (line) => {
+              const frame = JSON.parse(line) as FakeCodexRequest;
+              if (frame.id === undefined) return Effect.void;
+              const result = answer(frame, helper);
+              return result === undefined ? Effect.void : respond(frame.id, result);
+            },
+            { discard: true },
+          ),
+        ),
+        stdout: Stream.fromQueue(output),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+    }),
+  );
+};
+
 it.layer(layerTest)("CodexDriver", (it) => {
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
@@ -930,103 +1006,192 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }),
   );
 
+  it.effect("keeps limits through failed checks until auth.json changes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-limits-" });
+      // A catalog newer than the probe, so the ready check has nothing to wait for.
+      yield* fs.writeFileString(
+        `${codexHome}/models_cache.json`,
+        JSON.stringify({ fetched_at: "2100-01-01T00:00:00Z" }),
+      );
+      yield* fs.writeFileString(`${codexHome}/auth.json`, "{}");
+      const homeEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const hungRequests = yield* Queue.unbounded<void>();
+      let hang = false;
+      let signedOut = false;
+      let accountEmail = "a@example.com";
+      let failRateLimits = false;
+      const spawner = makeFakeCodexSpawner(({ method }) => {
+        if (hang) {
+          Queue.offerUnsafe(hungRequests, undefined);
+          return undefined;
+        }
+        switch (method) {
+          case "initialize":
+            return {
+              codexHome,
+              platformFamily: "unix",
+              platformOs: "linux",
+              userAgent: "codex/test",
+            };
+          case "account/read":
+            return {
+              account: signedOut ? null : { type: "chatgpt", email: accountEmail, planType: "pro" },
+              requiresOpenaiAuth: true,
+            };
+          case "account/rateLimits/read":
+            if (failRateLimits) {
+              Queue.offerUnsafe(hungRequests, undefined);
+              return undefined;
+            }
+            return {
+              accountId: "workspace-a",
+              rateLimits: { primary: { usedPercent: 40, windowDurationMins: 300 } },
+            };
+          case "config/read":
+            return { config: {}, origins: {} };
+          case "model/list":
+          case "skills/list":
+            return { data: [] };
+          default:
+            return {};
+        }
+      });
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-kept-limits"),
+        displayName: "Codex kept limits",
+        enabled: true,
+        environment: [],
+        config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          watch: () => Stream.fromQueue(homeEvents),
+        }),
+      );
+      const timedOutRefresh = Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(instance.snapshot.refresh);
+        yield* Queue.take(hungRequests);
+        yield* TestClock.adjust("30 seconds");
+        return yield* Fiber.join(fiber);
+      });
+
+      // The startup check can queue behind the first refresh; let it finish before requests hang.
+      yield* instance.snapshot.refresh;
+      const ready = yield* instance.snapshot.refresh;
+      expect(ready.status).toBe("ready");
+      expect(ready.usageLimits?.windows).toHaveLength(1);
+
+      hang = true;
+      for (const failed of [yield* timedOutRefresh, yield* timedOutRefresh]) {
+        expect(failed).toMatchObject({
+          status: "error",
+          auth: { status: "unknown", email: "a@example.com", workspaceId: "workspace-a" },
+        });
+        expect(failed.usageLimits).toEqual(ready.usageLimits);
+      }
+
+      hang = false;
+      signedOut = true;
+      const unauthenticated = yield* instance.snapshot.refresh;
+      expect(unauthenticated.auth).toEqual({ status: "unauthenticated" });
+      expect(unauthenticated.usageLimits?.windows).toEqual([]);
+      expect(unauthenticated.usageLimits?.unavailable?.reason).toBe("probeFailed");
+
+      signedOut = false;
+      accountEmail = "b@example.com";
+      failRateLimits = true;
+      const bFailedLimits = yield* timedOutRefresh;
+      expect(bFailedLimits.auth).toMatchObject({
+        status: "authenticated",
+        email: "b@example.com",
+      });
+      expect(bFailedLimits.usageLimits?.windows).toEqual([]);
+      expect(bFailedLimits.usageLimits?.unavailable?.reason).toBe("probeFailed");
+
+      hang = true;
+      failRateLimits = false;
+      const bTimedOut = yield* timedOutRefresh;
+      expect(bTimedOut.usageLimits?.windows).toEqual([]);
+      expect(bTimedOut.usageLimits?.unavailable?.reason).toBe("probeFailed");
+
+      hang = false;
+      const recovered = yield* instance.snapshot.refresh;
+      expect(recovered.usageLimits?.windows).toHaveLength(1);
+
+      hang = true;
+      const cleared = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((provider) => provider.usageLimits === undefined),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* fromTimer(Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" }));
+      yield* TestClock.adjust("251 millis");
+      yield* Queue.take(hungRequests);
+      yield* TestClock.adjust("30 seconds");
+      const switched = Option.getOrThrow(yield* Fiber.join(cleared));
+      expect(switched.usageLimits).toBeUndefined();
+      expect(switched.auth).toEqual({ status: "unknown" });
+      expect((yield* timedOutRefresh).usageLimits).toMatchObject({
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      });
+
+      hang = false;
+      yield* instance.snapshot.refreshUsage!();
+      const refreshedUsage = yield* instance.snapshot.getSnapshot;
+      expect(refreshedUsage.usageLimits?.windows).toHaveLength(1);
+      hang = true;
+      expect((yield* timedOutRefresh).usageLimits).toEqual(refreshedUsage.usageLimits);
+
+      // With the login in the OS keyring, a terminal sign-in writes no auth.json and sends no event.
+      yield* fs.writeFileString(
+        `${codexHome}/config.toml`,
+        'cli_auth_credentials_store = "keyring"',
+      );
+      yield* fs.remove(`${codexHome}/auth.json`);
+      hang = false;
+      expect((yield* instance.snapshot.refresh).usageLimits?.windows).toHaveLength(1);
+      hang = true;
+      const keyringTimeout = yield* timedOutRefresh;
+      expect(keyringTimeout.auth).toEqual({ status: "unknown" });
+      expect(keyringTimeout.usageLimits).toBeUndefined();
+    }),
+  );
+
   it.effect("stops the warm app-server helper on beforeUpdate and invalidateCaches", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-helper-update-" });
-      const skillHelpers: Array<{ closed: boolean }> = [];
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.gen(function* () {
-          if (ChildProcess.isStandardCommand(command) && command.args.includes("--version")) {
-            const code = ChildProcessSpawner.ExitCode(0);
-            return ChildProcessSpawner.makeHandle({
-              pid: ChildProcessSpawner.ProcessId(1),
-              exitCode: Effect.succeed(code),
-              exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
-              isRunning: Effect.succeed(false),
-              kill: () => Effect.void,
-              unref: Effect.succeed(Effect.void),
-              stdin: Sink.drain,
-              stdout: Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n")),
-              stderr: Stream.empty,
-              all: Stream.empty,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
-            });
-          }
-          const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-          const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-          const helper = { closed: false };
-          const close = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
-            Effect.andThen(Queue.end(output)),
-            Effect.andThen(Effect.sync(() => (helper.closed = true))),
-            Effect.asVoid,
-          );
-          yield* Effect.addFinalizer(() => close);
-          const respond = (id: unknown, result: unknown) =>
-            Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
-          return ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(900_000 + skillHelpers.length + 1),
-            exitCode: Deferred.await(exited),
-            exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
-            isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
-            kill: () => close,
-            unref: Effect.succeed(Effect.void),
-            stdin: Sink.forEach((chunk: string | Uint8Array) =>
-              Effect.forEach(
-                (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
-                  .split("\n")
-                  .filter(Boolean),
-                (line) => {
-                  const frame = JSON.parse(line) as {
-                    readonly id?: number;
-                    readonly method: string;
-                    readonly params?: {
-                      readonly cwds?: ReadonlyArray<string>;
-                      readonly forceReload?: boolean;
-                    };
-                  };
-                  if (frame.id === undefined) return Effect.void;
-                  if (frame.method === "initialize") {
-                    return respond(frame.id, {
-                      codexHome,
-                      platformFamily: "unix",
-                      platformOs: "linux",
-                      userAgent: "codex/test",
-                    });
-                  }
-                  if (frame.method === "account/read") {
-                    return respond(frame.id, { account: null, requiresOpenaiAuth: false });
-                  }
-                  if (frame.method === "model/list") {
-                    return respond(frame.id, { data: [] });
-                  }
-                  if (frame.method === "skills/list") {
-                    // Only the warm helper forces a reload; the provider check spawns its own.
-                    if (frame.params?.forceReload && !skillHelpers.includes(helper)) {
-                      skillHelpers.push(helper);
-                    }
-                    return respond(frame.id, {
-                      data: (frame.params?.cwds ?? []).map((cwd) => ({
-                        cwd,
-                        errors: [],
-                        skills: [],
-                      })),
-                    });
-                  }
-                  return respond(frame.id, {});
-                },
-                { discard: true },
-              ),
-            ),
-            stdout: Stream.fromQueue(output),
-            stderr: Stream.empty,
-            all: Stream.empty,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-          });
-        }),
-      );
+      const skillHelpers: Array<FakeCodexHelper> = [];
+      const spawner = makeFakeCodexSpawner((request, helper) => {
+        switch (request.method) {
+          case "initialize":
+            return {
+              codexHome,
+              platformFamily: "unix",
+              platformOs: "linux",
+              userAgent: "codex/test",
+            };
+          case "account/read":
+            return { account: null, requiresOpenaiAuth: false };
+          case "model/list":
+            return { data: [] };
+          case "skills/list":
+            // Only the warm helper forces a reload; the provider check spawns its own.
+            if (request.params?.forceReload && !skillHelpers.includes(helper)) {
+              skillHelpers.push(helper);
+            }
+            return {
+              data: (request.params?.cwds ?? []).map((cwd) => ({ cwd, errors: [], skills: [] })),
+            };
+          default:
+            return {};
+        }
+      });
       yield* Effect.gen(function* () {
         const instance = yield* CodexDriver.create({
           instanceId: ProviderInstanceId.make("codex-helper-update"),
