@@ -250,15 +250,16 @@ describe("Spec: Queue and Holds", () => {
   });
 
   it.effect.each([
-    "sends the queued message after the limit",
-    "keeps a later Stop's hold",
-  ] as const)("%s when the rewind fails", (outcome) => {
-    const stopped = outcome === "keeps a later Stop's hold";
+    { outcome: "sends the queued message after the limit", name: "once" },
+    { outcome: "sends the queued message after the limit, asked twice,", name: "twice" },
+    { outcome: "keeps a later Stop's hold", name: "stopped" },
+  ] as const)("$outcome when the rewind fails", ({ name }) => {
+    const stopped = name === "stopped";
     const story = Story.make({
-      name: `queue-limit-rewind-fails-${stopped ? "stopped" : "unstopped"}`,
+      name: `queue-limit-rewind-fails-${name}`,
       expectedFailedEffects: ["provider-thread.rollback"],
     });
-    const t1 = Thread.ref(`limit-rewind-fails-${stopped ? "stopped" : "unstopped"}`);
+    const t1 = Thread.ref(`limit-rewind-fails-${name}`);
     const failedAttempt = [
       Story.call(Provider.rollbackThread, { threadId: t1 }),
       Story.fail(Provider.rollbackThread, Provider.rollbackError("rewind failed")),
@@ -271,8 +272,9 @@ describe("Spec: Queue and Holds", () => {
       Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
       Story.runs(t1, ["failed", "queued:held"]),
       ...(stopped ? [Story.when(Thread.stop(t1))] : []),
-      // The effect worker gives up after five attempts.
-      ...Array.from({ length: 5 }, () => failedAttempt).flat(),
+      ...(name === "twice" ? [Story.when(Thread.rollback(t1, 0, { restoreFiles: false }))] : []),
+      // The effect worker gives up after five attempts, for each request.
+      ...Array.from({ length: name === "twice" ? 10 : 5 }, () => failedAttempt).flat(),
       Story.runs(t1, ["failed", stopped ? "queued:held" : "queued"]),
       Story.advance("61 minutes"),
       // The automatic continuation is an agent's message, which releases no hold on a user's.

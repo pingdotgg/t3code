@@ -18009,6 +18009,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const waiting = projection.runs.filter(
         (run) => run.status === "queued" && run.queueHeld !== true,
       );
+      // A rewind requested while another is pending takes over that one's holds, at the time they
+      // were made, so whichever fails last still releases them.
+      const replaced =
+        projection.thread.rollbackRequestId !== undefined &&
+        projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
+        (yield* pendingRollback(projection.thread).pipe(mapDispatchError(command))) !== undefined
+          ? projection.thread.rollbackRequestId
+          : undefined;
+      if (replaced !== undefined) {
+        const heldAt = new Map<RunId, DateTime.Utc>();
+        yield* eventSink.readByCommandId({ commandId: replaced }).pipe(
+          Stream.runForEach(({ event }) =>
+            Effect.sync(() => {
+              if (event.type === "run.updated" && event.payload.queueHeld === true) {
+                heldAt.set(event.payload.id, event.occurredAt);
+              }
+            }),
+          ),
+          mapDispatchError(command),
+        );
+        for (const run of projection.runs) {
+          const occurredAt = heldAt.get(run.id);
+          if (run.status !== "queued" || run.queueHeld !== true || occurredAt === undefined) {
+            continue;
+          }
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt,
+            payload: run,
+          });
+        }
+      }
       const latest = latestExecutedRun(projection.runs);
       if (waiting.length > 0 && latest?.status === "failed" && latest.ordinal > targetOrdinal) {
         const failure = yield* loadProjectionForCommand(
@@ -18112,7 +18150,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.sync(() => {
             if (event.type === "run.updated" && event.payload.queueHeld === true) {
               heldByRequest.add(event.payload.id);
-              heldAt = event.occurredAt;
+              if (heldAt === undefined || DateTime.isLessThan(event.occurredAt, heldAt)) {
+                heldAt = event.occurredAt;
+              }
             }
           }),
         ),
