@@ -20,6 +20,7 @@ import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { MuseSettings } from "../settings.ts";
+import { TERMINAL_OUTPUT_TAIL_CHARS } from "@t3tools/shared/terminalOutput";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { trackAgentProcess, AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
@@ -121,6 +122,9 @@ export interface MuseAdapterOptions {
     ) => Effect.Effect<void>;
   };
 }
+
+const liveCommandTail = (output: string | undefined) =>
+  (output ?? "").slice(-4 * TERMINAL_OUTPUT_TAIL_CHARS);
 
 interface ActiveTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
@@ -800,6 +804,20 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           },
         });
         yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem });
+        if (
+          streaming &&
+          turnItem.type === "command_execution" &&
+          turn.streamedCommands.has(item.itemId)
+        ) {
+          yield* emit({
+            type: "command_output.delta",
+            driver: MUSE_PROVIDER,
+            threadId: turnItem.threadId,
+            itemId: turnItem.id,
+            chunk: liveCommandTail(turnItem.output),
+            replace: true,
+          });
+        }
         if (item.kind === "workflow") yield* publishWorkflowAgents(turn, item, base, status);
       });
       const publishWorkflowAgents = Effect.fnUntraced(function* (
@@ -1477,8 +1495,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 threadId: turn.input.threadId,
                 itemId: baseItem(turn, item.itemId, yield* DateTime.now).id,
                 ...(streamed
-                  ? { chunk: delta.delta }
-                  : { chunk: item.visibleOutput ?? "", replace: true }),
+                  ? { chunk: delta.delta, snapshot: () => liveCommandTail(item.visibleOutput) }
+                  : { chunk: liveCommandTail(item.visibleOutput), replace: true }),
               });
               return;
             }

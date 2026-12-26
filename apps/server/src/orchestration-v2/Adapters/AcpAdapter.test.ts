@@ -3094,6 +3094,121 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([true, false])(
+    "flushes trailing child output at settlement (child ends first: %s)",
+    (settleChild) =>
+      Effect.gen(function* () {
+        const acp = yield* openAcpHarness({
+          flavor: {
+            extractSubagentUpdate: (tool) =>
+              tool.toolCallId === "parent"
+                ? {
+                    nativeTaskId: "agent",
+                    childSessionId: "worker",
+                    title: "Worker",
+                    prompt: "Report",
+                    model: null,
+                    status: tool.status === "completed" ? "completed" : "running",
+                    result: null,
+                  }
+                : undefined,
+          },
+          runtime: {
+            onPrompt: Effect.fn("childOutput.onPrompt")(function* (_p, _o, ctrl) {
+              yield* emit(ctrl, u.tc("parent", "Worker", "other", "in_progress"));
+              yield* ctrl.emitSessionUpdate(
+                u.tc("report", "Report", "other", "in_progress"),
+                "worker",
+              );
+              yield* ctrl.emitSessionUpdate(u.tcc("report", "x".repeat(16384)), "worker");
+              yield* ctrl.emitSessionUpdate(u.tcc("report", "END"), "worker");
+              if (settleChild) yield* emit(ctrl, u.done("parent"));
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acp.thread.turn("run");
+        const items = acp.items();
+        const last = items.findLastIndex(
+          (item) => item.nativeItemRef?.nativeId === "agent:tool:report",
+        );
+        assert.equal(items[last]?.status, "running");
+        assert.isTrue(encodeJson(items[last]).includes("xEND"));
+        if (settleChild)
+          assert.isBelow(
+            last,
+            items.findIndex((item) => item.type === "subagent" && item.status === "completed"),
+          );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "stores a late terminal chunk during deferred finalization without reopening the row",
+    () =>
+      Effect.gen(function* () {
+        const scheduled = yield* Deferred.make<Duration.Input>();
+        let sendLate = Effect.void;
+        const acp = yield* openAcpHarness({
+          testHooks: {
+            onDeferredFinalizeScheduled: (delay) =>
+              Deferred.succeed(scheduled, delay).pipe(Effect.asVoid),
+          },
+          flavor: {
+            deferFinalizeForBackgroundWork: true,
+            hasPendingReply: () => Effect.succeed(true),
+            executedModel: () => sendLate.pipe(Effect.as(undefined)),
+          },
+          runtime: {
+            onPrompt: Effect.fn("lateTerminal.onPrompt")(function* (_p, _o, ctrl) {
+              yield* emit(
+                ctrl,
+                u.term("build", { command: "make" }),
+                u.termChunk("build", "x".repeat(16384)),
+              );
+              sendLate = ctrl.emitSessionUpdate(u.termChunk("build", "END")).pipe(Effect.orDie);
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* acp.thread.startTurn("run");
+        yield* TestClock.adjust(yield* Deferred.await(scheduled));
+        yield* turn.awaitTerminal();
+        const row = acp.items().findLast((item) => item.type === "command_execution");
+        assert.isTrue(row?.output?.endsWith("xEND"));
+        assert.equal(row?.status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("bounds command content chunks and recovers the tail at each delta", () =>
+    Effect.gen(function* () {
+      const chunks = [
+        ...Array.from({ length: 12 }, (_, i) => String.fromCharCode(65 + i).repeat(60 * 1024)),
+        "END",
+      ];
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("contentOutput.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.tc("build", "Build", "execute", "in_progress", { rawInput: { command: "make" } }),
+              ...chunks.map((chunk) => u.tcc("build", chunk)),
+              u.done("build"),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const rows = acp.items().filter((item) => item.type === "command_execution");
+      assert.lengthOf(rows, 2);
+      const tail = chunks.join("").slice(-320 * 1024);
+      assert.isTrue(rows.at(-1)?.output === tail);
+      const frames = acp.harness.eventsOf("command_output.delta");
+      assert.equal(frames[1]?.snapshot?.(), chunks.slice(0, 2).join(""));
+      assert.isTrue(frames.at(-1)?.snapshot?.() === tail);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("projects only the tail of long ACP terminal output", () =>
     Effect.gen(function* () {
       const totalBytes = 1024 * 1024;

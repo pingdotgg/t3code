@@ -1041,6 +1041,43 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("replaces streamed command output when Muse revises a running item", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { nativeId: turnId } = yield* startTurn(thread, fake);
+      const item = {
+        itemId: "shell",
+        turnId,
+        kind: "toolCall",
+        tool: "bash",
+        status: "inProgress",
+      };
+      yield* fake.emit("item/started", { turnId, item: { ...item, revision: 1 } });
+      const append = (delta: string) =>
+        fake.emit("item/delta", { turnId, itemId: "shell", field: "output", delta });
+      yield* append("old");
+      yield* fake.emit("item/updated", {
+        turnId,
+        item: { ...item, revision: 2, visibleOutput: "new" },
+      });
+      yield* append("!");
+      const last = yield* harness.awaitEventOf(
+        "command_output.delta",
+        (event) => event.chunk === "!",
+      );
+      assert.deepEqual(
+        harness.eventsOf("command_output.delta").map(({ chunk, replace }) => [chunk, replace]),
+        [
+          ["old", true],
+          ["new", true],
+          ["!", undefined],
+        ],
+      );
+      assert.equal(last.snapshot?.(), "new!");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("projects native todos with stable identity and removes cancelled steps", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
