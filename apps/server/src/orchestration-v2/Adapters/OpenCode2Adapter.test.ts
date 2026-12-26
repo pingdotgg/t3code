@@ -1598,18 +1598,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["job", "job in native folder", "shell", "slow shell"] as const)(
-    "finds a live shell on cold resume into another folder with %s inventory",
-    (inventory) =>
+  it.effect.each(["requested", "native"] as const)(
+    "finds a live shell in the %s folder on cold resume into another folder",
+    (folder) =>
       Effect.gen(function* () {
         const id = "sh_live";
         const directory = "/work/original";
-        const launchedIn = inventory === "job in native folder" ? WORK : directory;
+        const launchedIn = folder === "native" ? WORK : directory;
         const target = { id, "location[directory]": launchedIn };
         const info = shellInfo(id, { cwd: launchedIn });
         const found = { location: { directory: launchedIn }, data: info };
-        const jobs = inventory === "job" || inventory === "job in native folder";
-        const gate = makeProviderReplayGate(["listing"]);
         const harness = yield* openHarness(
           [
             ...opening,
@@ -1618,148 +1616,135 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...openRequests(),
             ...activeSeq(),
             ...req("rpc.call", "<any>", { output: null }),
-            ...(jobs
-              ? [
-                  ...reqData("job.list", { kind: "shell" }, [
-                    {
-                      kind: "shell",
-                      shellID: id,
-                      sessionID: SESSION,
-                      command: info.command,
-                      status: "running",
-                    },
-                  ]),
-                  ...(inventory === "job in native folder"
-                    ? req(
-                        "shell.get",
-                        { id, "location[directory]": directory },
-                        { status: 404, body: {} },
-                      )
-                    : []),
-                ]
-              : [
-                  ...req("job.list", { kind: "shell" }, { status: 404, body: {} }),
-                  ...req("shell.list", { "location[directory]": WORK }, { status: 503, body: {} }),
-                  out("shell.list", { "location[directory]": directory }),
-                  ...(inventory === "slow shell"
-                    ? [ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "listing")]
-                    : []),
-                  reply("shell.list", { location: { directory }, data: [info] }),
-                ]),
+            ...reqData("job.list", { kind: "shell" }, [
+              {
+                kind: "shell",
+                shellID: id,
+                sessionID: SESSION,
+                command: info.command,
+                status: "running",
+              },
+            ]),
+            ...(folder === "native"
+              ? req(
+                  "shell.get",
+                  { id, "location[directory]": directory },
+                  { status: 404, body: {} },
+                )
+              : []),
             ...req("shell.get", target, found),
             ...shellOut("ready", 5, 5, target),
             ...req("session.move", { sessionID: SESSION, directory }),
-            // The poll that came due during the slow listing reads before Stop does.
-            ...(inventory === "slow shell" ? shellOut("", 5, 5, { ...target, cursor: "5" }) : []),
             ...shellOut("", 5, 5, { ...target, cursor: "5" }),
             ...req("shell.remove", target),
           ],
-          { version: "2.2.6", replayGate: gate },
+          { version: "2.2.6" },
         );
         const { session } = harness;
-        const resume = yield* session
-          .resumeThread({
-            providerThread: baseProviderThread(yield* DateTime.now),
-            runtimePolicy: policy("full-access", directory),
-          })
-          .pipe(Effect.forkScoped);
-        if (inventory === "slow shell") {
-          yield* Effect.promise(() => gate.waitForReached("listing"));
-          yield* TestClock.adjust("3 seconds");
-          gate.release("listing");
-        }
-        const providerThread = yield* Fiber.join(resume);
+        const providerThread = yield* session.resumeThread({
+          providerThread: baseProviderThread(yield* DateTime.now),
+          runtimePolicy: policy("full-access", directory),
+        });
         assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
         yield* session.stopTask!({ providerThread, taskId: id });
         assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
       }),
   );
 
-  it.effect("recovers a moved child's finished shell when only its parent reopens", () =>
-    Effect.gen(function* () {
-      const id = "sh_child";
-      const moved = "/work/opencode2-child";
-      const info = shellInfo(id, { cwd: moved, status: "exited", exit: 0 });
-      const jobs = reqData("job.list", { kind: "shell" }, [
-        {
-          kind: "shell",
-          shellID: id,
-          sessionID: CHILD,
-          command: info.command,
-          status: "completed",
-        },
-      ]);
-      const resume = [
-        ...opening,
-        ...reqData(
-          "session.get",
-          { sessionID: SESSION },
-          sessionInfo({ permissions: externalT3Rules }),
-        ),
-        ...openRequests(),
-        ...req("rpc.call", "<any>", { output: null }),
-      ];
-      const gate = makeProviderReplayGate(["missed"]);
-      const unavailable = { status: 503, body: {} };
-      const adapter = yield* openCode2ReplayAdapter(
-        [
-          ...resume,
-          ...reqData("job.list", { kind: "shell" }, []),
-          ...withInstructions([
-            ...launchedAndRunning,
-            execOk(CHILD),
-            execOk(),
-            { type: "runtime_exit", status: "success" },
-            out("event.subscribe"),
-            // Both threads read their goal first.
-            ...req("rpc.call", "<any>", { output: null }),
-            ...req("rpc.call", "<any>", { output: null }),
-            ...jobs,
-            ...req("shell.get", { id }, unavailable),
-            ...jobs,
-            ...req("shell.get", { id }, unavailable),
-            ...activeSeq(),
-            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "missed"),
-          ]),
-          ...resume,
-          ...reqData("job.list", { kind: "shell" }, []),
-          ...req("shell.get", { id, "location[directory]": WORK }, { status: 404, body: {} }),
+  it.effect.each(["after a failed lookup", "found on a cold start"] as const)(
+    "recovers a moved child's finished shell when only its parent reopens (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const id = "sh_child";
+        const moved = "/work/opencode2-child";
+        const info = shellInfo(id, { cwd: moved, status: "exited", exit: 0 });
+        const jobs = reqData("job.list", { kind: "shell" }, [
+          {
+            kind: "shell",
+            shellID: id,
+            sessionID: CHILD,
+            command: info.command,
+            status: "completed",
+          },
+        ]);
+        const resume = [
+          ...opening,
           ...reqData(
             "session.get",
-            { sessionID: CHILD },
-            sessionInfo({ id: CHILD, location: { directory: moved } }),
+            { sessionID: SESSION },
+            sessionInfo({ permissions: externalT3Rules }),
           ),
-          ...req(
-            "shell.get",
-            { id, "location[directory]": moved },
-            { location: { directory: moved }, data: info },
-          ),
-          ...shellOut("child done", 10),
-        ],
-        { version: "2.2.6", external: true, replayGate: gate },
-      );
-      const scope = yield* Scope.fork(yield* Effect.scope);
-      const open = AdapterHarness.open(adapter, harnessOptions);
-      const harness = yield* open.pipe(Scope.provide(scope));
-      const existingProviderThread = baseProviderThread(yield* DateTime.now);
-      const thread = yield* harness.ensureThread({
-        threadId,
-        title: TITLE,
-        modelSelection: bigPickle,
-        runtimePolicy: policy(),
-        existingProviderThread,
-      });
-      yield* thread.startTurn("hi");
-      yield* Effect.promise(() => gate.waitForReached("missed"));
-      gate.release("missed");
-      yield* Scope.close(scope, Exit.void);
-      const next = yield* open;
-      yield* next.session.resumeThread({ providerThread: existingProviderThread });
-      yield* next.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "child done",
-      );
-    }),
+          ...openRequests(),
+          ...req("rpc.call", "<any>", { output: null }),
+        ];
+        const gate = makeProviderReplayGate(["missed"]);
+        const unavailable = { status: 503, body: {} };
+        const cold = scenario === "found on a cold start";
+        const adapter = yield* openCode2ReplayAdapter(
+          [
+            ...(cold
+              ? []
+              : [
+                  ...resume,
+                  ...reqData("job.list", { kind: "shell" }, []),
+                  ...withInstructions([
+                    ...launchedAndRunning,
+                    execOk(CHILD),
+                    execOk(),
+                    { type: "runtime_exit", status: "success" },
+                    out("event.subscribe"),
+                    // Both threads read their goal first.
+                    ...req("rpc.call", "<any>", { output: null }),
+                    ...req("rpc.call", "<any>", { output: null }),
+                    ...jobs,
+                    ...req("shell.get", { id }, unavailable),
+                    ...jobs,
+                    ...req("shell.get", { id }, unavailable),
+                    ...activeSeq(),
+                    ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "missed"),
+                  ]),
+                ]),
+            ...resume,
+            ...(cold ? jobs : reqData("job.list", { kind: "shell" }, [])),
+            ...req("shell.get", { id, "location[directory]": WORK }, { status: 404, body: {} }),
+            ...reqData(
+              "session.get",
+              { sessionID: CHILD },
+              sessionInfo({ id: CHILD, location: { directory: moved } }),
+            ),
+            ...req(
+              "shell.get",
+              { id, "location[directory]": moved },
+              { location: { directory: moved }, data: info },
+            ),
+            ...shellOut("child done", 10),
+          ],
+          { version: "2.2.6", external: true, replayGate: gate },
+        );
+        const open = AdapterHarness.open(adapter, harnessOptions);
+        const existingProviderThread = baseProviderThread(yield* DateTime.now);
+        if (!cold) {
+          const scope = yield* Scope.fork(yield* Effect.scope);
+          const harness = yield* open.pipe(Scope.provide(scope));
+          const thread = yield* harness.ensureThread({
+            threadId,
+            title: TITLE,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+            existingProviderThread,
+          });
+          yield* thread.startTurn("hi");
+          yield* Effect.promise(() => gate.waitForReached("missed"));
+          gate.release("missed");
+          yield* Scope.close(scope, Exit.void);
+        }
+        const next = yield* open;
+        yield* next.session.resumeThread({ providerThread: existingProviderThread });
+        yield* next.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "child done",
+        );
+      }),
   );
 
   it.effect("recovers and stops shells launched on either side of a missed session move", () =>
