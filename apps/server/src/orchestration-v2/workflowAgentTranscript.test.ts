@@ -62,4 +62,60 @@ it.layer(NodeServices.layer)("readWorkflowAgentTranscript", (it) => {
       assert.deepEqual(uuids(shrunk.lines), ["d"], "a shrunk file reads from 0");
     }),
   );
+
+  it.effect("keeps a Read result whose image makes its line longer than one read", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "wf-transcript-" });
+      const transcriptDir = NodePath.join(configDir, "projects", "test");
+      yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+      const file = NodePath.join(transcriptDir, "agent-a1.jsonl");
+      const imageResult = (uuid: string, base64Length: number) =>
+        line({
+          type: "user",
+          uuid,
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: uuid,
+                content: [
+                  {
+                    type: "image",
+                    source: {
+                      type: "base64",
+                      media_type: "image/png",
+                      data: "A".repeat(base64Length),
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      NodeFS.writeFileSync(
+        file,
+        imageResult("small", 500 * 1024) +
+          imageResult("large", 600 * 1024) +
+          assistant("answer", "done"),
+      );
+
+      let cursor = initialWorkflowAgentTranscriptCursor;
+      const seen: Array<string> = [];
+      for (let drained = false; !drained;) {
+        const read = yield* readWorkflowAgentTranscript({
+          transcriptDir,
+          agentId: "a1",
+          cursor,
+          configDir,
+        });
+        seen.push(...uuids(read.lines));
+        drained = !read.truncated || read.cursor.offset === cursor.offset;
+        cursor = read.cursor;
+      }
+      assert.equal(cursor.offset, NodeFS.statSync(file).size, "the whole file was read");
+      assert.deepEqual(seen, ["small", "large", "answer"]);
+    }),
+  );
 });
