@@ -699,14 +699,14 @@ const make = Effect.gen(function* () {
     current: ServerSettingsValue,
     name: string,
     transport: McpServerTransport,
-    excludedProject: McpGatewaySignOutInput["removingFrom"] = null,
+    excludedScope?: ProjectId | null,
   ) {
     const others = Object.entries(current.projectSettingsOverrides).flatMap(([id, overrides]) => {
       const own = overrides.mcpServers?.[name]?.transport;
-      return id !== excludedProject && own?.type === "http" ? [{ name, transport: own }] : [];
+      return id !== excludedScope && own?.type === "http" ? [{ name, transport: own }] : [];
     });
     const environment = current.mcpServers[name]?.transport;
-    if (excludedProject !== null && environment?.type === "http") {
+    if (excludedScope !== null && environment?.type === "http") {
       others.push({ name, transport: environment });
     }
     if (others.length === 0 || transport.type !== "http") return false;
@@ -791,7 +791,6 @@ const make = Effect.gen(function* () {
   ) => Effect.logWarning("mcp-sign-in.sign-out-failed", { server, stage, cause });
 
   const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (input: {
-    readonly projectId: ProjectId | undefined;
     readonly name: string;
     readonly previous: McpServerConfig | McpServerProjectOverride | undefined;
     readonly next: McpServerConfig | McpServerProjectOverride | null;
@@ -804,8 +803,8 @@ const make = Effect.gen(function* () {
     if (added === undefined) return;
     yield* settings.value.withSettingsSnapshot((latest) =>
       Effect.gen(function* () {
-        // Another scope's server there shares the grant, which is then in use, not left over.
-        if (yield* otherConfigUses(latest, input.name, after, input.projectId ?? null)) return;
+        // Any server still configured at this address shares the grant, which is in use, not left over.
+        if (yield* otherConfigUses(latest, input.name, after)) return;
         if (!(yield* oauth.value.holdsToken(added))) return;
         yield* oauth.value.signOut(added).pipe(
           Effect.tapError((error) => signOutFailed(input.name, "before-save", error)),
@@ -835,8 +834,8 @@ const make = Effect.gen(function* () {
       if (previous !== undefined) {
         yield* settings.value.withSettingsSnapshot((latest) =>
           Effect.gen(function* () {
-            // Another scope's server at the old address still uses the grant.
-            if (yield* otherConfigUses(latest, input.name, before, input.projectId ?? null)) return;
+            // Any server still configured at the old address (including a concurrent restore) still uses the grant.
+            if (yield* otherConfigUses(latest, input.name, before)) return;
             yield* oauth.value.signOut(previous).pipe(
               Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
               Effect.mapError((error) =>
@@ -890,7 +889,6 @@ const make = Effect.gen(function* () {
           : (current.projectSettingsOverrides[input.projectId]?.mcpServers ?? {});
       const previous = Object.hasOwn(ownServers, input.name) ? ownServers[input.name] : undefined;
       yield* beforeServerSaved({
-        projectId: input.projectId,
         name: input.name,
         previous,
         next: input.config,
