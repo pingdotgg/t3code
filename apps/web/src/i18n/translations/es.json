@@ -10338,7 +10338,7 @@
   "537b13fd9a0e132a": "Reanuda automáticamente los hilos cuando se restablecen sus límites de uso. Puedes cancelar la reanudación automática en cada hilo.",
   "a2311e0445c5d648": "Pospone los hilos hasta que se restablezcan sus límites de uso. Activa la reanudación automática para que el agente continúe tras el restablecimiento.",
   "c3f360650bc87130": "Resolver automáticamente",
-  "228fbe1ed8abbc08": "Resuelve un hilo cuando se fusiona su pull request. Las pull requests cerradas se siguen resolviendo automáticamente.",
+  "589c68cf70a59523": "Resuelve un hilo cuando se fusiona su pull request. Cerrar la pull request sin fusionarla también puede resolver el hilo si alguna de las dos opciones de resolución automática está activa en el entorno o en cualquiera de sus proyectos.",
   "044afcb0ca6a65e0": "Restablecer la resolución automática al fusionar al valor predeterminado",
   "b15891e39aabdcdc": "Los hilos de la barra lateral sin actividad durante este tiempo se resuelven automáticamente.",
   "f04a742044ab187f": "Restablecer la resolución automática al valor predeterminado",

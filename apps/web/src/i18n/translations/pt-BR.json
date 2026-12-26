@@ -10299,7 +10299,7 @@
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
   "a2311e0445c5d648": "Adia as threads até os limites de uso delas serem redefinidos. Ative a retomada automática para continuar o agente após a redefinição.",
   "c3f360650bc87130": "Concluir automaticamente",
-  "228fbe1ed8abbc08": "Conclui uma thread quando o pull request dela é mesclado. Pull requests fechados continuam sendo concluídos automaticamente.",
+  "589c68cf70a59523": "Conclui uma thread quando o pull request dela é mesclado. Fechar o pull request sem mesclá-lo também pode concluir a thread se uma das duas opções de conclusão automática estiver ativa no ambiente ou em qualquer um dos seus projetos.",
   "044afcb0ca6a65e0": "Redefinir a conclusão automática no merge para o padrão",
   "b15891e39aabdcdc": "Threads da barra lateral sem atividade por esse tempo são concluídas automaticamente.",
   "f04a742044ab187f": "Redefinir a conclusão automática para o padrão",

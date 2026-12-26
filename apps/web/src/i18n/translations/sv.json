@@ -10079,7 +10079,7 @@
   "537b13fd9a0e132a": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
   "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
   "c3f360650bc87130": "Markera som klar automatiskt",
-  "228fbe1ed8abbc08": "Markera en tråd som klar när dess pull request mergas. Stängda pull requests markeras fortfarande som klara automatiskt.",
+  "589c68cf70a59523": "Markera en tråd som klar när dess pull request mergas. Om något av de två alternativen för automatisk klarmarkering är på för miljön eller något av dess projekt kan tråden också markeras som klar när en pull request stängs utan att mergas.",
   "044afcb0ca6a65e0": "Återställ markera som klar automatiskt vid merge till standard",
   "b15891e39aabdcdc": "Trådar i sidofältet utan aktivitet så här länge markeras automatiskt som klara.",
   "f04a742044ab187f": "Återställ markera som klar automatiskt till standard",
