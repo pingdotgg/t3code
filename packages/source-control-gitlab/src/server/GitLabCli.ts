@@ -466,24 +466,56 @@ function parseRepositoryPath(repository: string): {
   return { namespacePath, projectPath };
 }
 
-function parseRepositoryLookup(repository: string): {
+interface RepositoryLookup {
   readonly host: string | null;
   readonly projectPath: string;
-} {
+}
+
+function cleanProjectPath(path: string): string {
+  return path
+    .replace(/\/-(?:\/.*)?$/, "")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\.git$/, "");
+}
+
+/**
+ * The project a lookup names, and for scheme-less `host/namespace/project` also the reading with
+ * the first segment as a host. A group can share a host's name, so that reading is only a fallback.
+ */
+function parseRepositoryLookup(
+  repository: string,
+  defaultGitLabHost: string,
+): RepositoryLookup & { readonly onHost: RepositoryLookup | null } {
   const trimmed = repository.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return { host: null, projectPath: repository };
-  try {
-    const url = new URL(trimmed);
-    const projectPath = decodeURIComponent(url.pathname)
-      .replace(/\/-(?:\/.*)?$/, "")
-      .replace(/^\/+|\/+$/g, "")
-      .replace(/\.git$/, "");
-    return projectPath.length === 0
-      ? { host: null, projectPath: repository }
-      : { host: url.host, projectPath };
-  } catch {
-    return { host: null, projectPath: repository };
+  const asTyped = { host: null, projectPath: repository, onHost: null };
+  if (/^(?:https?|ssh):\/\//i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      const projectPath = cleanProjectPath(decodeURIComponent(url.pathname));
+      // An ssh:// port is the SSH server's, not the API's.
+      const host = url.protocol === "ssh:" ? url.hostname : url.host;
+      return projectPath.length === 0 ? asTyped : { host, projectPath, onHost: null };
+    } catch {
+      return asTyped;
+    }
   }
+  const scp = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/.exec(trimmed);
+  if (scp) {
+    const projectPath = cleanProjectPath(scp[2]!);
+    return projectPath.length === 0
+      ? asTyped
+      : { host: scp[1]!.toLowerCase(), projectPath, onHost: null };
+  }
+  const projectPath = cleanProjectPath(trimmed);
+  if (projectPath.length === 0) return asTyped;
+  const [first = "", ...rest] = projectPath.split("/");
+  const host = first.toLowerCase();
+  const looksLikeHost = host.includes(".") || host === defaultGitLabHost;
+  return {
+    host: null,
+    projectPath,
+    onHost: rest.length > 1 && looksLikeHost ? { host, projectPath: rest.join("/") } : null,
+  };
 }
 
 // glab prints GitLab's sentence for an endpoint's own limit, such as search, without the status.
@@ -768,23 +800,29 @@ export const make = Effect.gen(function* () {
       );
     }),
     getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
-      const { host, projectPath } = parseRepositoryLookup(input.repository);
-      return execute({
-        cwd: input.cwd,
-        ...(host === null ? {} : { callerNamedHost: host }),
-        args: [
-          "api",
-          ...(host === null ? [] : ["--hostname", host]),
-          `projects/${encodeURIComponent(projectPath)}`,
-        ],
-      }).pipe(
+      const lookup = parseRepositoryLookup(input.repository, defaultGitLabHost);
+      const getProject = ({ host, projectPath }: RepositoryLookup) =>
+        execute({
+          cwd: input.cwd,
+          ...(host === null ? {} : { callerNamedHost: host }),
+          args: [
+            "api",
+            ...(host === null ? [] : ["--hostname", host]),
+            `projects/${encodeURIComponent(projectPath)}`,
+          ],
+        });
+      const isNotFound = (error: GitLabCliError) =>
+        error._tag === "GitLabCliCommandError" &&
+        isVcsProcessExitError(error.cause) &&
+        error.cause.failureKind === "not-found";
+      const { onHost } = lookup;
+      const project =
+        onHost === null
+          ? getProject(lookup)
+          : getProject(lookup).pipe(Effect.catchIf(isNotFound, () => getProject(onHost)));
+      return project.pipe(
         Effect.mapError((error) => {
-          if (
-            error._tag !== "GitLabCliCommandError" ||
-            !isVcsProcessExitError(error.cause) ||
-            error.cause.failureKind !== "not-found"
-          )
-            return error;
+          if (error._tag !== "GitLabCliCommandError" || !isNotFound(error)) return error;
           return new GitLabCliCommandError({
             ...error,
             cause: error.cause,

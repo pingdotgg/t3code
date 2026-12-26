@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { VcsProcessExitError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -290,6 +291,19 @@ layer("GitLabCli.layer", (it) => {
       // The environment token is the default host's login, not this host's.
       env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
     },
+    { repository: "group/project.git", args: ["api", "projects/group%2Fproject"], env: {} },
+    // A group may share a host's name, so the path is looked up as typed first.
+    {
+      repository: "gitlab.com/team/tools",
+      args: ["api", "projects/gitlab.com%2Fteam%2Ftools"],
+      env: {},
+    },
+    { repository: "gitlab.com/tools", args: ["api", "projects/gitlab.com%2Ftools"], env: {} },
+    {
+      repository: "git@gitlab.example.com:group/sub/project.git",
+      args: ["api", "--hostname", "gitlab.example.com", "projects/group%2Fsub%2Fproject"],
+      env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
+    },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
       mockedRun.mockReturnValueOnce(
@@ -312,6 +326,50 @@ layer("GitLabCli.layer", (it) => {
         expect.objectContaining({ command: "glab", args, env }),
       );
     }),
+  );
+
+  it.effect(
+    "looks up host/namespace/project on that host when the path as typed is not found",
+    () =>
+      Effect.gen(function* () {
+        mockedRun.mockImplementation((input) =>
+          input.args.includes("--hostname")
+            ? Effect.succeed(
+                processOutput(
+                  JSON.stringify({
+                    path_with_namespace: "group/project",
+                    web_url: "https://git.example.com/group/project",
+                    http_url_to_repo: "https://git.example.com/group/project.git",
+                    ssh_url_to_repo: "git@git.example.com:group/project.git",
+                  }),
+                ),
+              )
+            : Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  exitCode: 1,
+                  detail: "404 Not Found",
+                  failureKind: "not-found",
+                }),
+              ),
+        );
+
+        const glab = yield* GitLabCli.GitLabCli;
+        yield* glab.getRepositoryCloneUrls({
+          cwd: "/repo",
+          repository: "git.example.com/group/project.git",
+        });
+
+        assert.deepStrictEqual(
+          mockedRun.mock.calls.map(([input]) => input.args),
+          [
+            ["api", "projects/git.example.com%2Fgroup%2Fproject"],
+            ["api", "--hostname", "git.example.com", "projects/group%2Fproject"],
+          ],
+        );
+      }),
   );
 
   it.effect.each([
