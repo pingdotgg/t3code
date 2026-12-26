@@ -88,7 +88,7 @@ import { cn } from "../../lib/cn";
 import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { waitForHandoffClone } from "../../state/projectClones";
-import { threadHandoffEnvironment } from "../../state/threadHandoff";
+import { readWaitingMoveBlocker, threadHandoffEnvironment } from "../../state/threadHandoff";
 import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { projectEnvironment } from "../../state/projects";
@@ -1716,6 +1716,11 @@ export function AddProjectDestinationScreen(props: {
         setError(
           gt`A message is still waiting to send from this device. Send or discard it first.`,
         );
+        return;
+      }
+      const blocker = handoff.waitForPrompt ? readWaitingMoveBlocker(environment, m) : null;
+      if (blocker !== null) {
+        setError(`${gt`Could not move to ${{ machine: environment.label }}`}\n${blocker}`);
         return;
       }
       const result = await startHandoff({

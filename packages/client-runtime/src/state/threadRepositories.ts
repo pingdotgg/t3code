@@ -755,9 +755,6 @@ export function repositorySectionSummary(
 const TRUNCATION_MARKER = /(?:\r?\n){1,2}\[truncated\]\s*$/;
 const QUOTED_PATH = String.raw`"(?:[^"\\]|\\.)*"`;
 const GIT_HEADER_PATHS = new RegExp(`^(${QUOTED_PATH}|a/.*?) (${QUOTED_PATH}|b/.*)$`);
-const BINARY_FILES = new RegExp(
-  `^Binary files (${QUOTED_PATH}|.+?) and (${QUOTED_PATH}|.+) differ$`,
-);
 const HEADER_PATH_LINES = [
   ["--- ", "a/"],
   ["+++ ", "b/"],
@@ -774,7 +771,11 @@ function pathInFolder(token: string, folder: string, side: "a/" | "b/" | ""): st
   return quoteGitPatchPath(`${side}${folder}/${path.slice(side.length)}`);
 }
 
-function gitHeaderPaths(paths: string): readonly [string, string] | null {
+function gitHeaderPaths(
+  paths: string,
+  lines: readonly string[],
+  index: number,
+): readonly [string, string] | null {
   // An unchanged name is repeated, which settles where a name holding " b/" ends.
   const middle = (paths.length - 1) / 2;
   if (
@@ -785,18 +786,32 @@ function gitHeaderPaths(paths: string): readonly [string, string] | null {
   ) {
     return [paths.slice(0, middle), paths.slice(middle + 1)];
   }
+  // A renamed source may itself contain " b/". Its metadata gives the exact boundary.
+  if (paths.startsWith("a/") && paths.includes(" b/")) {
+    for (let i = index + 1; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (line.startsWith("diff --git ") || line.startsWith("@@") || line === "GIT binary patch")
+        break;
+      const from = /^(?:rename|copy) from (.+)$/.exec(line);
+      if (!from) continue;
+      const source = `a/${from[1]}`;
+      if (paths.startsWith(`${source} `)) return [source, paths.slice(source.length + 1)];
+      break;
+    }
+  }
   const match = GIT_HEADER_PATHS.exec(paths);
   return match ? [match[1]!, match[2]!] : null;
 }
 
 function patchInFolder(patch: string, folder: string): string {
   let inHeader = false;
+  let paths: readonly [string, string] | null = null;
   return patch
     .split("\n")
-    .map((line) => {
+    .map((line, index, lines) => {
       if (line.startsWith("diff --git ")) {
         inHeader = true;
-        const paths = gitHeaderPaths(line.slice("diff --git ".length));
+        paths = gitHeaderPaths(line.slice("diff --git ".length), lines, index);
         return paths === null
           ? line
           : `diff --git ${pathInFolder(paths[0], folder, "a/")} ${pathInFolder(paths[1], folder, "b/")}`;
@@ -812,10 +827,15 @@ function patchInFolder(patch: string, folder: string): string {
         const token = line.slice(lead.length, line.length - tab.length);
         return `${lead}${pathInFolder(token, folder, side)}${tab}`;
       }
-      const binary = BINARY_FILES.exec(line);
-      return binary
+      if (!paths || !line.startsWith("Binary files ")) return line;
+      // A filename can contain " and ". Use the paths from this file's diff header.
+      const before =
+        line === `Binary files /dev/null and ${paths[1]} differ` ? "/dev/null" : paths[0];
+      const after =
+        line === `Binary files ${paths[0]} and /dev/null differ` ? "/dev/null" : paths[1];
+      return line === `Binary files ${before} and ${after} differ`
         ? // oxlint-disable-next-line t3code/no-untranslated-copy -- a line of Git patch text, parsed as a diff
-          `Binary files ${pathInFolder(binary[1]!, folder, "a/")} and ${pathInFolder(binary[2]!, folder, "b/")} differ`
+          `Binary files ${pathInFolder(before, folder, "a/")} and ${pathInFolder(after, folder, "b/")} differ`
         : line;
     })
     .join("\n");

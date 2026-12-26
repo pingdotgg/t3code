@@ -172,7 +172,7 @@ interface BranchToolbarProps {
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
-  /** Set for a started thread that may continue on another machine: its machine label opens it. */
+  /** Set for a thread that may continue on another machine: its machine label opens it. */
   onMoveThread?: (() => void) | undefined;
 }
 
@@ -973,6 +973,14 @@ export const BranchToolbar = memo(function BranchToolbar({
       {showGitControls ? (
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector {...runContextProps} />
+          {onMoveThread && showEnvironmentIndicator && !envModeLocked ? (
+            // The machine label above only moves the thread, so its workspace menu stands apart.
+            <RunContextSelector
+              {...runContextProps}
+              showEnvironmentIndicator={false}
+              onMoveThread={undefined}
+            />
+          ) : null}
         </div>
       ) : null}
       {showGitControls || showEnvironmentIndicator ? (

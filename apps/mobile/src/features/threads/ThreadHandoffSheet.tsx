@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "../../components/ui/Button";
 import { useHandoffProject } from "./useHandoffProject";
 import { AppBar } from "../../components/ui/AppBar";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -24,7 +25,7 @@ import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useThreadShell } from "../../state/entities";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
-import { threadHandoffEnvironment } from "../../state/threadHandoff";
+import { threadHandoffEnvironment, writableEnvironmentIdsAtom } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import {
@@ -39,6 +40,8 @@ type HandoffTarget = {
   readonly threadId: ThreadId;
   /** Opened from the thread's own title: the moved thread waits for the next message. */
   readonly waitForPrompt?: true;
+  /** Selected at first while it can take the thread: a retry keeps the machine that failed. */
+  readonly preferredDestinationId?: EnvironmentId;
 };
 
 /**
@@ -46,7 +49,7 @@ type HandoffTarget = {
  * the thread's own notice shows how it goes.
  */
 export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) {
-  const { environmentId, threadId, waitForPrompt } = route.params;
+  const { environmentId, threadId, waitForPrompt, preferredDestinationId } = route.params;
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
@@ -55,7 +58,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
-  const [picked, setPicked] = useState<EnvironmentId>();
+  const [picked, setPicked] = useState(preferredDestinationId);
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A message in the outbox exists only on this device, and a moved thread refuses it.
@@ -97,13 +100,14 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     connected,
     hostLabel,
     waitForPrompt,
+    useAtomValue(writableEnvironmentIdsAtom),
     m,
   );
-  const chosen = options.find((option) => option.environmentId === picked);
+  const chosen = options.find((option) => option.environmentId === picked && option.movable);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     { environmentId, threadId },
-    picked,
+    chosen?.environmentId,
     needsProject,
     starting !== null || blocked,
     chosen?.projectChoices,
@@ -154,37 +158,43 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         options.map((option) => {
           const { movable } = option;
           const disabled = !movable || starting !== null || blocked;
+          const selected = chosen?.environmentId === option.environmentId;
           return (
             <Pressable
               key={option.environmentId}
               accessibilityRole="button"
-              accessibilityState={{ disabled, busy: starting === option.environmentId }}
+              accessibilityState={{ disabled, selected, busy: starting === option.environmentId }}
               disabled={disabled}
               onPress={() => {
                 if (option.projectSelectionRequired) setPicked(option.environmentId);
                 else void choose(option.environmentId);
               }}
-              className="border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
+              className="flex-row items-center gap-3 border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
             >
-              <Text className="text-base font-t3-bold text-foreground">
-                {starting === option.environmentId
-                  ? gt`Moving to ${{ machine: option.label }}…`
-                  : option.label}
-              </Text>
-              <ConnectionSummaryLine {...option.status} />
+              <View className="flex-1">
+                <Text className="text-base font-t3-bold text-foreground">
+                  {starting === option.environmentId
+                    ? gt`Moving to ${{ machine: option.label }}…`
+                    : option.label}
+                </Text>
+                <ConnectionSummaryLine {...option.status} />
+              </View>
+              {selected ? (
+                <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
+              ) : null}
             </Pressable>
           );
         })
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {chosen && (!needsProject || project.clone || project.projectId) ? (
         <Button
           label={project.clone ? gt`Add project and move` : gt`Move`}
           tone="primary"
           disabled={starting !== null || blocked}
           onPress={() => {
             if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
+            else void choose(chosen.environmentId, project.projectId);
           }}
         />
       ) : null}

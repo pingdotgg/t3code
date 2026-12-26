@@ -259,6 +259,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     /** Opened from the thread's own title: the moved thread waits for the next message. */
     readonly waitForPrompt?: true;
+    /** Selected at first while it can take the thread: a retry keeps the machine that failed. */
+    readonly preferredDestinationId?: EnvironmentId;
   };
   ThreadWorkspace: {
     readonly environmentId: EnvironmentId;

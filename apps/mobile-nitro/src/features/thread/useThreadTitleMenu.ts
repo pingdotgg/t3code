@@ -36,15 +36,14 @@ export function useThreadTitleMenu(
       ? [{ id: "run-on-another-machine", title: m(msg("Run on another machine")) }]
       : [];
   const menu = threadTitleActions(thread, now);
-  if (!menu) return undefined;
-  const pin = {
+  const pin = menu && {
     id: menu.pin,
     title:
       menu.pin === "pinThread"
         ? m(msg({ context: "verb, thread action" })`Pin`)
         : m(msg({ context: "verb, thread action" })`Unpin`),
   };
-  const primary = {
+  const primary = menu && {
     id: menu.primary,
     title:
       menu.primary === "unsnoozeThread"
@@ -54,14 +53,17 @@ export function useThreadTitleMenu(
           : m(msg({ context: "verb, thread action" })`Settle`),
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
-  const items = [...(menu.snooze ? [pin, snooze, primary] : [pin, primary]), ...runElsewhere];
+  const items = [pin, menu?.snooze ? snooze : null, primary, ...runElsewhere].filter(
+    (item) => item !== null,
+  );
+  if (items.length === 0) return undefined;
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     onSelect: async (id: string) => {
-      if (id === pin.id) return void Actions[pin.id](thread);
-      if (id === primary.id) return void Actions[primary.id](thread);
+      if (id === pin?.id) return void Actions[pin.id](thread);
+      if (id === primary?.id) return void Actions[primary.id](thread);
       if (id === runElsewhere[0]?.id) return onRunOnAnotherMachine();
-      if (id !== snooze.id || !menu.snooze) return;
+      if (id !== snooze.id || !menu?.snooze) return;
       const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
       const index = await chooseOption(snooze.title, [
         ...choices.map(({ title, subtitle }) => ({

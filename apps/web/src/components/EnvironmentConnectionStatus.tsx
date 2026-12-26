@@ -2,6 +2,7 @@ import { type ConnectionSummary, connectionSummary } from "@t3tools/client-runti
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useMessages } from "gt-react";
 
+import { textDirection } from "~/textDirection";
 import { cn } from "~/lib/utils";
 import { type EnvironmentPresentation, useEnvironment } from "~/state/environments";
 import { useConnectionDiagnosis } from "./settings/ConnectionDiagnosisDetails";
@@ -53,10 +54,13 @@ export function ConnectionSummaryLine({
   return (
     <span
       id={id}
+      aria-live="polite"
       className="flex max-w-64 items-baseline gap-1.5 text-wrap text-muted-foreground text-xs"
     >
       <span className="flex h-lh items-center self-start">{dot}</span>
-      <span className="min-w-0">{text}</span>
+      <span className="min-w-0" dir={textDirection(text)}>
+        {text}
+      </span>
     </span>
   );
 }

@@ -39,7 +39,7 @@ interface BranchToolbarEnvironmentSelectorProps {
   availableEnvironments: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
   onAddToMachine?: (() => void) | undefined;
-  /** Set for a started thread that may continue on another machine: the locked label opens it. */
+  /** Set for a thread that may continue on another machine: the locked label opens it. */
   onMoveThread?: (() => void) | undefined;
 }
 

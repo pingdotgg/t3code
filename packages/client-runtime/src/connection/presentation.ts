@@ -195,19 +195,33 @@ export function connectionSummary(
   };
 }
 
+/** Recheck when project setup finishes: a stale list must not strand a read-only draft. */
+export function waitingMoveBlocker(
+  target: EnvironmentId,
+  connected: readonly EnvironmentId[],
+  writable: readonly EnvironmentId[],
+  resolve: M = mSource,
+): string | null {
+  if (!connected.includes(target)) return resolve(msg("Not connected"));
+  return writable.includes(target) ? null : resolve(msg("Read-only"));
+}
+
 /** A manual switch needs an editable destination. The original move action can use the host's link alone. */
 export function handoffDestinations(
   options: readonly ThreadHandoffOption[],
   connected: readonly EnvironmentId[],
   host: string | null | undefined,
   waitForPrompt: boolean | undefined,
+  writable: readonly EnvironmentId[],
   resolve: M = mSource,
 ) {
   return options.map((option) => {
     const direct = connected.includes(option.environmentId);
-    const needsConnection = waitForPrompt && !direct;
-    const reason = needsConnection ? resolve(msg("Not connected")) : option.reason;
-    const projectSelectionRequired = !needsConnection && option.projectSelectionRequired === true;
+    const blocker = waitForPrompt
+      ? waitingMoveBlocker(option.environmentId, connected, writable, resolve)
+      : null;
+    const reason = blocker ?? option.reason;
+    const projectSelectionRequired = blocker === null && option.projectSelectionRequired === true;
     const movable = reason === null || projectSelectionRequired;
     const status: ConnectionSummary =
       reason !== null

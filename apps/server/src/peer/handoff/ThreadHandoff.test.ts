@@ -433,6 +433,10 @@ const makeLaptop = (
     );
     const here = yield* Layer.build(layerHere);
     return {
+      /** Moves as a restarted server runs them: the same stored threads, nothing in memory. */
+      restarted: Layer.build(layerHere).pipe(
+        Effect.map((again) => Context.get(again, ThreadHandoff.ThreadHandoff)),
+      ),
       links: Context.get(linking, PeerLinks.PeerLinks),
       sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
@@ -1261,6 +1265,70 @@ it.live("a refused retry of a move whose import reply was lost releases the sour
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each([{ restart: false }, { restart: true }])(
+  "a move that waits for a prompt arrives idle with its LFS guidance (after a restart: $restart)",
+  ({ restart }) =>
+    Effect.gen(function* () {
+      const nativeFetch = yield* FetchHttpClient.Fetch;
+      let importsLost = restart;
+      const fetch: typeof nativeFetch = async (input, init) => {
+        if (importsLost && (await new Request(input, init).text()).includes("t3_thread_import")) {
+          throw new TypeError("connection lost");
+        }
+        return nativeFetch(input, init);
+      };
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { root, laptopRepo, boxRepo } = yield* makeRepos;
+          const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+          const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+          const a = yield* makeLaptop(laptopRepo, turns);
+          yield* linkTo(a.links, b, "full-access");
+          yield* seedThread(a, laptopRepo);
+          yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+          yield* fileSystem.writeFileString(
+            path.join(laptopRepo, "asset.bin"),
+            `version https://git-lfs.github.com/spec/v1\noid sha256:${"a".repeat(64)}\nsize 123\n`,
+          );
+          yield* git(laptopRepo, ["add", "asset.bin"]);
+          yield* git(laptopRepo, ["commit", "--quiet", "-m", "Add LFS asset"]);
+          yield* git(laptopRepo, ["push", "--quiet", "--no-verify", "origin", "HEAD"]);
+
+          const start = a.handoff.start({
+            threadId,
+            environmentId: box.environmentId,
+            waitForPrompt: true,
+          });
+          if (restart) {
+            yield* Effect.flip(start);
+            expect(
+              (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff,
+            ).toMatchObject({ state: "departing", waitForPrompt: true, sentBundle: {} });
+            importsLost = false;
+            yield* (yield* a.restarted).settle(threadId);
+          } else {
+            yield* start;
+          }
+
+          const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+          if (moved?.state !== "departed") return yield* Effect.die("not departed");
+          const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+          expect(there.runs).toHaveLength(0);
+          const history = there.messages.map((message) => message.text).join("\n");
+          expect(history).toContain("LAPTOP_QUESTION");
+          expect(history).toContain(
+            restart
+              ? "If the moved checkout contains Git LFS pointers"
+              : "Git LFS files arrived as pointers",
+          );
+          expect(history).toContain("LFS endpoint already trusted on this machine");
+        }),
+      ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+    }).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a move a restart left on an archived thread settles once it is unarchived", () =>

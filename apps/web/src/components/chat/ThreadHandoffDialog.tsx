@@ -1,4 +1,4 @@
-import { handoffDestinations } from "@t3tools/client-runtime/connection";
+import { handoffDestinations, waitingMoveBlocker } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import {
   defaultHandoffTarget,
@@ -12,17 +12,23 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { useThreadShell } from "~/state/entities";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readThreadShell, useThreadShell } from "~/state/entities";
 import {
+  readConnectedEnvironmentIds,
   useConnectedEnvironmentIds,
   useEnvironmentLabel,
   useEnvironmentMachines,
 } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
+import {
+  promptableEnvironmentIdsAtom,
+  threadHandoffDialog,
+  threadHandoffEnvironment,
+} from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { ConnectionSummaryLine, EnvironmentConnectionStatus } from "../EnvironmentConnectionStatus";
@@ -51,22 +57,30 @@ export function ThreadHandoffDialogHost() {
       <ThreadHandoffDialog
         threadRef={request.threadRef}
         waitForPrompt={request.options?.waitForPrompt}
+        preferred={request.options?.preferred}
         onClose={close}
       />
     </DialogWindow>
   );
 }
 
+function StillWorking() {
+  return <T>This thread is still working. Stop it or let it finish, then move it.</T>;
+}
+
 function ThreadHandoffDialog({
   threadRef,
   waitForPrompt,
+  preferred,
   onClose,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly waitForPrompt: true | undefined;
+  readonly preferred: EnvironmentId | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const view = useOwnerWindow();
   const machines = useEnvironmentMachines();
   const hostLabel = useEnvironmentLabel(threadRef.environmentId);
@@ -81,17 +95,23 @@ function ThreadHandoffDialog({
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const connected = useConnectedEnvironmentIds();
+  const promptable = useAtomValue(promptableEnvironmentIdsAtom);
   const options = handoffDestinations(
     targets.data?.options ?? [],
     connected,
     hostLabel,
     waitForPrompt,
-    useMessages(),
+    promptable,
+    m,
   );
   const chosen =
     picked === null
-      ? defaultHandoffTarget(options, null)
+      ? defaultHandoffTarget(options, preferred)
       : options.find((option) => option.environmentId === picked && option.movable);
+  // Once offered, a retried machine stays the pick: losing it must not aim the button elsewhere.
+  if (picked === null && preferred !== undefined && chosen?.environmentId === preferred) {
+    setPicked(preferred);
+  }
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     threadRef,
@@ -104,6 +124,32 @@ function ThreadHandoffDialog({
   // The move outlasts the dialog: the thread's own notice shows how it goes.
   const move = (projectId?: ProjectId) => {
     if (chosen === undefined) return;
+    const fail = (description?: ReactNode) =>
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not move the thread to ${{ machine: chosen.label }}`,
+          ...(description ? { description } : {}),
+        }),
+      );
+    // Cloning the project there first can take minutes, so read both machines again now.
+    const blocker = waitForPrompt
+      ? waitingMoveBlocker(
+          chosen.environmentId,
+          readConnectedEnvironmentIds(),
+          appAtomRegistry.get(promptableEnvironmentIdsAtom),
+          m,
+        )
+      : null;
+    if (blocker !== null) {
+      fail(blocker);
+      return;
+    }
+    const current = readThreadShell(threadRef);
+    if (current !== null && threadMoveWaitsForWork(current)) {
+      fail(<StillWorking />);
+      return;
+    }
     onClose();
     void start({
       environmentId: threadRef.environmentId,
@@ -116,13 +162,7 @@ function ThreadHandoffDialog({
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not move the thread to ${{ machine: chosen.label }}`,
-          ...(error instanceof Error ? { description: error.message } : {}),
-        }),
-      );
+      fail(error instanceof Error ? error.message : undefined);
     });
   };
 
@@ -216,7 +256,7 @@ function ThreadHandoffDialog({
           {project.picker}
           {waitsForWork ? (
             <p role="status" className="mt-3 text-muted-foreground text-sm">
-              <T>This thread is still working. Stop it or let it finish, then move it.</T>
+              <StillWorking />
             </p>
           ) : null}
         </DialogPanel>

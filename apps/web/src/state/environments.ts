@@ -217,3 +217,7 @@ export function useEnvironmentMachine(environmentId: EnvironmentId | null) {
 export function useConnectedEnvironmentIds() {
   return useAtomValue(environmentSummaries.connectedEnvironmentIdsAtom);
 }
+
+export function readConnectedEnvironmentIds() {
+  return appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom);
+}

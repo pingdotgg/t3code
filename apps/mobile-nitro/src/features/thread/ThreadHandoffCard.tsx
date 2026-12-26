@@ -251,6 +251,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
                 navigation.push("ThreadHandoff", {
                   environmentId: thread.environmentId,
                   threadId: thread.id,
+                  preferredDestinationId: handoff.environmentId,
                   ...(handoff.waitForPrompt ? { waitForPrompt: true } : {}),
                 })
               }

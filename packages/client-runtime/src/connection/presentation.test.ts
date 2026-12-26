@@ -119,12 +119,32 @@ describe("connection presentation", () => {
   it("keeps a draft on the source when the destination is only reachable through a peer", () => {
     const environmentId = TARGET.environmentId;
     const target = { environmentId, label: "Studio", projectId: null, reason: null };
-    expect(handoffDestinations([target], [], "Laptop", true)[0]).toMatchObject({
+    expect(handoffDestinations([target], [], "Laptop", true, [environmentId])[0]).toMatchObject({
       movable: false,
       status: { signal: "disconnected" },
     });
     const needsProject = { ...target, projectSelectionRequired: true, reason: "Pick a checkout" };
-    for (const option of handoffDestinations([target, needsProject], [], null, false)) {
+    for (const option of handoffDestinations(
+      [target, needsProject],
+      [environmentId],
+      "Laptop",
+      true,
+      [],
+    )) {
+      expect(option).toMatchObject({
+        movable: false,
+        projectSelectionRequired: false,
+        status: { signal: "attention", text: "Read-only" },
+      });
+    }
+    expect(
+      handoffDestinations([needsProject], [environmentId], "Laptop", true, [environmentId])[0],
+    ).toMatchObject({
+      movable: true,
+      projectSelectionRequired: true,
+      status: { signal: "attention", text: "Pick a checkout" },
+    });
+    for (const option of handoffDestinations([target, needsProject], [], null, false, [])) {
       expect(option).toMatchObject({ movable: true, status: { signal: "attention" } });
     }
     expect(
@@ -133,6 +153,7 @@ describe("connection presentation", () => {
         [environmentId],
         "Laptop",
         true,
+        [environmentId],
       )[0],
     ).toMatchObject({
       movable: false,

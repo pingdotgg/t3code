@@ -141,7 +141,7 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
 
   // Pinning must not select the row, close the popup, or jump rows while the menu stays open.
   expect(onEnvironmentChange).not.toHaveBeenCalled();
-  // The host disconnected while the picker stayed open.
+  // The fixture marks Studio unreachable when pinned, while the picker stays open.
   await expect.element(page.getByRole("option", { name: "Studio" })).toBeDisabled();
   await expect.element(page.getByRole("option", { name: "VPS" })).toBeEnabled();
   expect(optionLabels()).toEqual(["VPS", "This machine", "Studio"]);

@@ -17,9 +17,8 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { threadHandoffEnvironment, writableEnvironmentIdsAtom } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -44,9 +43,8 @@ export function ThreadHandoffSheet() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const focused = useIsFocused();
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
-  const { environmentId, threadId, waitForPrompt } = params;
+  const { environmentId, threadId, waitForPrompt, preferredDestinationId } = params;
   const targets = useAtomValue(
     threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
   );
@@ -56,7 +54,7 @@ export function ThreadHandoffSheet() {
       ? (errorDisplayMessage(Cause.squash(targets.cause), m) ??
         m(msg("Could not load linked machines.")))
       : null;
-  const [picked, setPicked] = useState<EnvironmentId>();
+  const [picked, setPicked] = useState(preferredDestinationId);
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
@@ -88,7 +86,8 @@ export function ThreadHandoffSheet() {
     );
     setStarting(null);
     if (result._tag === "Success") {
-      if (focused) navigation.goBack();
+      // Dismissed meanwhile, a plain goBack would pop the screen underneath instead.
+      if (navigation.isFocused()) navigation.goBack();
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -101,13 +100,14 @@ export function ThreadHandoffSheet() {
     connected,
     hostLabel,
     waitForPrompt,
+    useAtomValue(writableEnvironmentIdsAtom),
     m,
   );
-  const chosen = options.find((option) => option.environmentId === picked);
+  const chosen = options.find((option) => option.environmentId === picked && option.movable);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     { environmentId, threadId },
-    picked,
+    chosen?.environmentId,
     needsProject,
     starting !== null || blocked,
     chosen?.projectChoices,
@@ -162,7 +162,7 @@ export function ThreadHandoffSheet() {
           {options.map((option) => {
             const { movable } = option;
             const disabled = !movable || starting !== null || blocked;
-            const selected = picked === option.environmentId;
+            const selected = chosen?.environmentId === option.environmentId;
             return (
               <Pressable
                 key={option.environmentId}
@@ -198,7 +198,7 @@ export function ThreadHandoffSheet() {
         </GroupedSection>
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {chosen && (!needsProject || project.clone || project.projectId) ? (
         <Button
           label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
           tone="primary"
@@ -206,7 +206,7 @@ export function ThreadHandoffSheet() {
           disabled={starting !== null || blocked}
           onPress={() => {
             if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
+            else void choose(chosen.environmentId, project.projectId);
           }}
         />
       ) : null}
