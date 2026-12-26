@@ -1048,8 +1048,8 @@ const PULL_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
     "Untracked files would be overwritten by the pull. Commit, move, or delete them, then pull again.",
   ],
   [
-    /^error: (?:Pulling is not possible because you have unmerged files|You have not concluded your )/m,
-    "There are unresolved conflicts or an unfinished merge. Finish or abort it, then pull again.",
+    /^(?:error|fatal): (?:Pulling is not possible because you have unmerged files|You have not concluded your )/m,
+    "There are unresolved conflicts or an unfinished merge or cherry-pick. Finish or abort it, then pull again.",
   ],
   [
     /^fatal: Not possible to fast-forward/m,
