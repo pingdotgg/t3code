@@ -60,6 +60,10 @@ export function runlessFoldRunId(promptId: string): RunId {
   return RunId.make(`${RUNLESS_FOLD_PREFIX}${promptId}`);
 }
 
+export function isRunlessFoldRunId(runId: RunId): boolean {
+  return runId.startsWith(RUNLESS_FOLD_PREFIX);
+}
+
 /**
  * The turn the fold rule follows. A provider-native child thread never gets app runs, so its live
  * response stands in for one, and stays the latest turn as completed once its work stops. Returns
@@ -73,7 +77,7 @@ export function latestFoldTurn(
   let latest = latestRun;
   if (latest === null && liveRunlessFoldId !== null) {
     latest = { runId: liveRunlessFoldId, status: "running" };
-  } else if (latest === null && previous?.runId.startsWith(RUNLESS_FOLD_PREFIX)) {
+  } else if (latest === null && previous !== null && isRunlessFoldRunId(previous.runId)) {
     latest = { runId: previous.runId, status: "completed" };
   }
   return latest?.runId === previous?.runId && latest?.status === previous?.status
@@ -113,12 +117,7 @@ export function runFoldsAfterLatestTurnChange(
   }
   if (!latestTurnEnded(previous, latest)) return next;
   if (!reader.followsEnd) {
-    return autoExpandRunFolds(
-      next,
-      previous.runId.startsWith(RUNLESS_FOLD_PREFIX)
-        ? [previous.runId]
-        : reader.endedRunFoldIds(previous.runId),
-    );
+    return autoExpandRunFolds(next, reader.endedRunFoldIds(previous.runId));
   }
   return latest.runId === previous.runId && latest.status === "interrupted"
     ? autoExpandRunFolds(next, [latest.runId])

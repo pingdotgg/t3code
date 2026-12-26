@@ -9,7 +9,7 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
-import { runlessFoldRunId } from "@t3tools/client-runtime/work-log/run-folds";
+import { isRunlessFoldRunId, runlessFoldRunId } from "@t3tools/client-runtime/work-log/run-folds";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
@@ -1058,6 +1058,10 @@ function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null):
   return null;
 }
 
+function steerFoldRunId(runId: RunId, steerEntryId: string): RunId {
+  return RunId.make(`${runId}:steer:${steerEntryId}`);
+}
+
 function timelineEntryIsSteer(entry: TimelineEntry): boolean {
   return (
     entry.kind === "message" &&
@@ -1617,7 +1621,7 @@ function deriveTurnFolds(input: {
           ) ?? steer.createdAt,
       );
       foldsByAnchorEntryId.set(anchorEntry.id, {
-        runId: RunId.make(`${runId}:steer:${steer.id}`),
+        runId: steerFoldRunId(runId, steer.id),
         anchorEntryId: anchorEntry.id,
         createdAt: steer.createdAt,
         hiddenEntryIds: segmentHiddenIds(entries),
@@ -3159,6 +3163,14 @@ export function timelineRunFoldIds(
   runId: RunId,
   m: M,
 ): ReadonlyArray<RunId> {
+  if (isRunlessFoldRunId(runId)) {
+    // Answering a child chat's question steers it, and the rows after the answer fold apart.
+    const prompt = input.timelineEntries.findLastIndex(
+      (entry) => runlessFoldRunId(entry.id) === runId,
+    );
+    const steers = input.timelineEntries.slice(prompt + 1).filter(timelineEntryIsSteer);
+    return [runId, ...steers.map((steer) => steerFoldRunId(runId, steer.id))];
+  }
   const isOwn = (entry: TimelineEntry) => timelineEntryFoldRunId(entry, null) === runId;
   const last = input.timelineEntries.findLastIndex(isOwn);
   if (last < 0) return [];

@@ -580,7 +580,10 @@ it.each([
     INITIAL_RUN_FOLDS,
     live,
     latestFoldTurn(null, null, live),
-    { followsEnd: row.followsEnd, endedRunFoldIds: () => [] },
+    {
+      followsEnd: row.followsEnd,
+      endedRunFoldIds: (id) => runFoldIds(feed, id, null, { toolCallVisibility: "showAll" }),
+    },
   );
   const rows = deriveThreadFeedPresentation(feed, null, expandedRunIds);
 

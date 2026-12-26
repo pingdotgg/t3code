@@ -18,7 +18,7 @@ import {
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
-import { runlessFoldRunId } from "./runFolds.ts";
+import { isRunlessFoldRunId, runlessFoldRunId } from "./runFolds.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
@@ -1547,6 +1547,8 @@ export function runFoldIds(
   latestRun: ThreadFeedLatestRun | null,
   display: Pick<ThreadFeedDisplay, "toolCallVisibility" | "hasSubagents">,
 ): ReadonlyArray<RunId> {
+  // Here a steer with no run starts a runless response of its own, so that key is the only one.
+  if (isRunlessFoldRunId(runId)) return [runId];
   const isOwn = (entry: ThreadFeedEntry) => feedEntryFoldRunId(entry, null) === runId;
   const last = feed.findLastIndex(isOwn);
   if (last < 0) return [];

@@ -552,8 +552,18 @@ describe("MessagesTimeline work rows", () => {
       message("Interim findings", { role: "assistant", runId }, "interim"),
       work("work-step", { runId, label: "Ran check", tone: "tool" }),
       work("work-test", { runId, label: "Ran tests", tone: "tool" }),
+      ...(row.childChat
+        ? [
+            message("Yes, go on", { runId, inputIntent: "steer" }, "answer"),
+            message("After the answer", { role: "assistant", runId }, "answered"),
+            work("work-logs", { runId, label: "Read logs", tone: "tool" }),
+            work("work-grep", { runId, label: "Searched logs", tone: "tool" }),
+          ]
+        : []),
       message("Done", { role: "assistant", runId }, "final"),
     ];
+    const folded = ["Interim findings", ...(row.childChat ? ["After the answer"] : [])];
+    const shown = () => folded.filter((text) => screen.text().includes(text));
     const props = baseProps();
     const ended = (
       <MessagesTimeline
@@ -578,7 +588,7 @@ describe("MessagesTimeline work rows", () => {
     if (row.staysOpen) await click(screen.button(/^Worked for/));
     else await screen.rerender(ended);
     expect(screen.text()).toContain("Done");
-    expect(screen.text()).toContain("Interim findings");
+    expect(shown()).toEqual(folded);
 
     await screen.rerender(
       <MessagesTimeline
@@ -589,7 +599,7 @@ describe("MessagesTimeline work rows", () => {
     );
 
     expect(screen.text()).toContain("Follow-up");
-    expect(screen.text().includes("Interim findings")).toBe(row.staysOpen);
+    expect(shown()).toEqual(row.staysOpen ? folded : []);
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
