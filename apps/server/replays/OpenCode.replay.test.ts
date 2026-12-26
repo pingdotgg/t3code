@@ -327,6 +327,17 @@ describe("OpenCode replay fixtures", () => {
               ],
               cursor: {},
             }),
+            out("session.get", { sessionID: BACKGROUND_PARENT }),
+            reply("session.get", {
+              data: {
+                id: BACKGROUND_PARENT,
+                projectID: "global",
+                cost: 0,
+                tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+                time: { created: 1, updated: 1 },
+                location: { directory: "<work>" },
+              },
+            }),
             out("session.prompt", { sessionID: BACKGROUND_PARENT, id: "<any>", text: "<any>" }),
             reply("session.prompt", {
               data: {
