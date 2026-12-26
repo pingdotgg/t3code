@@ -2358,6 +2358,34 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("a capture of many new files stores a complete checkpoint", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+    );
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-many-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* Effect.forEach(Array.from({ length: 100 }).keys(), (index) =>
+      fileSystem.writeFileString(path.join(cwd, `new-${index}.txt`), `new file ${index}\n`),
+    );
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+    // Linux publishes them as one pack, so the commit, its trees and each blob must all be in it.
+    yield* git(["fsck", "--connectivity-only", "--no-dangling", checkpointRef]);
+    const packs = yield* fileSystem.readDirectory(path.join(cwd, ".git/objects/pack"));
+    assert.lengthOf(
+      packs.filter((name) => name.endsWith(".pack")),
+      1,
+    );
+    assert.strictEqual(
+      (yield* git(["show", `${checkpointRef}:new-99.txt`])).stdout,
+      "new file 99\n",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("copies a checkpoint under another name without making a commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
