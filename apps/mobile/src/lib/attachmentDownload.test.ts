@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
+  beginBackground: vi.fn(),
+  endBackground: vi.fn(),
 }));
 
 vi.mock("expo-file-system", () => {
@@ -61,7 +63,12 @@ vi.mock("expo-file-system", () => {
   return { Directory, File, Paths: { cache: "file:///cache" } };
 });
 
-vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+vi.mock("expo", () => ({
+  requireNativeModule: (name: string) =>
+    name === "T3BackgroundDownloads"
+      ? { begin: mocks.beginBackground, end: mocks.endBackground }
+      : { openFile: mocks.open },
+}));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 vi.mock("expo-sharing", () => ({
@@ -96,6 +103,8 @@ beforeEach(() => {
   mocks.shareFromSource.mockReset();
   mocks.available.mockReset();
   mocks.uuid.mockReset();
+  mocks.beginBackground.mockReset().mockResolvedValue(7);
+  mocks.endBackground.mockReset().mockResolvedValue(undefined);
   mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => file);
   mocks.copy.mockResolvedValue(undefined);
   mocks.share.mockResolvedValue(undefined);
@@ -160,6 +169,19 @@ describe("attachment preview files", () => {
     file?.dispose();
     file?.dispose();
     expect(mocks.deleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the background download when the file is disposed or the download fails", async () => {
+    const request = { ...input, signal: new AbortController().signal, background: true };
+    const file = await downloadAttachmentForPreview(request);
+    expect(mocks.beginBackground).toHaveBeenCalledBefore(mocks.download);
+    expect(mocks.endBackground).not.toHaveBeenCalled();
+    file?.dispose();
+    expect(mocks.endBackground.mock.calls).toEqual([[7]]);
+
+    mocks.download.mockRejectedValueOnce(new Error("offline"));
+    await expect(downloadAttachmentForPreview(request)).rejects.toThrow("Could not download");
+    expect(mocks.endBackground).toHaveBeenCalledTimes(2);
   });
 
   it("copies a local original before sharing without downloading or deleting the source", async () => {
