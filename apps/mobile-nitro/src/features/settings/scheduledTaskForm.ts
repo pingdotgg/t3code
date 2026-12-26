@@ -9,6 +9,7 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { parseHHMM, parseTimeInput, timeParseOptions } from "@t3tools/client-runtime/time-field";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import {
   isWebhookDedupeTemplate,
@@ -200,6 +201,16 @@ export function formatTime(value: string): string {
     minute: "2-digit",
     timeZone: "UTC",
   });
+}
+
+/** The time field's text: the clock the task list shows, or what was typed when it is not a time. */
+export function timeEntryText(timeOfDay: string): string {
+  return parseHHMM(timeOfDay) ? formatTime(timeOfDay) : timeOfDay;
+}
+
+/** Typed time as the stored `HH:MM`. Other text is kept, and scheduleFromDraft rejects it. */
+export function timeFromEntry(text: string): string {
+  return parseTimeInput(text, timeParseOptions(formatTime)) ?? text.trim();
 }
 
 export function formatRunAtDate(value: Date): string {

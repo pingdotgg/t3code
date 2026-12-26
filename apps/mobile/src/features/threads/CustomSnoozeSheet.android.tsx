@@ -21,11 +21,10 @@ import {
   verticalScroll,
 } from "@expo/ui/jetpack-compose/modifiers";
 import {
-  localSnoozeDate,
-  localSnoozeTime,
   resolveCustomSnooze,
   type CustomSnoozeInput,
 } from "@t3tools/client-runtime/state/thread-settled";
+import { formatLocalDate, formatLocalTime } from "@t3tools/client-runtime/time-field";
 import { requireNativeModule } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
@@ -89,7 +88,7 @@ export function CustomSnoozeSheet(props: Props) {
   const submit = () => {
     const input: CustomSnoozeInput =
       mode === "date"
-        ? { mode, date: localSnoozeDate(date), time: localSnoozeTime(date) }
+        ? { mode, date: formatLocalDate(date), time: formatLocalTime(date) }
         : { mode, amount: String(amount), unit };
     const snoozedUntil = resolveCustomSnooze(input, new Date());
     if (!snoozedUntil) {
