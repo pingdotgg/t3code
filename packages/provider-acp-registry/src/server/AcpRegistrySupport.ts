@@ -343,18 +343,24 @@ function withPreferredPath(
   };
 }
 
-// npm bin directories handed to a terminal PATH in this process; that version is kept until the next start.
-const terminalNpmBinDirectories = new Set<string>();
+// Open terminals per npm install root on their PATH. Pruning keeps every listed version until the next
+// start, even at zero; repairs only wait for open terminals.
+const openTerminalsByNpmRoot = new Map<string, number>();
 // Keeps a terminal from looking up a command between a repair's last use check and the end of its swap.
 const npmSwapTurn = Semaphore.makeUnsafe(1);
 
+/** The scope is the terminal's lifetime: its npm installs are not repaired until it closes. */
 export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManagedBinaryDirectories")(
   function* (input: {
     readonly cacheDir: string;
     readonly toolsDir: string;
     readonly platform: NodeJS.Platform;
     readonly architecture: NodeJS.Architecture;
-  }): Effect.fn.Return<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
+  }): Effect.fn.Return<
+    ReadonlyArray<string>,
+    never,
+    FileSystem.FileSystem | Path.Path | Scope.Scope
+  > {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const libc = input.platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
@@ -368,6 +374,16 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
         Effect.orElseSucceed(() => []),
       );
     const directories: Array<string> = [];
+    const holdNpmInstall = (root: string) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          openTerminalsByNpmRoot.set(root, (openTerminalsByNpmRoot.get(root) ?? 0) + 1);
+        }),
+        () =>
+          Effect.sync(() => {
+            openTerminalsByNpmRoot.set(root, (openTerminalsByNpmRoot.get(root) ?? 1) - 1);
+          }),
+      );
 
     for (const receiptFile of (yield* fileSystem
       .readDirectory(packageReceiptsDirectory)
@@ -392,11 +408,13 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
         (yield* fileSystem.exists(receipt.value.executablePath).pipe(
           Effect.orElseSucceed(() => false),
           Effect.tap((exists) =>
-            Effect.sync(() => {
-              if (exists && receipt.value.distribution === "npx") {
-                terminalNpmBinDirectories.add(receipt.value.binDirectory);
-              }
-            }),
+            exists && receipt.value.distribution === "npx"
+              ? holdNpmInstall(
+                  input.platform === "win32"
+                    ? receipt.value.binDirectory
+                    : path.dirname(receipt.value.binDirectory),
+                )
+              : Effect.void,
           ),
           npmSwapTurn.withPermits(1),
         ))
@@ -1572,11 +1590,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     );
   };
 
-  const npmInstallInUse = (root: string) =>
-    npmLeases.has(root) ||
-    terminalNpmBinDirectories.has(root) ||
-    terminalNpmBinDirectories.has(path.join(root, "bin"));
-
   const readNpmReceiptVersions = Effect.gen(function* () {
     const versions = new Map<string, Set<string>>();
     for (const receiptFile of yield* fileSystem.readDirectory(packageReceiptsDirectory)) {
@@ -1608,7 +1621,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     for (const version of versions) {
       const versionRoot = path.join(agentRoot, version);
       const npmRoot = path.join(versionRoot, "npm");
-      if (keptVersions.has(version) || npmInstallInUse(npmRoot)) {
+      if (
+        keptVersions.has(version) ||
+        npmLeases.has(npmRoot) ||
+        openTerminalsByNpmRoot.has(npmRoot)
+      ) {
         continue;
       }
       yield* fileSystem.remove(npmRoot, { recursive: true, force: true }).pipe(
@@ -1677,7 +1694,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       const packageRoot = packageInstallRoot(agent, "npx");
       if ((npmRepairCounts.get(packageRoot) ?? 0) !== previousRepairs) return;
       const requireUnused = Effect.gen(function* () {
-        if ((yield* isToolsDirShared) || npmInstallInUse(packageRoot)) {
+        if (
+          (yield* isToolsDirShared) ||
+          npmLeases.has(packageRoot) ||
+          (openTerminalsByNpmRoot.get(packageRoot) ?? 0) > 0
+        ) {
           return yield* new AcpRegistryError({
             reason: "install_failed",
             detail: `Did not reinstall ACP Registry agent ${agent.id} because a session, terminal or another T3 Code server may be using it.`,
