@@ -654,7 +654,7 @@ describe("Antigravity tool results", () => {
     pathOnly = normalizeAntigravityToolCall(mergeToolCallState(pathOnly, completed));
     expect(pathOnly.data.content).toEqual([{ type: "diff", patch: { format: "omitted" } }]);
     expect(acpToolCallDiffPatch(pathOnly.data.content)).toBeUndefined();
-    // A captured patch that a later update's shared text budget cut or dropped is omitted.
+    // Do not display a patch that already arrived truncated or incomplete.
     for (const patch of [{ text: "[Earlier output truncated]\n\n@@ -80,1 +80,1 @@" }, {}]) {
       const kept = normalizeAntigravityToolCall({
         toolCallId: "edit-cut",
@@ -696,6 +696,245 @@ describe("Antigravity tool results", () => {
       );
       expect(toolCall.data.content).toMatchObject([{ patch: { format: "omitted" } }]);
       expect(acpToolCallDiffPatch(toolCall.data.content)).toBeUndefined();
+    }
+    // Older runtimes send the edit's snippets as the diff. Over 8 KB they are cut, and a patch
+    // made from them would number the hunk from the snippet's first line instead of the file's.
+    const rows = (changed: string) =>
+      Array.from({ length: 150 }, (_, i) =>
+        (i === 75 ? changed : `row ${i + 1} `).padEnd(82, "x"),
+      ).join("\n");
+    const snippets = {
+      TargetContent: rows("old "),
+      ReplacementContent: rows("new "),
+      TargetFile: path,
+      StartLine: 201,
+      EndLine: 350,
+    };
+    // Some runtimes send the arguments only on the first frame, then replace them with the path.
+    const announced = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "edit-1",
+          kind: "edit",
+          title: "File app.ts",
+          status: "pending",
+          rawInput: snippets,
+        },
+      }).toolCall,
+    );
+    const started = normalizeAntigravityToolCall(mergeToolCallState(announced, running));
+    const completion = parseToolUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "edit-1",
+        status: "completed",
+        content: [
+          {
+            type: "diff",
+            path,
+            oldText: snippets.TargetContent,
+            newText: snippets.ReplacementContent,
+          },
+        ],
+      },
+    }).toolCall;
+    for (const previous of [announced, started]) {
+      const merged = normalizeAntigravityToolCall(mergeToolCallState(previous, completion));
+      expect(acpToolCallDiffPatch(merged.data.content)).toBeUndefined();
+    }
+  });
+
+  it("shows diffs for agy 1.5+ edit_file while running and over 8 KB on completion", () => {
+    const path = "/workspace/big.ts";
+    const fileOf = (lines: number, anchor: string) =>
+      Array.from({ length: lines }, (_, i) =>
+        i === 200 ? anchor : `const line${i + 1} = ${i + 1}; // padding padding`,
+      ).join("\n") + "\n";
+
+    const target = "const target = 10;";
+    const replacement = "const target = 100;";
+    const rawInput = { Path: path, Target: target, Replacement: replacement };
+    const before = fileOf(400, target);
+    const after = fileOf(400, replacement);
+
+    const frame = (status: "in_progress" | "pending") =>
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "edit-large-run",
+          kind: "edit",
+          status,
+          title: "File big.ts",
+          locations: [{ path }],
+          rawInput,
+        },
+      }).toolCall;
+    // The edit's line comes from the file before the write, and stays once the write lands.
+    const reads: string[] = [];
+    let disk = before;
+    let running: ReturnType<typeof normalizeAntigravityToolCall> | undefined;
+    for (const status of ["in_progress", "pending", "in_progress"] as const) {
+      running = normalizeAntigravityToolCall(
+        mergeToolCallState(running, frame(status)),
+        (file) => (reads.push(file), disk),
+      );
+      expect(acpToolCallDiffPatch(running.data.content)).toBe(
+        `--- ${path}\n+++ ${path}\n@@ -201,1 +201,1 @@\n-${target}\n+${replacement}\n`,
+      );
+      if (status === "pending") disk = after;
+    }
+    expect(reads).toEqual([path]);
+    // Without a certain place, the preview keeps the texts and claims no line.
+    for (const file of [after, after + target, before + target, undefined]) {
+      const unplaced = normalizeAntigravityToolCall(frame("in_progress"), () => file);
+      expect(acpToolCallDiffPatch(unplaced.data.content)).toBeUndefined();
+      expect(unplaced.data.content).toMatchObject([
+        { oldText: target, newText: replacement, patch: { format: "snippet" } },
+      ]);
+    }
+
+    // Completed with whole-file oldText/newText over 8 KB: patch is built before bounding.
+    const completed = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        running,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "edit-large-run",
+            kind: "edit",
+            status: "completed",
+            locations: [{ path }],
+            rawInput,
+            rawOutput: {},
+            content: [{ type: "diff", path, oldText: before, newText: after }],
+          },
+        }).toolCall,
+      ),
+    );
+    const patch = acpToolCallDiffPatch(completed.data.content);
+    expect(patch).toContain("@@ -198,7 +198,7 @@\n");
+    expect(patch).toContain("\n-const target = 10;\n+const target = 100;\n");
+
+    const failed = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        running,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "edit-large-run",
+            kind: "edit",
+            status: "failed",
+            rawOutput: "Target not found",
+          },
+        }).toolCall,
+      ),
+    );
+    expect(failed.data.content).toEqual([]);
+    expect(failed.data.rawOutput).toBe("Target not found");
+  });
+
+  function completedEditPatch(
+    content: Array<{ type: "diff"; path: string; oldText?: string; newText: string }>,
+  ) {
+    const created = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "completed-edits",
+          kind: "edit",
+          status: "completed",
+          content,
+        },
+      }).toolCall,
+    );
+    return acpToolCallDiffPatch(created.data.content);
+  }
+
+  it("keeps successive diffs for the same path in order in one update", () => {
+    const path = "/workspace/repeated.ts";
+    const prefix = "a\n".repeat(4500);
+    const patch = completedEditPatch([
+      { type: "diff", path, oldText: prefix + "one\n", newText: prefix + "two\n" },
+      { type: "diff", path, oldText: prefix + "two\n", newText: prefix + "three\n" },
+    ]);
+    expect(patch).toMatch(/-one\n\+two\n[\s\S]*-two\n\+three\n/);
+  });
+
+  it("keeps Git section boundaries and counts headers when a large edit accompanies a creation", () => {
+    const prefix = "a\n".repeat(4500);
+    const edit = {
+      type: "diff" as const,
+      path: "/old.ts",
+      oldText: prefix + "one\n",
+      newText: prefix + "two\n",
+    };
+    const create = { type: "diff" as const, path: "/new.ts", newText: "new\n" };
+    expect(completedEditPatch([edit])).toMatch(/^--- /);
+    for (const entries of [
+      [edit, create],
+      [create, edit],
+    ]) {
+      const patch = completedEditPatch(entries);
+      expect(patch?.match(/^diff --git .+$/gm)).toEqual(
+        entries.map(({ path }) => `diff --git "a/${path}" "b/${path}"`),
+      );
+      expect(patch).toContain("-one\n+two\n");
+    }
+    const combined = (n: number) =>
+      completedEditPatch([edit, { ...create, newText: "x".repeat(n) + "\n" }]);
+    const exact = 9000 + 32 * 1024 - Buffer.byteLength(combined(9000) ?? "");
+    expect(combined(exact)?.length).toBe(32 * 1024);
+    expect(combined(exact + 1)).toBeUndefined();
+  });
+
+  it("preserves a near-limit patch across large outputs before and after completion", () => {
+    const path = "/workspace/big.ts";
+    const newText = "z".repeat(32_000) + "\n";
+    const toolCallId = "write-with-output";
+    const output = { a: "a".repeat(8000), b: "b".repeat(8000) };
+    const completion = parseToolUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        content: [{ type: "diff", path, newText }],
+      },
+    }).toolCall;
+    const expected = completedEditPatch([{ type: "diff", path, newText }]);
+    expect(expected?.length).toBeGreaterThan(32_000);
+    expect(expected).toContain("new file mode 100644\n--- /dev/null\n");
+    for (const rawOutput of [{}, output]) {
+      const initial = normalizeAntigravityToolCall(
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId,
+            title: "File big.ts",
+            kind: "edit",
+            status: "in_progress",
+            rawInput: { Path: path, Content: newText },
+            rawOutput,
+          },
+        }).toolCall,
+      );
+      const done = normalizeAntigravityToolCall(mergeToolCallState(initial, completion));
+      expect(acpToolCallDiffPatch(done.data.content)).toBe(expected);
+      const followUp = parseToolUpdate({
+        sessionId: "session-1",
+        update: { sessionUpdate: "tool_call_update", toolCallId, rawOutput: output },
+      }).toolCall;
+      const retained = normalizeAntigravityToolCall(mergeToolCallState(done, followUp));
+      expect(acpToolCallDiffPatch(retained.data.content)).toBe(expected);
+      expect(retained.data.rawOutput).toEqual(output);
     }
   });
 

@@ -11,6 +11,11 @@ const PRE_EDIT_FILE_LIMIT = 1024 * 1024;
 // ACP formatter's edit-distance limit, plus a size limit that skips diffing entirely.
 const EDIT_DIFF_BUDGET = 1_000;
 const EDIT_TEXT_BUDGET = 256 * 1024;
+// Search time grows with the square of this, and every thread on the server waits for it.
+// More scattered edits than this rarely fit the patch limit anyway.
+const WHOLE_FILE_EDIT_BUDGET = 200;
+// Include unified diff headers and line prefixes in the 32 KiB detail budget.
+export const TOOL_PATCH_LIMIT_BYTES = 32 * 1024;
 
 /** The edit is too large to preview cheaply; the turn's checkpoint diff still shows it. */
 export const ANTIGRAVITY_EDIT_DIFF_OMITTED = Symbol("AntigravityEditDiffOmitted");
@@ -60,6 +65,10 @@ const pascalKeys = (value: unknown): unknown => {
   }
   return result;
 };
+
+export function isAntigravityLegacySnippetEdit(rawInput: unknown): boolean {
+  return Option.isSome(decodeEditInput(pascalKeys(rawInput)));
+}
 
 /** Reads a small file for snippet matching; edits to large or unreadable files stay unlocated. */
 export function readAntigravityPreEditFile(path: string): string | undefined {
@@ -117,6 +126,101 @@ function snippetHunks(
   })?.hunks;
 }
 
+/**
+ * The span that differs, widened to whole lines plus `context` lines on each side, so diffing
+ * a small change does not depend on the size of the file around it.
+ */
+function changedWindow(oldText: string, newText: string, context: number) {
+  const shorter = Math.min(oldText.length, newText.length);
+  let start = 0;
+  while (start < shorter && oldText.charCodeAt(start) === newText.charCodeAt(start)) start++;
+  let tail = 0;
+  while (
+    tail < shorter - start &&
+    oldText.charCodeAt(oldText.length - 1 - tail) === newText.charCodeAt(newText.length - 1 - tail)
+  )
+    tail++;
+  // Both sides share these characters, so one side's line breaks place the window in both.
+  for (let line = 0; line <= context && start > 0; line++)
+    start = oldText.lastIndexOf("\n", start - (line === 0 ? 1 : 2)) + 1;
+  let end = oldText.length - tail;
+  for (let line = 0; line <= context && end < oldText.length; line++) {
+    const next = oldText.indexOf("\n", end);
+    end = next === -1 ? oldText.length : next + 1;
+  }
+  let line = 0;
+  for (let at = oldText.indexOf("\n"); at !== -1 && at < start; at = oldText.indexOf("\n", at + 1))
+    line++;
+  return {
+    line,
+    before: oldText.slice(start, end),
+    after: newText.slice(start, newText.length - (oldText.length - end)),
+  };
+}
+
+/**
+ * Builds a unified patch from uncut whole-file texts before payload bounding cuts them to their
+ * tails. Null or undefined `oldText` represents a newly created file.
+ */
+export function antigravityWholeFilePatch(
+  path: string,
+  oldText: string | null | undefined,
+  newText: string,
+  { gitHeaders = false, context = 3 } = {},
+): string | undefined {
+  if ((oldText?.length ?? 0) > PRE_EDIT_FILE_LIMIT || newText.length > PRE_EDIT_FILE_LIMIT)
+    return undefined;
+  const isNewFile = oldText == null;
+  const { line, before, after } = changedWindow(oldText ?? "", newText, context);
+  const diff = (from: string, to: string, maxEditLength: number) =>
+    structuredPatch(isNewFile ? "/dev/null" : path, path, from, to, undefined, undefined, {
+      context,
+      maxEditLength,
+    });
+  let patch = diff(before, after, before && after ? WHOLE_FILE_EDIT_BUDGET : Infinity);
+  if (patch === undefined) {
+    if (before.length + after.length > TOOL_PATCH_LIMIT_BYTES) return undefined;
+    // Too many edits to align on the server's event loop: replace the window as one block.
+    const removed = diff(before, "", Infinity);
+    const from = removed?.hunks[0];
+    const to = diff("", after, Infinity)?.hunks[0];
+    if (removed === undefined || from === undefined || to === undefined) return undefined;
+    const lines = [...from.lines, ...to.lines];
+    patch = { ...removed, hunks: [{ ...from, newStart: 1, newLines: to.newLines, lines }] };
+  }
+  if (patch.hunks.length === 0) return undefined;
+  for (const hunk of patch.hunks) {
+    hunk.oldStart += line;
+    hunk.newStart += line;
+  }
+  const text = formatPatch(patch, FILE_HEADERS_ONLY);
+  if (!isNewFile && !gitHeaders) return text;
+  const header = `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\n`;
+  return header + (isNewFile ? "new file mode 100644\n" : "") + text;
+}
+
+/**
+ * Places an announced edit at its only match in the file. A running edit may already be on disk,
+ * where a match can be another line, so it is placed only while the replacement is absent.
+ */
+export function antigravityAnnouncedPatch(input: {
+  readonly path: string;
+  readonly target: string;
+  readonly replacement: string;
+  readonly running: boolean;
+  readonly readFile: (path: string) => string | undefined;
+}): string | undefined {
+  const target = input.target.replaceAll("\r\n", "\n");
+  const replacement = input.replacement.replaceAll("\r\n", "\n");
+  if (target === "" || (input.running && replacement === "")) return undefined;
+  const file = input.readFile(input.path)?.replaceAll("\r\n", "\n");
+  const at = file?.indexOf(target) ?? -1;
+  if (file === undefined || at === -1 || file.includes(target, at + 1)) return undefined;
+  if (input.running && file.includes(replacement)) return undefined;
+  const edited = file.slice(0, at) + replacement + file.slice(at + target.length);
+  return antigravityWholeFilePatch(input.path, file, edited, { context: 0 });
+}
+
 const changedLines = (hunks: ReadonlyArray<StructuredPatchHunk>) =>
   hunks.reduce(
     (total, hunk) =>
@@ -133,7 +237,7 @@ export function antigravityEditPatch(input: {
   readonly path: string;
   readonly rawInput: unknown;
   readonly locations?: unknown;
-  /** Pass only while the edit is pending, when the file still holds the old text. */
+  /** Return undefined unless the file can be treated as pre-edit text. */
   readonly readPreEditFile?: ((path: string) => string | undefined) | undefined;
 }): string | typeof ANTIGRAVITY_EDIT_DIFF_OMITTED | undefined {
   const edit = Option.getOrUndefined(decodeEditInput(pascalKeys(input.rawInput)));

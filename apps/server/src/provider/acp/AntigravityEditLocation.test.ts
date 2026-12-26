@@ -1,6 +1,11 @@
+import { applyPatch } from "diff";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ANTIGRAVITY_EDIT_DIFF_OMITTED, antigravityEditPatch } from "./AntigravityEditLocation.ts";
+import {
+  ANTIGRAVITY_EDIT_DIFF_OMITTED,
+  antigravityEditPatch,
+  antigravityWholeFilePatch,
+} from "./AntigravityEditLocation.ts";
 
 const path = "/workspace/app.ts";
 const file = Array.from({ length: 20 }, (_, i) =>
@@ -143,5 +148,21 @@ describe("antigravityEditPatch", () => {
     expect(antigravityEditPatch({ path, rawInput: { ReplacementChunks: [chunk(1)] } })).toMatch(
       /^@@ -1,300 \+1,300 @@/m,
     );
+  });
+});
+
+describe("antigravityWholeFilePatch", () => {
+  it.each([
+    { name: "a few edits", from: 200, to: 202 },
+    { name: "too many edits to align", from: 200, to: 320 },
+    { name: "a rewritten end without a final newline", from: 280, to: 400 },
+  ])("rebuilds the new file from $name", ({ from, to }) => {
+    const fileOf = (value: string) =>
+      Array.from({ length: 400 }, (_, i) =>
+        i >= from && i < to ? `${value} ${i}` : `const line${i} = ${i}; // padding`,
+      ).join("\n");
+    const patch = antigravityWholeFilePatch(path, fileOf("old"), fileOf("new"));
+    expect(patch).toContain(`@@ -${from - 2},`);
+    expect(applyPatch(fileOf("old"), patch ?? "")).toBe(fileOf("new"));
   });
 });
