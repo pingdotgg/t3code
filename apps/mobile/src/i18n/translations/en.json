@@ -7788,5 +7788,6 @@
   "bb1270b2126e33f3": ["On ", ["count"], " environments"],
   "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
-  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
+  "8ebd39a6456ca0d9": "Updating server"
 }
