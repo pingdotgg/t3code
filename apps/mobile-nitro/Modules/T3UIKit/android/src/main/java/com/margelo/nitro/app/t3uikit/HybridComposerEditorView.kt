@@ -409,6 +409,9 @@ internal class ComposerChipSpan(
   private val padH = 6f * density
   private val cornerRadius = 6f * density
 
+  fun looksLike(other: ComposerChipSpan): Boolean =
+    chip == other.chip && maxWidthPx == other.maxWidthPx && chipColor == other.chipColor
+
   private fun configurePaints(base: Paint) {
     labelPaint.textSize = base.textSize * 0.92f
     labelPaint.typeface = chipTypeface
@@ -483,8 +486,6 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onImagePaste: ((List<String>, Boolean) -> Unit)? = null
 
   private var activeChips: Array<ComposerChip> = emptyArray()
-  private var appliedChipsKey: String? = null
-  private var appliedChipsEditable: Editable? = null
   private var downX = 0f
   private var downY = 0f
   private var touchDragged = false
@@ -589,33 +590,33 @@ class ComposerEditText(context: Context) : EditText(context) {
     if (editable.toString() != expectedText) return
     val density = resources.displayMetrics.density
     val maxWidth = (width.takeIf { it > 0 }?.toFloat() ?: (280f * density)) * 0.85f
-    val chipsKey = chips.joinToString("\u0000") {
-      "${it.start}:${it.end}:${it.source}:${it.label}:${it.detail}:${it.color}"
-    } + "\u0000$maxWidth\u0000$textSize\u0000$currentTextColor"
-    // Unchanged chips keep their spans: re-setting them invalidates the layout under
-    // Samsung's selection magnifier, which crashes on the missing layout (#51917).
-    if (chipsKey == appliedChipsKey && appliedChipsEditable === editable) return
+    val defaultColor = currentTextColor
+    val next = chips.filter { chip ->
+      val start = chip.start.toInt()
+      val end = chip.end.toInt()
+      start >= 0 && end > start && end <= editable.length && editable.substring(start, end) == chip.source
+    }.map { ComposerChipSpan(it, density, maxWidth, HybridComposerEditorView.parseColor(it.color) ?: defaultColor) }
     val existing = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+    // Typing beside a chip lands here with the same chips; replacing their spans would lay the
+    // text out again.
+    val alreadyApplied = existing.size == next.size && existing.all { span ->
+      next.any(span::looksLike) &&
+        editable.getSpanStart(span) == span.chip.start.toInt() &&
+        editable.getSpanEnd(span) == span.chip.end.toInt()
+    }
+    if (alreadyApplied) return
     val prevApplying = applying
     applying = true
     for (span in existing) editable.removeSpan(span)
-    val defaultColor = currentTextColor
-    for (chip in chips) {
-      val start = chip.start.toInt()
-      val end = chip.end.toInt()
-      if (start < 0 || end <= start || end > editable.length) continue
-      if (editable.substring(start, end) != chip.source) continue
-      val color = HybridComposerEditorView.parseColor(chip.color) ?: defaultColor
+    for (span in next) {
       editable.setSpan(
-        ComposerChipSpan(chip, density, maxWidth, color),
-        start,
-        end,
+        span,
+        span.chip.start.toInt(),
+        span.chip.end.toInt(),
         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
       )
     }
     applying = prevApplying
-    appliedChipsKey = chipsKey
-    appliedChipsEditable = editable
   }
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
