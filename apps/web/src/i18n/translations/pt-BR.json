@@ -10782,6 +10782,8 @@
   ],
   "c3b322e041dd88da": "Criar um token",
   "ded875ce84c22d60": "Token",
+  "e5e16df928a89be1": ["Nenhum token salvo em ", { "i": 1, "v": "v" }, "; o servidor dele usa ", { "i": 2, "v": "v" }, " ou o login do ", { "i": 3, "v": "v" }, "."],
+  "6386c90172c34ec2": ["Salvo em ", { "i": 1, "v": "v" }, " para ", { "i": 2, "v": "v" }, "."],
   "64f07bc30640ed5c": "As mensagens de commit e os títulos e descrições de pull requests seguem o histórico de cada projeto.",
   "ca81a81ea1106af9": "Prefixos de Conventional Commits, com títulos e descrições de pull requests curtos.",
   "7a065a0adc81854f": "Suas instruções moldam as mensagens de commit e os títulos e descrições de pull requests.",

@@ -10562,6 +10562,8 @@
   ],
   "c3b322e041dd88da": "Skapa en token",
   "ded875ce84c22d60": "Token",
+  "e5e16df928a89be1": ["Ingen token sparad på ", { "i": 1, "v": "v" }, "; dess server använder ", { "i": 2, "v": "v" }, " eller ", { "i": 3, "v": "v" }, "-inloggningen."],
+  "6386c90172c34ec2": ["Sparad på ", { "i": 1, "v": "v" }, " för ", { "i": 2, "v": "v" }, "."],
   "64f07bc30640ed5c": "Commit-meddelanden och titlar och beskrivningar för pull requests följer varje projekts historik.",
   "ca81a81ea1106af9": "Prefix enligt Conventional Commits, med korta titlar och beskrivningar för pull requests.",
   "7a065a0adc81854f": "Dina instruktioner styr commit-meddelanden och titlar och beskrivningar för pull requests.",

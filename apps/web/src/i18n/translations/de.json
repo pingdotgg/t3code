@@ -11068,6 +11068,8 @@
   ],
   "c3b322e041dd88da": "Token erstellen",
   "ded875ce84c22d60": "Token",
+  "e5e16df928a89be1": ["Kein Token auf ", { "i": 1, "v": "v" }, " gespeichert; dessen Server verwendet ", { "i": 2, "v": "v" }, " oder die ", { "i": 3, "v": "v" }, "-Anmeldung."],
+  "6386c90172c34ec2": ["Auf ", { "i": 1, "v": "v" }, " gespeichert für ", { "i": 2, "v": "v" }, "."],
   "64f07bc30640ed5c": "Commit-Nachrichten sowie Titel und Beschreibungen von Pull Requests richten sich nach dem Verlauf des jeweiligen Projekts.",
   "ca81a81ea1106af9": "Conventional-Commit-Präfixe, mit kurzen Titeln und Beschreibungen für Pull Requests.",
   "7a065a0adc81854f": "Deine Anweisungen prägen Commit-Nachrichten sowie Titel und Beschreibungen von Pull Requests.",

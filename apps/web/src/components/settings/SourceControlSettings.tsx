@@ -537,6 +537,7 @@ export function SourceControlSettingsPanel() {
               environmentId={environmentId}
               definition={definition}
               credentials={credentials}
+              environmentLabel={aggregate ? environment?.label : undefined}
               onSaved={handleScan}
             />
             {item.status === "available" ? (
@@ -546,6 +547,7 @@ export function SourceControlSettingsPanel() {
                 definition={definition}
                 credentials={credentials}
                 auth={item.auth}
+                environmentLabel={aggregate ? environment?.label : undefined}
                 onSaved={handleScan}
               />
             ) : null}
@@ -674,7 +676,11 @@ export function SourceControlSettingsPanel() {
         />
       )}
       {environmentId === null ? null : (
-        <IssueTrackerSettings key={environmentId} environmentId={environmentId} />
+        <IssueTrackerSettings
+          key={environmentId}
+          environmentId={environmentId}
+          titleSuffix={environmentSuffix}
+        />
       )}
 
       <SourceControlWritingSettingsSection />

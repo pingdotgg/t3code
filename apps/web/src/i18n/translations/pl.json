@@ -11481,6 +11481,8 @@
   "915b8067988c0cf0": ["Token zapisany tutaj jest używany przed", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "i", " ", { "t": "code", "i": 3, "c": { "i": 4, "v": "v" } }, " ", "login, więc ", { "i": 5, "v": "v" }, " działa bez", " ", { "i": 6, "v": "v" }, ". Nadaj mu ", { "i": 7, "v": "v" }, "."],
   "c3b322e041dd88da": "Utwórz token",
   "ded875ce84c22d60": "Token",
+  "e5e16df928a89be1": ["Brak zapisanego tokenu na ", { "i": 1, "v": "v" }, "; jego serwer używa ", { "i": 2, "v": "v" }, " lub loginu ", { "i": 3, "v": "v" }, "."],
+  "6386c90172c34ec2": ["Zapisane na ", { "i": 1, "v": "v" }, " dla ", { "i": 2, "v": "v" }, "."],
   "64f07bc30640ed5c": "Komunikaty commitów oraz tytuły i opisy pull requestów pasują do historii każdego projektu.",
   "ca81a81ea1106af9": "Prefiksy Conventional Commits, z krótkimi tytułami i opisami pull requestów.",
   "7a065a0adc81854f": "Twoje instrukcje kształtują komunikaty commitów oraz tytuły i opisy pull requestów.",
