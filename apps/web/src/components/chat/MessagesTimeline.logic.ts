@@ -577,7 +577,35 @@ const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;
   readonly historyEndOrdinal?: number | undefined;
+  /** The backing entry when the row has a synthetic id. */
+  readonly historyEntryId?: string;
 };
+
+// Ordinals can repeat across a fork. Keep the identity of the row we actually measured.
+export function timelineRowHistoryTarget(row: MessagesTimelineRow) {
+  switch (row.kind) {
+    case "message":
+    case "assistant-meta":
+      return { entryId: row.message.id, runId: row.message.runId ?? undefined };
+    case "event":
+      return {
+        entryId: row.projectedItem.sourceItemId,
+        runId: row.projectedItem.item.runId ?? undefined,
+      };
+    case "work":
+    case "work-live": {
+      const item = row.groupedEntries.findLast((entry) => entry.projectedItem)?.projectedItem;
+      return item && { entryId: item.sourceItemId, runId: item.item.runId ?? undefined };
+    }
+    case "mcp-app":
+      return { entryId: row.itemId };
+    default:
+      return {
+        entryId: row.historyEntryId ?? row.id,
+        runId: "runId" in row ? (row.runId ?? undefined) : undefined,
+      };
+  }
+}
 
 export function timelineRowHistoryEndOrdinal(row: MessagesTimelineRow): number | undefined {
   switch (row.kind) {
@@ -2442,6 +2470,7 @@ export function deriveMessagesTimelineRows(
         id: `turn-fold:${turnFold.runId}`,
         ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
         createdAt: turnFold.createdAt,
+        historyEntryId: timelineEntry.id,
         historyEndOrdinal: expanded
           ? timelineEntryHistoryOrdinal(timelineEntry)
           : timelineEntryHistoryOrdinal(
@@ -2482,6 +2511,7 @@ export function deriveMessagesTimelineRows(
         deferredWorkItemIds: supersededFold.deferredWorkItemIds,
         id: `attempt-fold:${supersededFold.attemptId}`,
         createdAt: supersededFold.createdAt,
+        historyEntryId: timelineEntry.id,
         historyEndOrdinal: expanded
           ? timelineEntryHistoryOrdinal(timelineEntry)
           : timelineEntryHistoryOrdinal(
@@ -2699,6 +2729,7 @@ export function deriveMessagesTimelineRows(
           nextRows.push({
             kind: "work-toggle",
             id: `work-toggle:${timelineEntry.id}`,
+            historyEntryId: timelineEntry.id,
             historyEndOrdinal: visibleGroupedEntries.at(-1)?.projectedItem?.item.ordinal,
             createdAt: timelineEntry.createdAt,
             runId: timelineEntry.entry.runId ?? null,
@@ -2841,6 +2872,7 @@ export function deriveMessagesTimelineRows(
         nextRows.push({
           kind: "context-compaction",
           id: `compaction:${compactionRunId}`,
+          historyEntryId: timelineEntry.id,
           historyEndOrdinal: timelineEntryHistoryOrdinal(timelineEntry),
           createdAt: timelineEntry.createdAt,
           label: pending

@@ -394,6 +394,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     uninstall: () => ipcRenderer.invoke(IpcChannels.CLI_COMMAND_UNINSTALL_CHANNEL),
     addToPath: () => ipcRenderer.invoke(IpcChannels.CLI_COMMAND_ADD_TO_PATH_CHANNEL),
   },
+  onUpdateInstall: (listener) => {
+    const onInstall = (_event: Electron.IpcRendererEvent, version: unknown) => {
+      if (typeof version !== "string" && version !== null) return;
+      listener(version);
+      if (version !== null) ipcRenderer.send(IpcChannels.UPDATE_VIEW_CHANNEL);
+    };
+    ipcRenderer.on(IpcChannels.UPDATE_VIEW_CHANNEL, onInstall);
+    return () => ipcRenderer.removeListener(IpcChannels.UPDATE_VIEW_CHANNEL, onInstall);
+  },
   onUpdateState: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
       if (typeof state !== "object" || state === null) return;

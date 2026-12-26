@@ -1028,6 +1028,36 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+  // Every install, including the application menu and remote commits, passes here.
+  // Wait for the main window to save before stopping its backend, but never block on a hung page.
+  const captureUpdateView = (version: string | null) =>
+    electronWindow.main.pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: ({ webContents }) =>
+            Effect.callback<void>((resume) => {
+              const channel = IpcChannels.UPDATE_VIEW_CHANNEL;
+              const saved = () => resume(Effect.void);
+              const ipc = webContents.ipc;
+              try {
+                if (version !== null) ipc.once(channel, saved);
+                webContents.send(channel, version);
+                if (version === null) saved();
+              } catch {
+                ipc.removeListener(channel, saved);
+                saved();
+              }
+              return Effect.sync(() => {
+                ipc.removeListener(channel, saved);
+              });
+            }),
+        }),
+      ),
+      Effect.timeoutOption(Duration.millis(500)),
+      Effect.asVoid,
+    );
+
   const resetInstallAction = Effect.all(
     [
       finishUpdateAction("install"),
@@ -1036,6 +1066,7 @@ export const make = Effect.gen(function* () {
       removeUpdateRestartMarker,
       removeUpdateInProgressMarker,
       removeInstallRecord,
+      captureUpdateView(null),
     ],
     { discard: true },
   );
@@ -1049,6 +1080,7 @@ export const make = Effect.gen(function* () {
         : ([false, activeAction] as const),
     );
     if (!ownsRecovery) return;
+    yield* captureUpdateView(null);
 
     yield* Ref.set(desktopState.quitting, false);
     yield* removeUpdateRestartMarker;
@@ -1126,6 +1158,7 @@ export const make = Effect.gen(function* () {
                 reduceDesktopUpdateStateOnDownloadComplete(state, state.downloadedVersion),
               );
             }
+            yield* captureUpdateView(state.downloadedVersion);
             yield* writeInstallRecord(state.downloadedVersion);
           }
           // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
