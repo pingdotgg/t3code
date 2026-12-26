@@ -248,11 +248,8 @@ export type RelayPublishRoutesRequest = typeof RelayPublishRoutesRequest.Type;
 export const RelaySetTunnelRequest = Schema.Struct({
   cloudUserId: TrimmedNonEmptyString,
   enabled: Schema.Boolean,
-  /**
-   * A machine whose tunnel is turned off once this one works, so it does not count toward the
-   * limit now. Until then the account is one tunnel over.
-   */
-  insteadOf: Schema.optional(EnvironmentId),
+  /** Another machine's tunnel to take over. It does not count toward the limit now. */
+  handover: Schema.optional(TrimmedNonEmptyString),
   origin: RelayManagedEndpointOrigin,
   proof: TrimmedNonEmptyString,
 });
@@ -1360,6 +1357,22 @@ const RelayClientGroup = HttpApiGroup.make("client")
         OpenApi.Description,
         "Frees the tunnel for another environment and keeps the link, so devices still sign in over LAN or Tailscale. Returns ok: false for a host that would become unreachable because it does not accept devices without a tunnel.",
       ),
+    HttpApiEndpoint.post(
+      "handOverEnvironmentTunnel",
+      "/v1/client/environment-links/:environmentId/tunnel/handover",
+      {
+        headers: RelayBearerRequestHeaders,
+        params: RelayEnvironmentUnlinkParams,
+        payload: Schema.Struct({ to: EnvironmentId }),
+        success: Schema.Struct({ handover: Schema.NullOr(TrimmedNonEmptyString) }),
+        error: RelayAuthAndInternalErrors,
+      },
+    )
+      .annotate(OpenApi.Summary, "Let another environment take over a managed tunnel")
+      .annotate(
+        OpenApi.Description,
+        "Returns a short-lived token and changes nothing yet. The other environment redeems it once its own tunnel is connected, so the client that asked can be gone by then. Null for a host that would become unreachable because it does not accept devices without a tunnel.",
+      ),
     HttpApiEndpoint.get("listHostRequests", "/v1/client/host-requests", {
       headers: RelayBearerRequestHeaders,
       success: RelayListHostRequestsResponse,
@@ -1520,6 +1533,16 @@ const RelayServerGroup = HttpApiGroup.make("server")
       success: RelaySetTunnelResponse,
       error: [...RelayAuthAndInternalErrors, RelayEnvironmentLinkLimitExceededError],
     }).annotate(OpenApi.Summary, "Turn an environment's managed tunnel on or off"),
+    HttpApiEndpoint.post(
+      "completeTunnelHandover",
+      "/v1/environments/:environmentId/tunnel/handover",
+      {
+        params: Schema.Struct({ environmentId: EnvironmentId }),
+        payload: Schema.Struct({ handover: TrimmedNonEmptyString }),
+        success: RelayOkResponse,
+        error: RelayAuthAndInternalErrors,
+      },
+    ).annotate(OpenApi.Summary, "Turn off the tunnel this connected environment took over"),
     HttpApiEndpoint.put("publishRoutes", "/v1/environments/:environmentId/routes", {
       params: Schema.Struct({ environmentId: EnvironmentId }),
       payload: RelayPublishRoutesRequest,

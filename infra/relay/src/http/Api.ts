@@ -1222,6 +1222,28 @@ export const layerClientApi = HttpApiBuilder.group(
         ),
       )
       .handle(
+        "handOverEnvironmentTunnel",
+        Effect.fn("relay.api.client.handOverEnvironmentTunnel")(function* ({ params, payload }) {
+          yield* appendRelayCredentialResponseHeaders;
+          const { userId } = yield* RelayClientPrincipal;
+          const link = yield* links.getForUser({ userId, environmentId: params.environmentId });
+          if (!link?.directAccess) return { handover: null };
+          const now = yield* DateTime.now;
+          const expiresAt = DateTime.add(now, { minutes: 10 });
+          const handover = yield* relayTokens
+            .issueTunnelHandover({
+              userId,
+              from: params.environmentId,
+              to: payload.to,
+              jti: yield* random.uuidV4(),
+              issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
+              expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
+            })
+            .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
+          return { handover };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
         "createEnvironmentLinkChallenge",
         Effect.fn("relay.api.client.createEnvironmentLinkChallenge")(function* (args) {
           yield* appendRelayCredentialResponseHeaders;
@@ -1540,7 +1562,7 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
     readonly environmentId: string;
     readonly environmentPublicKey: string;
     readonly origin: RelayManagedEndpointOrigin;
-    readonly insteadOf?: string | undefined;
+    readonly handover?: string | undefined;
   }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
@@ -1554,16 +1576,22 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
       return yield* new HttpApiError.Unauthorized({});
     }
     const key = { userId: input.userId, environmentId: input.environmentId };
-    // A machine that needs its tunnel cannot give it up, so it keeps counting.
-    const replaced =
-      input.insteadOf === undefined
-        ? null
-        : yield* links.getForUser({ userId: input.userId, environmentId: input.insteadOf });
+    const relayTokens = yield* RelayTokens.RelayTokens;
+    const handover =
+      input.handover === undefined
+        ? undefined
+        : yield* relayTokens.verifyTunnelHandover({
+            token: input.handover,
+            to: input.environmentId,
+          });
+    if (handover === null || (handover !== undefined && handover.userId !== input.userId)) {
+      return yield* new HttpApiError.Unauthorized({});
+    }
     const provisioned = yield* managedEndpointProvider.provision({
       ...key,
       origin: input.origin,
       reuseReadyTunnel: true,
-      insteadOf: replaced?.directAccess === true ? input.insteadOf : undefined,
+      insteadOf: handover?.from,
     });
     if (!(yield* links.setTunnel({ ...key, endpoint: provisioned.endpoint }))) {
       // Unlinked meanwhile, so nothing would ever use this tunnel.
@@ -1845,7 +1873,7 @@ export const layerServerApi = HttpApiBuilder.group(
                 ...key,
                 environmentPublicKey: principal.environmentPublicKey,
                 origin: payload.origin,
-                insteadOf: payload.insteadOf,
+                handover: payload.handover,
               });
             }
             const links = yield* EnvironmentLinks.EnvironmentLinks;
@@ -1867,6 +1895,37 @@ export const layerServerApi = HttpApiBuilder.group(
           }),
           mapErrorTags({
             ManagedTunnelLimitExceeded: environmentLinkErrorCases.ManagedTunnelLimitExceeded,
+          }),
+          mapRelayCommonApiErrors("not_authorized"),
+        ),
+      )
+      .handle(
+        "completeTunnelHandover",
+        Effect.fn("relay.api.server.completeTunnelHandover")(
+          function* ({ params, payload }) {
+            yield* requireOwnEnvironment(params.environmentId);
+            const principal = yield* RelayEnvironmentPrincipal;
+            const links = yield* EnvironmentLinks.EnvironmentLinks;
+            const relayTokens = yield* RelayTokens.RelayTokens;
+            const handover = yield* relayTokens.verifyTunnelHandover({
+              token: payload.handover,
+              to: params.environmentId,
+            });
+            if (handover === null) return yield* new HttpApiError.Unauthorized({});
+            const { userId, from } = handover;
+            const link = yield* links.getForUser({ userId, environmentId: params.environmentId });
+            // The old tunnel can be the only way back to its machine, so this one must be on.
+            if (
+              link?.environmentPublicKey !== principal.environmentPublicKey ||
+              link.endpoint.providerKind !== "cloudflare_tunnel"
+            ) {
+              return yield* new HttpApiError.Unauthorized({});
+            }
+            return { ok: yield* turnOffEnvironmentTunnelRecord({ userId, environmentId: from }) };
+          },
+          Effect.catchTags({
+            ManagedEndpointDeprovisioningFailed: () =>
+              relayInternalErrorResponse("upstream_unavailable"),
           }),
           mapRelayCommonApiErrors("not_authorized"),
         ),

@@ -1051,8 +1051,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     );
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
-      const insteadOf = EnvironmentId.make("env_other");
-      const error = yield* Effect.flip(link.setTunnel({ enabled: true, insteadOf }));
+      const error = yield* Effect.flip(link.setTunnel({ enabled: true, handover: "handover" }));
       expect(error._tag).toBe("CloudLinkEndpointUnavailableError");
       expect(requests.map(({ body }) => sentJson(body)?.enabled)).toEqual(sent);
       expect(yield* link.linkState()).toMatchObject({
@@ -1063,11 +1062,12 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
-  it.effect("finishes turning a tunnel on after the phone that asked goes away", () => {
+  it.effect("finishes a tunnel swap after the phone that asked goes away", () => {
     const connecting = Deferred.makeUnsafe<void>();
     const connected = Deferred.makeUnsafe<boolean>();
     const wanted = Deferred.makeUnsafe<string>();
-    const { values, run } = makeReleaseHarness(
+    const handedOver = Deferred.makeUnsafe<void>();
+    const { values, requests, run } = makeReleaseHarness(
       [
         ...linkSecrets,
         [CLOUD_DIRECT_ACCESS, CLOUD_ACCESS_WITHOUT_TUNNEL],
@@ -1077,17 +1077,24 @@ describe("releaseManagedTunnelOnShutdown", () => {
         connects: Deferred.succeed(connecting, undefined).pipe(
           Effect.andThen(Deferred.await(connected)),
         ),
-        respond: () =>
-          Response.json({
+        respond: () => {
+          if (requests.at(-1)?.url.endsWith("/tunnel/handover")) {
+            expect(sentJson(requests.at(-1)!.body)).toEqual({ handover: "handover" });
+            Deferred.doneUnsafe(handedOver, Effect.void);
+            return Response.json({ ok: true });
+          }
+          return Response.json({
             endpoint: { ...manualEndpoint, providerKind: "cloudflare_tunnel" },
             endpointRuntime: tunnelConfig,
-          }),
+          });
+        },
       },
     );
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
-      const insteadOf = EnvironmentId.make("env_other");
-      const asked = yield* Effect.forkChild(link.setTunnel({ enabled: true, insteadOf }));
+      const asked = yield* Effect.forkChild(
+        link.setTunnel({ enabled: true, handover: "handover" }),
+      );
       yield* Deferred.await(connecting);
       yield* Fiber.interrupt(asked);
       const save = values.set.bind(values);
@@ -1101,57 +1108,77 @@ describe("releaseManagedTunnelOnShutdown", () => {
       // Otherwise the next start turns the tunnel off again.
       expect(yield* Deferred.await(wanted)).toBe("managed");
       expect((yield* link.linkState()).managedTunnelActive).toBe(true);
+      // The other machine's tunnel goes off without the phone.
+      yield* Deferred.await(handedOver);
     }).pipe(run);
   });
 
   // Startup links again only on "not_linked".
   it.effect.each([
-    { name: "stays removed", mode: "direct", marked: true, ok: false, status: "revoked" },
-    { name: "stays removed when it was off then", mode: "managed", ok: false, status: "revoked" },
+    { name: "stays removed", mode: "direct", marked: true, answer: null, status: "revoked" },
+    {
+      name: "stays removed when it was off then",
+      mode: "managed",
+      answer: null,
+      status: "revoked",
+    },
     {
       name: "is linked by a new link command",
       mode: "managed",
       requested: true,
-      ok: false,
       status: "not_linked",
     },
     {
       name: "comes back after a mistaken mark",
       mode: "direct",
       marked: true,
-      ok: true,
+      answer: "tunnel_off",
       status: "tunnel_off",
     },
-    { name: "asks for its tunnel again", mode: "managed", ok: true, status: "not_linked" },
+    {
+      name: "asks for its tunnel again",
+      mode: "managed",
+      answer: "recovery_required",
+      status: "not_linked",
+    },
     {
       name: "stays without a tunnel that another device turned off",
       mode: "managed",
-      ok: true,
-      tunnel: "tunnel_off",
+      answer: "tunnel_off",
       status: "tunnel_off",
     },
     {
-      name: "needs no answer from an older relay",
+      name: "gets a tunnel that was turned on while it was stopped",
       mode: "managed",
-      ok: null,
+      access: CLOUD_ACCESS_WITHOUT_TUNNEL,
+      answer: "tunnel_off",
       status: "not_linked",
     },
   ])("a removed or restarted machine without a tunnel: $name", (test) => {
     const { requests, run } = makeReleaseHarness(
       [
         ...linkSecrets,
-        [CLOUD_DIRECT_ACCESS, test.mode === "direct" ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true"],
+        [
+          CLOUD_DIRECT_ACCESS,
+          test.access ?? (test.mode === "direct" ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true"),
+        ],
         [CLOUD_CLI_DESIRED_LINK_SECRET, test.mode],
         ...(test.marked ? [[CLOUD_LINK_REVOKED, "true"] as const] : []),
         ...(test.requested ? [[CLOUD_CLI_LINK_REQUESTED_SECRET, "true"] as const] : []),
       ],
       {
         respond: () =>
-          test.ok === null
-            ? new Response("Not found", { status: 404 })
-            : requests.at(-1)?.url.endsWith("/tunnel/recovery")
-              ? Response.json({ status: test.tunnel ?? "recovery_required" })
-              : Response.json({ ok: test.ok }),
+          test.answer
+            ? Response.json({ status: test.answer })
+            : Response.json(
+                {
+                  _tag: "RelayAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "not_authorized",
+                  traceId: "trace",
+                },
+                { status: 401 },
+              ),
       },
     );
     return Effect.gen(function* () {
@@ -1159,6 +1186,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(yield* link.resumeDirectAccess()).toBe(test.marked !== true);
       const registration = yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773");
       expect(registration.status).toBe(test.status);
+      expect(requests).toHaveLength(test.requested ? 0 : 1);
       expect(yield* link.resumeDirectAccess()).toBe(test.status !== "revoked");
     }).pipe(run);
   });

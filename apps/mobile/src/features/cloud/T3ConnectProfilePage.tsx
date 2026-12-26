@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   connectMachineAccess,
-  connectMachineNetworks,
+  connectMachineSummary,
   tunnelOffMessage,
   tunnelsToFree,
 } from "@t3tools/client-runtime/relay";
@@ -48,23 +48,6 @@ function linkedAtLabel(value: string, locale: string, resolve: MessageResolver):
     : resolve(
         msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt) }}`,
       );
-}
-
-/** "Linked Dec 1 · LAN, Tailscale": how devices reach the machine besides its tunnel. */
-function machineDetails(
-  environment: RelayClientEnvironmentRecord,
-  locale: string,
-  resolve: MessageResolver,
-): string {
-  const networks = connectMachineNetworks(environment);
-  return [
-    linkedAtLabel(environment.linkedAt, locale, resolve),
-    ...(connectMachineAccess(environment) === "none"
-      ? [resolve(msg("Activity publishing only"))]
-      : networks.length > 0
-        ? [networks.join(", ")]
-        : []),
-  ].join(" · ");
 }
 
 function confirmDeregister(
@@ -299,7 +282,12 @@ Trace ID: ${{ traceId }}`
           <ClerkRow
             key={environment.environmentId}
             title={environment.label}
-            subtitle={machineDetails(environment, locale, m)}
+            subtitle={[
+              linkedAtLabel(environment.linkedAt, locale, m),
+              connectMachineSummary(environment, m),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
             accessory={
               deregisteringEnvironmentId === environment.environmentId ||
               switchingEnvironmentId === environment.environmentId ? (

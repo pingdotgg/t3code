@@ -59,15 +59,18 @@ export function tunnelOffMessage(
   ].join(" ");
 }
 
-/** "LAN" and "Tailscale", each once, for the addresses the machine reported. */
-export function connectMachineNetworks(
-  machine: Pick<RelayClientEnvironmentRecord, "routes">,
-): ReadonlyArray<"LAN" | "Tailscale"> {
+/** "LAN, Tailscale": how devices reach the machine besides its tunnel, or null when unknown. */
+export function connectMachineSummary(
+  machine: Pick<RelayClientEnvironmentRecord, "endpoint" | "directAccess" | "routes">,
+  resolve: M,
+): string | null {
+  if (connectMachineAccess(machine) === "none") return resolve(msg("Activity publishing only"));
   const kinds = new Set(machine.routes.map((route) => route.kind));
-  return [
-    ...(kinds.has("lan") ? (["LAN"] as const) : []),
-    ...(kinds.has("tailnet") ? (["Tailscale"] as const) : []),
+  const networks = [
+    ...(kinds.has("lan") ? ["LAN"] : []),
+    ...(kinds.has("tailnet") ? ["Tailscale"] : []),
   ];
+  return networks.length === 0 ? null : networks.join(", ");
 }
 
 /** How this account can raise its tunnel cap: link T3 Chat, or upgrade the linked plan. */

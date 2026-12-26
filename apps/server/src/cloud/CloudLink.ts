@@ -497,9 +497,9 @@ export class CloudLink extends Context.Service<
     readonly unlink: () => Effect.Effect<EnvironmentCloudRelayConfigResult, CloudLinkInternalError>;
     /**
      * Turns this environment's tunnel on or off without relinking. Off, devices still sign in over
-     * LAN or Tailscale. On, the tunnel gets the same address it had before. With `insteadOf` it
-     * succeeds only once the tunnel is connected, and otherwise leaves everything as it was: the
-     * caller turns the other machine's tunnel off next.
+     * LAN or Tailscale. On, the tunnel gets the same address it had before. With `handover` it
+     * turns another machine's tunnel off once this one is connected, and otherwise leaves
+     * everything as it was.
      */
     readonly setTunnel: (
       input: EnvironmentCloudTunnelRequest,
@@ -1243,6 +1243,22 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     yield* setCliDesiredCloudLink(true, enabled ? "managed" : "direct");
   }, withSecrets);
 
+  /** Whether the link and its tunnel config are still what a relay request started from. */
+  const isLinkUnchanged = Effect.fnUntraced(function* (
+    credential: string,
+    configJson: string | null,
+  ) {
+    const [currentCredential, currentConfig] = yield* Effect.all([
+      secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+      secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+    ]);
+    return (
+      Option.isSome(currentCredential) &&
+      bytesToString(currentCredential.value) === credential &&
+      Option.getOrNull(Option.map(currentConfig, bytesToString)) === configJson
+    );
+  });
+
   /** Saves and starts a tunnel the relay gave this link. False when the link changed meanwhile. */
   const installTunnel = Effect.fnUntraced(function* (input: {
     readonly credential: string;
@@ -1259,21 +1275,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         (cause) => new CloudLinkInternalError({ operation: "persist-recovered-tunnel", cause }),
       ),
     );
-    const configText = Option.map(input.previousConfig, bytesToString);
+    const previousConfig = Option.getOrNull(Option.map(input.previousConfig, bytesToString));
     const stored = yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const [currentCredential, currentConfig] = yield* Effect.all([
-          secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-        ]);
-        if (
-          Option.isNone(currentCredential) ||
-          bytesToString(currentCredential.value) !== input.credential ||
-          Option.getOrNull(Option.map(currentConfig, bytesToString)) !==
-            Option.getOrNull(configText)
-        ) {
-          return false;
-        }
+        if (!(yield* isLinkUnchanged(input.credential, previousConfig))) return false;
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(encoded));
         yield* secrets.set(CLOUD_DIRECT_ACCESS, stringToBytes("true"));
         yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
@@ -1291,93 +1296,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   });
 
   /** The mode a CLI link asked for, or null when the CLI asked for no link. */
-  const requestTunnelRegistration = Effect.fnUntraced(function* (input: {
-    readonly relayUrl: string;
-    readonly cloudUserId: string;
-    readonly credential: string;
-    readonly tunnelId: string;
-    readonly origin: RelayManagedEndpointOrigin;
-  }) {
-    const { relayUrl, credential, ...tunnel } = input;
-    const environmentId = yield* environment.getEnvironmentId;
-    const proof = yield* makeManagedTunnelRecoveryProof({
-      action: "register",
-      environmentId,
-      relayUrl,
-      ...tunnel,
-    });
-    return yield* relayClientRequest({
-      url: `${relayUrl}/v1/environments/${encodeURIComponent(environmentId)}/tunnel/recovery`,
-      token: credential,
-      payload: { ...tunnel, proof },
-      schema: RelayManagedEndpointRecoveryRegistrationResponse,
-    });
-  });
-
   const readDesiredMode = Effect.gen(function* () {
     return (yield* readCliDesiredCloudLink) ? yield* readCliDesiredLinkMode : null;
   }).pipe(withSecrets);
-
-  /**
-   * Startup links a machine again when the CLI asked for a link and none is there. This says when
-   * one is there without a tunnel, or was removed from the account, which a restart must not undo.
-   */
-  const checkLinkWithoutTunnel = Effect.gen(function* () {
-    const notLinked = { status: "not_linked" as const };
-    const connection = yield* readRelayConnection.pipe(withSecrets);
-    const linkRequested = yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET);
-    if (connection === null || Option.isSome(linkRequested)) return notLinked;
-    const credential = connection.environmentCredential;
-    const marked = Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
-    const mode = yield* readDesiredMode;
-    const access = Option.map(yield* secrets.get(CLOUD_DIRECT_ACCESS), bytesToString);
-    // A clean stop forgets the tunnel but still counts on getting it back.
-    const awaitsTunnel = Option.isSome(access) && access.value !== CLOUD_ACCESS_WITHOUT_TUNNEL;
-    // Otherwise the next address report finds out, and nothing links again before it.
-    if (marked || mode === "managed") {
-      const answer = yield* sendRoutes(connection, []).pipe(
-        Effect.map(({ ok }) => (ok ? "linked" : "removed")),
-        Effect.catchTags({ RelayAuthInvalidError: () => Effect.succeed("removed") }),
-        Effect.mapError(relayRequestError),
-        // Without a mark, no answer (as from an older relay) must not keep a machine unlinked.
-        Effect.catch((error) => (marked ? Effect.fail(error) : Effect.succeed("unknown"))),
-      );
-      if (answer === "removed") {
-        yield* markLinkRevoked(
-          credential,
-          new RelayRequestError({
-            rejection: "unauthorized",
-            description: "This environment was removed from its T3 Connect account.",
-          }),
-        );
-        return { status: "revoked" as const };
-      }
-      if (marked) {
-        yield* secrets.remove(CLOUD_LINK_REVOKED);
-        yield* resumeDirectAccess();
-      }
-      const cloudUserId = yield* secrets.get(CLOUD_LINKED_USER_ID);
-      if (answer === "linked" && awaitsTunnel && Option.isSome(cloudUserId)) {
-        // Another device can turn the tunnel off while this machine is stopped.
-        const { status } = yield* requestTunnelRegistration({
-          relayUrl: connection.url,
-          cloudUserId: bytesToString(cloudUserId.value),
-          credential,
-          // The one it had was released. Any other id gets "recovery_required".
-          tunnelId: "released",
-          origin: yield* serverLoopbackOrigin,
-        });
-        if (status === "tunnel_off") {
-          yield* dropTunnel(credential);
-          return { status };
-        }
-      }
-    }
-    if (Option.isNone(access) || mode === "managed") return notLinked;
-    return mode === "direct" && awaitsTunnel
-      ? yield* turnOffStoppedTunnel
-      : { status: "tunnel_off" as const };
-  });
 
   /** For a tunnel that `t3 connect tunnel off` turned off while the server was stopped. */
   const turnOffStoppedTunnel = Effect.suspend(() => setTunnel({ enabled: false })).pipe(
@@ -1390,29 +1311,49 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const registerManagedTunnelRecovery = Effect.fn(
     "environment.cloud.registerManagedCloudTunnelRecovery",
   )(function* (localOrigin: string, options?: { readonly retryRuntimeFailures?: boolean }) {
-    const [runtimeConfig, relayUrl, cloudUserId, environmentCredential] = yield* Effect.all([
+    const [
+      runtimeConfig,
+      relayUrl,
+      cloudUserId,
+      environmentCredential,
+      directAccess,
+      revoked,
+      linkRequested,
+    ] = yield* Effect.all([
       secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
       secrets.get(RELAY_URL_SECRET),
       secrets.get(CLOUD_LINKED_USER_ID),
       secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+      secrets.get(CLOUD_DIRECT_ACCESS),
+      secrets.get(CLOUD_LINK_REVOKED),
+      secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET),
     ]);
     if (
       Option.isNone(relayUrl) ||
       Option.isNone(cloudUserId) ||
-      Option.isNone(environmentCredential)
+      Option.isNone(environmentCredential) ||
+      (Option.isNone(runtimeConfig) && Option.isSome(linkRequested))
     ) {
       return { status: "not_linked" as const };
     }
-    if (Option.isNone(runtimeConfig)) return yield* checkLinkWithoutTunnel;
-
-    if ((yield* readDesiredMode) === "direct") {
-      return Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))
-        ? { status: "revoked" as const }
-        : yield* turnOffStoppedTunnel;
+    const mode = yield* readDesiredMode;
+    // A clean stop forgets the tunnel but still counts on getting it back.
+    const hadTunnel =
+      Option.isSome(runtimeConfig) ||
+      (Option.isSome(directAccess) &&
+        bytesToString(directAccess.value) !== CLOUD_ACCESS_WITHOUT_TUNNEL);
+    const turnedOffWhileStopped = mode === "direct" && hadTunnel;
+    if (Option.isNone(revoked)) {
+      if (turnedOffWhileStopped) return yield* turnOffStoppedTunnel;
+      // Nothing links this one again, so the next address report can find out if it was removed.
+      if (Option.isNone(runtimeConfig) && mode !== "managed") {
+        return { status: Option.isNone(directAccess) ? "not_linked" : "tunnel_off" } as const;
+      }
     }
 
-    const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeConfig.value)));
-    if (config?.providerKind !== "cloudflare_tunnel") {
+    const configJson = Option.getOrNull(Option.map(runtimeConfig, bytesToString));
+    const config = configJson === null ? null : Option.getOrNull(decodeRuntimeConfig(configJson));
+    if (configJson !== null && config?.providerKind !== "cloudflare_tunnel") {
       return { status: "not_linked" as const };
     }
 
@@ -1420,17 +1361,35 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       try: () => parseManagedEndpointLocalOrigin(localOrigin),
       catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
     });
-    if (config.tunnelId === undefined) {
+    if (config !== null && config.tunnelId === undefined) {
       return { status: "recovery_required" as const, config };
     }
+    // Without a tunnel this only asks whether the link and its tunnel are still on. No tunnel has
+    // this ID, so the answer is never "ready".
+    const tunnelId = config?.tunnelId ?? "released";
     const origin = parsedOrigin.origin;
-    const credential = bytesToString(environmentCredential.value);
-    const registered = yield* requestTunnelRegistration({
-      relayUrl: bytesToString(relayUrl.value),
-      cloudUserId: bytesToString(cloudUserId.value),
-      credential,
-      tunnelId: config.tunnelId,
+    const environmentId = yield* environment.getEnvironmentId;
+    const relayUrlValue = bytesToString(relayUrl.value);
+    const cloudUserIdValue = bytesToString(cloudUserId.value);
+    const proof = yield* makeManagedTunnelRecoveryProof({
+      action: "register",
+      environmentId,
+      cloudUserId: cloudUserIdValue,
+      relayUrl: relayUrlValue,
+      tunnelId,
       origin,
+    });
+    const credential = bytesToString(environmentCredential.value);
+    const registered = yield* relayClientRequest({
+      url: `${relayUrlValue}/v1/environments/${encodeURIComponent(environmentId)}/tunnel/recovery`,
+      token: credential,
+      payload: {
+        cloudUserId: cloudUserIdValue,
+        tunnelId,
+        origin,
+        proof,
+      },
+      schema: RelayManagedEndpointRecoveryRegistrationResponse,
     }).pipe(
       Effect.catchTags({
         RelayRequestError: (error) =>
@@ -1444,21 +1403,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     if (registered === "revoked" || registered === "superseded") {
       return { status: registered };
     }
-    const configJson = bytesToString(runtimeConfig.value);
     const cleared = yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
-        const [currentCredential, currentConfig] = yield* Effect.all([
-          secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-        ]);
-        if (
-          Option.isNone(currentCredential) ||
-          bytesToString(currentCredential.value) !== credential ||
-          Option.isNone(currentConfig) ||
-          bytesToString(currentConfig.value) !== configJson
-        ) {
-          return false;
-        }
+        if (!(yield* isLinkUnchanged(credential, configJson))) return false;
         yield* secrets.remove(CLOUD_LINK_REVOKED);
         yield* endpointRuntime.setAccessWanted(true);
         return true;
@@ -1467,12 +1414,16 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     if (!cleared) {
       return { status: "superseded" as const };
     }
-    if (registered.status === "tunnel_off") {
+    if (turnedOffWhileStopped) return yield* turnOffStoppedTunnel;
+    if (registered.status === "tunnel_off" && hadTunnel) {
       yield* dropTunnel(credential);
       return { status: registered.status };
     }
-    if (registered.status === "recovery_required") {
-      return { status: registered.status, config };
+    if (config === null || configJson === null) {
+      return { status: mode === "managed" ? "not_linked" : "tunnel_off" } as const;
+    }
+    if (registered.status !== "ready") {
+      return { status: "recovery_required" as const, config };
     }
     const endpointRuntimeStatus = yield* activateManagedTunnelWithRetry(
       {
@@ -1799,7 +1750,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
   const tunnelLock = yield* Semaphore.make(1);
   const setTunnel = Effect.fn("environment.cloud.setTunnel")(
-    function* ({ enabled, insteadOf }: EnvironmentCloudTunnelRequest) {
+    function* ({ enabled, handover }: EnvironmentCloudTunnelRequest) {
       const state = yield* readCloudLinkState();
       const connection = yield* readRelayConnection.pipe(withSecrets);
       if (
@@ -1862,7 +1813,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         Effect.andThen(wantedTunnel ? setDesiredTunnel(true) : Effect.void),
         Effect.ignore({ log: true }),
       );
-      const changed = yield* request({ enabled, insteadOf });
+      const changed = yield* request({ enabled, handover });
       if ("tunnelLimitReached" in changed) return { linkState: state, ...changed };
       if (changed.endpointRuntime === null) {
         yield* dropTunnel(connection.environmentCredential);
@@ -1875,12 +1826,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           retryRuntimeFailures: false,
         }).pipe(
           Effect.andThen(
-            insteadOf === undefined
+            handover === undefined
               ? Effect.succeed(true)
               : endpointRuntime.awaitConnected(TUNNEL_CONNECT_TIMEOUT),
           ),
           // The other machine still has its tunnel. Give this one back, so nothing changed.
-          Effect.tapError(() => (insteadOf === undefined ? Effect.void : giveUpTunnel)),
+          Effect.tapError(() => (handover === undefined ? Effect.void : giveUpTunnel)),
         );
         if (!connected) {
           yield* giveUpTunnel;
@@ -1890,6 +1841,21 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           });
         }
         yield* setDesiredTunnel(true);
+        if (handover !== undefined) {
+          yield* client.server
+            .completeTunnelHandover({ params: { environmentId }, payload: { handover } })
+            .pipe(
+              Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+              Effect.timeout(MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT),
+              Effect.mapError(relayRequestError),
+              Effect.retry({
+                times: 3,
+                schedule: Schedule.spaced("2 seconds"),
+                while: shouldRetryRelayRequest,
+              }),
+              withRelayClientTracing,
+            );
+        }
       }
       return { linkState: yield* readCloudLinkState() };
     },

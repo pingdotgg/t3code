@@ -795,6 +795,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           createConnectGrant: unexpected,
           verifyConnectGrant: unexpected,
           turnOffEnvironmentTunnel: unexpected,
+          handOverEnvironmentTunnel: unexpected,
           registerDevice: unexpected,
           unregisterDevice: unexpected,
           registerLiveActivity: unexpected,

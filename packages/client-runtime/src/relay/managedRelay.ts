@@ -438,6 +438,12 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
+    /** A token that lets `to` take over the tunnel, or null where turning it off is refused. */
+    readonly handOverEnvironmentTunnel: (input: {
+      readonly clerkToken: string;
+      readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      readonly to: RelayClientEnvironmentRecord["environmentId"];
+    }) => Effect.Effect<{ readonly handover: string | null }, ManagedRelayClientError>;
     readonly getT3ChatLink: (input: {
       readonly clerkToken: string;
     }) => Effect.Effect<RelayT3ChatLinkResponse, ManagedRelayClientError>;
@@ -634,6 +640,7 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     linkEnvironment: unavailable("clientRuntime.managedRelay.linkEnvironment"),
     unlinkEnvironment: unavailable("clientRuntime.managedRelay.unlinkEnvironment"),
     turnOffEnvironmentTunnel: unavailable("clientRuntime.managedRelay.turnOffEnvironmentTunnel"),
+    handOverEnvironmentTunnel: unavailable("clientRuntime.managedRelay.handOverEnvironmentTunnel"),
     getT3ChatLink: unavailable("clientRuntime.managedRelay.getT3ChatLink"),
     listHostRequests: unavailable("clientRuntime.managedRelay.listHostRequests"),
     approveHostRequest: unavailable("clientRuntime.managedRelay.approveHostRequest"),
@@ -1191,6 +1198,22 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           );
       },
       Effect.withSpan("clientRuntime.managedRelay.turnOffEnvironmentTunnel"),
+      withRelayClientTracing,
+    ),
+    handOverEnvironmentTunnel: Effect.fnUntraced(
+      function* (input) {
+        return yield* client.client
+          .handOverEnvironmentTunnel({
+            headers: bearerHeaders(input.clerkToken),
+            params: { environmentId: input.environmentId },
+            payload: { to: input.to },
+          })
+          .pipe(
+            Effect.mapError(relayRequestError("turn off relay environment tunnel")),
+            timeoutRelayRequest("Relay environment tunnel change"),
+          );
+      },
+      Effect.withSpan("clientRuntime.managedRelay.handOverEnvironmentTunnel"),
       withRelayClientTracing,
     ),
     createConnectGrant: Effect.fnUntraced(

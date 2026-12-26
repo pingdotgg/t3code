@@ -73,7 +73,6 @@ import {
 import {
   DpopFailureReason,
   AuthSessionId,
-  EnvironmentId,
   ForwardCompatibleOptional,
   ThreadId,
   TrimmedNonEmptyString,
@@ -528,10 +527,10 @@ export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateRe
 export const EnvironmentCloudTunnelRequest = Schema.Struct({
   enabled: Schema.Boolean,
   /**
-   * The machine giving up its tunnel for this one. The caller turns that off after this succeeds,
-   * which here means the new tunnel is connected.
+   * The relay's token for taking over another machine's tunnel. That one is turned off once this
+   * one is connected, even if the caller is gone by then.
    */
-  insteadOf: Schema.optional(EnvironmentId),
+  handover: Schema.optional(TrimmedNonEmptyString),
 });
 export type EnvironmentCloudTunnelRequest = typeof EnvironmentCloudTunnelRequest.Type;
 

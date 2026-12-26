@@ -1,7 +1,7 @@
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   connectMachineAccess,
-  connectMachineNetworks,
+  connectMachineSummary,
   tunnelsToFree,
 } from "@t3tools/client-runtime/relay";
 import {
@@ -63,23 +63,6 @@ function linkedAtLabel(
     : resolve(
         msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt) }}`,
       );
-}
-
-/** "Linked Dec 1 · LAN, Tailscale": how devices reach the machine besides its tunnel. */
-function machineDetails(
-  environment: RelayClientEnvironmentRecord,
-  locale: string | undefined,
-  resolve: MessageResolver,
-): string {
-  const networks = connectMachineNetworks(environment);
-  return [
-    linkedAtLabel(environment.linkedAt, locale, resolve),
-    ...(connectMachineAccess(environment) === "none"
-      ? [resolve(msg("Activity publishing only"))]
-      : networks.length > 0
-        ? [networks.join(", ")]
-        : []),
-  ].join(" · ");
 }
 
 /** Turning a tunnel on asks the machine, so this device has to be connected to it. */
@@ -160,7 +143,12 @@ function T3ConnectEnvironmentRow(props: {
               {environment.label}
             </h3>
             <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
-              {machineDetails(environment, locale, m)}
+              {[
+                linkedAtLabel(environment.linkedAt, locale, m),
+                connectMachineSummary(environment, m),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           </div>
           <div className="flex shrink-0 items-center justify-between gap-4">

@@ -139,6 +139,7 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
     createConnectGrant: () => Effect.die("unused"),
     verifyConnectGrant: () => Effect.die("unused"),
     turnOffEnvironmentTunnel: () => Effect.die("unused"),
+    handOverEnvironmentTunnel: () => Effect.die("unused"),
     registerDevice: () => Effect.die("unused"),
     unregisterDevice: () => Effect.die("unused"),
     registerLiveActivity: () => Effect.die("unused"),

@@ -485,6 +485,28 @@ export const User = {
         .pipe(Effect.asVoid),
     ),
 
+  /** Lets `to` take over the tunnel of `from`. Later handover steps use the token this returns. */
+  handOverTunnel: (
+    user: Runner.UserRef,
+    from: Runner.HostRef,
+    to: Runner.HostRef,
+  ): Runner.StoryStep =>
+    step("user", `${user.userId} lets ${to.id} take over the tunnel of ${from.id}`, (state) =>
+      state
+        .http("POST", `/v1/client/environment-links/${from.id}/tunnel/handover`, {
+          headers: {
+            authorization: `Bearer ${state.ensureUser(user).sessionToken}`,
+            "content-type": "application/json",
+          },
+          body: encodeJson({ to: to.id }),
+        })
+        .pipe(
+          Effect.map(({ body }) => {
+            state.lastHandover = (body as { readonly handover?: string }).handover;
+          }),
+        ),
+    ),
+
   /** Gets a grant, has the host (or `answeredBy`) sign the answer, and asks the relay to check it. */
   connectDirectly: (
     user: Runner.UserRef,
@@ -933,7 +955,7 @@ export const Host = {
   setTunnel: (
     host: Runner.HostRef,
     enabled: boolean,
-    options?: { readonly insteadOf?: Runner.HostRef },
+    options?: { readonly handover?: boolean },
   ): Runner.StoryStep =>
     step("host", `${host.id} turns its tunnel ${enabled ? "on" : "off"}`, (state) =>
       Effect.gen(function* () {
@@ -957,10 +979,23 @@ export const Host = {
             enabled,
             origin,
             proof,
-            insteadOf: options?.insteadOf?.id,
+            handover: options?.handover ? state.lastHandover : undefined,
           }),
         });
       }),
+    ),
+
+  completeHandover: (host: Runner.HostRef): Runner.StoryStep =>
+    step("host", `${host.id} has its tunnel connected and completes the handover`, (state) =>
+      state
+        .http("POST", `/v1/environments/${host.id}/tunnel/handover`, {
+          headers: {
+            authorization: `Bearer ${state.getLinkedHost(host).environmentCredential}`,
+            "content-type": "application/json",
+          },
+          body: encodeJson({ handover: state.lastHandover }),
+        })
+        .pipe(Effect.asVoid),
     ),
 
   publishRoutes: (

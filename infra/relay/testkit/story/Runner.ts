@@ -124,6 +124,7 @@ export interface StoryState {
   lastResponse: StoryResponse | undefined;
   lastChallenge: string | undefined;
   lastLinkProof: string | undefined;
+  lastHandover: string | undefined;
   readonly capturedPublishes: Map<
     string,
     { readonly url: string; readonly headers: Record<string, string>; readonly body: string }
@@ -403,6 +404,7 @@ const runStory = Effect.fn("RelayStory.run")(function* (
     lastResponse: undefined,
     lastChallenge: undefined,
     lastLinkProof: undefined,
+    lastHandover: undefined,
     capturedPublishes: new Map(),
     lastSweep: undefined,
     lastApnsBatch: [],

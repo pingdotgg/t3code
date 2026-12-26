@@ -2,7 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, findErrorTraceId } from "@t3tools/client-runtime/errors";
 import {
   connectMachineAccess,
-  connectMachineNetworks,
+  connectMachineSummary,
   connectTunnelCap,
   hostRequestObservedLabel,
   managedRelaySessionAtom,
@@ -61,22 +61,6 @@ function linkedAtLabel(value: string, resolve: MessageResolver): string {
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
     : resolve(msg`Linked ${{ date: linkedAtFormatter.format(linkedAt) }}`);
-}
-
-/** "Linked Dec 1 · LAN, Tailscale": how devices reach the machine besides its tunnel. */
-function machineDetails(
-  environment: RelayClientEnvironmentRecord,
-  resolve: MessageResolver,
-): string {
-  const networks = connectMachineNetworks(environment);
-  return [
-    linkedAtLabel(environment.linkedAt, resolve),
-    ...(connectMachineAccess(environment) === "none"
-      ? [resolve(msg("Activity publishing only"))]
-      : networks.length > 0
-        ? [networks.join(", ")]
-        : []),
-  ].join(" · ");
 }
 
 const EMPTY_T3CHAT_LINK_ATOM = Atom.make(AsyncResult.initial<RelayT3ChatLinkResponse>()).pipe(
@@ -513,7 +497,9 @@ Trace ID: ${{ traceId }}`)
         <ClerkRow
           key={environment.environmentId}
           title={environment.label}
-          subtitle={machineDetails(environment, m)}
+          subtitle={[linkedAtLabel(environment.linkedAt, m), connectMachineSummary(environment, m)]
+            .filter(Boolean)
+            .join(" · ")}
           accessory={
             busy ? (
               <Text fontSize={14} color={theme.clerkForegroundMuted}>
