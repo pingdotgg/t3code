@@ -483,7 +483,8 @@ export const CodexDriver: ProviderDriver<
     )(
       function* (requestedCreditId) {
         const pendingByAccount = pendingResetCreditsFor(resetCreditCoordinator);
-        return yield* resetCreditCoordinator.redeem(accountKey, (idempotencyKey) =>
+        let settledIdempotencyKey: string | undefined;
+        const outcome = yield* resetCreditCoordinator.redeem(accountKey, (idempotencyKey) =>
           Effect.gen(function* () {
             const pending = pendingByAccount.get(accountKey);
             let creditId: string | undefined;
@@ -506,10 +507,17 @@ export const CodexDriver: ProviderDriver<
               idempotencyKey,
               ...(creditId ? { creditId } : {}),
             });
-            pendingByAccount.delete(accountKey);
+            settledIdempotencyKey = idempotencyKey;
             return response.outcome;
           }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
         );
+        if (
+          settledIdempotencyKey !== undefined &&
+          pendingByAccount.get(accountKey)?.idempotencyKey === settledIdempotencyKey
+        ) {
+          pendingByAccount.delete(accountKey);
+        }
+        return outcome;
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.mapError(

@@ -1254,6 +1254,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
           credits: [makeCredit("credit-23d", exp23d), makeCredit("credit-10d", exp10d)],
         };
         yield* TestClock.adjust("1 second");
+        const updated = yield* instance.snapshot.refresh;
+        expect(updated.usageLimits?.resetCredits?.nextCreditId).toBe("credit-10d");
+
+        yield* TestClock.adjust("1 second");
         expect(yield* instance.consumeResetCredit!("credit-4h")).toBe("reset");
         expect(consumeCalls[0]).toEqual({
           idempotencyKey: expect.any(String),
