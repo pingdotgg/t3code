@@ -1806,6 +1806,21 @@ function ComposerPromptEditorTiptapInner(
               }
               return true;
             }
+            // ProseMirror drops Enter keydowns on Android Chrome and only replays the ones that change
+            // the DOM, without Ctrl or Meta. Handle a hardware Ctrl/Meta+Enter from the real event.
+            if (
+              event.key === "Enter" &&
+              (event.ctrlKey || event.metaKey) &&
+              !event.isComposing &&
+              event.keyCode !== 229 &&
+              !view.composing &&
+              /Android \d/.test(navigator.userAgent)
+            ) {
+              if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {
+                event.preventDefault();
+              }
+              return true;
+            }
             if (!isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
