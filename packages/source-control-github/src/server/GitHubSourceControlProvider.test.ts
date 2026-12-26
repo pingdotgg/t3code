@@ -621,6 +621,46 @@ describe("GitHubSourceControlProvider writes", () => {
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
 
+  it.effect("creates a pull request in origin when upstream is an unrelated repository", () => {
+    const created: string[] = [];
+    const { layer } = harness({
+      remotes: remotesOutput(
+        ["origin", "git@github.com:me/app.git"],
+        ["upstream", "git@github.com:acme/template.git"],
+      ),
+      api: {
+        rest: (input) =>
+          Effect.sync(() => {
+            if (input.method === "POST") {
+              created.push(input.path);
+              return restResponse({ number: 1 }, 201);
+            }
+            const fullName = input.path.replace(/^repos\//, "");
+            return restResponse({
+              full_name: fullName,
+              html_url: `https://github.com/${fullName}`,
+              ssh_url: `git@github.com:${fullName}.git`,
+              default_branch: "main",
+              fork: false,
+            });
+          }),
+      },
+    });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
+      const gh = yield* GitHubSourceControlProvider.make;
+      yield* gh.createChangeRequest({
+        cwd: "/repo",
+        baseRefName: "main",
+        headSelector: "me:feature",
+        title: "Title",
+        bodyFile,
+      });
+      assert.deepStrictEqual(created, ["repos/me/app/pulls"]);
+    }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
+  });
+
   it.effect(
     "creates a repository under its organization and refuses an address on another host",
     () => {
