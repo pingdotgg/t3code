@@ -8,8 +8,9 @@ import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
+import { isClosingFence, parseOpeningFence } from "./codeFence.ts";
 import { HTML_OPEN_TAG } from "./richText.ts";
-import { isClosingFence, parseOpeningFence, serializeSelection } from "./richTextDoc.ts";
+import { serializeSelection } from "./richTextDoc.ts";
 
 const CODE_BLOCK_INDENT = "  ";
 
@@ -31,7 +32,7 @@ function indentLines(lines: ReadonlyArray<string>, direction: "in" | "out"): str
   });
 }
 
-export function selectionInOneCodeBlock(state: EditorState): boolean {
+export function selectionInOneCodeBlock(state: Pick<EditorState, "selection">): boolean {
   const { $from, $to } = state.selection;
   return $from.parent.type.spec.code === true && $from.sameParent($to);
 }
