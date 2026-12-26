@@ -1071,53 +1071,43 @@ export const layer = Layer.effect(
         thread,
         runs: queuedRuns,
         providerThreads,
-        providerSessions,
       } = freshSession
-        ? yield* threadManagement.getThreadRecords(
-            threadId,
-            ["runs", "providerThreads", "providerSessions"],
-            {
-              runStatuses: ["queued"],
-              providerThreadsWithPendingBackgroundTasksOnly: true,
-            },
-          )
+        ? yield* threadManagement.getThreadRecords(threadId, ["runs", "providerThreads"], {
+            runStatuses: ["queued"],
+            providerThreadsWithPendingBackgroundTasksOnly: true,
+          })
         : {
             ...(yield* threadManagement.getThreadRecords(threadId, ["runs"], {
               runStatuses: ["queued"],
             })),
             providerThreads: [],
-            providerSessions: [],
           };
       const queued = queuedRuns.filter((run) => run.status === "queued");
-      const sessionsById = new Map(
-        providerSessions.map((session) => [session.id, session] as const),
-      );
       // A fresh session leaves the previous one alive, so an occurrence still waiting on its
-      // background work would resume beside the next one. Ignore rows from a replaced provider
-      // or a session already stopped/errored so orphaned rosters cannot deadlock future ticks.
-      const awaitingRunIds = new Set(
-        freshSession
-          ? providerThreads.flatMap((providerThread) => {
-              if (providerThread.providerInstanceId !== thread.modelSelection.instanceId) {
-                return [];
-              }
-              const session =
-                providerThread.providerSessionId === null
-                  ? undefined
-                  : sessionsById.get(providerThread.providerSessionId);
-              if (
-                session !== undefined &&
-                (session.status === "stopped" || session.status === "error")
-              ) {
-                return [];
-              }
-              return (providerThread.pendingBackgroundTasks ?? []).flatMap((task) =>
-                task.runId !== undefined && backgroundWorkHoldsCompletion([task])
-                  ? [task.runId]
-                  : [],
-              );
-            })
+      // background work would resume beside the next one. A replaced provider or an ended session
+      // never resumes, so what it still lists must not hold the schedule.
+      const waiting = providerThreads.flatMap((providerThread) =>
+        providerThread.providerInstanceId === thread.modelSelection.instanceId
+          ? (providerThread.pendingBackgroundTasks ?? []).flatMap((task) =>
+              task.runId !== undefined && backgroundWorkHoldsCompletion([task])
+                ? [{ runId: task.runId, sessionId: providerThread.providerSessionId }]
+                : [],
+            )
           : [],
+      );
+      const endedSessionIds = new Set(
+        waiting.length === 0
+          ? []
+          : (yield* threadManagement.getThreadRecords(threadId, [
+              "providerSessions",
+            ])).providerSessions
+              .filter((session) => session.status === "stopped" || session.status === "error")
+              .map((session) => session.id),
+      );
+      const awaitingRunIds = new Set(
+        waiting.flatMap(({ runId, sessionId }) =>
+          sessionId !== null && endedSessionIds.has(sessionId) ? [] : [runId],
+        ),
       );
       const awaiting =
         awaitingRunIds.size === 0

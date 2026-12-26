@@ -1918,13 +1918,31 @@ function askingScheduledSession(
     : undefined;
 }
 
+/** Whether the conversation has left the session whose background work sends a wake. */
 function isRetiredContinuationProviderThread(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "turnItems">,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
   providerThread: OrchestrationV2ProviderThread,
 ): boolean {
-  return (
-    providerThread.providerInstanceId !== projection.thread.modelSelection.instanceId ||
+  const { instanceId } = projection.thread.modelSelection;
+  if (
+    providerThread.providerInstanceId !== instanceId ||
     providerThreadPredatesBoundary(providerThread, contextBoundaryOrdinal(projection))
+  ) {
+    return true;
+  }
+  if (
+    providerThread.ownerNodeId !== null ||
+    startedByScheduledFreshRun(projection, providerThread)
+  ) {
+    return false;
+  }
+  // Another provider's compaction makes the conversation return in a new session on this one.
+  const [current] = rootProviderThreadsForProvider(projection, instanceId, new Set());
+  return (
+    current !== undefined && (current.lastRunOrdinal ?? 0) > (providerThread.lastRunOrdinal ?? 0)
   );
 }
 
@@ -1958,11 +1976,7 @@ function dispatchProviderThread(
     const continuation = projection.providerThreads.find(
       (candidate) => candidate.id === message.continuationProviderThreadId,
     );
-    if (continuation !== undefined) {
-      return isRetiredContinuationProviderThread(projection, continuation)
-        ? undefined
-        : continuation;
-    }
+    if (continuation !== undefined) return continuation;
   }
   if (message.notification !== undefined) {
     return projection.providerThreads.find(
@@ -3236,10 +3250,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
       const isStaleContinuationWake = (
-        current: Pick<
-          OrchestrationV2ThreadProjection,
-          "thread" | "messages" | "providerThreads" | "runs" | "turnItems"
-        >,
+        current: OrchestrationV2ThreadProjection,
         run: OrchestrationV2Run,
       ): boolean => {
         const message = current.messages.find((candidate) => candidate.id === run.userMessageId);
@@ -9452,11 +9463,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const continuationModelSelection =
       requestedContinuationProviderThread === undefined
         ? undefined
-        : projection.runs.findLast(
-            (run) =>
-              run.providerThreadId === requestedContinuationProviderThread.id &&
-              run.status !== "queued" &&
-              !cancelledBeforeStart(run),
+        : projection.runs.find(
+            (run) => run.ordinal === requestedContinuationProviderThread.lastRunOrdinal,
           )?.modelSelection;
     let modelSelection =
       command.modelSelection ?? continuationModelSelection ?? projection.thread.modelSelection;
@@ -9671,16 +9679,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "queue_after_active" };
       }
     }
-    if (
-      command.continuationProviderThreadId !== undefined &&
-      (command.notification === undefined ||
-        command.createdBy !== "agent" ||
-        (command.creationSource !== "server" && command.creationSource !== "provider"))
-    ) {
+    if (command.continuationProviderThreadId !== undefined && command.notification === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: "Provider continuations must be server- or provider-created notifications.",
+        cause: "Provider continuations must be notifications.",
       });
     }
     if (

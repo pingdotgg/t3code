@@ -766,7 +766,7 @@ export interface ProjectionRecordFilter {
     readonly keepRunIds: ReadonlyArray<RunId>;
     /** Keeps the run that already holds this message, for a message that is sent again. */
     readonly keepMessageId?: MessageId;
-    /** Keeps the latest executed run on this provider thread for continuation model lookup. */
+    /** Keeps the last run started on this provider thread, whose model a background wake reuses. */
     readonly keepLatestRunForProviderThreadId?: ProviderThreadId;
     /** Same-provider planning can omit completed runs superseded by a visible prompt. */
     readonly omitOlderCompletedRuns?: true | "dispatch";
@@ -5545,16 +5545,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? sql``
             : sql`
         UNION
-        SELECT run_id FROM (
-          SELECT run_id
-          FROM orchestration_v2_projection_runs
-            INDEXED BY orchestration_v2_projection_runs_provider_thread_idx
+        SELECT run_id
+        FROM orchestration_v2_projection_runs
+          INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+        WHERE thread_id = ${threadId} AND ordinal = (
+          SELECT last_run_ordinal FROM orchestration_v2_projection_provider_threads
           WHERE provider_thread_id = ${keep.keepLatestRunForProviderThreadId}
-            AND thread_id = ${threadId}
-            AND status <> 'queued'
-            AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
-          ORDER BY ordinal DESC
-          LIMIT 1
         )`
         }
         ${

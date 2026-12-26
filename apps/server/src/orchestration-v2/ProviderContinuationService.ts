@@ -308,17 +308,12 @@ export const layer = Layer.effectDiscard(
               ),
           }),
         );
-        // A no-op dispatch (e.g. a wake retired by /clear or a provider switch) never starts a run, so release the wake latch outside dispatchIfCurrent.
+        // A discarded wake stores no message, so no run will release the adapter's latch. Clear it
+        // here: inside dispatchIfCurrent, an adapter that shares one permit would deadlock.
         if (
           Option.isSome(outcome) &&
-          !outcome.value.storedEvents.some(
-            ({ event }) =>
-              (event.type === "run.created" && event.payload.userMessageId === messageId) ||
-              (event.type === "message.updated" && event.payload.id === messageId) ||
-              (event.type === "turn-item.updated" &&
-                event.payload.type === "user_message" &&
-                event.payload.messageId === messageId),
-          )
+          outcome.value.storedEvents.length > 0 &&
+          outcome.value.storedEvents.every(({ event }) => event.type === "thread.metadata-updated")
         ) {
           yield* request.clearIfCurrent?.() ?? Effect.void;
         }
