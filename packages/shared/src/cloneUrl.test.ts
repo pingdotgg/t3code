@@ -111,6 +111,15 @@ describe("cloneUrlForProtocol", () => {
     );
   });
 
+  it.each([
+    ["ssh://git@ssh.github.com:443/owner/repo.git", "https://github.com/owner/repo.git"],
+    ["ssh://git@altssh.bitbucket.org:443/owner/repo.git", "https://bitbucket.org/owner/repo.git"],
+    ["ssh://git@ssh.github.com:2222/owner/repo.git", null],
+    ["ssh://git@git.example.com:443/owner/repo.git", null],
+  ])("switches %s to HTTPS only when its port belongs to the forge", (url, expected) => {
+    expect(cloneUrlForProtocol(url, "https")).toBe(expected);
+  });
+
   it("switches between scp-style SSH and HTTPS", () => {
     expect(cloneUrlForProtocol("git@github.com:pingdotgg/t3code.git", "https")).toBe(
       "https://github.com/pingdotgg/t3code.git",
