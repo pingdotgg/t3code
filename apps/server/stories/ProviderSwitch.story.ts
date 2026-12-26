@@ -238,6 +238,88 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("[#65727] Stop settles old-provider work while a new-provider turn waits", () => {
+    const thread = Thread.ref("stop-during-provider-handoff");
+    return story(
+      Story.runningTurn(thread, "start background work"),
+      Story.emit(Provider.commandItem(thread, { id: "cmd:background", command: "vp run dev" })),
+      Story.emit(Provider.turnCompleted(thread, { childTurnsContinue: true })),
+
+      Story.when(Thread.stop(thread)),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+
+      Story.when(
+        Thread.send(thread, "continue on the new provider", { modelSelection: claudeModel }),
+      ),
+      Story.projection(thread, ({ runs }) => {
+        assert.equal(runs.at(-1)?.status, "starting");
+        assert.notEqual(runs[0]?.providerThreadId, runs.at(-1)?.providerThreadId);
+      }),
+
+      Story.succeed(Provider.interruptTurn),
+      Story.projection(thread, ({ turnItems }) => {
+        assert.equal(turnItems.find((item) => item.id === "cmd:background")?.status, "interrupted");
+      }),
+
+      Story.call(codex.unloadThread, { threadId: thread }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(thread, /continue on the new provider/, {
+        provider: claude,
+        model: "claude-sonnet-4-6",
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "completed"]),
+    );
+  });
+
+  it.effect(
+    "[#65727] Stop reaches roster-only work on the previous provider after a handoff",
+    () => {
+      let claudeBusy = true;
+      const handoff = Story.make({
+        name: "stop-roster-during-handoff",
+        defaultModel: claudeModel,
+        providers: {
+          claude: {
+            driver: "claudeAgent",
+            capabilities: {
+              sessions: {
+                supportsRuntimeModeSwitchInSession: false,
+                supportsMultipleProviderThreadsPerSession: false,
+              },
+            },
+            hasPendingBackgroundWork: Effect.sync(() => claudeBusy),
+          },
+          codex: { driver: "codex" },
+        },
+      });
+      const thread = Thread.ref("stop-roster-during-handoff");
+      return handoff(
+        Story.runningTurn(thread, "start background work"),
+        Story.emit(
+          Provider.backgroundTasks(thread, [{ taskId: "nested-child", kind: "subagent" }]),
+        ),
+        Story.when(
+          Thread.queue(thread, "continue on another provider", { modelSelection: codexModel }),
+        ),
+        Story.emit(Provider.turnCompleted(thread, { childTurnsContinue: true })),
+        Story.turnStarts(thread, /continue on another provider/, {
+          provider: handoff.providers.codex,
+        }),
+        Story.when(Thread.stop(thread)),
+        Story.turnInterrupts(thread, { provider: handoff.providers.codex }),
+        Story.call(handoff.providers.claude.interruptTurn, {
+          threadId: thread,
+        }),
+        Story.projection(thread, () => {
+          claudeBusy = false;
+        }),
+        Story.succeed(handoff.providers.claude.interruptTurn),
+        Story.shell(thread, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+      );
+    },
+  );
+
   it.effect(
     "[#64439] the handoff ends its sources with the model used right before the switch",
     () => {
