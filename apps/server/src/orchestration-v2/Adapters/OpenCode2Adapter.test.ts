@@ -2501,6 +2501,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("loads a thread on the new server while a lost one is replaced", () =>
+    Effect.gen(function* () {
+      const harness = yield* openHarness([
+        ...opening,
+        { type: "runtime_exit", status: "success" },
+        out("event.subscribe"),
+        ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: t3Rules })),
+        ...openRequests(),
+        ...activeSeq(),
+      ]);
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (e) => e.providerSession.startupPhase === "connecting",
+      );
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, SESSION);
+    }),
+  );
+
   it.effect("retains a thread across failed script discovery on resume and reconnect", () =>
     Effect.gen(function* () {
       const query = { sessionID: SESSION, kind: "codemode", status: "running" };

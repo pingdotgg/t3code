@@ -160,8 +160,13 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     url: string,
     password: Redacted.Redacted,
     external: boolean,
+    onStorageLost?: Effect.Effect<void>,
   ) {
-    const api = yield* opencode.connect({ baseUrl: url, password });
+    const api = yield* opencode.connect({
+      baseUrl: url,
+      password,
+      ...(onStorageLost === undefined ? {} : { onStorageLost }),
+    });
     const version = yield* verifyServer(api.client, input.environment);
     return {
       ...api,
@@ -204,14 +209,29 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   }
 
   const password = yield* generatePassword;
-  const owner = yield* OpenCodeServerOwner.make({
-    binaryPath: input.binaryPath,
-    directory: input.directory,
-    environment: Effect.map(input.disableBackgroundCompaction ?? Effect.succeed(false), (disable) =>
-      serverEnvironment(input.environment, password, disable),
-    ),
-    verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
-  });
+  const scope = yield* Effect.scope;
+  const owner: OpenCodeServerOwner.OpenCodeServerOwner["Service"] = yield* OpenCodeServerOwner.make(
+    {
+      binaryPath: input.binaryPath,
+      directory: input.directory,
+      environment: Effect.map(
+        input.disableBackgroundCompaction ?? Effect.succeed(false),
+        (disable) => serverEnvironment(input.environment, password, disable),
+      ),
+      verify: (url) =>
+        connectTo(
+          url,
+          password,
+          false,
+          // Forked, because a start holds the owner's lock while it verifies.
+          Effect.logWarning("Replacing an OpenCode server that lost its database lock.").pipe(
+            Effect.andThen(Effect.suspend(() => owner.stop(url))),
+            Effect.forkIn(scope),
+            Effect.asVoid,
+          ),
+        ).pipe(Effect.flatMap(remember)),
+    },
+  );
   return OpenCode2Server.of({
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
       return owner.withServer((server) =>
