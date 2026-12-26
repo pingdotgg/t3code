@@ -246,6 +246,8 @@ const CODEX_PROVIDER = CODEX_DRIVER_KIND;
 
 const CODEX_CAPACITY_MAX_RETRIES = 5;
 const CODEX_LATE_INTERRUPT_MAX_RETRIES = 2;
+// Codex reports nothing while it waits out the first retry of a rate-limited request.
+const CODEX_SILENT_TURN_DELAY = "30 seconds";
 // How long Stop waits for Codex to end the turn before the user is offered Force stop.
 const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 
@@ -3285,17 +3287,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const appThreadByNativeThread = new Map<string, ThreadId>();
         const startingMcpServers = new Map<string, Set<string>>();
         const resumingThreads = new Set<ThreadId>();
+        const silentTurns = new Set<ActiveCodexTurnContext>();
         let reportedStartupPhase:
-          | { readonly phase: string; readonly threadId: ThreadId }
+          | { readonly phase: string; readonly threadId?: ThreadId }
           | undefined;
-        const currentStartupPhase = () => {
+        const currentStartupPhase = (): typeof reportedStartupPhase => {
           const resuming = [...resumingThreads].at(-1);
           if (resuming !== undefined) return { phase: "resume", threadId: resuming };
           for (const nativeThreadId of [...startingMcpServers.keys()].reverse()) {
             const threadId = appThreadByNativeThread.get(nativeThreadId);
             if (threadId !== undefined) return { phase: "mcp", threadId };
           }
-          return undefined;
+          // One session record cannot name several silent threads, so it names none.
+          const [silent, ...others] = silentTurns;
+          if (silent === undefined) return undefined;
+          return others.length === 0
+            ? { phase: "response", threadId: silent.projectionThreadId }
+            : { phase: "response" };
         };
         const withStartupPhase = (record: OrchestrationV2ProviderSession) =>
           reportedStartupPhase === undefined
@@ -3303,7 +3311,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             : {
                 ...record,
                 startupPhase: reportedStartupPhase.phase,
-                startupPhaseThreadId: reportedStartupPhase.threadId,
+                ...(reportedStartupPhase.threadId === undefined
+                  ? {}
+                  : { startupPhaseThreadId: reportedStartupPhase.threadId }),
               };
         const reportStartupPhase = Effect.fn("CodexAdapter.reportStartupPhase")(function* () {
           const next = currentStartupPhase();
@@ -3320,6 +3330,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             providerSession: withStartupPhase({ ...session, updatedAt: yield* DateTime.now }),
           });
         });
+        const watchSilentTurn = Effect.fn("CodexAdapter.watchSilentTurn")(
+          function* (context: ActiveCodexTurnContext) {
+            yield* Effect.sleep(CODEX_SILENT_TURN_DELAY);
+            if (
+              context.modelOutputSinceLateInterrupt ||
+              (yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context
+            )
+              return;
+            silentTurns.add(context);
+            yield* reportStartupPhase();
+          },
+          Effect.forkIn(scope, { startImmediately: true }),
+        );
+        const endTurnSilence = (context: ActiveCodexTurnContext) =>
+          silentTurns.delete(context) ? reportStartupPhase() : Effect.void;
         const reportingResume = <A, E, R>(threadId: ThreadId, resume: Effect.Effect<A, E, R>) =>
           Effect.sync(() => {
             resumingThreads.add(threadId);
@@ -3510,6 +3535,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           // A native goal follow-up can make progress after its retry row has closed.
           context.modelOutputSinceLateInterrupt ??= true;
+          yield* endTurnSilence(context);
           const providerRetry = yield* Ref.modify(providerRetries, (current) => {
             const retry = current.get(context.providerTurnId);
             if (retry === undefined) {
@@ -3645,6 +3671,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (continuation !== undefined) {
             yield* watchProviderRetry(context, continuation.retry);
           }
+          yield* watchSilentTurn(context);
           yield* rememberRootProviderThread(input.turnInput.providerThread);
           if (input.turnInput.runtimePolicy.cwd !== null) {
             threadCwds.set(input.turnInput.providerThread.id, input.turnInput.runtimePolicy.cwd);
@@ -8892,6 +8919,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 updated.delete(input.nativeTurnId);
                 return updated;
               });
+              yield* endTurnSilence(input.context);
               if (input.context.nativeStartReady !== undefined) {
                 yield* Deferred.succeed(input.context.nativeStartReady, undefined);
               }
