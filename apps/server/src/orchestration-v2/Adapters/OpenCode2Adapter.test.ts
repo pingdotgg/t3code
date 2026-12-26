@@ -3912,7 +3912,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
         yield* setMcpSession(mcp);
-        const owners = new Set<(id: string) => boolean>();
+        const owners = new Set<(id: string) => Effect.Effect<boolean>>();
         const credential = yield* mcp.read(threadId);
         assert.isDefined(credential);
         yield* mcp.set({
@@ -3935,6 +3935,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         });
         const prompts: Array<unknown> = [];
         const boundAtRequest: boolean[] = [];
+        const other = "ses_other00000000000000000000";
+        const pending = "ses_pending000000000000000000";
+        const reading = yield* Deferred.make<void>();
+        const respond = yield* Deferred.make<void>();
+        const lookup = (id: string, parentID?: string) =>
+          reqData("session.get", { sessionID: id }, sessionInfo({ id, parentID }));
         const { thread, session } = yield* openResumed(
           [
             addT3,
@@ -3942,7 +3948,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...listMcp(server, "connected"),
             ...promptSeq(),
             ev("session.created", childCreated(CHILD)),
-            ev("session.created", childCreated(DEEP, { parentID: CHILD })),
             execOk(),
             addT3,
             reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
@@ -3953,14 +3958,26 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             }),
             ...promptSeq(),
             execOk(),
+            // The tool call reaches T3 before either descendant's session.created event.
+            ...lookup(DEEP, MIDDLE),
+            ...lookup(MIDDLE, CHILD),
+            ...lookup(other),
+            ...lookup(other, other),
+            ...req("session.get", { sessionID: other }, "<hang>"),
+            ...lookup(pending, SESSION),
             ...req("mcp.remove", { server, "location[directory]": WORK }),
           ],
           {
             onPrompt: (i) => prompts.push(i),
-            beforeResponse: (path) =>
-              Effect.sync(() => {
+            beforeResponse: (path) => {
+              if (path.endsWith(pending))
+                return Deferred.succeed(reading, undefined).pipe(
+                  Effect.andThen(Deferred.await(respond)),
+                );
+              return Effect.sync(() => {
                 if (path.endsWith(`/${server}`)) boundAtRequest.push(owners.size === 1);
-              }),
+              });
+            },
           },
         );
         for (let i = 0; i < 2; i++) {
@@ -3975,11 +3992,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal(owners.size, 1);
         const [owns] = owners;
         assert.isDefined(owns);
-        assert.isTrue(owns(SESSION));
-        assert.isTrue(owns(CHILD));
-        assert.isTrue(owns(DEEP));
-        assert.isFalse(owns(MIDDLE));
+        assert.isTrue(yield* owns(SESSION));
+        assert.isTrue(yield* owns(CHILD));
+        assert.isTrue(yield* owns(DEEP));
+        // Both ancestors and the original caller are now known without another read.
+        assert.isTrue(yield* owns(MIDDLE));
+        assert.isTrue(yield* owns(DEEP));
+        assert.isFalse(yield* owns("invalid"));
+        assert.isFalse(yield* owns(other));
+        assert.isFalse(yield* owns(other));
+        const stalled = yield* owns(other).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("2 seconds");
+        assert.isFalse(yield* Fiber.join(stalled));
+        const late = yield* owns(pending).pipe(Effect.forkScoped);
+        yield* Deferred.await(reading);
         yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        yield* Deferred.succeed(respond, undefined);
+        assert.isFalse(yield* Fiber.join(late));
+        assert.isFalse(yield* owns(SESSION));
         assert.equal(owners.size, 0);
         assert.deepEqual(boundAtRequest, [true, true, false]);
         const ids = [

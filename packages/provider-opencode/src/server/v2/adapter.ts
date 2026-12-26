@@ -150,6 +150,7 @@ const NativeTodoList = Schema.Struct({
   ),
 });
 const isNativeTodoList = Schema.is(NativeTodoList);
+const isSessionId = Schema.is(Session.ID);
 
 import { OpenCode2ProviderCapabilities } from "../capabilities.ts";
 
@@ -1134,6 +1135,59 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
     });
     const ownerOf = (sessionId: string) => childOwners.get(sessionId) ?? threads.get(sessionId);
+
+    // The first tools/call can beat session.created, or the stream can miss it entirely.
+    const resolveMcpChild = Effect.fnUntraced(
+      function* (state: ThreadState, sessionId: string, bound: () => boolean) {
+        const api = client;
+        const path = new Set<string>();
+        let current = sessionId;
+        while (ownerOf(current) === undefined) {
+          if (
+            !bound() ||
+            strays.has(current) ||
+            !isSessionId(current) ||
+            path.has(current) ||
+            path.size >= 8
+          )
+            return false;
+          path.add(current);
+          const info: Session.Info = yield* api.session.get({ sessionID: current });
+          if (api !== client || info.id !== current || info.parentID === undefined) return false;
+          current = info.parentID;
+        }
+        // Unload or an ownership announcement may have raced any of the reads.
+        if (!bound() || ownerOf(current) !== state || strays.has(current)) return false;
+        for (const id of path) {
+          const owner = ownerOf(id);
+          if (strays.has(id) || (owner !== undefined && owner !== state)) return false;
+        }
+        for (const id of path) childOwners.set(id, state);
+        return true;
+      },
+      Effect.timeout("2 seconds"),
+      Effect.orElseSucceed(() => false),
+    );
+
+    const bindMcpSession = (
+      state: ThreadState,
+      bind: NonNullable<McpProviderSession.McpProviderSessionConfig["bindOpenCodeSession"]>,
+    ) => {
+      let active = true;
+      const bound = () => active && threads.get(state.sessionId) === state;
+      const release = bind((id) => {
+        if (!bound() || strays.has(id)) return Effect.succeed(false);
+        const owner = ownerOf(id);
+        return owner === undefined
+          ? resolveMcpChild(state, id, bound)
+          : Effect.succeed(owner === state);
+      });
+      return () => {
+        active = false;
+        release();
+      };
+    };
+
     const markUnsettled = (state: ThreadState) => {
       state.unsettled = true;
       state.unsettledStarted = busy.has(state.sessionId);
@@ -5843,7 +5897,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.mcpBinding = control?.bindOpenCodeSession
           ? {
               providerSessionId: control.providerSessionId,
-              release: control.bindOpenCodeSession((id) => ownerOf(id) === state),
+              release: bindMcpSession(state, control.bindOpenCodeSession),
             }
           : undefined;
       }

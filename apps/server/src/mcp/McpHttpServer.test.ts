@@ -1123,8 +1123,14 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       });
       const openCodeToken = openCode.config.authorizationHeader.slice("Bearer ".length);
       const bind = openCode.config.bindOpenCodeSession!;
-      const release = bind((id) => id === "old");
-      const unload = bind((id) => id === "root" || id === "child");
+      const release = bind((id) => Effect.succeed(id === "old"));
+      const reading = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<boolean>();
+      const unload = bind((id) =>
+        id === "pending"
+          ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(answer)))
+          : Effect.succeed(id === "root" || id === "child"),
+      );
       release();
       const list = { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} };
       expect((yield* call(openCodeToken, list)).status).toBe(200);
@@ -1133,8 +1139,16 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       expect((yield* call(openCodeToken, probe("sibling"))).status).toBe(403);
       expect((yield* call(openCodeToken)).status).toBe(403);
       expect((yield* call(openCodeToken, [probe("root"), probe("sibling", 3)])).status).toBe(403);
+      const pending = yield* call(openCodeToken, probe("pending")).pipe(Effect.forkScoped);
+      yield* Deferred.await(reading);
       unload();
+      yield* Deferred.succeed(answer, true);
+      expect((yield* Fiber.join(pending)).status).toBe(403);
       expect((yield* call(openCodeToken, probe("root"))).status).toBe(403);
+      bind(() =>
+        registry.revokeProviderSession(openCode.config.providerSessionId).pipe(Effect.as(true)),
+      );
+      expect((yield* call(openCodeToken, probe("child"))).status).toBe(403);
       expect(seen).toHaveLength(4);
 
       const missing = yield* call(undefined);

@@ -132,7 +132,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       const rawToken = yield* random.randomBytes(32).pipe(Effect.map(tokenFromBytes), Effect.orDie);
       const tokenHash = yield* hashToken(rawToken);
       const browserToolsAvailable = request.browserToolsAvailable ?? true;
-      let ownsOpenCodeSession: ((id: string) => boolean) | undefined;
+      let ownsOpenCodeSession: McpProviderSession.OwnsOpenCodeSession | undefined;
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: providerSessionId,
@@ -169,10 +169,18 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           endpoint,
           authorizationHeader: `Bearer ${rawToken}`,
           bindOpenCodeSession: (owns) => {
-            ownsOpenCodeSession = owns;
+            // A parent lookup may finish after the credential was rebound or revoked.
+            const check: McpProviderSession.OwnsOpenCodeSession = Effect.fnUntraced(function* (
+              id: string,
+            ) {
+              if (ownsOpenCodeSession !== check || !(yield* owns(id))) return false;
+              const { records } = yield* SynchronizedRef.get(state);
+              return ownsOpenCodeSession === check && records.get(tokenHash)?.expired === false;
+            });
+            ownsOpenCodeSession = check;
             return () => {
               // A late unload must not release a newer binding of the same credential.
-              if (ownsOpenCodeSession === owns) ownsOpenCodeSession = () => false;
+              if (ownsOpenCodeSession === check) ownsOpenCodeSession = () => Effect.succeed(false);
             };
           },
           browserToolsAvailable: scope.capabilities.has("preview"),

@@ -80,6 +80,7 @@ import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
+  type OwnsOpenCodeSession,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -245,15 +246,18 @@ const isInputRequired = Schema.is(McpSchema.InputRequired);
 
 // OpenCode sends the native session ID only on tool calls. Discovery and the
 // transport handshake belong to the whole Location, even for a bound token.
-const ownsToolCall = (message: unknown, owns: (id: string) => boolean): boolean => {
-  if (!Predicate.isReadonlyObject(message)) return false;
-  if (message.method !== "tools/call") return true;
-  const params = message.params;
-  if (!Predicate.isReadonlyObject(params) || !Predicate.isReadonlyObject(params._meta))
-    return false;
-  const id = params._meta["ai.opencode/sessionID"];
-  return typeof id === "string" && id.length > 0 && owns(id);
-};
+const ownsToolCalls = Effect.fnUntraced(function* (body: unknown, owns: OwnsOpenCodeSession) {
+  for (const message of Array.isArray(body) ? body : [body]) {
+    if (!Predicate.isReadonlyObject(message)) return false;
+    if (message.method !== "tools/call") continue;
+    const params = message.params;
+    if (!Predicate.isReadonlyObject(params) || !Predicate.isReadonlyObject(params._meta))
+      return false;
+    const id = params._meta["ai.opencode/sessionID"];
+    if (typeof id !== "string" || !id || !(yield* owns(id))) return false;
+  }
+  return true;
+});
 
 // Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
 const looksLikeProviderToken = (token: string) => token.length > 0 && !token.includes(".");
@@ -479,12 +483,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
-    if (request.method === "POST" && invocation.thread?.ownsOpenCodeSession) {
+    const owns = invocation.thread?.ownsOpenCodeSession;
+    if (owns && request.method === "POST") {
       const body = yield* Effect.orElseSucceed(request.json, () => undefined);
-      const messages = Array.isArray(body) ? body : [body];
-      const owns = invocation.thread.ownsOpenCodeSession;
-      if (!messages.every((message) => ownsToolCall(message, owns)))
-        return HttpServerResponse.empty({ status: 403 });
+      if (!(yield* ownsToolCalls(body, owns))) return HttpServerResponse.empty({ status: 403 });
     }
     const asked = withModeLimit(
       withLinkLabel(withSenderThread(invocation, request), request),
