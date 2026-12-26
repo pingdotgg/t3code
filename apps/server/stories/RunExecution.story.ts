@@ -830,17 +830,23 @@ describe("Regressions: Run Execution", () => {
     () => {
       const parent = Thread.ref("terminal-write-retry-parent");
       const child = Thread.ref("terminal-write-retry-child");
+      let beforeOutageAt = 0;
       return story(
         Story.runningTurn(parent, "spawn and finish"),
         Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.projection(parent, (p) => {
+          beforeOutageAt = DateTime.toEpochMillis(p.runs[0]!.startedAt!);
+        }),
         Story.failWrites(true),
         Story.emit(Provider.noWait(Provider.turnCompleted(parent))),
+        Story.advance("10 seconds"),
         Story.failWrites(false),
         Story.advance("30 seconds"),
         Story.runs(parent, ["completed"]),
         Story.projection(parent, (p) => {
           assert.equal(p.providerTurns[0]?.status, "completed");
           assert.equal(p.turnItems.filter((item) => item.type === "error").length, 0);
+          assert.isBelow(DateTime.toEpochMillis(p.runs[0]!.completedAt!) - beforeOutageAt, 5_000);
         }),
         Story.emit(Provider.nativeChild(parent, { child, status: "completed" })),
         Story.projection(parent, (p) => {

@@ -417,7 +417,11 @@ export const layer: Layer.Layer<
       const { event } = input;
       if (event.type === "turn.terminal") {
         const stored = yield* storedProviderTurn(input.threadId, event.providerTurnId);
-        return stored != null && !isOrchestrationV2WorkActive(stored.status);
+        return (
+          stored != null &&
+          !isOrchestrationV2WorkActive(stored.status) &&
+          stored.status !== event.status
+        );
       }
       if (event.type === "provider_turn.updated" && event.providerTurn.status === "completed") {
         const stored = yield* storedProviderTurn(

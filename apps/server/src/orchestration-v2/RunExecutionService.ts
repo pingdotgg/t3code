@@ -1434,6 +1434,7 @@ export const layer: Layer.Layer<
           return;
         }
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
+        const terminalObservedAt = yield* Ref.make<DateTime.Utc | null>(null);
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
         const latestProviderThread = yield* Ref.make(input.providerThread);
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
@@ -1571,12 +1572,12 @@ export const layer: Layer.Layer<
         );
         const finalizeRootRun = Effect.fn("RunExecutionService.finalizeRootRun")(function* (
           terminal: ProviderTerminalEvent,
+          completedAt: DateTime.Utc,
           abandonedProviderTurn?: OrchestrationV2ProviderTurn,
         ) {
           if (yield* Ref.get(rootRunFinalized)) {
             return;
           }
-          const finalizedAt = yield* DateTime.now;
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
           const writeTerminal = Effect.fnUntraced(
@@ -1624,7 +1625,7 @@ export const layer: Layer.Layer<
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
-                completedAt: finalizedAt,
+                completedAt,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
               });
@@ -2352,6 +2353,7 @@ export const layer: Layer.Layer<
           const now = DateTime.toEpochMillis(yield* DateTime.now);
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
+            yield* Ref.set(terminalObservedAt, DateTime.makeUnsafe(now));
             const pending = usage.finish();
             if (pending) yield* flushUsage(pending);
           }
@@ -2495,7 +2497,7 @@ export const layer: Layer.Layer<
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
             yield* launches.finish(input.attempt.id, event.status === "completed");
-            yield* finalizeRootRun(event);
+            yield* finalizeRootRun(event, DateTime.makeUnsafe(now));
           }
           if (event.type === "background_work.updated") {
             if (event.pending) {
@@ -2575,7 +2577,10 @@ export const layer: Layer.Layer<
                     }),
                   });
                 }
-                yield* finalizeRootRun(terminal);
+                yield* finalizeRootRun(
+                  terminal,
+                  (yield* Ref.get(terminalObservedAt)) ?? (yield* DateTime.now),
+                );
               }),
             ),
             // Server shutdown interrupts the subscription and leaves the run to
@@ -2587,7 +2592,7 @@ export const layer: Layer.Layer<
                 Effect.gen(function* () {
                   const terminal = yield* Ref.get(terminalEvent);
                   yield* launches.finish(input.attempt.id, terminal?.status === "completed");
-                  const completedAt = yield* DateTime.now;
+                  const completedAt = (yield* Ref.get(terminalObservedAt)) ?? (yield* DateTime.now);
                   const routing = yield* Ref.get(eventRouting);
                   const latestTurn = yield* Ref.get(latestRootProviderTurn);
                   // A terminal provider update can omit counters and rely on the preceding write.
@@ -2617,6 +2622,7 @@ export const layer: Layer.Layer<
                         failure: null,
                         threadDisposition: "reusable",
                       },
+                      completedAt,
                       rootProviderTurn === null ||
                         isTerminalProviderTurnStatus(rootProviderTurn.status)
                         ? undefined
