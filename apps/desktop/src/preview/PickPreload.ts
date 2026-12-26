@@ -1463,11 +1463,11 @@ function startAnnotation(
     const top = Math.max(margin, Math.min(position.top, root.clientHeight - height - margin));
     panel.style.left = `${left}px`;
     panel.style.top = `${top}px`;
+    panel.style.translate = "none";
     return { left, top };
   }
 
   function applyToolbarPosition(position: PanelPosition): void {
-    toolbar.style.translate = "none";
     toolbarPosition = positionPanel(toolbar, position);
   }
 
@@ -1571,7 +1571,8 @@ function startAnnotation(
   };
   // A scrollbar appearing narrows the viewport without a window resize.
   const rootResizeObserver = new ResizeObserver(() => {
-    if (toolbarPosition) applyToolbarPosition(toolbarPosition);
+    // Clamps only what is drawn, so the toolbar returns when a narrowed preview widens again.
+    if (toolbarPosition) positionPanel(toolbar, toolbarPosition);
     repaint();
   });
 
