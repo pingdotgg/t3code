@@ -21,10 +21,12 @@ import {
   buildReleaseChildEnv,
   buildSelfRestartScript,
   checkDeployedTreeCovers,
+  computePnpmDepsFingerprint,
   detectInstalledMacApp,
   fastForwardCheckout,
   isSelfCueApp,
   parseRunningMacAppProcesses,
+  persistentDeployWorkspacePaths,
   resolveDeployCommand,
   resolveReleaseStatePath,
   resolveRestartAppTarget,
@@ -2195,3 +2197,104 @@ it.effect.each([
     expect(fixture.git(worktree, "status", "--porcelain")).toBe("");
   }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
 });
+
+it.effect(
+  "reuses the persistent deploy workspace across deploys and skips vp install when manifests are unchanged",
+  () => {
+    const fixture = createReleaseFixture("cue-persistent-workspace");
+    fixture.commit(fixture.root, ".gitignore", "node_modules/\n.install-count\n");
+    fixture.commit(fixture.root, "package.json", '{"name":"demo","version":"1.0.0"}\n');
+    fixture.commit(fixture.root, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+    fixture.git(fixture.root, "push", "-q", "origin", "main");
+
+    const installCountPath = NodePath.join(fixture.root, ".install-count");
+    const fakeVpDir = NodePath.join(fixture.root, "node_modules", ".bin");
+    NodeFS.mkdirSync(fakeVpDir, { recursive: true });
+    const fakeVp = NodePath.join(fakeVpDir, "vp");
+    NodeFS.writeFileSync(
+      fakeVp,
+      `#!/bin/sh
+set -eu
+echo 1 >> "${installCountPath}"
+mkdir -p node_modules/.bin
+printf 'ok\\n' > node_modules/.modules.yaml
+printf '#!/bin/sh\\nexit 0\\n' > node_modules/.bin/vp
+chmod +x node_modules/.bin/vp
+`,
+      { mode: 0o755 },
+    );
+
+    const worktree = fixture.addThreadWorktree("feat-persist", "main");
+    fixture.commit(worktree, "src.txt", "v1\n");
+    const threadId = ThreadId.make("thread-persist");
+    const layer = releaseFixtureLayer({
+      fixture,
+      projectId: ProjectId.make("project-persist"),
+      threads: { [threadId]: { branch: "feat-persist", worktreePath: worktree } },
+    });
+
+    return Effect.gen(function* () {
+      const releases = yield* ReleaseService;
+      const job1 = yield* releases.start({ kind: "deploy", threadId, command: "true" });
+      const res1 = yield* awaitJob(releases, job1.id);
+      expect(res1?.status).toBe("succeeded");
+      expect(NodeFS.readFileSync(installCountPath, "utf8").trim().split("\n")).toHaveLength(1);
+
+      // Second deploy changes only a non-manifest source file: persistent workspace reuses node_modules.
+      fixture.commit(worktree, "src.txt", "v2\n");
+      const job2 = yield* releases.start({ kind: "deploy", threadId, command: "true" });
+      const res2 = yield* awaitJob(releases, job2.id);
+      expect(res2?.status).toBe("succeeded");
+      expect(NodeFS.readFileSync(installCountPath, "utf8").trim().split("\n")).toHaveLength(1);
+
+      // Third deploy changes pnpm-lock.yaml: fingerprint changes and vp install re-runs.
+      fixture.commit(worktree, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n# updated\n");
+      const job3 = yield* releases.start({ kind: "deploy", threadId, command: "true" });
+      const res3 = yield* awaitJob(releases, job3.id);
+      expect(res3?.status).toBe("succeeded");
+      expect(NodeFS.readFileSync(installCountPath, "utf8").trim().split("\n")).toHaveLength(2);
+    }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "falls back to an isolated throwaway worktree when another live PID locks the persistent workspace",
+  () => {
+    const fixture = createReleaseFixture("cue-locked-workspace");
+    const worktree = fixture.addThreadWorktree("feat-locked", "main");
+    fixture.commit(worktree, "a.txt", "hello\n");
+    const threadId = ThreadId.make("thread-locked");
+    const layer = releaseFixtureLayer({
+      fixture,
+      projectId: ProjectId.make("project-locked"),
+      threads: { [threadId]: { branch: "feat-locked", worktreePath: worktree } },
+    });
+    const commonDir = NodePath.resolve(
+      fixture.root,
+      fixture.git(fixture.root, "rev-parse", "--git-common-dir"),
+    );
+    const paths = persistentDeployWorkspacePaths(commonDir, "Fixture App");
+    const ranInPath = NodePath.join(fixture.root, ".ran-in");
+
+    return Effect.gen(function* () {
+      NodeFS.mkdirSync(paths.lockDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(paths.lockDir, "pid"), `${process.pid}\n`);
+      const releases = yield* ReleaseService;
+      const job = yield* releases.start({
+        kind: "deploy",
+        threadId,
+        command: `pwd > "${ranInPath}"`,
+      });
+      const result = yield* awaitJob(releases, job.id);
+      expect(result?.status).toBe("succeeded");
+      const usedDir = NodePath.basename(NodeFS.readFileSync(ranInPath, "utf8").trim());
+      expect(usedDir).not.toBe(NodePath.basename(paths.dir));
+      expect(usedDir).toMatch(/^deploy-fixture-app-/);
+      expect(NodeFS.existsSync(paths.lockDir)).toBe(true);
+      const fingerprint = yield* Effect.promise(() =>
+        computePnpmDepsFingerprint(worktree, "vp", []),
+      );
+      expect(fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
+  },
+);

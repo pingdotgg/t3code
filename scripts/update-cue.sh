@@ -14,6 +14,92 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
 export PATH="$REPO_DIR/node_modules/.bin:/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
+# build-desktop-artifact.ts reads native/resource-monitor/target/<triple>/release directly.
+unset CARGO_TARGET_DIR
+export pnpm_config_prefer_offline="${pnpm_config_prefer_offline:-true}"
+
+RM_RUST_TARGET="aarch64-apple-darwin"
+RM_TARGET_BIN="native/resource-monitor/target/${RM_RUST_TARGET}/release/t3-resource-monitor"
+RM_CACHE_DIR="${CUE_BUILD_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cue-build}"
+RM_CACHE_FILE=""
+RM_REUSE="false"
+
+prepare_resource_monitor_cache() {
+  RM_CACHE_FILE=""
+  RM_REUSE="false"
+  [[ -f native/resource-monitor/Cargo.toml && -f native/resource-monitor/Cargo.lock ]] || return 0
+  local rustc_ver key
+  rustc_ver="$(rustc --version 2>/dev/null || echo none)"
+  key="$(
+    {
+      printf 'target=%s\nrustc=%s\nrustflags=%s\nmacosx=%s\n' \
+        "$RM_RUST_TARGET" "$rustc_ver" "${RUSTFLAGS:-}" "${MACOSX_DEPLOYMENT_TARGET:-}"
+      for f in .cargo/config.toml native/resource-monitor/Cargo.toml native/resource-monitor/Cargo.lock native/resource-monitor/build.rs; do
+        if [[ -f "$f" ]]; then
+          printf 'FILE:%s\n' "$f"
+          cat "$f"
+        fi
+      done
+      if [[ -d native/resource-monitor/src ]]; then
+        while IFS= read -r f; do
+          printf 'FILE:%s\n' "$f"
+          cat "$f"
+        done < <(find native/resource-monitor/src -type f | LC_ALL=C sort)
+      fi
+    } | shasum -a 256 | awk '{print $1}'
+  )"
+  RM_CACHE_FILE="${RM_CACHE_DIR}/resource-monitor-${RM_RUST_TARGET}-${key}"
+  if [[ -s "$RM_CACHE_FILE" ]]; then
+    mkdir -p "$(dirname "$RM_TARGET_BIN")"
+    cp "$RM_CACHE_FILE" "$RM_TARGET_BIN"
+    chmod +x "$RM_TARGET_BIN"
+    RM_REUSE="true"
+  fi
+}
+
+save_resource_monitor_cache() {
+  [[ -n "$RM_CACHE_FILE" && "$RM_REUSE" != "true" && -s "$RM_TARGET_BIN" ]] || return 0
+  mkdir -p "$RM_CACHE_DIR"
+  local tmp_file="${RM_CACHE_FILE}.tmp.$$"
+  if cp "$RM_TARGET_BIN" "$tmp_file" && mv -f "$tmp_file" "$RM_CACHE_FILE"; then
+    # Retain only the 5 newest cached binaries so the cache dir stays small.
+    ls -1t "${RM_CACHE_DIR}/resource-monitor-${RM_RUST_TARGET}-"* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/null || true
+  else
+    rm -f "$tmp_file"
+  fi
+}
+
+install_cue_app_bundle() {
+  local src_app="$1"
+  local dest_app="/Applications/Cue.app"
+  xattr -cr "$src_app"
+  local src_dev apps_dev tmp_dev
+  src_dev="$(stat -f '%d' "$src_app" 2>/dev/null || echo "")"
+  apps_dev="$(stat -f '%d' /Applications 2>/dev/null || echo "")"
+  tmp_dev="$(stat -f '%d' "${TMPDIR:-/tmp}" 2>/dev/null || echo "")"
+  if [[ -n "$src_dev" && "$src_dev" == "$apps_dev" && "$tmp_dev" == "$apps_dev" ]]; then
+    # Stage the old bundle outside /Applications so LaunchServices never indexes a leftover backup.
+    local old_stage=""
+    old_stage="$(mktemp -d "${TMPDIR:-/tmp}/cue-old-app.XXXXXX")"
+    if [[ -e "$dest_app" ]]; then
+      mv "$dest_app" "$old_stage/Cue.app"
+    fi
+    if mv "$src_app" "$dest_app"; then
+      rm -rf "$old_stage"
+      return 0
+    fi
+    if [[ -e "$old_stage/Cue.app" ]] && ! mv "$old_stage/Cue.app" "$dest_app"; then
+      echo "Could not put the previous Cue back. It is safe at $old_stage/Cue.app" >&2
+      return 1
+    fi
+    rm -rf "$old_stage"
+    return 1
+  fi
+  rm -rf "$dest_app"
+  ditto "$src_app" "$dest_app"
+  xattr -cr "$dest_app"
+  rm -rf "$src_app"
+}
 
 DO_SYNC=1
 DO_RELEASE=0
@@ -113,14 +199,14 @@ if [[ "$DO_RELEASE" -eq 1 ]]; then
     echo "==> Warning: building --unsigned release (not notarized)."
   fi
 
+  prepare_resource_monitor_cache
   T3CODE_DESKTOP_UPDATE_REPOSITORY="$UPDATE_REPO" \
     T3CODE_TELEMETRY_CHANNEL="$TELEMETRY_CHANNEL" \
+    T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="$RM_REUSE" \
     node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64 --output-dir release --build-version "$VERSION" "${RELEASE_BUILD_FLAGS[@]}" --verbose
+  save_resource_monitor_cache
   if [[ -d release/mac-arm64/Cue.app ]]; then
-    rm -rf /Applications/Cue.app
-    ditto release/mac-arm64/Cue.app /Applications/Cue.app
-    xattr -cr /Applications/Cue.app
-    rm -rf release/mac-arm64/Cue.app
+    install_cue_app_bundle release/mac-arm64/Cue.app
   else
     for dmg in release/*.dmg; do
       [[ -f "$dmg" ]] || continue
@@ -227,12 +313,12 @@ else
   [[ "$BETA_NUM" -lt 1 ]] && BETA_NUM=1
   VERSION="${EXPLICIT_VERSION:-${BASE_CORE}-beta.${BETA_NUM}}"
   echo "==> Building Cue v$VERSION..."
+  prepare_resource_monitor_cache
   T3CODE_DESKTOP_UPDATE_REPOSITORY="$UPDATE_REPO" \
+    T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="$RM_REUSE" \
     node scripts/build-desktop-artifact.ts --platform mac --target dir --arch arm64 --output-dir release --build-version "$VERSION" --verbose
-  rm -rf /Applications/Cue.app
-  ditto release/mac-arm64/Cue.app /Applications/Cue.app
-  xattr -cr /Applications/Cue.app
-  rm -rf release/mac-arm64/Cue.app
+  save_resource_monitor_cache
+  install_cue_app_bundle release/mac-arm64/Cue.app
 fi
 
 echo "==> Verifying signature..."

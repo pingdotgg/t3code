@@ -43,6 +43,46 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Cue)", (it) => {
       Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
     ),
   );
+
+  it.effect("disables TSA timestamping for local macOS signing, never for signed releases", () =>
+    Effect.gen(function* () {
+      const local = yield* createBuildConfig(
+        "mac",
+        "dir",
+        "0.2.9-beta.1",
+        false,
+        false,
+        undefined,
+        undefined,
+        false,
+        "arm64",
+        "Luke Fornieri (QPJ3G326WV)",
+      );
+      const localMac = local.mac as Record<string, unknown>;
+      assert.equal(localMac.identity, "Luke Fornieri (QPJ3G326WV)");
+      assert.equal(localMac.notarize, false);
+      assert.equal(localMac.timestamp, "none");
+
+      const signed = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.2.9",
+        true,
+        false,
+        undefined,
+        undefined,
+        false,
+        "arm64",
+        "Luke Fornieri (QPJ3G326WV)",
+      );
+      const signedMac = signed.mac as Record<string, unknown>;
+      assert.notProperty(signedMac, "timestamp");
+      assert.notProperty(signedMac, "notarize");
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+    ),
+  );
 });
 
 function unpackedEntries(directory: DirectoryRecord, parent = ""): string[] {

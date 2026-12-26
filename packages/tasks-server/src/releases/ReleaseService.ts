@@ -340,9 +340,18 @@ function tmpReleaseBaseDir(): string {
 const STALE_RELEASE_DIR_MS = 3 * 60 * 60 * 1000;
 const RELEASE_TEMP_DIR_PID_RE = /^(?:deploy|merge)-.+-p(\d+)-(\d{13})$/;
 const RELEASE_TEMP_DIR_LEGACY_RE = /^(?:deploy|merge)-.+-(\d{13})$/;
+const RELEASE_PERSISTENT_WORKSPACE_RE = /^deploy-workspace-.+-[0-9a-f]{12}$/;
+const CUE_DEPLOY_INSTALL_FILTER_ARGS = [
+  "--filter=@t3tools/monorepo",
+  "--filter=@t3tools/desktop...",
+  "--filter=t3...",
+  "--filter=@t3tools/scripts...",
+] as const;
+const DEPS_FINGERPRINT_PATH_RE =
+  /(?:^|\/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^\.npmrc$|^\.pnpmfile\.cjs$|^patches\//;
 
-/** Extracts the owning repo's `.git` common dir from a linked worktree folder before deletion. */
-function resolveWorktreeRepoCommonDir(worktreeDir: string): string | null {
+/** Resolves the `.git/worktrees/<name>` directory from a linked worktree's `.git` file. */
+function resolveWorktreeGitDir(worktreeDir: string): string | null {
   try {
     const dotGitPath = NodePath.join(worktreeDir, ".git");
     if (!NodeFS.existsSync(dotGitPath) || !NodeFS.statSync(dotGitPath).isFile()) return null;
@@ -350,12 +359,183 @@ function resolveWorktreeRepoCommonDir(worktreeDir: string): string | null {
     const match = /^gitdir:\s*(.+)$/m.exec(raw);
     const rawGitDir = match?.[1]?.trim();
     if (!rawGitDir) return null;
-    const resolvedGitDir = NodePath.resolve(worktreeDir, rawGitDir);
-    if (NodePath.basename(NodePath.dirname(resolvedGitDir)) !== "worktrees") return null;
-    return NodePath.dirname(NodePath.dirname(resolvedGitDir));
+    return NodePath.resolve(worktreeDir, rawGitDir);
   } catch {
     return null;
   }
+}
+
+/** Extracts the owning repo's `.git` common dir from a linked worktree folder before deletion. */
+function resolveWorktreeRepoCommonDir(worktreeDir: string): string | null {
+  const resolvedGitDir = resolveWorktreeGitDir(worktreeDir);
+  if (!resolvedGitDir) return null;
+  if (NodePath.basename(NodePath.dirname(resolvedGitDir)) !== "worktrees") return null;
+  return NodePath.dirname(NodePath.dirname(resolvedGitDir));
+}
+
+function readLockDirPid(lockDir: string): number | null {
+  try {
+    const pid = Number.parseInt(
+      NodeFS.readFileSync(NodePath.join(lockDir, "pid"), "utf8").trim(),
+      10,
+    );
+    return Number.isInteger(pid) && pid > 1 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function isWorkspaceLockLive(lockDir: string): boolean {
+  if (!NodeFS.existsSync(lockDir)) return false;
+  const pid = readLockDirPid(lockDir);
+  if (pid === null) {
+    // Grace window for a lock dir whose creator is mid-way between mkdirSync and writeFileSync.
+    try {
+      return Date.now() - NodeFS.statSync(lockDir).mtimeMs < 5_000;
+    } catch {
+      return false;
+    }
+  }
+  return isPidAlive(pid);
+}
+
+function tryAcquireWorkspaceLock(lockDir: string): boolean {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      NodeFS.mkdirSync(lockDir);
+      NodeFS.writeFileSync(NodePath.join(lockDir, "pid"), `${process.pid}\n`);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST") return false;
+      if (attempt === 0 && !isWorkspaceLockLive(lockDir)) {
+        NodeFS.rmSync(lockDir, { recursive: true, force: true });
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+function releaseWorkspaceLock(lockDir: string): void {
+  if (readLockDirPid(lockDir) !== process.pid) return;
+  NodeFS.rmSync(lockDir, { recursive: true, force: true });
+}
+
+export function persistentDeployWorkspacePaths(
+  repoCommonDir: string,
+  projectTitle: string,
+): {
+  readonly dir: string;
+  readonly lockDir: string;
+  readonly depsHashPath: string;
+} {
+  const hash = NodeCrypto.createHash("sha256")
+    .update(realPathOrSelf(repoCommonDir))
+    .digest("hex")
+    .slice(0, 12);
+  const dir = NodePath.join(
+    tmpReleaseBaseDir(),
+    `deploy-workspace-${slugify(projectTitle)}-${hash}`,
+  );
+  return {
+    dir,
+    lockDir: `${dir}.lock`,
+    depsHashPath: `${dir}.deps-hash`,
+  };
+}
+
+export async function computePnpmDepsFingerprint(
+  worktreeDir: string,
+  installMode: "vp" | "pnpm",
+  filterArgs: ReadonlyArray<string>,
+): Promise<string | null> {
+  const listed = await runCommand("git", ["ls-files", "-s"], worktreeDir, 15_000);
+  if (!listed.ok) return null;
+  const relevant = listed.stdout
+    .split("\n")
+    .filter((line) => {
+      const tab = line.indexOf("\t");
+      return tab !== -1 && DEPS_FINGERPRINT_PATH_RE.test(line.slice(tab + 1));
+    })
+    .sort();
+  const hash = NodeCrypto.createHash("sha256");
+  hash.update(`v1\0${installMode}\0${process.versions.node}\0${filterArgs.join("\0")}\0`);
+  for (const line of relevant) {
+    hash.update(line);
+    hash.update("\n");
+  }
+  return hash.digest("hex");
+}
+
+function writeFileAtomic(filePath: string, contents: string): void {
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  NodeFS.writeFileSync(tmpPath, contents);
+  NodeFS.renameSync(tmpPath, filePath);
+}
+
+function ensureNodeModulesSymlink(sourceNodeModules: string, destNodeModules: string): void {
+  let existingStat: NodeFS.Stats | null = null;
+  try {
+    existingStat = NodeFS.lstatSync(destNodeModules);
+  } catch {
+    existingStat = null;
+  }
+  if (existingStat?.isSymbolicLink()) {
+    NodeFS.unlinkSync(destNodeModules);
+    existingStat = null;
+  }
+  if (!existingStat) {
+    NodeFS.symlinkSync(sourceNodeModules, destNodeModules, "dir");
+  }
+}
+
+function supportsCueFilteredDeployInstall(
+  worktreeDir: string,
+  command: string,
+  projectTitle: string,
+): boolean {
+  return (
+    isSelfCueApp({ command, projectTitle }) &&
+    NodeFS.existsSync(NodePath.join(worktreeDir, "pnpm-workspace.yaml")) &&
+    NodeFS.existsSync(NodePath.join(worktreeDir, "apps/desktop/package.json")) &&
+    NodeFS.existsSync(NodePath.join(worktreeDir, "apps/server/package.json"))
+  );
+}
+
+async function resetPersistentWorktree(input: {
+  readonly workspaceDir: string;
+  readonly repoCommonDir: string;
+  readonly targetRef: string;
+  readonly cleanExcludes: ReadonlyArray<string>;
+}): Promise<boolean> {
+  const owner = resolveWorktreeRepoCommonDir(input.workspaceDir);
+  if (!owner || realPathOrSelf(owner) !== realPathOrSelf(input.repoCommonDir)) {
+    return false;
+  }
+  const worktreeGitDir = resolveWorktreeGitDir(input.workspaceDir);
+  if (worktreeGitDir) {
+    for (const lockName of ["index.lock", "HEAD.lock"]) {
+      NodeFS.rmSync(NodePath.join(worktreeGitDir, lockName), { force: true });
+    }
+  }
+  await runCommand("git", ["merge", "--abort"], input.workspaceDir, 15_000);
+  const reset = await runCommand("git", ["reset", "--hard"], input.workspaceDir, 30_000);
+  if (!reset.ok) return false;
+  const checkedOut = await runCommand(
+    "git",
+    ["checkout", "--force", "--detach", input.targetRef],
+    input.workspaceDir,
+    60_000,
+  );
+  if (!checkedOut.ok) return false;
+  const cleanArgs = ["clean", "-qfdx"];
+  for (const exclude of input.cleanExcludes) {
+    cleanArgs.push("-e", exclude);
+  }
+  const cleaned = await runCommand("git", cleanArgs, input.workspaceDir, 60_000);
+  return cleaned.ok;
 }
 
 // Jobs live in memory, so a server crash or Cue self-restart orphans their temp copies.
@@ -372,6 +552,17 @@ export async function sweepStaleReleaseDirs(nowMs: number): Promise<void> {
   }
   const commonGitDirsToPrune = new Set<string>();
   for (const name of entries) {
+    if (RELEASE_PERSISTENT_WORKSPACE_RE.test(name)) {
+      const fullPath = NodePath.join(base, name);
+      const lockDir = `${fullPath}.lock`;
+      if (isWorkspaceLockLive(lockDir)) continue;
+      const owner = resolveWorktreeRepoCommonDir(fullPath);
+      if (owner && NodeFS.existsSync(owner)) continue;
+      await NodeFS.promises.rm(fullPath, { recursive: true, force: true }).catch(() => {});
+      await NodeFS.promises.rm(`${fullPath}.deps-hash`, { force: true }).catch(() => {});
+      await NodeFS.promises.rm(lockDir, { recursive: true, force: true }).catch(() => {});
+      continue;
+    }
     const pidMatch = RELEASE_TEMP_DIR_PID_RE.exec(name);
     let shouldSweep = false;
     if (pidMatch) {
@@ -1890,21 +2081,82 @@ export const ReleaseServiceLive = Layer.effect(
       const shortThread = threadId.slice(0, 8);
       const shippedRef = `refs/cue/shipped/${shortThread}`;
       const slug = slugify(projectTitle);
-      const tmpDir = NodePath.join(
+      const fallbackTmpDir = NodePath.join(
         tmpReleaseBaseDir(),
         `deploy-${slug}-${shortSha}-p${process.pid}-${Date.now()}`,
       );
+      let tmpDir = fallbackTmpDir;
       let createdWorktree = false;
+      let workspaceLockDir: string | null = null;
+      let workspaceDepsHashPath: string | null = null;
       // What really happened so far, so a failure after the build never hides a live deploy.
       let outcome: ReleaseOutcome = { build: "skipped", push: "skipped", app: "not_applicable" };
       let appInstalled = false;
 
       const cleanup = () =>
         Effect.promise(async () => {
+          if (workspaceLockDir) {
+            releaseWorkspaceLock(workspaceLockDir);
+            return;
+          }
           if (createdWorktree) {
             await removeReleaseWorktree(tmpDir, cwd);
           }
         });
+
+      const checkoutDeployWorktree = Effect.fn("ReleaseService.checkoutDeployWorktree")(function* (
+        targetRef: string,
+        repoCommonDir: string | null,
+        cleanExcludes: ReadonlyArray<string>,
+      ) {
+        NodeFS.mkdirSync(tmpReleaseBaseDir(), { recursive: true });
+        if (repoCommonDir) {
+          const paths = persistentDeployWorkspacePaths(repoCommonDir, projectTitle);
+          if (tryAcquireWorkspaceLock(paths.lockDir)) {
+            workspaceLockDir = paths.lockDir;
+            workspaceDepsHashPath = paths.depsHashPath;
+            tmpDir = paths.dir;
+            const reused = yield* Effect.promise(() =>
+              resetPersistentWorktree({
+                workspaceDir: paths.dir,
+                repoCommonDir,
+                targetRef,
+                cleanExcludes,
+              }),
+            );
+            if (reused) {
+              createdWorktree = true;
+              return true;
+            }
+            yield* Effect.promise(async () => {
+              await NodeFS.promises.rm(paths.dir, { recursive: true, force: true }).catch(() => {});
+              await NodeFS.promises.rm(paths.depsHashPath, { force: true }).catch(() => {});
+              await runCommand("git", ["worktree", "prune"], cwd, 15_000);
+            });
+            const addedPersistent = yield* Effect.promise(() =>
+              runCommand("git", ["worktree", "add", "--detach", paths.dir, targetRef], cwd),
+            );
+            if (!addedPersistent.ok) {
+              return yield* Effect.fail(
+                conciseError(addedPersistent, "Could not create deploy workspace folder."),
+              );
+            }
+            createdWorktree = true;
+            return true;
+          }
+        }
+        tmpDir = fallbackTmpDir;
+        const added = yield* Effect.promise(() =>
+          runCommand("git", ["worktree", "add", "--detach", tmpDir, targetRef], cwd),
+        );
+        if (!added.ok) {
+          return yield* Effect.fail(
+            conciseError(added, "Could not create isolated temp folder for deploy."),
+          );
+        }
+        createdWorktree = true;
+        return false;
+      });
 
       const run = Effect.gen(function* () {
         // The deploy ships exactly the revision it was started for: a checkout that moved on
@@ -1929,6 +2181,35 @@ export const ReleaseServiceLive = Layer.effect(
         let runCwd = cwd;
 
         if (headSha) {
+          const commonDirRes = yield* Effect.promise(() =>
+            runCommand("git", ["rev-parse", "--git-common-dir"], cwd, 10_000),
+          );
+          const repoCommonDir =
+            commonDirRes.ok && commonDirRes.stdout.trim()
+              ? realPathOrSelf(NodePath.resolve(cwd, commonDirRes.stdout.trim()))
+              : null;
+          const envSourceDirs = [cwd];
+          if (repoCommonDir) {
+            const mainCheckout = NodePath.dirname(repoCommonDir);
+            if (mainCheckout !== realPathOrSelf(cwd)) {
+              envSourceDirs.unshift(mainCheckout);
+            }
+          }
+          const vpBin = envSourceDirs
+            .map((dir) => NodePath.join(dir, "node_modules", ".bin", "vp"))
+            .find((candidate) => NodeFS.existsSync(candidate));
+          const isCueSelfDeploy = isSelfCueApp({ command, projectTitle });
+          const preservePnpmNodeModules =
+            Boolean(vpBin) ||
+            envSourceDirs.some((dir) => NodeFS.existsSync(NodePath.join(dir, "pnpm-lock.yaml")));
+          const cleanExcludes: string[] = [];
+          if (preservePnpmNodeModules) {
+            cleanExcludes.push("node_modules", "**/node_modules");
+          }
+          if (isCueSelfDeploy) {
+            cleanExcludes.push("native/resource-monitor/target", "native/apple-speech/build");
+          }
+
           const hasOrigin = yield* Effect.promise(() =>
             runCommand("git", ["remote", "get-url", "origin"], cwd, 10_000),
           );
@@ -1963,20 +2244,11 @@ export const ReleaseServiceLive = Layer.effect(
             yield* updateJob(jobId, {
               step: TrimmedNonEmptyString.make(
                 alreadyMerged
-                  ? "Copying commit to temp folder…"
+                  ? "Preparing deploy workspace…"
                   : `Merging into ${baseBranch} locally…`,
               ),
             });
-            NodeFS.mkdirSync(tmpReleaseBaseDir(), { recursive: true });
-            const added = yield* Effect.promise(() =>
-              runCommand("git", ["worktree", "add", "--detach", tmpDir, baseRef], cwd),
-            );
-            if (!added.ok) {
-              return yield* Effect.fail(
-                conciseError(added, "Could not create isolated temp folder for deploy."),
-              );
-            }
-            createdWorktree = true;
+            yield* checkoutDeployWorktree(baseRef, repoCommonDir, cleanExcludes);
             runCwd = tmpDir;
 
             if (!alreadyMerged) {
@@ -2009,18 +2281,9 @@ export const ReleaseServiceLive = Layer.effect(
             mergedSha = tip.ok && tip.stdout ? tip.stdout : headSha;
           } else {
             yield* updateJob(jobId, {
-              step: TrimmedNonEmptyString.make("Copying commit to temp folder…"),
+              step: TrimmedNonEmptyString.make("Preparing deploy workspace…"),
             });
-            NodeFS.mkdirSync(tmpReleaseBaseDir(), { recursive: true });
-            const added = yield* Effect.promise(() =>
-              runCommand("git", ["worktree", "add", "--detach", tmpDir, headSha], cwd),
-            );
-            if (!added.ok) {
-              return yield* Effect.fail(
-                conciseError(added, "Could not create isolated temp folder for deploy."),
-              );
-            }
-            createdWorktree = true;
+            yield* checkoutDeployWorktree(headSha, repoCommonDir, cleanExcludes);
             runCwd = tmpDir;
           }
 
@@ -2065,18 +2328,6 @@ export const ReleaseServiceLive = Layer.effect(
 
           // Carry over gitignored env files from the main checkout (or thread cwd) so deploys
           // keep local build config such as Cue Connect keys.
-          const envSourceDirs = [cwd];
-          const commonDirRes = yield* Effect.promise(() =>
-            runCommand("git", ["rev-parse", "--git-common-dir"], cwd, 10_000),
-          );
-          if (commonDirRes.ok && commonDirRes.stdout.trim()) {
-            const mainCheckout = NodePath.dirname(
-              NodePath.resolve(cwd, commonDirRes.stdout.trim()),
-            );
-            if (mainCheckout !== NodePath.resolve(cwd)) {
-              envSourceDirs.unshift(mainCheckout);
-            }
-          }
           for (const envName of [".env", ".env.local"]) {
             const dest = NodePath.join(tmpDir, envName);
             if (NodeFS.existsSync(dest)) continue;
@@ -2090,40 +2341,83 @@ export const ReleaseServiceLive = Layer.effect(
           }
 
           const hasPkg = NodeFS.existsSync(NodePath.join(tmpDir, "package.json"));
-          const hasNodeModules = NodeFS.existsSync(NodePath.join(tmpDir, "node_modules"));
-          if (hasPkg && !hasNodeModules) {
-            const vpBin = envSourceDirs
-              .map((dir) => NodePath.join(dir, "node_modules", ".bin", "vp"))
-              .find((candidate) => NodeFS.existsSync(candidate));
+          if (hasPkg) {
+            const hasPnpmLock = NodeFS.existsSync(NodePath.join(tmpDir, "pnpm-lock.yaml"));
             const sourceNodeModules = envSourceDirs
               .map((dir) => NodePath.join(dir, "node_modules"))
               .find((candidate) => NodeFS.existsSync(candidate));
             if (vpBin) {
-              yield* updateJob(jobId, {
-                step: TrimmedNonEmptyString.make("Linking dependencies in temp folder…"),
-              });
-              const installed = yield* Effect.promise(() =>
-                runCommand(vpBin, ["i", "--prefer-offline"], tmpDir),
-              );
-              if (!installed.ok) {
-                return yield* Effect.fail(
-                  conciseError(installed, "Dependency install failed in temp build folder."),
+              const cueFiltered = supportsCueFilteredDeployInstall(tmpDir, command, projectTitle);
+              const filterArgs = cueFiltered ? CUE_DEPLOY_INSTALL_FILTER_ARGS : [];
+              const fingerprint = workspaceDepsHashPath
+                ? yield* Effect.promise(() => computePnpmDepsFingerprint(tmpDir, "vp", filterArgs))
+                : null;
+              const storedFingerprint =
+                workspaceDepsHashPath && NodeFS.existsSync(workspaceDepsHashPath)
+                  ? NodeFS.readFileSync(workspaceDepsHashPath, "utf8").trim()
+                  : null;
+              const depsUpToDate =
+                fingerprint !== null &&
+                storedFingerprint === fingerprint &&
+                NodeFS.existsSync(NodePath.join(tmpDir, "node_modules/.modules.yaml")) &&
+                NodeFS.existsSync(NodePath.join(tmpDir, "node_modules/.bin/vp"));
+              if (!depsUpToDate) {
+                if (workspaceDepsHashPath) {
+                  NodeFS.rmSync(workspaceDepsHashPath, { force: true });
+                }
+                yield* updateJob(jobId, {
+                  step: TrimmedNonEmptyString.make("Linking dependencies in deploy workspace…"),
+                });
+                const installArgs = cueFiltered
+                  ? ["i", "--frozen-lockfile", "--prefer-offline", ...filterArgs]
+                  : ["i", "--prefer-offline"];
+                const installed = yield* Effect.promise(() =>
+                  runCommand(vpBin, installArgs, tmpDir, CMD_TIMEOUT_MS, undefined, {
+                    VP_GIT_HOOKS: "0",
+                  }),
                 );
+                if (!installed.ok) {
+                  return yield* Effect.fail(
+                    conciseError(installed, "Dependency install failed in deploy workspace."),
+                  );
+                }
+                if (workspaceDepsHashPath && fingerprint) {
+                  writeFileAtomic(workspaceDepsHashPath, `${fingerprint}\n`);
+                }
               }
-            } else if (NodeFS.existsSync(NodePath.join(tmpDir, "pnpm-lock.yaml"))) {
-              yield* updateJob(jobId, {
-                step: TrimmedNonEmptyString.make("Installing dependencies in temp folder…"),
-              });
-              const installed = yield* Effect.promise(() =>
-                runCommand("pnpm", ["install", "--prefer-offline"], tmpDir),
-              );
-              if (!installed.ok) {
-                return yield* Effect.fail(
-                  conciseError(installed, "Dependency install failed in temp build folder."),
+            } else if (hasPnpmLock) {
+              const fingerprint = workspaceDepsHashPath
+                ? yield* Effect.promise(() => computePnpmDepsFingerprint(tmpDir, "pnpm", []))
+                : null;
+              const storedFingerprint =
+                workspaceDepsHashPath && NodeFS.existsSync(workspaceDepsHashPath)
+                  ? NodeFS.readFileSync(workspaceDepsHashPath, "utf8").trim()
+                  : null;
+              const depsUpToDate =
+                fingerprint !== null &&
+                storedFingerprint === fingerprint &&
+                NodeFS.existsSync(NodePath.join(tmpDir, "node_modules/.modules.yaml"));
+              if (!depsUpToDate) {
+                if (workspaceDepsHashPath) {
+                  NodeFS.rmSync(workspaceDepsHashPath, { force: true });
+                }
+                yield* updateJob(jobId, {
+                  step: TrimmedNonEmptyString.make("Installing dependencies in deploy workspace…"),
+                });
+                const installed = yield* Effect.promise(() =>
+                  runCommand("pnpm", ["install", "--prefer-offline"], tmpDir),
                 );
+                if (!installed.ok) {
+                  return yield* Effect.fail(
+                    conciseError(installed, "Dependency install failed in deploy workspace."),
+                  );
+                }
+                if (workspaceDepsHashPath && fingerprint) {
+                  writeFileAtomic(workspaceDepsHashPath, `${fingerprint}\n`);
+                }
               }
             } else if (sourceNodeModules) {
-              NodeFS.symlinkSync(sourceNodeModules, NodePath.join(tmpDir, "node_modules"), "dir");
+              ensureNodeModulesSymlink(sourceNodeModules, NodePath.join(tmpDir, "node_modules"));
             }
           }
         }
