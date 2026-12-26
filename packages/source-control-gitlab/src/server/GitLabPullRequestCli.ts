@@ -434,6 +434,8 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly host?: string | undefined;
       readonly repository: string;
       readonly number: number;
+      /** Activity needs only the current URL and diff refs, without permissions or checks. */
+      readonly refsOnly?: boolean;
       /** `false` skips the stage and trigger job reads, as write permission checks do. */
       readonly downstreamChecks?: boolean;
       /** `false` skips a fork's maintainer edits permission read, for views that never show it. */
@@ -2450,6 +2452,7 @@ export const make = Effect.gen(function* () {
 
     getMergeRequestDetail: Effect.fn("GitLabPullRequestCli.getMergeRequestDetail")(
       function* (input) {
+        if (input.refsOnly) return yield* mergeRequestDetail(input);
         const [read, extras] = yield* Effect.all(
           [
             input.settleMergeability === true

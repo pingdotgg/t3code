@@ -545,7 +545,7 @@ export const make = Effect.gen(function* () {
           }),
           // Fresh, not the cached detail: refs from before a push would mark every thread outdated.
           recoverRead(
-            cli.getMergeRequestDetail({ ...input, downstreamChecks: false }).pipe(
+            cli.getMergeRequestDetail({ ...input, refsOnly: true }).pipe(
               Effect.map((mergeRequest) => ({
                 url: mergeRequest.url,
                 headSha: mergeRequest.headSha ?? mergeRequest.diffRefs?.headSha,
