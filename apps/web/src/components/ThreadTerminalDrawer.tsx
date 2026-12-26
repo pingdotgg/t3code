@@ -1537,12 +1537,14 @@ function TerminalActionButton({
   children,
   disabled,
 }: TerminalActionButtonProps) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
   return (
     <Popover>
       <PopoverTrigger
         openOnHover
         render={
           <button
+            ref={buttonRef}
             type="button"
             className={cn(className, disabled && "opacity-64 cursor-not-allowed")}
             onClick={disabled ? undefined : onClick}
@@ -1556,7 +1558,8 @@ function TerminalActionButton({
       <PopoverPopup
         tooltipStyle
         side={tooltipSide}
-        sideOffset={6}
+        // In a short drawer the buttons wrap. Keep the label clear of every column.
+        sideOffset={tooltipSide === "left" ? () => 6 + (buttonRef.current?.offsetLeft ?? 0) : 6}
         align="center"
         className="pointer-events-none select-none"
       >
@@ -2155,7 +2158,7 @@ export default function ThreadTerminalDrawer({
       {resizeHandle}
 
       {hasSingleTerminal && (
-        <div className="mt-1.5 flex shrink-0 flex-col items-center divide-y divide-border/70 overflow-y-auto border-l border-border/70 [scrollbar-width:none] any-pointer-coarse:mt-4">
+        <div className="relative mt-1.5 flex shrink-0 flex-col flex-wrap items-center gap-x-0.5 divide-y divide-border/70 border-l border-border/70 any-pointer-coarse:mt-4">
           <TerminalActionButton
             tooltipSide="left"
             disabled={!canOperateTerminal}
