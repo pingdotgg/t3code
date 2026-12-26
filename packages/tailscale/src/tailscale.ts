@@ -313,6 +313,42 @@ export const readTailscaleStatus = readTailscaleOutput("status", ["status", "--j
   Effect.flatMap(parseTailscaleStatus),
 );
 
+const TailscaleNodeNameJson = Schema.Struct({
+  DNSName: Schema.optional(Schema.String),
+  TailscaleIPs: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+});
+
+const decodePeerStatus = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      BackendState: Schema.String,
+      TUN: Schema.Boolean,
+      Self: Schema.optional(TailscaleNodeNameJson),
+      Peer: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, TailscaleNodeNameJson))),
+    }),
+  ),
+);
+
+export const readTailscalePeerNames = readTailscaleOutput("status", ["status", "--json"]).pipe(
+  Effect.flatMap((json) =>
+    decodePeerStatus(json).pipe(
+      Effect.mapError((cause) => new TailscaleStatusParseError({ cause })),
+    ),
+  ),
+  Effect.map((status) => {
+    const names = new Map<string, string>();
+    if (status.BackendState !== "Running" || !status.TUN) return names;
+    // Self too: another server on this node advertises this node's own address.
+    const nodes = [...(status.Self ? [status.Self] : []), ...Object.values(status.Peer ?? {})];
+    for (const node of nodes) {
+      const name = node.DNSName?.toLowerCase().replace(/\.$/u, "");
+      if (!name || !/^(?:[a-z0-9-]+\.)+ts\.net$/u.test(name)) continue;
+      for (const ip of node.TailscaleIPs ?? []) names.set(ip, name);
+    }
+    return names;
+  }),
+);
+
 const TailscaleExitNodeJson = Schema.Struct({
   ExitNodeStatus: Schema.optional(Schema.Struct({ Online: Schema.optional(Schema.Unknown) })),
   Peer: Schema.optional(
