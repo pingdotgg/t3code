@@ -4,6 +4,7 @@ import { getMessages, msg } from "gt-react";
 import { cancelPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import {
   type ComposerThreadTarget,
+  type DraftId,
   composerDraftHasUserContent,
   composerTargetKey,
   isFollowUpDraft,
@@ -31,9 +32,10 @@ export function discardComposerDraftContent(target: ComposerThreadTarget): void 
   store.clearComposerContent(target);
 }
 
-export function discardComposerDraft(target: ComposerThreadTarget): void {
+/** Discards a new chat that was never sent, with an undo notice. */
+export function discardComposerDraft(draftId: DraftId): void {
   const store = useComposerDraftStore.getState();
-  const key = resolveComposerDraftKey(store, target);
+  const key = resolveComposerDraftKey(store, draftId);
   const draft = key === null ? undefined : store.draftsByThreadKey[key];
   if (key === null) return;
   const session = store.draftThreadsByThreadKey[key];
@@ -41,29 +43,15 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   const logicalProjectKeys = Object.entries(store.logicalProjectDraftThreadKeyByLogicalProjectKey)
     .filter(([, draftKey]) => draftKey === key)
     .map(([logicalProjectKey]) => logicalProjectKey);
-  const discardsSession = typeof target === "string";
 
-  const wasFollowUpDraft = isFollowUpDraft(target);
+  const wasFollowUpDraft = isFollowUpDraft(draftId);
   const claim = ThreadUndo.begin("discard", key);
-  // The composer may key attachments by the target or by its resolved draft id; a late
-  // compression under either would recreate the draft.
-  cancelPreparingComposerImages(composerTargetKey(target));
+  // A late compression would recreate the draft.
   cancelPreparingComposerImages(key);
-  if (discardsSession) {
-    store.clearDraftThread(target);
-  } else {
-    store.clearComposerContent(target);
-  }
+  store.clearDraftThread(draftId);
 
   const releaseDiscardedDraft = () => {
-    if (!draft) return;
-    releaseDraftAttachments([...draft.images, ...draft.files]);
-    // Draft-session removal already revoked these previews.
-    if (!discardsSession) {
-      for (const image of draft.images) {
-        if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
-      }
-    }
+    if (draft) releaseDraftAttachments([...draft.images, ...draft.files]);
   };
 
   showThreadUndoNotice({
@@ -89,16 +77,15 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
           draftsByThreadKey: draft
             ? {
                 ...state.draftsByThreadKey,
-                [key]: discardsSession
-                  ? {
-                      ...draft,
-                      images: draft.images.map((image) =>
-                        image.previewUrl.startsWith("blob:")
-                          ? { ...image, previewUrl: URL.createObjectURL(image.file) }
-                          : image,
-                      ),
-                    }
-                  : draft,
+                [key]: {
+                  ...draft,
+                  // Clearing the draft thread revoked these previews.
+                  images: draft.images.map((image) =>
+                    image.previewUrl.startsWith("blob:")
+                      ? { ...image, previewUrl: URL.createObjectURL(image.file) }
+                      : image,
+                  ),
+                },
               }
             : state.draftsByThreadKey,
           draftThreadsByThreadKey: session
@@ -107,7 +94,7 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
           logicalProjectDraftThreadKeyByLogicalProjectKey,
         };
       });
-      if (wasFollowUpDraft) markFollowUpDraft(target);
+      if (wasFollowUpDraft) markFollowUpDraft(draftId);
       return AsyncResult.success(undefined);
     },
     commit: releaseDiscardedDraft,
