@@ -316,11 +316,11 @@ export const make = Effect.gen(function* () {
         { concurrency: 3 },
       ).pipe(
         Effect.flatMap(([read, checks, canWrite]) => {
-          const [{ state, headRepositoryNameWithOwner: head }, , mergeability] = read;
+          const [{ state, headRepositoryNameWithOwner: head }] = read;
           const sameRepository = head?.toLowerCase() === input.repository.toLowerCase();
-          // Only resolving conflicts needs a fork's answer, so other pull requests skip the read.
+          // Read before any conflict: a client keeps this answer for one that appears later.
           const canPushHead =
-            head !== null && !sameRepository && state === "open" && mergeability === "conflicting"
+            head !== null && !sameRepository && state === "open"
               ? recoverRead(api.getRepositoryPermission({ repository: head }), true)
               : Effect.succeed(sameRepository ? canWrite : undefined);
           return Effect.map(canPushHead, (pushHead) => [read, checks, canWrite, pushHead] as const);
