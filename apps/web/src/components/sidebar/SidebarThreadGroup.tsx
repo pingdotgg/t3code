@@ -12,8 +12,8 @@ import {
   QUEUED_TURN_START_GRACE_MS,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
-  hasUnseenCompletion,
   resolveThreadListRowStatus,
+  showsDoneStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -116,7 +116,7 @@ function resolveHeadingStatus(
     );
     const row = { ...thread, lastVisitedAt };
     const status = resolveThreadListRowStatus(row);
-    const unread = status === "ready" && hasUnseenCompletion(row);
+    const unread = status === "ready" && showsDoneStatus(row);
     const rank =
       status === "ready" ? (unread ? UNREAD_DONE_RANK : undefined) : HEADING_STATUS_RANK[status];
     if (rank !== undefined && (best === null || rank < best.rank)) {

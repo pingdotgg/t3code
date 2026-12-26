@@ -6,8 +6,8 @@ import {
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
-  hasUnseenCompletion,
   resolveThreadListStatus,
+  showsDoneStatus,
   type ThreadListStatusInput,
   waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -891,6 +891,7 @@ type ThreadStatusInput = Pick<
   | "remoteWorking"
 > & {
   lastVisitedAt?: string | null | undefined;
+  settledOverride?: SidebarThreadSummary["settledOverride"] | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
     | Pick<
@@ -1370,7 +1371,7 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (hasUnseenCompletion(thread)) {
+  if (showsDoneStatus(thread)) {
     return {
       label: msg("Completed"),
       colorClass: "text-emerald-600 dark:text-emerald-300/90",

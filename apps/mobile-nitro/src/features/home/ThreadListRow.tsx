@@ -28,7 +28,7 @@ import {
   resolveThreadSwipeButtons,
   hasDefaultThreadSwipes,
   type ThreadSwipePreferences,
-  threadHasUnseenCompletion,
+  showsDoneStatus,
   threadListMinute,
   threadListRowsAreEqual,
   type ThreadListMenuAction,
@@ -577,7 +577,7 @@ function threadCardStatus(
   { selected, syncing = false, multiSelected }: CardContext,
 ) {
   const status = resolveThreadListRowStatus(thread);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const isUnread = status === "ready" && showsDoneStatus(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
   const recede = shouldRecedeThreadListRow({

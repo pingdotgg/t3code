@@ -36,6 +36,7 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
   readonly source?:
     | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt">
     | undefined;
+  readonly settledOverride?: EnvironmentThreadShell["settledOverride"] | undefined;
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
@@ -54,6 +55,11 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAtMs)) return true;
   return completedAtMs > lastVisitedAtMs;
+}
+
+/** Settling is not a visit, so a settled thread stays unread, but it no longer shows as Done. */
+export function showsDoneStatus(thread: ThreadUnseenCompletionInput): boolean {
+  return thread.settledOverride !== "settled" && hasUnseenCompletion(thread);
 }
 
 /** Input with no question to answer: the agent waits on work only the user can finish. */

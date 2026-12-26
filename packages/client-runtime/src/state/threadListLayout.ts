@@ -66,6 +66,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
+  showsDoneStatus,
   type ThreadListRowStatusInput,
   type ThreadListStatus,
 } from "./threadStatus.ts";
@@ -402,7 +403,7 @@ export function threadListLayoutTime(input: {
   return new Date(previousWakeAt ?? (nextWakeAt === undefined ? 0 : nextWakeAt - 1)).toISOString();
 }
 
-export { hasUnseenCompletion as threadHasUnseenCompletion };
+export { hasUnseenCompletion as threadHasUnseenCompletion, showsDoneStatus };
 
 export function resolveThreadListWokeAt(
   thread: EnvironmentThreadShell,
@@ -517,7 +518,7 @@ export function resolveProjectFolderDot(
     )
       return "attention";
     if (status === "failed") hasFailed = true;
-    else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
+    else if (status === "ready" && showsDoneStatus(thread)) hasUnread = true;
     else if (status === "working" || status === "preparing" || status === "waiting")
       hasWorking = true;
   }
@@ -1073,7 +1074,7 @@ function threadTimeLabelTimestamp(
   if (cached?.variant === variant && cached.snoozed === snoozed) return cached.timestamp;
   const timestamp =
     variant !== "slim" &&
-    (resolveThreadListRowStatus(thread) !== "ready" || hasUnseenCompletion(thread))
+    (resolveThreadListRowStatus(thread) !== "ready" || showsDoneStatus(thread))
       ? null
       : Date.parse(
           (variant === "slim" && !snoozed ? resolveSettledThreadTimestamp(thread) : null) ??
