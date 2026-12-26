@@ -3050,7 +3050,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Agents read client capabilities once at initialize, so the setting reaches new sessions.
         const advertisePromptSuggestions =
           input.initialTurnAllowsPromptSuggestions === true && (yield* promptSuggestionsEnabled);
-        const lastPromptedTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
+        // Late prompt suggestions need the input. Force stop can still need a failed or interrupted turn.
+        const lastPromptedTurn = yield* Ref.make<
+          | ActiveAcpTurn
+          | (Pick<ActiveAcpTurn, "input" | "nativeThreadId"> & {
+              readonly finalizedStatus: "completed";
+            })
+          | null
+        >(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
         const pendingWirePrompts = new Map<object, ActiveAcpTurn>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
@@ -11216,6 +11223,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 subagents: subagentsRequiringCarryover,
               });
             }
+          }
+          if (settledStatus === "completed") {
+            yield* Ref.update(lastPromptedTurn, (last) =>
+              last === context
+                ? {
+                    input: context.input,
+                    nativeThreadId: context.nativeThreadId,
+                    finalizedStatus: "completed" as const,
+                  }
+                : last,
+            );
           }
           yield* Ref.set(activeTurn, null);
           // Until now, a late chunk or repeated update could still rewrite the turn's row.
