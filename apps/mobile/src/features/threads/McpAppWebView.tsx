@@ -1,3 +1,5 @@
+import { mcpAppDocument } from "@t3tools/client-runtime/state/mcp-apps";
+import { useAtomValue } from "@effect/atom-react";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
@@ -21,7 +23,6 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   mcpAppAllowAttribute,
-  mcpAppFileName,
   mcpAppReferencesEqual,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
@@ -52,7 +53,6 @@ import {
 } from "../../state/entities";
 import { mcpAppEnvironment } from "../../state/mcpApps";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { useEnvironmentQuery } from "../../state/query";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
@@ -124,7 +124,11 @@ export function ThreadMcpApp(props: {
     relaySecret: uuidv4(),
   }));
   // The view keeps its first URL: a re-minted one would reload the app.
-  const [appDocument, setAppDocument] = useState<{ uri: string; proof: string } | null>(null);
+  const [appDocument, setAppDocument] = useState<{
+    uri: string;
+    proof: string;
+    refreshedBorder: boolean | undefined;
+  } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [navigatedAway, setNavigatedAway] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
@@ -159,22 +163,32 @@ export function ThreadMcpApp(props: {
     systemColors: systemColorsActive,
     platform: Platform.OS,
   });
-  const resource = {
-    _tag: "attachment" as const,
-    attachmentId: app.attachmentId,
-    fileName: mcpAppFileName(app),
-    mimeType: "text/html",
-    disposition: "inline" as const,
-    renderIntent: "mcp-app" as const,
-    mcpAppDocumentId: documentIdentity.id,
-  };
-  const asset = useAssetUrlState(props.environmentId, resource);
-  if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
-    setAppDocument({ uri: asset.url, proof: asset.mcpAppDocumentProof });
+  const documentInfo = useAtomValue(
+    mcpAppEnvironment.toolInfoQuery({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        itemId: props.itemId,
+        name: app.tool,
+        resourceUri: app.resourceUri,
+        documentId: documentIdentity.id,
+      },
+    }),
+  );
+  const { pending, resource, toolDefinition, refreshedBorder } = mcpAppDocument(
+    app,
+    documentIdentity.id,
+    documentInfo,
+  );
+  const prefersBorder = appDocument?.refreshedBorder ?? app.prefersBorder ?? false;
+  const mintDocument = appDocument === null && !pending;
+  const asset = useAssetUrlState(mintDocument ? props.environmentId : null, resource);
+  if (mintDocument && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
+    setAppDocument({ uri: asset.url, proof: asset.mcpAppDocumentProof, refreshedBorder });
   }
   const unsupported =
     bridgeMissing ||
-    (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined);
+    (mintDocument && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined);
   const [generation, setGeneration] = useState(0);
   const [crashed, setCrashed] = useState(false);
   const reopenDocument = () => {
@@ -207,13 +221,6 @@ export function ThreadMcpApp(props: {
     environmentId: props.environmentId,
     input: { threadId: props.threadId, itemId: props.itemId, revision: props.revision },
   });
-  const toolInfo = useEnvironmentQuery(
-    mcpAppEnvironment.toolInfoQuery({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
-    }),
-  );
-  const toolDefinition = toolInfo.data?.tool;
 
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const toolInfoCommand = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
@@ -237,6 +244,7 @@ export function ThreadMcpApp(props: {
     updateModelContext,
     insets,
     toolDefinition,
+    prefersBorder,
     navigation,
     openThread,
     openLocalPreview,
@@ -255,6 +263,7 @@ export function ThreadMcpApp(props: {
       previous.theme !== live.theme ||
       previous.insets !== live.insets ||
       previous.toolDefinition !== live.toolDefinition ||
+      previous.prefersBorder !== live.prefersBorder ||
       previous.props.width !== live.props.width ||
       previous.props.height !== live.props.height ||
       previous.props.displayMode !== live.props.displayMode
@@ -308,10 +317,7 @@ export function ThreadMcpApp(props: {
             }
           : {
               // A framed row's border sits inside its width.
-              width: Math.max(
-                0,
-                current.props.width - (current.props.app.prefersBorder === true ? 2 : 0),
-              ),
+              width: Math.max(0, current.props.width - (current.prefersBorder ? 2 : 0)),
               maxHeight: MCP_APP_INLINE_MAX_HEIGHT,
             },
         platform: "mobile",
@@ -563,7 +569,7 @@ export function ThreadMcpApp(props: {
         };
 
   // React Native draws the border inside the height, so a framed row adds it back.
-  const framedHeight = app.prefersBorder === true ? height + 2 : height;
+  const framedHeight = prefersBorder ? height + 2 : height;
 
   if (presentedFullscreen) {
     return (
@@ -605,7 +611,7 @@ export function ThreadMcpApp(props: {
     );
   }
 
-  const framed = app.prefersBorder === true && !fullscreen && !unsupported;
+  const framed = prefersBorder && !fullscreen && !unsupported;
   return (
     <View
       style={fullscreen ? { flex: 1 } : { height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}

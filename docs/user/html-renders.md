@@ -17,4 +17,5 @@ MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ex
 
 - **Safety**: T3 Code asks before an MCP app runs non-read-only server tools, posts messages to the thread, opens links (mobile), or saves files. Navigating away from its own page stops the app.
 - **Session requirement**: Apps remain viewable after a turn ends, but interacting with them requires the thread's agent session to be running.
+- When you reopen a saved card, T3 Code uses the current viewer if the original tool advertises a changed UI resource on the same host with the same permissions and content security policy. Otherwise it opens the saved viewer. The tool doesn't run again, so you may still need a new card if the app's session expired.
 - **Full screen**: Expand an app full screen and press `Esc` (or the corner button) to return to the thread.

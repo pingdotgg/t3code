@@ -1,4 +1,8 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { McpAppRequestError, type McpAppToolInfo } from "@t3tools/contracts/mcpApps";
+import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -8,6 +12,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 
 import "~/index.css";
+import { mcpAppEnvironment } from "~/state/mcpApps";
 import { fakeTimers, render } from "../../../test/render";
 
 const DOCUMENT_PROOF = "document-proof";
@@ -36,12 +41,20 @@ ask(2, "tools/call", { name: "list", arguments: {} });
 ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] });
 ${sizeChanged(777)}`;
 
-const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
+const asset = vi.hoisted(() => ({
+  html: "",
+  proof: undefined as string | undefined,
+  requested: new Set<string>(),
+}));
 const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
+  asset.requested.clear();
   commands.labels = [];
+  return vi
+    .spyOn(mcpAppEnvironment, "toolInfoQuery")
+    .mockReturnValue(Atom.make(AsyncResult.success({ callable: false, readOnly: false })));
 };
 
 vi.mock(import("~/state/use-atom-command"), () => ({
@@ -55,20 +68,70 @@ vi.mock(import("~/state/use-atom-command"), () => ({
 }));
 
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
-  useLongLivedAssetUrl: () => ({
-    _tag: "Success",
-    url: `data:text/html,${encodeURIComponent(asset.html)}`,
-    ...(asset.proof === undefined ? {} : { mcpAppDocumentProof: asset.proof }),
-    expiresAt: Date.now() + 60 * 60_000,
-  }),
+  useLongLivedAssetUrl: (environmentId, resource) => {
+    if (environmentId === null) return { _tag: "Loading" };
+    if (resource._tag === "attachment") asset.requested.add(resource.attachmentId);
+    return {
+      _tag: "Success",
+      url: `data:text/html,${encodeURIComponent(asset.html)}`,
+      ...(asset.proof === undefined ? {} : { mcpAppDocumentProof: asset.proof }),
+      expiresAt: Date.now() + 60 * 60_000,
+    };
+  },
 }));
 
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
-  it("stops the bridge when the app navigates away", async () => {
-    setup(NAVIGATING_APP_HTML);
+  it("waits through a reconnect and frames the refreshed document with its own border", async () => {
+    using lookup = setup(NAVIGATING_APP_HTML);
+    const info = Promise.withResolvers<McpAppToolInfo>();
+    const failed = AsyncResult.fail(
+      new McpAppRequestError({ threadId: ThreadId.make("thread"), reason: "request-failed" }),
+    );
+    lookup.mockReturnValue(
+      Atom.make(Effect.promise(() => info.promise)).pipe(
+        Atom.map((result) =>
+          AsyncResult.isInitial(result) ? AsyncResult.waiting(failed) : result,
+        ),
+      ),
+    );
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{ attachmentId: "saved", server: "Demo", tool: "show", resourceUri: "ui://demo/v1" }}
+        onSendMessage={undefined}
+      />,
+    );
+    expect(screen.getByTitle("Demo app").query()).toBeNull();
+    expect(asset.requested.size).toBe(0);
+    info.resolve({
+      callable: false,
+      readOnly: false,
+      refreshedDocument: { attachmentId: "current", prefersBorder: true },
+    });
+    await expect.element(screen.getByTitle("Demo app")).toBeInTheDocument();
+    expect([...asset.requested]).toEqual(["current"]);
+    const frame = screen.getByTitle("Demo app").element();
+    await expect
+      .element(frame.parentElement!.parentElement!)
+      .toHaveStyle({ borderTopWidth: "1px" });
+  });
+
+  it("opens the saved viewer when the session stopped and disconnects it on navigation", async () => {
+    using lookup = setup(NAVIGATING_APP_HTML);
+    lookup.mockReturnValue(
+      Atom.make(
+        AsyncResult.fail(
+          new McpAppRequestError({ threadId: ThreadId.make("thread"), reason: "session-stopped" }),
+        ),
+      ),
+    );
     const element = () => (
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -87,6 +150,7 @@ describe("McpAppFrame", () => {
     );
     await using screen = await render(element());
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    expect([...asset.requested]).toEqual(["attachment"]);
     const row = frame.parentElement!.parentElement!;
     // The app resizes only after the host's answer reached it, so the bridge works both ways.
     await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
@@ -101,7 +165,7 @@ describe("McpAppFrame", () => {
   });
 
   it("reports an unsupported server before mounting the app", async () => {
-    setup("<p>Saved app</p>", null);
+    using _lookup = setup("<p>Saved app</p>", null);
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -131,7 +195,7 @@ describe("McpAppFrame", () => {
   });
 
   it("frames an app that requests a border without shrinking its height", async () => {
-    setup(NAVIGATING_APP_HTML);
+    using _lookup = setup(NAVIGATING_APP_HTML);
     const renderFrame = (prefersBorder: boolean) => (
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -160,7 +224,9 @@ describe("McpAppFrame", () => {
   });
 
   it("answers an app whose document carries the bootstrap", async () => {
-    setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF));
+    using _lookup = setup(
+      injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`, DOCUMENT_PROOF),
+    );
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -191,7 +257,7 @@ describe("McpAppFrame", () => {
 
   it("opens a same-environment thread link in T3 instead of a browser tab", async () => {
     const target = "https://app.t3.codes/threads/environment/other-thread";
-    setup(
+    using _lookup = setup(
       injectMcpAppDocumentBootstrap(
         `<script>
 addEventListener("message", (event) => {
@@ -243,7 +309,7 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
   });
 
   it("refuses unreachable loopback links and reports open failures instead of resolving", async () => {
-    setup(
+    using _lookup = setup(
       injectMcpAppDocumentBootstrap(
         `<script>
 addEventListener("message", (event) => {

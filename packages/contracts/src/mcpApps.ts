@@ -26,12 +26,16 @@ export type McpAppCallToolResult = typeof McpAppCallToolResult.Type;
 export const McpAppToolInfoInput = Schema.Struct({
   ...McpAppTarget,
   name: TrimmedNonEmptyString,
+  resolveDocument: Schema.optionalKey(Schema.Boolean),
 });
 export type McpAppToolInfoInput = typeof McpAppToolInfoInput.Type;
 
 export const McpAppToolInfo = Schema.Struct({
   callable: Schema.Boolean,
   readOnly: Schema.Boolean,
+  refreshedDocument: Schema.optionalKey(
+    Schema.Struct({ attachmentId: Schema.String, prefersBorder: Schema.Boolean }),
+  ),
   title: Schema.optional(Schema.String),
   tool: Schema.optional(Schema.Unknown),
 });

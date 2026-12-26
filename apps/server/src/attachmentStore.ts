@@ -133,6 +133,12 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
   return match[1]?.toLowerCase() ?? null;
 }
 
+/** One replaceable copy per saved card. The original stays available offline and to forks. */
+export function refreshedMcpAppId(threadId: string, attachmentId: string) {
+  const id = createDeterministicAttachmentId(threadId, `mcp-app-refresh:${attachmentId}`);
+  return id === null ? null : `${id}-html`;
+}
+
 /** Whether the path leads to a file attached to this thread, or to the text taken from one. */
 export const canReadThreadAttachment = (
   fileSystem: FileSystem.FileSystem,
@@ -160,10 +166,15 @@ export function threadHtmlRenderAttachmentIds(
   const segment = toSafeThreadAttachmentSegment(threadId);
   if (segment === null) return [];
   return Array.from(items).flatMap((item) => {
+    const app = mcpAppFromToolItem(item);
+    if (app !== undefined) {
+      const refreshed = refreshedMcpAppId(threadId, app.attachmentId);
+      return [app.attachmentId, refreshed].filter(
+        (id): id is string => id !== null && parseThreadSegmentFromAttachmentId(id) === segment,
+      );
+    }
     const attachmentId =
-      htmlRenderFromToolItem(item)?.attachmentId ??
-      mcpAppFromToolItem(item)?.attachmentId ??
-      previewRecordingIdFromToolItem(item);
+      htmlRenderFromToolItem(item)?.attachmentId ?? previewRecordingIdFromToolItem(item);
     return attachmentId !== undefined &&
       parseThreadSegmentFromAttachmentId(attachmentId) === segment
       ? [attachmentId]

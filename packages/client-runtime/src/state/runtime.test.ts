@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { McpAppToolInfoInput } from "@t3tools/contracts/mcpApps";
 import type { PreviewEvent } from "@t3tools/contracts/preview";
 import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -40,6 +41,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { createMcpAppEnvironmentAtoms, mcpAppDocument } from "./mcpApps.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
@@ -201,6 +203,52 @@ const mountEnvironmentQuery = Effect.fn("TestEnvironmentQuery.mount")(function* 
   );
   return registry;
 });
+
+it.effect("opens the saved MCP viewer with the original tool metadata after two seconds", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+    const reading = yield* Deferred.make<void>();
+    const tool = { name: "show", _meta: { ui: { resourceUri: "ui://demo/v2" }, title: "Viewer" } };
+    const rpcSession = {
+      client: {
+        [WS_METHODS.mcpAppsToolInfo]: (input: McpAppToolInfoInput) =>
+          input.resolveDocument
+            ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.succeed({ callable: true, readOnly: true, tool }),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const app = {
+      attachmentId: "saved",
+      server: "demo",
+      tool: tool.name,
+      resourceUri: "ui://demo/v1",
+    };
+    const atom = createMcpAppEnvironmentAtoms(harness.runtime).toolInfoQuery({
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: {
+        threadId: ThreadId.make("thread"),
+        itemId: TurnItemId.make("item"),
+        name: app.tool,
+        resourceUri: app.resourceUri,
+        documentId: "doc",
+      },
+    });
+    const registry = yield* mountEnvironmentQuery(atom);
+    yield* Deferred.await(reading);
+    // Let the timeout fiber register its timer after the RPC starts.
+    yield* Effect.yieldNow;
+    expect(mcpAppDocument(app, "doc", registry.get(atom)).pending).toBe(true);
+    vi.advanceTimersByTime(2_000);
+    yield* readEnvironmentQuery(registry, atom);
+    expect(mcpAppDocument(app, "doc", registry.get(atom))).toMatchObject({
+      pending: false,
+      resource: { attachmentId: "saved" },
+      toolDefinition: tool,
+    });
+  }),
+);
 
 it.effect("keeps complete review metadata visible while a refresh is held", () =>
   Effect.gen(function* () {

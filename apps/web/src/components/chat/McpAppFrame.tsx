@@ -1,3 +1,5 @@
+import { mcpAppDocument } from "@t3tools/client-runtime/state/mcp-apps";
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   makeMcpAppHost,
@@ -17,7 +19,6 @@ import {
   MCP_APP_DEFAULT_HEIGHT,
   MCP_APP_MAX_HEIGHT,
   mcpAppAllowAttribute,
-  mcpAppFileName,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
@@ -40,7 +41,6 @@ import { cn, randomUUID } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { readThreadShell } from "~/state/entities";
-import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -131,23 +131,37 @@ export function McpAppFrame(props: {
     };
   };
 
-  const resource = {
-    _tag: "attachment" as const,
-    attachmentId: app.attachmentId,
-    fileName: mcpAppFileName(app),
-    mimeType: "text/html",
-    disposition: "inline" as const,
-    renderIntent: "mcp-app" as const,
-    mcpAppDocumentId: documentId,
-  };
+  const documentInfo = useAtomValue(
+    mcpAppEnvironment.toolInfoQuery({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        itemId: props.itemId,
+        name: app.tool,
+        resourceUri: app.resourceUri,
+        documentId,
+      },
+    }),
+  );
+  const { pending, resource, toolDefinition, refreshedBorder } = mcpAppDocument(
+    app,
+    documentId,
+    documentInfo,
+  );
   // The frame keeps its first URL: a re-minted one would reload the app.
-  const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
-  const asset = useLongLivedAssetUrl(appDocument === null ? props.environmentId : null, resource);
-  if (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
+  const [appDocument, setAppDocument] = useState<{
+    src: string;
+    proof: string;
+    refreshedBorder: boolean | undefined;
+  } | null>(null);
+  const prefersBorder = appDocument?.refreshedBorder ?? app.prefersBorder ?? false;
+  const mintDocument = appDocument === null && !pending;
+  const asset = useLongLivedAssetUrl(mintDocument ? props.environmentId : null, resource);
+  if (mintDocument && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
     // The app paints before `ui/initialize`, so it reads the initial scheme from its URL.
     const url = new URL(asset.url);
     url.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
-    setAppDocument({ src: url.toString(), proof: asset.mcpAppDocumentProof });
+    setAppDocument({ src: url.toString(), proof: asset.mcpAppDocumentProof, refreshedBorder });
   }
 
   const detail = useTurnItemDetail({
@@ -170,12 +184,6 @@ export function McpAppFrame(props: {
 
   const callTool = useAtomCommand(mcpAppEnvironment.callTool, { reportFailure: false });
   const toolInfo = useAtomCommand(mcpAppEnvironment.toolInfo, { reportFailure: false });
-  const toolDefinition = useEnvironmentQuery(
-    mcpAppEnvironment.toolInfoQuery({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId, name: app.tool },
-    }),
-  ).data?.tool;
   const readResource = useAtomCommand(mcpAppEnvironment.readResource, { reportFailure: false });
   const updateModelContext = useAtomCommand(mcpAppEnvironment.updateModelContext, {
     reportFailure: false,
@@ -485,7 +493,7 @@ export function McpAppFrame(props: {
   // Only a server that binds the app to its document gets a bridge; without one the app cannot run.
   if (
     bridgeMissing ||
-    (appDocument === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined)
+    (mintDocument && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined)
   ) {
     return (
       <p className="rounded-lg border border-border px-3 py-2 text-muted-foreground text-xs">
@@ -503,9 +511,7 @@ export function McpAppFrame(props: {
     <div
       // Content-box keeps the iframe at the height the app reported.
       className={
-        app.prefersBorder === true
-          ? "box-content overflow-hidden rounded-lg border border-border"
-          : undefined
+        prefersBorder ? "box-content overflow-hidden rounded-lg border border-border" : undefined
       }
       style={{ height }}
     >
