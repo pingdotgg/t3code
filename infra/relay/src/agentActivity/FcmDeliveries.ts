@@ -31,6 +31,7 @@ import {
   activityAlertHistory,
   alertForActivityRows,
   alertHistoryRow,
+  environmentCanAlert,
   shouldAlertForActivity,
   silentDeliveryBaseline,
 } from "./agentActivityAlerts.ts";
@@ -214,6 +215,7 @@ const make = Effect.gen(function* () {
       const states = preferences.value.liveActivitiesEnabled
         ? yield* rows.listForUser({ userId: job.userId })
         : [];
+      const canAlert = environmentCanAlert(states);
       const displayedAggregate = makeAggregateState({
         activeStates: states,
         terminalState: null,
@@ -236,6 +238,7 @@ const make = Effect.gen(function* () {
           previousAggregate,
           nextAggregate: aggregate,
           card: displayedAggregate,
+          canAlert,
           preferences: preferences.value,
           nowMs: now.epochMilliseconds,
         });
@@ -274,26 +277,10 @@ const make = Effect.gen(function* () {
           previousAggregate &&
           aggregate
         ) {
-          const environmentIds = [...new Set(aggregate.activities.map((row) => row.environmentId))];
-          const allowedEnvironments = new Set<string>();
-          for (const environmentId of environmentIds) {
-            const environmentLink = yield* links.getForUser({
-              userId: job.userId,
-              environmentId,
-            });
-            if (!environmentLink) continue;
-            const users = yield* links.listDeliveryUsersForEnvironment({
-              environmentId,
-              environmentPublicKey: environmentLink.environmentPublicKey,
-            });
-            if (users.some((user) => user.userId === job.userId && user.notificationsEnabled)) {
-              allowedEnvironments.add(environmentId);
-            }
-          }
           const delivery = activityAlertDelivery({
             previousAggregate,
             nextAggregate: aggregate,
-            allowedEnvironments,
+            canAlert,
             preferences: preferences.value,
             nowMs: now.epochMilliseconds,
           });

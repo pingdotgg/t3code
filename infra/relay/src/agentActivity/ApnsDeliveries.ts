@@ -52,6 +52,7 @@ import {
   alertForActivityRows,
   alertForFirstResult,
   alertForTerminalAggregate,
+  environmentCanAlert,
   rowPhasesChanged,
   shouldAlertForActivity,
   silentDeliveryBaseline,
@@ -212,7 +213,7 @@ function notificationForState(input: {
 function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
-  readonly states?: ReadonlyArray<RelayAgentActivityState>;
+  readonly states: ReadonlyArray<AgentActivityRows.ListedAgentActivityState>;
   readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
@@ -252,7 +253,7 @@ function chooseLiveActivityDelivery(input: {
   const previousAggregate = parseAggregate(input.target.last_aggregate_json);
   const nextAggregate = activityAlertHistory(
     input.aggregate,
-    input.states ?? [],
+    input.states,
     input.nowMs,
     previousAggregate,
   );
@@ -275,6 +276,7 @@ function chooseLiveActivityDelivery(input: {
                 nextAggregate,
                 preferences,
                 nowMs: input.nowMs,
+                canAlert: environmentCanAlert(input.states),
               }).rows,
             ) ??
             (previousAggregate === null && state
@@ -293,7 +295,7 @@ function chooseLiveActivityDelivery(input: {
 function chooseDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
-  readonly states?: ReadonlyArray<RelayAgentActivityState>;
+  readonly states: ReadonlyArray<AgentActivityRows.ListedAgentActivityState>;
   readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
@@ -501,7 +503,7 @@ export class ApnsDeliveries extends Context.Service<
       readonly target: LiveActivities.TargetRow;
       readonly aggregate: RelayAgentActivityAggregateState | null;
       /** Every current state, so a result the five-row card leaves out still alerts. */
-      readonly states?: ReadonlyArray<RelayAgentActivityState>;
+      readonly states: ReadonlyArray<AgentActivityRows.ListedAgentActivityState>;
       readonly state?: RelayAgentActivityState | null;
       readonly nowMs: number;
       readonly replay?: boolean;
@@ -727,7 +729,8 @@ const make = Effect.gen(function* () {
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       const nowMs = now.epochMilliseconds;
       const nextAggregate = activityAlertHistory(aggregate, states, nowMs, previousAggregate);
-      const transition = { previousAggregate, nextAggregate, preferences, nowMs };
+      const canAlert = environmentCanAlert(states);
+      const transition = { previousAggregate, nextAggregate, preferences, nowMs, canAlert };
       if (queuedAlert && preferences?.notificationsEnabled) {
         const delivery = activityAlertDelivery(transition);
         baseline = delivery.baseline;
@@ -742,7 +745,9 @@ const make = Effect.gen(function* () {
                 isPublished: (row) => {
                   const rowAlert = alertForActivityRows([row]);
                   return (
-                    rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
+                    rowAlert?.title === queuedAlert.title &&
+                    rowAlert.body === queuedAlert.body &&
+                    canAlert(row.environmentId)
                   );
                 },
               })

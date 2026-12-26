@@ -83,7 +83,8 @@ const decodeApnsErrorResponseJson = Schema.decodeUnknownOption(
 function contentState(state: RelayAgentActivityAggregateState) {
   return {
     name: LIVE_ACTIVITY_NAME,
-    props: JSON.stringify(state),
+    // Result times are for alert deduplication; the card has no use for the bytes.
+    props: JSON.stringify(state, (key, value) => (key === "runCompletedAt" ? undefined : value)),
   };
 }
 

@@ -74,7 +74,7 @@ describe("shared agent activity policy", () => {
     const states = [approval, ...running.slice(1), finished, alreadySent];
     const card = aggregate(states);
     const nextAggregate = activityAlertHistory(card, states, 0, null);
-    const options = { preferences, nowMs: 0, allowedEnvironments: new Set([state.environmentId]) };
+    const options = { preferences, nowMs: 0, canAlert: () => true };
     expect(card.activities).toHaveLength(5);
 
     const first = activityAlertDelivery({
@@ -124,7 +124,7 @@ describe("shared agent activity policy", () => {
         nextAggregate: baseline(result, previousAggregate),
         preferences,
         nowMs: 2000,
-        allowedEnvironments: new Set([state.environmentId]),
+        canAlert: () => true,
       });
     expect(deliver(reconciled, first).rows).toEqual([]);
     expect(deliver(reconciled, renamed).rows).toEqual([]);
@@ -147,7 +147,7 @@ describe("shared agent activity policy", () => {
     const previousAggregate = aggregate(running);
     const card = aggregate(states);
     const nextAggregate = activityAlertHistory(card, states, 0, previousAggregate);
-    const input = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
+    const input = { previousAggregate, nextAggregate, preferences, nowMs: 0, canAlert: () => true };
     expect(
       terminalTransitionRows({
         ...input,

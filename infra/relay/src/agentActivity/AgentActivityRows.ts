@@ -55,6 +55,11 @@ export class AgentActivityRowListPersistenceError extends Schema.TaggedError<Age
   }
 }
 
+/** A thread's state plus whether the user wants alerts from its environment. */
+export type ListedAgentActivityState = RelayAgentActivityState & {
+  readonly notificationsEnabled: boolean;
+};
+
 export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
@@ -74,7 +79,7 @@ export class AgentActivityRows extends Context.Service<
     readonly listForUser: (input: {
       readonly userId: string;
     }) => Effect.Effect<
-      ReadonlyArray<RelayAgentActivityState>,
+      ReadonlyArray<ListedAgentActivityState>,
       AgentActivityRowListPersistenceError
     >;
     readonly getForUserThread: (input: {
@@ -191,7 +196,10 @@ const make = Effect.gen(function* () {
 
     listForUser: Effect.fn("relay.agent_activity_rows.list_for_user")(function* (input) {
       return yield* db
-        .select({ stateJson: relayAgentActivityRows.stateJson })
+        .select({
+          stateJson: relayAgentActivityRows.stateJson,
+          notificationsEnabled: relayEnvironmentLinks.notificationsEnabled,
+        })
         .from(relayAgentActivityRows)
         .innerJoin(
           relayEnvironmentLinks,
@@ -213,7 +221,10 @@ const make = Effect.gen(function* () {
         .orderBy(desc(relayAgentActivityRows.updatedAt))
         .pipe(
           Effect.map((rows) =>
-            rows.flatMap((row) => Option.toArray(decodeRelayAgentActivityState(row.stateJson))),
+            rows.flatMap((row) => {
+              const state = Option.getOrNull(decodeRelayAgentActivityState(row.stateJson));
+              return state ? [{ ...state, notificationsEnabled: row.notificationsEnabled }] : [];
+            }),
           ),
           Effect.mapError(
             (cause) =>

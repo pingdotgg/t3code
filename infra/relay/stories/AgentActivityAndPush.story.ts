@@ -342,9 +342,15 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       label: "Pixel",
       pushToken: "fcm-full",
     });
-    const publish = (threadId: string, phase: "running" | "completed") => [
+    const at = (seconds: number) =>
+      DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME + seconds * 1_000));
+    const publish = (
+      threadId: string,
+      phase: "running" | "completed",
+      options: { readonly threadTitle?: string; readonly runCompletedAt?: string } = {},
+    ) => [
       Story.advance("1 second"),
-      Story.Host.publishActivity(box, threadId, { phase, threadTitle: threadId }),
+      Story.Host.publishActivity(box, threadId, { phase, threadTitle: threadId, ...options }),
       Story.ok(),
       Story.drainApns(),
       Story.drainFcm(),
@@ -385,14 +391,40 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.External.clearRecorded("apns"),
       Story.External.clearRecorded("fcm"),
 
-      ...publish("t1", "completed"),
+      ...publish("t1", "completed", { runCompletedAt: at(7) }),
       expectAlerts("the hidden result alerts", ["t1"]),
+
+      // Registering again clears the iPhone's history. A later rename is not a new result.
+      Story.advance("3 minutes"),
+      Story.User.registerLiveActivity(alice, phone, "la-full-card"),
+      Story.ok(),
+      Story.drainApns(),
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+      ...publish("t1", "completed", { threadTitle: "renamed", runCompletedAt: at(7) }),
+      ...publish("t2", "running"),
+      expectAlerts("the rename is silent", []),
 
       // A slot opens, so t1 now appears on the card beside the new result.
       Story.External.clearRecorded("apns"),
       Story.External.clearRecorded("fcm"),
       ...publish("t2", "completed"),
       expectAlerts("only the new result alerts", ["t2"]),
+
+      // The environment keeps its card but turns alerts off.
+      ...["t7", "t8"].flatMap((id) => publish(id, "running")),
+      Story.do("mute the environment", ({ ctx }) =>
+        Effect.promise(() =>
+          ctx.db
+            .update(RelaySchema.relayEnvironmentLinks)
+            .set({ notificationsEnabled: false })
+            .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, box.id)),
+        ),
+      ),
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+      ...publish("t7", "completed"),
+      expectAlerts("a muted environment updates the card silently", []),
     );
   });
 

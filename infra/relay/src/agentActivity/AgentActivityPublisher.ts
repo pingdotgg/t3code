@@ -191,6 +191,7 @@ const make = Effect.gen(function* () {
                   .sendForTarget({
                     target,
                     aggregate: null,
+                    states: [],
                     nowMs: now.epochMilliseconds,
                     replay: true,
                   })

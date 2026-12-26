@@ -8,7 +8,11 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 import { aggregateRowForState } from "./agentActivityAggregate.ts";
-import { isTerminalPhase, sanitizeAgentActivityAggregateRow } from "./agentActivityPayloads.ts";
+import {
+  isTerminalPhase,
+  MAX_ACTIVITY_ROWS,
+  sanitizeAgentActivityAggregateRow,
+} from "./agentActivityPayloads.ts";
 
 export interface AgentActivityAlert {
   readonly title: string;
@@ -24,12 +28,19 @@ function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean 
   );
 }
 
-// Keep result times in the delivery history, outside the five-row display payload.
 export function alertHistoryRow(state: RelayAgentActivityState): RelayAgentActivityAggregateRow {
-  return sanitizeAgentActivityAggregateRow({
-    ...aggregateRowForState(state),
-    runCompletedAt: state.runCompletedAt,
-  });
+  return sanitizeAgentActivityAggregateRow(aggregateRowForState(state));
+}
+
+/** Whether the user's link to an environment allows alerts, not just the card. */
+export function environmentCanAlert(
+  states: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly notificationsEnabled: boolean;
+  }>,
+) {
+  return (environmentId: string) =>
+    states.some((state) => state.environmentId === environmentId && state.notificationsEnabled);
 }
 
 /** The card's rows plus finished threads it has no room for, so those can alert exactly once. */
@@ -39,28 +50,30 @@ export function activityAlertHistory(
   nowMs: number,
   previousAggregate: TransitionInput["previousAggregate"],
 ): RelayAgentActivityAggregateState {
-  const rows = new Map(card.activities.map((row) => [rowKey(row), row]));
   const previous = new Map(previousAggregate?.activities.map((row) => [rowKey(row), row]));
+  // A delayed older result must not roll back the acknowledgement of a later run.
+  const latest = (row: RelayAgentActivityAggregateRow) => {
+    const prior = previous.get(rowKey(row));
+    return prior?.runCompletedAt && row.runCompletedAt && prior.runCompletedAt > row.runCompletedAt
+      ? prior
+      : row;
+  };
+  const activities = card.activities.map(latest);
+  // An active card with a free slot already shows every fresh result.
+  if (card.activeCount > 0 && activities.length < MAX_ACTIVITY_ROWS) return { ...card, activities };
+
+  const shown = new Set(activities.map(rowKey));
   for (const state of states) {
-    if (!isTerminalPhase(state)) continue;
-    const key = rowKey(state);
-    const prior = previous.get(key);
+    if (!isTerminalPhase(state) || shown.has(rowKey(state))) continue;
+    const prior = previous.get(rowKey(state));
     // Keep delivered results past the freshness window: a rename makes them look fresh again.
-    if (
-      !rows.has(key) &&
-      !(prior && isTerminalPhase(prior)) &&
-      !isFreshTerminalNotification(state.updatedAt, nowMs)
-    )
+    if (!(prior && isTerminalPhase(prior)) && !isFreshTerminalNotification(state.updatedAt, nowMs))
       continue;
-    // A delayed older result must not roll back the acknowledgement of a later run.
-    rows.set(
-      key,
-      prior?.runCompletedAt && state.runCompletedAt && prior.runCompletedAt > state.runCompletedAt
-        ? prior
-        : alertHistoryRow(state),
-    );
+    const row = latest(alertHistoryRow(state));
+    // Without a baseline a renamed old result looks new, so judge it by when its run ended.
+    activities.push(prior || !row.runCompletedAt ? row : { ...row, updatedAt: row.runCompletedAt });
   }
-  return { ...card, activities: [...rows.values()] };
+  return { ...card, activities };
 }
 
 type TransitionInput = {
@@ -166,11 +179,10 @@ export function terminalTransitionRows(input: TransitionInput & { readonly nowMs
 export function activityAlertDelivery(
   input: TransitionInput & {
     readonly nowMs: number;
-    readonly allowedEnvironments?: ReadonlySet<string>;
+    readonly canAlert: (environmentId: string) => boolean;
   },
 ) {
-  const allowed = (row: RelayAgentActivityAggregateRow) =>
-    input.allowedEnvironments?.has(row.environmentId) ?? true;
+  const allowed = (row: RelayAgentActivityAggregateRow) => input.canAlert(row.environmentId);
   const attention = attentionTransitionRows(input).filter(allowed);
   const results = terminalTransitionRows(input).filter(allowed);
   if (attention.length === 0) return { rows: results, baseline: input.nextAggregate };
@@ -192,11 +204,20 @@ export function silentDeliveryBaseline(
   input: TransitionInput & {
     readonly nowMs: number;
     readonly card: RelayAgentActivityAggregateState;
+    readonly canAlert: (environmentId: string) => boolean;
   },
 ): RelayAgentActivityAggregateState {
-  if (input.preferences?.notificationsEnabled === false) return input.nextAggregate;
+  if (
+    input.preferences?.notificationsEnabled === false ||
+    input.nextAggregate.activities.length === input.card.activities.length
+  )
+    return input.nextAggregate;
   const shown = new Set(input.card.activities.map(rowKey));
-  const pending = new Set(terminalTransitionRows(input).filter((row) => !shown.has(rowKey(row))));
+  const pending = new Set(
+    terminalTransitionRows(input).filter(
+      (row) => !shown.has(rowKey(row)) && input.canAlert(row.environmentId),
+    ),
+  );
   return {
     ...input.nextAggregate,
     activities: input.nextAggregate.activities.filter((row) => !pending.has(row)),
