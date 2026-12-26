@@ -477,6 +477,19 @@ describe("evaluatePullRequestWatch", () => {
       noRemarks,
     );
     assert.deepEqual(passed.changes[0], { kind: "checks-passed", count: 1, required: true });
+
+    // An optional check does not excuse a blocking hold that shares its name.
+    const unlinked = { ...check("CI", "action-required"), url: null };
+    for (const hold of [unlinked, { ...unlinked, required: true }]) {
+      for (const status of ["success", "action-required"] as const) {
+        const blocked = evaluatePullRequestWatch(
+          watch(),
+          detail({ checks: [{ ...required, status: "success" }, check("CI", status), hold] }),
+          noRemarks,
+        );
+        assert.isFalse(blocked.next.passed);
+      }
+    }
   });
 
   it("tells of each held job in one workflow run, and keeps a hold that a read misses", () => {
