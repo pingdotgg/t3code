@@ -721,12 +721,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
-  mode: Schema.optional(
-    Schema.Literals(["auto", "queue", "steer", "restart"]).annotate({
-      description:
-        "Default `auto`: starts an idle thread, steers a running turn, or queues. `queue`: a new turn after its current turn and all queued messages, only for work that can wait that long. Choose per message, whatever earlier sends used. `steer`: read between tool calls. `restart`: interrupt, restart.",
-    }),
-  ),
+  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
       description:
