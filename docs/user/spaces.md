@@ -260,9 +260,11 @@ These sync both ways: paragraphs, headings 1 to 3, bulleted, numbered and to-do 
 - Page titles and icons are not synced.
 - Quotes, callouts, code, toggles, tabs, columns, synced blocks, databases, sub-pages, bookmarks and media stay on the page. On web and desktop, blocks that are only on the page are marked **Not synced with the Google Doc**, and the sync menu says how many there are. Turning a synced line into one of these, or moving it into one, removes it from the Doc.
 - Text, headings, tables and dividers indented under a list item are marked the same way. One that was already synced keeps its old line in the Doc until someone changes that line there, which then arrives on the page as a new block.
-- Comments, suggestions, fonts, colors, headers, footers and anything else Spaces cannot show stay in the Doc. Tables with merged cells or images, and very large tables, are not brought in.
-- A line holding something Spaces cannot edit, such as a smart chip, is never written to the Doc. People, dates and links to Google files show as text. If you change it in Spaces, the conflict offers only **Keep Google**. The same goes for a Doc image or divider you replaced on the page.
-- Rewriting or moving a paragraph can lose special styling, or where a Google comment is attached, inside that paragraph.
+- Comments, suggestions, fonts, colors, headers, footers and anything else Spaces cannot show stay in the Doc. Tables with merged cells or images, and very large tables, are not brought in. If a synced table or paragraph becomes one of these in the Doc, it stops syncing and is marked **Not synced with the Google Doc**.
+- A line holding something Spaces cannot edit, such as a smart chip, a link to a heading, bookmark or tab, or a pending suggestion, is never written to the Doc. People, dates and links to Google files show as text. If you change it in Spaces, the conflict offers only **Keep Google**. The same goes for a Doc image or divider you replaced on the page.
+- Rewriting or moving a paragraph can lose special styling, or where a Google comment is attached, inside that paragraph. Moving a checklist item unticks it in the Doc.
+- A table is never moved in the Doc: when you drag one, or drag text past one, the text moves instead. A table dragged past another table, a divider, an image or a line that cannot be written goes back.
+- A sub-item added to a list with custom numbering or bullets can start a list of its own in the Doc.
 
 A page edit is sent about 10 seconds after you stop typing. Doc edits arrive within about half a minute while the page is open on web or desktop, and about five minutes otherwise. Opening the page there or choosing **Sync now** checks at once. Opening it on mobile does not. Sync runs only while T2 Code is running on that environment. Synced changes show as **Google Drive** in **Edited by** and version history.
 

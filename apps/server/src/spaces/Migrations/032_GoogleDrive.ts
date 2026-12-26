@@ -37,6 +37,7 @@ export default Effect.gen(function* () {
     hash TEXT NOT NULL,
     asset_id TEXT,
     gone INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0,1)),
+    opaque INTEGER NOT NULL DEFAULT 0 CHECK (opaque IN (0,1)),
     PRIMARY KEY (page_id, position),
     UNIQUE (page_id, block_id)
   ) WITHOUT ROWID`;

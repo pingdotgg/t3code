@@ -51,6 +51,7 @@ interface BaseRow {
   readonly hash: string;
   readonly asset_id: C.SpaceAssetId | null;
   readonly gone: number;
+  readonly opaque: number;
 }
 
 interface ConflictRow {
@@ -83,6 +84,7 @@ const baseFromRow = Effect.fnUntraced(function* (row: BaseRow) {
     hash: row.hash,
     ...(row.asset_id === null ? {} : { assetId: row.asset_id }),
     ...(row.gone === 1 ? { gone: true as const } : {}),
+    ...(row.opaque === 1 ? { opaque: true as const } : {}),
   } satisfies DriveBaseEntry;
 });
 
@@ -130,6 +132,7 @@ const baseValues = Effect.fnUntraced(function* (
     hash: entry.hash,
     asset_id: entry.assetId ?? null,
     gone: entry.gone ? 1 : 0,
+    opaque: entry.opaque ? 1 : 0,
   };
 });
 
@@ -264,7 +267,7 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
 
   const getBase = Effect.fn("SpacesDriveStore.getBase")(function* (pageId: C.SpacePageId) {
     const sql = yield* acquire;
-    const rows = yield* sql<BaseRow>`SELECT block_id, element, hash, asset_id, gone
+    const rows = yield* sql<BaseRow>`SELECT block_id, element, hash, asset_id, gone, opaque
       FROM spaces_drive_base_blocks WHERE page_id = ${pageId} ORDER BY position`;
     return yield* Effect.forEach(rows, baseFromRow);
   }, fail("getBase"));
@@ -375,7 +378,8 @@ export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveSt
         const row = yield* baseValues(input.pageId, input.base, end?.position ?? 0);
         yield* sql`INSERT INTO spaces_drive_base_blocks ${sql.insert(row)}
           ON CONFLICT(page_id, block_id) DO UPDATE SET element = excluded.element,
-            hash = excluded.hash, asset_id = excluded.asset_id, gone = excluded.gone`;
+            hash = excluded.hash, asset_id = excluded.asset_id, gone = excluded.gone,
+            opaque = excluded.opaque`;
       }),
     );
   }, fail("resolveConflict"));

@@ -9,7 +9,7 @@ import type {
   GoogleDocument,
   GoogleStructuralElement,
 } from "../types.ts";
-import { listKind } from "./fromGoogle.ts";
+import { hasSuggestions, listKind } from "./fromGoogle.ts";
 import { alignRows, columnsOf, commonEnds, runsText, sameStyle } from "./runs.ts";
 
 type Request = Schema.Json;
@@ -326,10 +326,8 @@ const sameList = (source: Listing | null, list: { kind: ListKind; depth: number 
   source?.kind === list.kind && source.depth === list.depth;
 
 const untouched = (paragraph: NonNullable<GoogleStructuralElement["paragraph"]>) =>
-  (paragraph.elements ?? []).every(
-    ({ textRun }) =>
-      !textRun?.suggestedInsertionIds?.length && !textRun?.suggestedDeletionIds?.length,
-  );
+  !hasSuggestions(paragraph) &&
+  (paragraph.elements ?? []).every(({ textRun }) => !hasSuggestions(textRun));
 
 /**
  * `index` is where the new paragraph starts; `split` adds it after the paragraph before. `source`

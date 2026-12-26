@@ -93,6 +93,8 @@ export interface DriveBaseEntry {
   readonly assetId?: SpaceAssetId;
   /** Conflicted and no longer in the Doc: only the same content coming back is this block. */
   readonly gone?: true;
+  /** The Doc holds it in a form the page cannot, so neither side is synced until that ends. */
+  readonly opaque?: true;
 }
 
 // The merge is pure: unchanged sides give no ops. A crash can leave one side written and the base

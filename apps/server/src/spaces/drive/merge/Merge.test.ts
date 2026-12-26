@@ -411,6 +411,75 @@ describe("mergeDrive", () => {
     expect(orphaned.result.nextBase.map((entry) => entry.element)).toEqual([item("new"), p("end")]);
   });
 
+  it("leaves the Doc's indent alone under a line in conflict, and follows it once that ends", () => {
+    const state = synced("Plan", "Step one", "end");
+    const first = sync({
+      ...state,
+      page: [block("b0", p("Plan for May")), ...state.page.slice(1)],
+      doc: [node(item("Plan")), node(item("Step one", 1)), state.doc[2]!],
+    });
+    expect(first.result.conflicts).toMatchObject([{ blockId: "b0" }]);
+    expect(first.result.docOps).toEqual([]);
+    // On the page the line above is still a paragraph, so there is nothing to nest under.
+    expect(first.next.page[1]!.element).toEqual(item("Step one"));
+    const again = sync(first.next);
+    expect(writes(again.result)).toEqual([]);
+    expect(again.next.doc[1]!.element).toEqual(item("Step one", 1));
+
+    const entry = resolvedBaseEntry(first.result.conflicts[0]!, "google");
+    const base = again.next.base.map((value) => (value.blockId === "b0" ? entry! : value));
+    const settled = sync({ ...again.next, base });
+    expect(settled.result.docOps).toEqual([]);
+    expect(settled.next.page[1]!.element).toEqual(item("Step one", 1));
+  });
+
+  it("keeps a page indent past a nested paragraph the Doc holds at the top", () => {
+    const state = synced(item("item"), "note", item("sub"), "end");
+    const [parent, note, , end] = state.page;
+    const held = { ...note!, held: true as const };
+    const indented = sync({
+      ...state,
+      page: [parent!, held, block("b2", item("sub", 1)), end!],
+    });
+    expect(writes(indented.result)).toEqual([]);
+    expect(writes(sync(indented.next).result)).toEqual([]);
+  });
+
+  it("keeps a sub-item added after a nested paragraph, which the Doc takes at the top", () => {
+    const state = synced(item("item"), "note", "end");
+    const [parent, note, end] = state.page;
+    const added = sync({
+      ...state,
+      page: [parent!, { ...note!, held: true as const }, block("x", item("new", 1)), end!],
+    });
+    expect(added.result.pageOps).toEqual([]);
+    expect(added.result.docOps).toMatchObject([{ kind: "insert", element: item("new") }]);
+    expect(writes(sync(added.next).result)).toEqual([]);
+  });
+
+  it.each([
+    ["a line down past it", ["Intro", "Note", "cell", "End"], ["Intro", "cell", "Note", "End"]],
+    ["a line up past it", ["Intro", "cell", "Note", "End"], ["Intro", "Note", "cell", "End"]],
+    ["it down past two lines", ["cell", "Intro", "Note", "End"], ["Intro", "Note", "cell", "End"]],
+  ])("never rebuilds a table in the Doc for a drag of %s", (_, from, to) => {
+    const element = (text: string) => (text === "cell" ? table(text) : p(text));
+    const state = synced(...from.map(element));
+    const page = to.map((text) => state.page[from.indexOf(text)]!);
+    const { result, next } = sync({ ...state, page });
+    for (const op of result.docOps)
+      expect(op.kind === "insert" ? op.element.kind : op.target.element.kind).not.toBe("table");
+    expect(texts(next.doc)).toEqual(texts(page));
+    expect(texts(next.page)).toEqual(texts(page));
+    expect(writes(sync(next).result)).toEqual([]);
+  });
+
+  it("puts a table back rather than move it past another table", () => {
+    const state = synced(table("one"), table("two"));
+    const { result, next } = sync({ ...state, page: state.page.toReversed() });
+    expect(result.docOps).toEqual([]);
+    expect(texts(next.page)).toEqual(["one", "two"]);
+  });
+
   it.each([
     ["the line above is gone", []],
     ["a new line replaced the one above", [node(p("Quarterly revenue"))]],
@@ -679,7 +748,16 @@ describe("an element the page cannot hold", () => {
         allowMassDeletion: true,
       });
       expect([result.pageOps, result.docOps, result.conflicts]).toEqual([[], [], []]);
-      expect(result.nextBase).toEqual(state.base);
+      // Recorded, so the block can be marked as not synced.
+      expect(result.nextBase).toEqual([state.base[0], { ...state.base[1], opaque: true }]);
+      const readable = mergeDrive({
+        base: result.nextBase,
+        page: state.page,
+        doc: ranged(state.doc),
+        newBlockId: () => id("new"),
+        allowMassDeletion: true,
+      });
+      expect(readable.nextBase).toEqual(state.base);
     }
   });
 

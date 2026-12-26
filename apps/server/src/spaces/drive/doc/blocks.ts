@@ -129,8 +129,11 @@ export function pageElements(
           }
         }
       }
-      if (element) elements.push({ blockId: block.id, element });
-      else {
+      if (element) {
+        elements.push({ blockId: block.id, element });
+        // Offered to the merge all the same, which keeps it matched to its Doc element.
+        if (based.get(block.id)?.opaque) localOnlyBlockIds.push(block.id);
+      } else {
         localOnlyBlockIds.push(block.id);
         // Only its nesting keeps this one out. Retyped or moved into a page-only block, it goes.
         const entry = based.get(block.id);

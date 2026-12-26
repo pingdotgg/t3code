@@ -165,6 +165,48 @@ describe("suggestions", () => {
     assert.isFalse(JSON.stringify(requests).includes("deleteContentRange"));
   });
 
+  it("locks a line with a proposed change of style, and never removes that with the line", () => {
+    const change = { "suggest.1": {} };
+    const restyled: Part = (start) => {
+      const { paragraph, ...rest } = para("restyled")(start);
+      const elements = paragraph!.elements!.map((element) => ({
+        ...element,
+        textRun: { ...element.textRun, suggestedTextStyleChanges: change },
+      }));
+      return { ...rest, paragraph: { ...paragraph, elements } };
+    };
+    const proposed =
+      (field: string): Part =>
+      (start) => {
+        const { paragraph, ...rest } = para(field)(start);
+        return { ...rest, paragraph: { ...paragraph, [field]: change } };
+      };
+    const cell: Part = (start) => {
+      const element = table([["x"]])(start);
+      const [row] = element.table!.tableRows!;
+      const tableCells = [{ ...row!.tableCells![0]!, suggestedTableCellStyleChanges: change }];
+      return { ...element, table: { tableRows: [{ tableCells }] } };
+    };
+    assert.deepStrictEqual(
+      docElements(
+        googleDoc(
+          restyled,
+          proposed("suggestedParagraphStyleChanges"),
+          proposed("suggestedBulletChanges"),
+          cell,
+          para(""),
+        ),
+      ).map((item) => item.locked),
+      [true, true, true, true, false],
+    );
+    // Its newline holds the proposal, so the line after it is not joined onto it.
+    const document = googleDoc(proposed("suggestedParagraphStyleChanges"), para("gone"));
+    const { startIndex, endIndex } = docElements(document)[1]!;
+    assert.deepStrictEqual(docRequests(document, [remove(document, 1)])[0], {
+      deleteContentRange: { range: { startIndex, endIndex: endIndex - 1 } },
+    });
+  });
+
   it("keeps a rule whose removal is only suggested", () => {
     const gone = { suggestedDeletionIds: ["s1"] };
     const rule: object = { horizontalRule: gone };
@@ -251,6 +293,35 @@ describe("what the page cannot hold", () => {
         ],
       ],
     );
+  });
+
+  it("never writes a line whose link the page cannot hold", () => {
+    const links = [
+      { heading: { id: "h.1", tabId: "t.0" } },
+      { bookmark: { id: "id.1", tabId: "t.0" } },
+      { tabId: "t.1" },
+      { headingId: "h.1" },
+      { url: "ftp://example.com/file" },
+    ];
+    const elements = docElements(
+      googleDoc(
+        ...links.map((link) => para(["see ", ["there", { link }]])),
+        table([["x"]]),
+        para(["mail ", ["us", { link: { url: "mailto:a@example.com" } }]]),
+      ),
+    );
+    assert.deepStrictEqual(
+      elements.map((item) => item.locked),
+      [true, true, true, true, true, false, false],
+    );
+    const inCell: Part = (start) => {
+      const element = table([["x"]])(start);
+      const run = element.table!.tableRows![0]!.tableCells![0]!.content![0]!;
+      const [text] = run.paragraph!.elements!;
+      Object.assign(text!.textRun!, { textStyle: { link: links[0] } });
+      return element;
+    };
+    assert.isTrue(docElements(googleDoc(inCell, para("")))[0]!.locked);
   });
 
   it("marks a merged or oversized table and an oversized paragraph, instead of dropping them", () => {
@@ -668,6 +739,16 @@ describe("page projection", () => {
     const code = after.get(blockId("code"))!;
     assert.strictEqual(code.parentId, blockId("one"));
     assert.isTrue(code.order < after.get(blockId("two"))!.order);
+  });
+
+  it("marks a synced block the Doc now holds in a form the page cannot", () => {
+    const blocks = [block("p", "paragraph", runs("p"), "a")];
+    const entry = { blockId: blockId("p"), element: text("p"), hash: "" };
+    assert.deepStrictEqual(pageElements(blocks, [entry]).localOnlyBlockIds, []);
+    const marked = pageElements(blocks, [{ ...entry, opaque: true }]);
+    assert.deepStrictEqual(marked.localOnlyBlockIds, [blockId("p")]);
+    // Still offered to the merge, which keeps the two matched.
+    assert.strictEqual(marked.elements.length, 1);
   });
 
   it("keeps marks on the text between two edits", () => {

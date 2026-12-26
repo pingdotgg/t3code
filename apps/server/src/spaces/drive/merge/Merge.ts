@@ -47,6 +47,9 @@ const blanked = (before: DriveElement, after: DriveElement) =>
 
 const depthOf = (element: DriveElement) => ("depth" in element ? element.depth : 0);
 
+const atDepth = (element: DriveElement, depth: number) =>
+  "depth" in element && element.depth !== depth ? { ...element, depth } : element;
+
 /** What an element holds. How deep it nests is merged apart, like its position. */
 const contentHash = (element: DriveElement) =>
   hashDriveElement("depth" in element ? { ...element, depth: 0 } : element);
@@ -60,6 +63,12 @@ function nested(element: DriveElement, base: DriveElement, page: DriveElement, d
 
 const pinned = (doc: DriveDocElement) =>
   doc.locked || doc.element.kind === "divider" || doc.element.kind === "image";
+
+/**
+ * Keeps its place in the Doc, and other blocks move around it. A rebuilt table would lose its
+ * cell styles, widths, links and comments.
+ */
+const rooted = (doc: DriveDocElement) => pinned(doc) || doc.element.kind === "table";
 
 /** The Docs API can insert neither. */
 const writable = (element: DriveElement) => element.kind !== "divider" && element.kind !== "image";
@@ -112,9 +121,13 @@ function targetOrder(
   pageOrder: ReadonlyArray<Item>,
   docOrder: ReadonlyArray<Item>,
   isPinned: (item: Item) => boolean,
+  isTable: (item: Item) => boolean,
 ) {
   const weight = (item: Item) => (isPinned(item) ? 1.5 : 1);
-  const movedByPage = outOfOrder(pageOrder, base, weight);
+  // A drag across a table is read as the other blocks moving, however many they are.
+  const movedByPage = outOfOrder(pageOrder, base, (item) =>
+    isTable(item) ? pageOrder.length * 2 : weight(item),
+  );
   const movedByDoc = outOfOrder(docOrder, base, weight);
   if (pageOrder.every((item, index) => docOrder[index] === item))
     return { target: [...pageOrder], movedByPage, movedByDoc };
@@ -282,13 +295,14 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
     item.docAt !== undefined &&
     !frozen.has(item) &&
     !localized.has(item);
-  const isPinned = (item: Item) => pinned(doc[item.docAt!]!.value);
+  const isPinned = (item: Item) => rooted(doc[item.docAt!]!.value);
   const sharedDoc = byDoc.filter(shared);
   const { target, movedByPage, movedByDoc } = targetOrder(
     items.filter((item) => item.entry && shared(item)),
     byPage.filter(shared),
     sharedDoc,
     isPinned,
+    (item) => doc[item.docAt!]!.value.element.kind === "table",
   );
   const docMoves = outOfOrder(sharedDoc, target, (item) =>
     isPinned(item) ? sharedDoc.length * 2 : movedByPage.has(item) ? 1 : 1.5,
@@ -319,30 +333,31 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
   for (const item of added)
     place(sequence, byDoc, item, offDoc, (next) => newToDoc.has(next) || arriving(next));
 
-  // A list item nests only under what will be before it, and the base must record that depth: one
-  // the sides cannot hold would later read as a change on both.
-  const lifted = new Map<Item, DriveElement>();
-  let openDepth = 0;
+  // A list item nests only under what is before it, which a frozen or held line can make differ
+  // between the sides. Each side is measured against its own lines and the base records what both
+  // can hold, so the side that can nest deeper keeps it and the other is not written.
+  const fitted = new Map<Item, { readonly page: number; readonly doc: number }>();
+  let openOnPage = 0;
+  let openInDoc = 0;
   for (const item of sequence) {
-    const own =
-      !item.entry && item.pageAt !== undefined && item.docAt === undefined
-        ? page[item.pageAt]!.value.element
+    const p = item.pageAt === undefined ? undefined : page[item.pageAt]!.value;
+    const d = item.docAt === undefined ? undefined : doc[item.docAt]!.value;
+    const own = !item.entry && !d && p && writable(p.element) ? p.element : undefined;
+    const next = merged.get(item) ?? own;
+    // A held line does not end a list on the page: it is nested under it.
+    const onPage = !frozen.has(item)
+      ? next
+      : p && !p.held && !astrayOnPage.has(item)
+        ? p.element
         : undefined;
-    const element = frozen.has(item)
-      ? item.docAt === undefined
-        ? undefined
-        : doc[item.docAt]!.value.element
-      : (merged.get(item) ?? (own && writable(own) ? own : undefined));
-    if (!element) continue;
-    if (!("depth" in element)) {
-      openDepth = 0;
-      continue;
-    }
-    const depth = Math.min(element.depth, openDepth);
-    openDepth = depth + 1;
-    if (depth === element.depth || frozen.has(item)) continue;
-    if (merged.has(item)) merged.set(item, { ...element, depth });
-    else lifted.set(item, { ...element, depth });
+    const inDoc = !frozen.has(item) ? next : d && !astrayInDoc.has(item) ? d.element : undefined;
+    const depths = {
+      page: onPage ? Math.min(depthOf(onPage), openOnPage) : 0,
+      doc: inDoc ? Math.min(depthOf(inDoc), openInDoc) : 0,
+    };
+    if (onPage) openOnPage = "depth" in onPage ? depths.page + 1 : 0;
+    if (inDoc) openInDoc = "depth" in inDoc ? depths.doc + 1 : 0;
+    if (next) fitted.set(item, depths);
   }
 
   const addedSet = new Set(added);
@@ -358,8 +373,9 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
   const pulled = new Set<Item>();
   // A conflicted block the Doc no longer holds must not pair with whatever is typed there next.
   const kept = (item: Item): DriveBaseEntry => {
-    const { gone: _, ...entry } = item.entry!;
-    return item.docAt === undefined ? { ...entry, gone: true } : entry;
+    const { gone: _, opaque: __, ...entry } = item.entry!;
+    if (item.docAt === undefined) return { ...entry, gone: true };
+    return doc[item.docAt]!.value.opaque ? { ...entry, opaque: true } : entry;
   };
 
   sequence.forEach((item, order) => {
@@ -394,15 +410,25 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       if (p && !astrayOnPage.has(item)) afterBlockId = item.blockId;
       if (d && !astrayInDoc.has(item)) docEnd = d.value.endIndex;
     } else if (element) {
-      const hash = hashDriveElement(element);
-      remember(element);
+      const fit = fitted.get(item)!;
+      const onPage = atDepth(element, fit.page);
+      // Only a change of depth is written: one the Doc merely reads differently is left.
+      const inDoc =
+        d && depthOf(d.value.element) === depthOf(element) ? element : atDepth(element, fit.doc);
+      const hash = hashDriveElement(inDoc);
+      remember(atDepth(element, Math.min(fit.page, fit.doc)));
 
       if (addedSet.has(item) || pageMoves.has(item)) {
         if (p) pageDeleteOps.push({ kind: "delete", blockId: item.blockId });
-        pageInsertOps.push({ kind: "insert", blockId: item.blockId, afterBlockId, element });
+        pageInsertOps.push({
+          kind: "insert",
+          blockId: item.blockId,
+          afterBlockId,
+          element: onPage,
+        });
         pulled.add(item);
-      } else if (p && p.hash !== hash) {
-        pageUpdateOps.push({ kind: "update", blockId: item.blockId, element });
+      } else if (p && p.hash !== hashDriveElement(onPage)) {
+        pageUpdateOps.push({ kind: "update", blockId: item.blockId, element: onPage });
         pulled.add(item);
       }
       afterBlockId = item.blockId;
@@ -410,18 +436,18 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       // Merged content always has its Doc element.
       if (docMoves.has(item)) {
         deleteFromDoc(d!.value);
-        insertInDoc(element, docEnd, d!.value);
+        insertInDoc(inDoc, docEnd, d!.value);
       } else {
         const target = d!.value;
         if (d!.hash !== hash) {
-          if (needsRewrite(target.element, element)) {
+          if (needsRewrite(target.element, inDoc)) {
             deleteFromDoc(target);
-            insertInDoc(element, target.startIndex);
+            insertInDoc(inDoc, target.startIndex);
           } else {
             docOps.push({
               at: target.startIndex,
               order: -1,
-              op: { kind: "update", target, element },
+              op: { kind: "update", target, element: inDoc },
             });
           }
         }
@@ -432,11 +458,13 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
     } else if (!item.entry) {
       // A divider or image added in Spaces.
       if (p && writable(p.value.element)) {
-        const value = lifted.get(item) ?? p.value.element;
-        if (value !== p.value.element)
-          pageUpdateOps.push({ kind: "update", blockId: item.blockId, element: value });
-        remember(value);
-        insertInDoc(value, docEnd);
+        const value = p.value.element;
+        const fit = fitted.get(item)!;
+        const onPage = atDepth(value, fit.page);
+        if (onPage !== value)
+          pageUpdateOps.push({ kind: "update", blockId: item.blockId, element: onPage });
+        remember(atDepth(value, Math.min(fit.page, fit.doc)));
+        insertInDoc(atDepth(value, fit.doc), docEnd);
       }
       afterBlockId = item.blockId;
     } else if (p) {

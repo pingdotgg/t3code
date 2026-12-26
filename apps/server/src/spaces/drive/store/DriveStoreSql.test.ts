@@ -65,10 +65,11 @@ it.layer(NodeServices.layer)("Google Drive store", (it) => {
                 revisionId,
                 syncedAt: "2026-01-01T00:00:00.000Z",
               });
-            yield* commit([entry("a", "one"), entry("b", "two")], "r2");
+            yield* commit([entry("a", "one"), { ...entry("b", "two"), opaque: true }], "r2");
             // A duplicate block fails the insert after the old base was deleted.
             yield* Effect.flip(commit([entry("c", "x"), entry("c", "y")], "r3"));
-            assert.deepEqual(yield* store.getBase(page.id), [entry("a", "one"), entry("b", "two")]);
+            const committed = [entry("a", "one"), { ...entry("b", "two"), opaque: true as const }];
+            assert.deepEqual(yield* store.getBase(page.id), committed);
             assert.equal((yield* store.getLink(page.id))?.revisionId, "r2");
             assert.deepEqual(yield* store.listConflicts(page.id), [conflict("first")]);
 
@@ -82,10 +83,7 @@ it.layer(NodeServices.layer)("Google Drive store", (it) => {
             yield* resolve("stale", "lost");
             assert.deepEqual((yield* store.getBase(page.id))[0], entry("a", "one"));
             yield* resolve("first", "chosen");
-            assert.deepEqual(yield* store.getBase(page.id), [
-              entry("a", "chosen"),
-              entry("b", "two"),
-            ]);
+            assert.deepEqual(yield* store.getBase(page.id), [entry("a", "chosen"), committed[1]!]);
             assert.deepEqual(yield* store.listConflicts(page.id), []);
           }),
         );

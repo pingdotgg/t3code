@@ -45,15 +45,16 @@ function inline(paragraph: Paragraph): Inline {
   const objects: Array<string> = [];
   let rules = 0;
   let foreign = (paragraph.positionedObjectIds?.length ?? 0) > 0;
-  let suggested = false;
+  let suggested = hasSuggestions(paragraph);
   elements.forEach((element, index) => {
     // Suggested content is not the Doc's content until someone accepts it, and what is only
-    // suggested for removal still is.
+    // suggested for removal or restyling still is.
     if (isSuggested(element)) {
       suggested = true;
       return;
     }
-    if (hasSuggestion(element, "suggestedDeletionIds")) suggested = true;
+    // Every kind of element carries its suggestions on its one object.
+    if (Object.values(element).some(hasSuggestions)) suggested = true;
     if (element.textRun) {
       const { content = "", textStyle = {} } = element.textRun;
       const raw = index === elements.length - 1 ? content.replace(/\n$/, "") : content;
@@ -61,6 +62,8 @@ function inline(paragraph: Paragraph): Inline {
       const text = sanitizeDriveText(broken);
       if (text !== broken) foreign = true;
       const link = driveLink(textStyle.link?.url);
+      // A heading, bookmark or tab link, or a scheme the page lacks, could not be written back.
+      if (textStyle.link && link === undefined && text !== "") foreign = true;
       runs.push({
         text,
         ...(textStyle.bold ? { bold: true } : {}),
@@ -81,17 +84,23 @@ function inline(paragraph: Paragraph): Inline {
   return { runs: normalizeRuns(runs), foreign, suggested, rules, objects };
 }
 
-const hasSuggestion = (
-  element: GoogleParagraphElement,
-  field: "suggestedInsertionIds" | "suggestedDeletionIds",
-) =>
-  // Every kind of element carries the ids on its one object.
-  Object.values(element).some(
-    (part) => ((part as { [field]?: ReadonlyArray<string> } | null)?.[field]?.length ?? 0) > 0,
+/**
+ * Something proposed on this object: an insertion, a removal or a change of style or bullet.
+ * Deleting or rebuilding what carries it would take the proposal away.
+ */
+export const hasSuggestions = (part: unknown) =>
+  typeof part === "object" &&
+  part !== null &&
+  Object.entries(part).some(
+    ([field, value]) => field.startsWith("suggested") && Object.keys(value ?? {}).length > 0,
   );
 
 const isSuggested = (element: GoogleParagraphElement) =>
-  hasSuggestion(element, "suggestedInsertionIds");
+  Object.values(element).some(
+    (part) =>
+      ((part as { suggestedInsertionIds?: ReadonlyArray<string> } | null)?.suggestedInsertionIds
+        ?.length ?? 0) > 0,
+  );
 
 /** The newline is only proposed, so the line does not end here until it is accepted. */
 const runsOn = (paragraph: Paragraph) => {
@@ -201,8 +210,10 @@ type Table = NonNullable<GoogleStructuralElement["table"]>;
 const accepted = (part: { readonly suggestedInsertionIds?: ReadonlyArray<string> }) =>
   !part.suggestedInsertionIds?.length;
 
-const suggestsCells = (table: Table) =>
-  (table.tableRows ?? []).some((row) => !accepted(row) || !(row.tableCells ?? []).every(accepted));
+const suggestsOnTable = (table: Table) =>
+  [table, ...(table.tableRows ?? []).flatMap((row) => [row, ...(row.tableCells ?? [])])].some(
+    hasSuggestions,
+  );
 
 /** The table without its suggested rows and cells. */
 const acceptedRows = (table: Table) =>
@@ -228,7 +239,7 @@ function opaqueTable(table: Table, range: DriveRange): DriveDocElement {
 function tableElement(table: Table, range: DriveRange): DriveDocElement {
   const tableRows = acceptedRows(table);
   // Row and column numbers in a write count the suggested ones too, so such a table is not written.
-  let locked = suggestsCells(table);
+  let locked = suggestsOnTable(table);
   const width = tableRows[0]?.tableCells?.length ?? 0;
   if (width === 0 || width > SPACE_TABLE_MAX_COLUMNS || tableRows.length > SPACE_TABLE_MAX_ROWS)
     return opaqueTable(table, range);
