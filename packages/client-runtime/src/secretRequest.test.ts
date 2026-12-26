@@ -2,9 +2,12 @@ import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import { SecretProviderKind } from "@t3tools/contracts/settings";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  machineSwitchDraftBlocker,
+  pastedSecretReference,
   detectPastedSecret,
   detectPastedSecrets,
   pastedSecretsInEdit,
@@ -404,4 +407,12 @@ describe("saving an entry with a secret", () => {
     expect(secretForUrlOrSaved(saved, url, "").value).toEqual(reference);
     expect(secretForUrlOrSaved(saved, moved, "")).toMatchObject({ value: "", leftBehind: true });
   });
+});
+
+it("keeps saved key references on their machine without blocking ordinary drafts", () => {
+  expect(machineSwitchDraftBlocker("Read the file in this project", mSource)).toBeNull();
+  for (const dir of ["/home/test/secrets/files/", "C:\\test\\secrets\\files\\"]) {
+    const reference = pastedSecretReference("TEST", dir + "0".repeat(32));
+    expect(machineSwitchDraftBlocker("Use " + reference, mSource)).toContain("saved key");
+  }
 });

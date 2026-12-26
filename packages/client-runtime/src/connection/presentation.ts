@@ -1,3 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadHandoffOption } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
@@ -29,6 +31,7 @@ export interface EnvironmentConnectionPresentation {
    * says where to approve it and shows the code, and is not a failure.
    */
   readonly awaitingApproval?: true;
+  readonly pendingRoute?: true;
   readonly signInMissing?: true;
 }
 
@@ -49,8 +52,14 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "signInMissing"> {
+): Pick<
+  EnvironmentConnectionPresentation,
+  "error" | "i18nError" | "traceId" | "signInMissing" | "pendingRoute"
+> {
   return {
+    ...(failure?.reason === "session-pending" || failure?.failureCause === "tunnel_pending"
+      ? { pendingRoute: true }
+      : {}),
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
@@ -148,6 +157,88 @@ export function connectionStatusTitle(
     return resolve(msg("Failed to connect. Reconnecting..."));
   }
   return connectionStatusText({ ...connection, error: null }, resolve);
+}
+
+export interface ConnectionSummary {
+  readonly signal: "connected" | "attention" | "disconnected";
+  readonly text: string;
+}
+
+/**
+ * What a machine picker says about a machine. A failed attempt counts as disconnected even while
+ * retries go on. Losing a live session records no failure, so a brief drop stays "attention".
+ */
+export function connectionSummary(
+  connection: EnvironmentConnectionPresentation | null | undefined,
+  /** The diagnosis headline, which names what did not answer. */
+  headline: string | null | undefined,
+  resolve: M = mSource,
+): ConnectionSummary {
+  if (connection == null || connection.phase === "available") {
+    return { signal: "disconnected", text: headline ?? resolve(msg("Not connected")) };
+  }
+  const { phase } = connection;
+  return {
+    signal:
+      phase === "connected"
+        ? "connected"
+        : phase === "connecting" ||
+            phase === "unsupported" ||
+            (phase === "reconnecting" &&
+              (connection.error === null || connection.awaitingApproval || connection.pendingRoute))
+          ? "attention"
+          : "disconnected",
+    text:
+      headline ??
+      (phase === "unsupported" ? connectionErrorText(connection, resolve) : null) ??
+      connectionStatusText({ ...connection, error: null }, resolve),
+  };
+}
+
+/** Recheck when project setup finishes: a stale list must not strand a read-only draft. */
+export function waitingMoveBlocker(
+  target: EnvironmentId,
+  connected: readonly EnvironmentId[],
+  writable: readonly EnvironmentId[],
+  resolve: M = mSource,
+): string | null {
+  if (!connected.includes(target)) return resolve(msg("Not connected"));
+  return writable.includes(target) ? null : resolve(msg("Read-only"));
+}
+
+/** A manual switch needs an editable destination. The original move action can use the host's link alone. */
+export function handoffDestinations(
+  options: readonly ThreadHandoffOption[],
+  connected: readonly EnvironmentId[],
+  host: string | null | undefined,
+  waitForPrompt: boolean | undefined,
+  writable: readonly EnvironmentId[],
+  resolve: M = mSource,
+) {
+  return options.map((option) => {
+    const direct = connected.includes(option.environmentId);
+    const blocker = waitForPrompt
+      ? waitingMoveBlocker(option.environmentId, connected, writable, resolve)
+      : null;
+    const reason = blocker ?? option.reason;
+    const projectSelectionRequired = blocker === null && option.projectSelectionRequired === true;
+    const movable = reason === null || projectSelectionRequired;
+    const status: ConnectionSummary =
+      reason !== null
+        ? { signal: direct || movable ? "attention" : "disconnected", text: reason }
+        : !direct
+          ? {
+              signal: "attention",
+              text: host
+                ? resolve(msg`Reachable from ${{ machine: host }}`)
+                : resolve(msg("Not connected")),
+            }
+          : {
+              signal: "connected",
+              text: resolve(msg({ context: "connection status" })`Connected`),
+            };
+    return { ...option, reason, projectSelectionRequired, movable, status };
+  });
 }
 
 /**

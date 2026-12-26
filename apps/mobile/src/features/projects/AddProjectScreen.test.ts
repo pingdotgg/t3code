@@ -10,6 +10,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
 } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, createElement, isValidElement, type ReactNode } from "react";
@@ -35,6 +36,8 @@ const state = vi.hoisted(() => ({
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
   newProjectsRoot: null as string | null,
   waitForProject: vi.fn(),
+  startHandoff: vi.fn(),
+  moveBlocker: null as string | null,
   dispatch: vi.fn(),
   alert: vi.fn(),
   navigationState: undefined as NavigationState | undefined,
@@ -79,6 +82,7 @@ vi.mock("@react-navigation/native", () => ({
   useRoute: () => state.navigationState?.routes[state.navigationState.index],
   useNavigation: () => ({
     dispatch: state.dispatch,
+    isFocused: () => true,
     getState: () =>
       state.navigationState ?? {
         index: 4,
@@ -93,6 +97,7 @@ vi.mock("@react-navigation/native", () => ({
   }),
   CommonActions: { reset: (input: unknown) => input },
   StackActions: {
+    pop: (count: number) => ({ type: "POP", payload: { count } }),
     push: (name: string, params: unknown) => ({ type: "PUSH", payload: { name, params } }),
   },
 }));
@@ -141,8 +146,13 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
   }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
-vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
-vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
+vi.mock("../../state/projectClones", () => ({
+  waitForHandoffClone: async () => ({ phase: "done" }),
+}));
+vi.mock("../../state/threadHandoff", () => ({
+  threadHandoffEnvironment: { start: state.startHandoff },
+  readWaitingMoveBlocker: () => state.moveBlocker,
+}));
 vi.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
 // Only filesystem.browse of `~` answers, with the host's home as its parentPath.
 vi.mock("../../state/use-atom-query-runner", () => ({
@@ -348,6 +358,58 @@ function mountProjectFlow(
     push: (name: string) => apply(StackActions.push(name)),
   };
 }
+
+describe("move after a clone", () => {
+  it("keeps the thread here while this app cannot send to its destination", async () => {
+    state.scopes = new Set([AuthSourceControlWriteScope, AuthOrchestrationOperateScope]);
+    state.baseDirectory = "/tmp/t3-mobile-move-fixture";
+    state.navigationState = undefined;
+    state.cloneDestinations = [];
+    state.startCloneResult = Promise.resolve(AsyncResult.success({ projectId: "cloned" }));
+    state.startHandoff.mockReset().mockResolvedValue(AsyncResult.success({ state: "departed" }));
+    state.dispatch.mockReset();
+    state.moveBlocker = "Not connected";
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const root = createRoot(document.createElement("div"));
+    let screen: ReactNode;
+    function Observer() {
+      screen = AddProjectDestinationScreen({
+        environmentId: "environment",
+        remoteUrl: "https://example.com/owner/repo.git",
+        repositoryName: "repo",
+        handoff: {
+          environmentId: EnvironmentId.make("source"),
+          threadId: ThreadId.make("thread"),
+          waitForPrompt: true,
+        },
+      });
+      return null;
+    }
+    try {
+      await act(() => root.render(createElement(Observer)));
+      await act(async () => void (await findAction(screen, "Add project and move")?.()));
+      expect(state.cloneDestinations).toHaveLength(1);
+      expect(state.startHandoff).not.toHaveBeenCalled();
+
+      state.moveBlocker = null;
+      await act(async () => void (await findAction(screen, "Move")?.()));
+      expect(state.cloneDestinations).toHaveLength(1);
+      expect(state.startHandoff).toHaveBeenCalledExactlyOnceWith({
+        environmentId: "source",
+        input: {
+          threadId: "thread",
+          environmentId: "environment",
+          projectId: "cloned",
+          waitForPrompt: true,
+        },
+      });
+    } finally {
+      await act(() => root.unmount());
+      state.startCloneResult = null;
+      state.moveBlocker = null;
+    }
+  });
+});
 
 describe("add project source environment", () => {
   it("blocks local add on a requested unavailable host until reconnect or manual choice", async () => {

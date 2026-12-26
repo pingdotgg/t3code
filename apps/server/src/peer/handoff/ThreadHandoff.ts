@@ -108,6 +108,7 @@ export class ThreadHandoff extends Context.Service<
       readonly threadId: ThreadId;
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
+      readonly waitForPrompt?: boolean | undefined;
       readonly turnItemId?: TurnItemId | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /**
@@ -860,6 +861,14 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const reports = subagentReports(subagents, extras);
+      // No prompt starts a turn there, so the notice travels with the conversation. A saved bundle
+      // no longer tells whether it holds pointers.
+      if (handoff.waitForPrompt && lfsNotice) {
+        reports.push(
+          `${saved ? "If the moved checkout contains Git LFS pointers, download those files only" : "Git LFS files arrived as pointers. Download them only"} from an LFS endpoint already trusted on this machine. A moved .lfsconfig is not a trusted source.`,
+        );
+      }
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -871,8 +880,10 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
-        continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
+        messages: yield* conversation(threadId, reports),
+        ...(handoff.waitForPrompt
+          ? {}
+          : { continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice }),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
@@ -1047,6 +1058,7 @@ const make = Effect.gen(function* () {
           handoffId: handoff.handoffId,
           environmentId: handoff.environmentId,
           label: handoff.label,
+          ...(handoff.waitForPrompt ? { waitForPrompt: true } : {}),
           lastError: result.failure.message,
         },
         messageForAgent(result.failure),
@@ -1430,7 +1442,11 @@ const make = Effect.gen(function* () {
             message: SUBAGENTS_STILL_WORK,
           });
         }
-        const moving: OrchestrationV2ThreadHandoff = { state: "departing", ...base };
+        const moving: OrchestrationV2ThreadHandoff = {
+          state: "departing",
+          ...base,
+          ...(request === undefined && input.waitForPrompt ? { waitForPrompt: true } : {}),
+        };
         yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
         if (request === undefined) {
           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));

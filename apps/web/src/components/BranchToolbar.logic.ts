@@ -24,6 +24,8 @@ export interface EnvironmentOption {
   label: string;
   isPrimary: boolean;
   pinned?: boolean;
+  /** Not connected right now, so a new thread cannot be sent there. */
+  unreachable?: boolean;
   machine: EnvironmentMachineKind;
 }
 

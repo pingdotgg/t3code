@@ -1,5 +1,11 @@
+import { machineSwitchDraftBlocker } from "@t3tools/client-runtime/secret-request";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { composerDraftsAtom } from "../../state/composerDrafts.ts";
+import { connectedEnvironmentIdsAtom } from "../../state/threadList.ts";
+import { handoffDestinations } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { threadMoveWaitsForWork } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -14,11 +20,11 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { threadHandoffEnvironment, writableEnvironmentIdsAtom } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -26,6 +32,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
+import {
+  ConnectionSummaryLine,
+  useConnectionSummary,
+} from "../settings/EnvironmentConnectionStatus.tsx";
 import { useHandoffProject } from "./useHandoffProject.tsx";
 
 /**
@@ -36,9 +46,8 @@ export function ThreadHandoffSheet() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const focused = useIsFocused();
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
-  const { environmentId, threadId } = params;
+  const { environmentId, threadId, waitForPrompt, preferredDestinationId } = params;
   const targets = useAtomValue(
     threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
   );
@@ -48,13 +57,23 @@ export function ThreadHandoffSheet() {
       ? (errorDisplayMessage(Cause.squash(targets.cause), m) ??
         m(msg("Could not load linked machines.")))
       : null;
-  const [picked, setPicked] = useState<EnvironmentId>();
+  const [picked, setPicked] = useState(preferredDestinationId);
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
     entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
   );
-
+  const shell = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
+  const waitsForWork = shell !== null && threadMoveWaitsForWork(shell);
+  const connected = useAtomValue(connectedEnvironmentIdsAtom);
+  const draftKey = scopedThreadKey({ environmentId, threadId });
+  const draftBlocker = useAtomValue(composerDraftsAtom, (drafts) =>
+    waitForPrompt ? machineSwitchDraftBlocker(drafts[draftKey]?.text ?? "", m) : null,
+  );
+  const blocked =
+    draftBlocker !== null || outboxWaiting || waitsForWork || !connected.includes(environmentId);
+  const { presentation, summary } = useConnectionSummary(environmentId);
+  const hostLabel = presentation?.entry.target.label;
   const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
     impactHaptic();
     setStarting(target);
@@ -68,13 +87,15 @@ export function ThreadHandoffSheet() {
           threadId,
           environmentId: target,
           ...(projectId === undefined ? {} : { projectId }),
+          ...(waitForPrompt ? { waitForPrompt } : {}),
         },
       },
       { reportFailure: false },
     );
     setStarting(null);
     if (result._tag === "Success") {
-      if (focused) navigation.goBack();
+      // Dismissed meanwhile, a plain goBack would pop the screen underneath instead.
+      if (navigation.isFocused()) navigation.goBack();
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -82,15 +103,24 @@ export function ThreadHandoffSheet() {
     setError(failure instanceof Error ? failure.message : mNow(msg("Could not move the thread.")));
   };
 
-  const options = targetsData?.options ?? [];
-  const chosen = options.find((option) => option.environmentId === picked);
+  const options = handoffDestinations(
+    targetsData?.options ?? [],
+    connected,
+    hostLabel,
+    waitForPrompt,
+    useAtomValue(writableEnvironmentIdsAtom),
+    m,
+  );
+  const chosen = options.find((option) => option.environmentId === picked && option.movable);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     { environmentId, threadId },
-    picked,
+    chosen?.environmentId,
     needsProject,
-    starting !== null || outboxWaiting,
+    starting !== null || blocked,
     chosen?.projectChoices,
+    undefined,
+    waitForPrompt,
   );
 
   return (
@@ -107,7 +137,26 @@ export function ThreadHandoffSheet() {
             "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
           ),
         )}
+        {waitForPrompt ? ` ${m(msg("It waits there for your next message."))}` : ""}
       </Text>
+      {hostLabel === undefined ? null : (
+        <View layout={{ gap: 4 }}>
+          <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+            {m(msg`Now on ${{ machine: hostLabel }}`)}
+          </Text>
+          <ConnectionSummaryLine {...summary} />
+        </View>
+      )}
+      {waitsForWork ? (
+        <Text fontSize={14} color={theme.secondary}>
+          {m(msg("This thread is still working. Stop it or let it finish, then move it."))}
+        </Text>
+      ) : null}
+      {draftBlocker !== null ? (
+        <Text fontSize={14} color={theme.danger}>
+          {draftBlocker}
+        </Text>
+      ) : null}
       {outboxWaiting ? (
         <Text fontSize={14} color={theme.danger}>
           {m(msg("A message is still waiting to send from this device. Send or discard it first."))}
@@ -124,11 +173,9 @@ export function ThreadHandoffSheet() {
       ) : (
         <GroupedSection>
           {options.map((option) => {
-            const disabled =
-              (option.reason !== null && !option.projectSelectionRequired) ||
-              starting !== null ||
-              outboxWaiting;
-            const selected = picked === option.environmentId;
+            const { movable } = option;
+            const disabled = !movable || starting !== null || blocked;
+            const selected = chosen?.environmentId === option.environmentId;
             return (
               <Pressable
                 key={option.environmentId}
@@ -155,11 +202,7 @@ export function ThreadHandoffSheet() {
                       ? m(msg`Moving to ${{ machine: option.label }}…`)
                       : option.label}
                   </Text>
-                  {option.reason === null ? null : (
-                    <Text fontSize={12} color={theme.muted}>
-                      {option.reason}
-                    </Text>
-                  )}
+                  <ConnectionSummaryLine {...option.status} />
                 </View>
                 {selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
               </Pressable>
@@ -168,15 +211,15 @@ export function ThreadHandoffSheet() {
         </GroupedSection>
       )}
       {project.picker}
-      {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
+      {chosen && (!needsProject || project.clone || project.projectId) ? (
         <Button
           label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
           tone="primary"
           fullWidth
-          disabled={starting !== null || outboxWaiting}
+          disabled={starting !== null || blocked}
           onPress={() => {
             if (project.clone) project.clone();
-            else void choose(picked, project.projectId);
+            else void choose(chosen.environmentId, project.projectId);
           }}
         />
       ) : null}

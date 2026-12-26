@@ -1,7 +1,9 @@
+import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
+import { threadOffersMachineSwitch } from "@t3tools/client-runtime/state/peerLinks";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -21,6 +23,7 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
+import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
@@ -66,6 +69,8 @@ export function ThreadHeader(props: {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
+  const canMoveThreads = useCanMoveThreads(environmentId);
+  const navigation = useNavigation();
   const triage = useThreadListActions();
   const [customFor, setCustomFor] = useState<string | null>(null);
   const listNow = useThreadListNow(thread ? [thread] : []);
@@ -123,6 +128,20 @@ export function ThreadHeader(props: {
             }
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+  }
+  if (thread && serverConfig && canMoveThreads && threadOffersMachineSwitch(thread, serverConfig)) {
+    titleMenu.push({
+      id: "runOnAnotherMachine",
+      title: gt`Run on another machine`,
+      subtitle: serverConfig.environment.label,
+      icon: "arrow.up.right",
+      onPress: () =>
+        navigation.navigate("ThreadHandoff", {
+          environmentId,
+          threadId: thread.id,
+          waitForPrompt: true,
+        }),
+    });
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });

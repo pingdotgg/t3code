@@ -58,7 +58,7 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { AddProjectRoutes, DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
 import { randomUUID } from "../../platform/native.ts";
-import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { readWaitingMoveBlocker, threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -746,7 +746,14 @@ export function AddProjectDestinationScreen() {
     dismissKeyboard();
     setError(null);
     const finishHandoff = async (projectId: ProjectId) => {
-      if (!handoff) return;
+      if (!handoff || !navigation.isFocused()) return;
+      const blocker = handoff.waitForPrompt
+        ? readWaitingMoveBlocker(handoff, environment.environmentId, mNow)
+        : null;
+      if (blocker !== null) {
+        setError(`${mNow(msg`Could not move to ${{ machine: environment.label }}`)}\n${blocker}`);
+        return;
+      }
       const result = await runAtomCommand(
         appAtomRegistry,
         threadHandoffEnvironment.start,
@@ -757,13 +764,14 @@ export function AddProjectDestinationScreen() {
             environmentId: environment.environmentId,
             projectId,
             ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
+            ...(handoff.waitForPrompt ? { waitForPrompt: true } : {}),
           },
         },
         { reportFailure: false },
       );
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else {
+      } else if (navigation.isFocused()) {
         navigation.goBack();
         if (handoff.turnItemId === undefined) navigation.goBack();
       }

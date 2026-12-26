@@ -85,6 +85,7 @@ interface ThreadDetailsPanelProps extends Pick<
   autoEnvironmentLabel?: string | undefined;
   onAutoEnvironment?: (() => void) | undefined;
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  onMoveThread?: (() => void) | undefined;
   onEnvModeChange: (mode: EnvMode) => void;
   envMode: EnvMode;
   activeThreadBranchOverride?: string | null;
@@ -224,6 +225,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           layout: "panel",
           availableEnvironments: props.availableEnvironments,
           ...(props.onEnvironmentChange ? { onEnvironmentChange: props.onEnvironmentChange } : {}),
+          onMoveThread: props.onMoveThread,
           autoEnvironmentLabel: props.autoEnvironmentLabel,
           onAutoEnvironment: props.onAutoEnvironment,
           ...branchToolbarProps,

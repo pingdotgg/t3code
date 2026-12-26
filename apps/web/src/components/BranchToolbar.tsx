@@ -21,6 +21,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   memo,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -41,6 +42,7 @@ import {
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { EnvironmentConnectionStatus } from "./EnvironmentConnectionStatus";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useProject } from "../state/entities";
@@ -170,6 +172,8 @@ interface BranchToolbarProps {
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  /** Set for a thread that may continue on another machine: its machine label opens it. */
+  onMoveThread?: (() => void) | undefined;
 }
 
 function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string, m: M) {
@@ -230,6 +234,7 @@ interface RunContextSelectorProps {
   onUsePreviousWorktree: () => void;
   addTargets: readonly AddProjectTarget[];
   onAddToMachine: (environmentId: EnvironmentId) => void;
+  onMoveThread: (() => void) | undefined;
 }
 
 const RunContextSelector = memo(function RunContextSelector({
@@ -255,8 +260,10 @@ const RunContextSelector = memo(function RunContextSelector({
   onUsePreviousWorktree,
   addTargets,
   onAddToMachine,
+  onMoveThread,
 }: RunContextSelectorProps) {
   const gt = useGT();
+  const statusId = useId();
   const m = useMessages();
   const [menuOpen, setMenuOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
@@ -328,7 +335,14 @@ const RunContextSelector = memo(function RunContextSelector({
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="relative inline-flex shrink-0" />}
-      label={badgeWorkspaceMode ? `${machineLabel} · ${workspaceLabel}` : machineLabel}
+      label={
+        <>
+          {badgeWorkspaceMode ? `${machineLabel} · ${workspaceLabel}` : machineLabel}
+          {autoEnvironmentLabel ? null : (
+            <EnvironmentConnectionStatus environmentId={environmentId} />
+          )}
+        </>
+      }
     >
       {autoEnvironmentLabel ? (
         <ScaleIcon
@@ -357,6 +371,9 @@ const RunContextSelector = memo(function RunContextSelector({
   const triggerContent = (
     <>
       {icon}
+      {showEnvironmentIndicator && !autoEnvironmentLabel ? (
+        <EnvironmentConnectionStatus environmentId={environmentId} dotOnly />
+      ) : null}
       <ComposerContextLabel displayMode={isPanel ? "panel" : "toolbar"}>
         {showEnvironmentIndicator ? (
           <span dir={textDirection(machineLabel)}>{machineLabel}</span>
@@ -369,6 +386,27 @@ const RunContextSelector = memo(function RunContextSelector({
       {mode === "machine" && !offersWorkspaceModes ? workspaceIcon : null}
     </>
   );
+
+  if (onMoveThread && showEnvironmentIndicator) {
+    const control = {
+      "aria-label": `${machineLabel} · ${gt`Run on another machine`}`,
+      title: gt`Run on another machine`,
+      onClick: onMoveThread,
+      onContextMenu: handleContextMenu,
+      "data-composer-context-control": true,
+      children: triggerContent,
+    };
+    return isPanel ? (
+      <ThreadDetailsControl part="select" {...control} />
+    ) : (
+      <ComposerControl
+        size="xs"
+        className="min-w-0 max-w-[48%] flex-initial justify-start"
+        data-composer-shortcut="composer.host"
+        {...control}
+      />
+    );
+  }
 
   if (isLocked) {
     return (
@@ -473,15 +511,25 @@ const RunContextSelector = memo(function RunContextSelector({
                       <MenuRadioItem
                         data-pin-item-id={env.environmentId}
                         disabled={
-                          envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
+                          envLocked ||
+                          ((!onEnvironmentChange || env.unreachable === true) &&
+                            env.environmentId !== environmentId)
                         }
                         value={env.environmentId}
+                        aria-label={env.label}
+                        aria-describedby={`${statusId}-${env.environmentId}`}
                         closeOnClick
                       >
                         <span className="flex w-full min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
-                            {env.label}
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate" dir={textDirection(env.label)}>
+                              {env.label}
+                            </span>
+                            <EnvironmentConnectionStatus
+                              id={`${statusId}-${env.environmentId}`}
+                              environmentId={env.environmentId}
+                            />
                           </span>
                           <ProjectPinButton
                             name={env.label}
@@ -765,6 +813,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   composerTarget,
   availableEnvironments,
   onEnvironmentChange,
+  onMoveThread,
   trailing,
 }: BranchToolbarProps) {
   const m = useMessages();
@@ -828,11 +877,9 @@ export const BranchToolbar = memo(function BranchToolbar({
     !machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined;
   const activeEnvironmentOption =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
-  // Started threads get no handler but still show which machine they run on,
-  // matching the strip visibility ChatView computes from the same inputs.
   const showEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
+    canPickEnvironment: hasMultipleEnvironments || onMoveThread !== undefined,
   });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
@@ -868,6 +915,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     onUsePreviousWorktree,
     addTargets,
     onAddToMachine,
+    onMoveThread,
   } satisfies RunContextSelectorProps;
 
   if (layout === "panel") {
@@ -925,6 +973,14 @@ export const BranchToolbar = memo(function BranchToolbar({
       {showGitControls ? (
         <div className="contents @xl/composer-surface:hidden">
           <RunContextSelector {...runContextProps} />
+          {onMoveThread && showEnvironmentIndicator && !envModeLocked ? (
+            // The machine label above only moves the thread, so its workspace menu stands apart.
+            <RunContextSelector
+              {...runContextProps}
+              showEnvironmentIndicator={false}
+              onMoveThread={undefined}
+            />
+          ) : null}
         </div>
       ) : null}
       {showGitControls || showEnvironmentIndicator ? (
@@ -945,6 +1001,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 availableEnvironments={availableEnvironments}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
+                onMoveThread={onMoveThread}
               />
               {showGitControls ? (
                 <Separator

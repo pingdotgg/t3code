@@ -11,7 +11,10 @@ type AddProjectDestinationRouteParams = {
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
   readonly subdirectory?: string;
-  readonly handoff?: ScopedThreadRef & { readonly turnItemId?: TurnItemId };
+  readonly handoff?: ScopedThreadRef & {
+    readonly turnItemId?: TurnItemId;
+    readonly waitForPrompt?: true;
+  };
 };
 
 export function AddProjectDestinationRoute({

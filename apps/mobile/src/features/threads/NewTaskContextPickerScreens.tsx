@@ -43,14 +43,12 @@ import { filterNewTaskBranches } from "./new-task-context-presentation";
 import { useDebouncedValue, usePaginatedBranches } from "../../state/queries";
 import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
 
-import { useEnvironmentPresentation } from "../../state/presentation";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
-import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
+import { ConnectionDiagnosisDetails } from "../connection/ConnectionDiagnosisDetails";
 import {
-  ConnectionDiagnosisDetails,
-  useConnectionDiagnosis,
-} from "../connection/ConnectionDiagnosisDetails";
-import { environmentStatusText } from "../connection/environmentStatusText";
+  ConnectionSummaryLine,
+  useConnectionSummary,
+} from "../connection/EnvironmentConnectionStatus";
 
 const BRANCH_SEARCH_DEBOUNCE_MS = 150;
 
@@ -65,15 +63,11 @@ function EnvironmentPickerRow(props: {
   onTogglePinned: () => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
-  const { presentation } = useEnvironmentPresentation(props.environmentId);
-  const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
+  const { presentation, diagnosis, state, summary } = useConnectionSummary(props.environmentId);
   const { onReconnectEnvironment } = useRemoteConnections();
   const connection = presentation?.connection;
-  const status =
-    diagnosis?.headline ??
-    (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
+  const status = summary.text;
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
@@ -94,12 +88,7 @@ function EnvironmentPickerRow(props: {
             <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
               {props.title}
             </Text>
-            <View className="flex-row items-center gap-1.5">
-              <ConnectionStatusDot state={connection?.phase ?? "offline"} pulse={false} size={6} />
-              <Text className="shrink text-xs text-foreground-muted" numberOfLines={2}>
-                {status}
-              </Text>
-            </View>
+            <ConnectionSummaryLine {...summary} />
           </View>
           {props.selected ? (
             <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
