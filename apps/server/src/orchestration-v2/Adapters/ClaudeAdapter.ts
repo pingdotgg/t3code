@@ -16568,13 +16568,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const start = cut ? size - maxBytes - 1 : 0;
               yield* handle.seek(BigInt(start), "start");
               const bytes = yield* handle.readAlloc(size - start);
+              const isShort = Option.getOrUndefined(bytes)?.length !== size - start;
               // A short probe can miss a later emitted message. Let the normal scan decide.
-              if (
-                cut &&
-                maxBytes === CLAUDE_TRANSCRIPT_SMALL_TAIL_BYTES &&
-                Option.getOrUndefined(bytes)?.length !== size - start
-              ) {
-                return { lines: [], wholeFile: false, endsMidLine: false };
+              if (cut && maxBytes === CLAUDE_TRANSCRIPT_SMALL_TAIL_BYTES && isShort) {
+                return { lines: [], wholeFile: false, isIncomplete: true };
               }
               const lines = (
                 Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : ""
@@ -16582,7 +16579,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // The last piece is empty or a line Claude is still writing.
               const endsMidLine = lines.pop() !== "";
               if (cut) lines.shift();
-              return { lines, wholeFile: !cut, endsMidLine };
+              return { lines, wholeFile: !cut, isIncomplete: isShort || endsMidLine };
             }),
           );
 
@@ -16628,8 +16625,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ]) {
               const tail = yield* readTail(transcriptPath, maxBytes);
               const missed = claudeTranscriptHasUnseenMessages(tail.lines, known);
-              // The line still being written can be a later message.
-              if (missed === false && tail.endsMidLine) return undefined;
+              // What was not read, or is still being written, can be a later message.
+              if (missed === false && tail.isIncomplete) return undefined;
               if (missed !== undefined) return missed;
               if (tail.wholeFile) break;
             }
