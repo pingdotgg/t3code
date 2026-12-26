@@ -1,5 +1,11 @@
+export { resolveVoicePreview } from "./preview.ts";
 export {
   VoiceInputController,
+  resolveTranscriptCommit,
+  resolveTranscriptRange,
+  TRANSCRIPT_WORD_PATTERN,
+  transcriptRanges,
+  type TranscriptAnchor,
   resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,
   voiceInputBlocksSubmission,

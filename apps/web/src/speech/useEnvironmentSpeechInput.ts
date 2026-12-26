@@ -134,6 +134,8 @@ type HookInput = {
   readonly inlineSetup?: boolean | undefined;
   /** False for editors that do not show live text, sparing them its updates and the stream's partial text. */
   readonly readsActivity?: boolean | undefined;
+  /** Overrides whether the stream asks the server for partial text; defaults to `readsActivity !== false`. */
+  readonly partialText?: boolean | undefined;
   readonly allowDraftEdits?: boolean;
   /** True for editors that draw the microphone level from this hook; each level re-renders them. */
   readonly readsLevel?: boolean | undefined;
@@ -423,7 +425,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         clientSettings: getClientSettings(),
         cleanup: current.input.cleanup !== false,
         cleanupPrepared: current.cleanupPrepared,
-        partialText: current.input.readsActivity !== false,
+        partialText: current.input.partialText ?? current.input.readsActivity !== false,
       };
     };
     // Once this editor shows another draft, its environment and cleanup must not see this one.

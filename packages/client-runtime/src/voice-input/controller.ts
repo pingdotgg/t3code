@@ -92,7 +92,30 @@ export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
+  /** The editor shows spoken words between the existing draft and newly typed text. */
+  readonly typedAfterPreview?: boolean;
 };
+
+/** The word index stays stable when a partial word grows or gains punctuation. */
+export type TranscriptAnchor = VoiceDraftSnapshot & {
+  readonly firstWord: number;
+  /** The user edited or removed these words in the composer. */
+  readonly edited?: boolean;
+};
+
+export const TRANSCRIPT_WORD_PATTERN =
+  /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)(\s*)/gu;
+
+/** Slice the same cumulative transcript for the live text and the final edit. */
+export function transcriptRanges(text: string, anchors: readonly TranscriptAnchor[]) {
+  const words = anchors.length > 1 ? Array.from(text.matchAll(TRANSCRIPT_WORD_PATTERN)) : [];
+  const startOf = (index: number) => (index === 0 ? 0 : (words[index]?.index ?? text.length));
+  return anchors.map((anchor, index) => ({
+    anchor,
+    start: startOf(anchor.firstWord),
+    end: index + 1 < anchors.length ? startOf(anchors[index + 1]!.firstWord) : text.length,
+  }));
+}
 
 export type VoiceRecorderStatus = {
   readonly isFinished: boolean;
@@ -188,6 +211,23 @@ function mapPosition(before: string, text: string, position: number, suffixFirst
   return text.length - suffix;
 }
 
+export function resolveTranscriptRange(
+  captured: Pick<VoiceDraftSnapshot, "text" | "selection">,
+  currentText: string,
+): VoiceDraftSnapshot["selection"] {
+  if (currentText === captured.text) {
+    // A select-all is usually left over from copying the draft. Append in that case.
+    const { start, end } = captured.selection;
+    return start === 0 && end === currentText.length ? { start: end, end } : captured.selection;
+  }
+  // Preserve edits made while recording, even if repeated text makes the offset ambiguous.
+  const end = Math.max(
+    mapPosition(captured.text, currentText, captured.selection.end, false),
+    mapPosition(captured.text, currentText, captured.selection.end, true),
+  );
+  return { start: end, end };
+}
+
 export function resolveTranscriptCommit(
   captured: VoiceDraftSnapshot,
   current: VoiceDraftSnapshot | null,
@@ -217,13 +257,7 @@ export function resolveTranscriptCommit(
     keepsDraft && !edit && coversDraft(current.selection)
       ? { start: text.length, end: text.length }
       : current.selection;
-  const end = unchanged
-    ? captured.selection.end
-    : Math.max(
-        mapPosition(captured.text, text, captured.selection.end, false),
-        mapPosition(captured.text, text, captured.selection.end, true),
-      );
-  const start = unchanged && !keepsDraft ? captured.selection.start : end;
+  const { start, end } = resolveTranscriptRange(captured, text);
   const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
@@ -261,14 +295,14 @@ export function resolveTranscriptCommit(
           replacement,
         )) &&
       (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
-      (!right || /^\s/.test(right));
+      (captured.typedAfterPreview || !right || /^\s/.test(right));
     const rightNeedsBoundary =
       (!auto ||
         /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
           replacement,
         )) &&
       (rightEdge.test(right) || opensQuote.test(right)) &&
-      (!left || /\s$/.test(left));
+      (captured.typedAfterPreview || !left || /\s$/.test(left));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
@@ -296,6 +330,57 @@ export function resolveTranscriptCommit(
           ? selection
           : { start: result.cursor, end: result.cursor },
   };
+}
+
+function commitTranscriptParts(
+  anchors: readonly TranscriptAnchor[],
+  current: VoiceDraftSnapshot | null,
+  transcript: string,
+  locale: string,
+  edit?: "paste",
+): TranscriptCommitResult {
+  if (!current || current.ownerKey !== anchors[0]?.ownerKey) return { kind: "stale" };
+  if (anchors.length === 1)
+    return resolveTranscriptCommit(anchors[0]!, current, transcript, locale, edit);
+  // Insert right to left so earlier draft offsets still refer to the original text.
+  // The initial selection is the only range that can replace draft text.
+  // A subsequent caret inside that selection belongs after the replacement.
+  const first = anchors[0]!;
+  const replaced = resolveTranscriptRange(first, current.text);
+  // Group before trimming so a shared caret keeps the recognizer's exact
+  // separator, including the absence of a space in unsegmented scripts.
+  const parts = new Map<number, { anchor: TranscriptAnchor; words: string }>();
+  for (const { anchor, start, end } of transcriptRanges(transcript, anchors)) {
+    if (anchor.edited || start === end) continue;
+    const pos = resolveTranscriptRange(anchor, current.text).end;
+    const offset =
+      !first.edited && pos >= replaced.start && pos < replaced.end ? replaced.end : pos;
+    const words = transcript.slice(start, end);
+    const existing = parts.get(offset);
+    if (existing) existing.words += words;
+    else parts.set(offset, { anchor, words });
+  }
+  let draft = current;
+  if (!parts.size && anchors.some((anchor) => anchor.edited)) {
+    return { kind: "commit", text: current.text, selection: current.selection };
+  }
+  let result: TranscriptCommitResult = { kind: "empty" };
+  for (const [offset, { anchor, words }] of [...parts].sort(([a], [b]) => b - a)) {
+    result = resolveTranscriptCommit(
+      {
+        ...anchor,
+        text: draft.text,
+        selection: anchor === first ? replaced : { start: offset, end: offset },
+      },
+      draft,
+      words,
+      locale,
+      edit,
+    );
+    if (result.kind !== "commit") return result;
+    draft = { ownerKey: current.ownerKey, text: result.text, selection: result.selection };
+  }
+  return result;
 }
 
 type VoiceInputSession = {
@@ -398,6 +483,7 @@ export class VoiceInputController {
   private postProcessingAbortController: AbortController | null = null;
   private skipPostProcessingRequested = false;
   private capturedDraft: VoiceDraftSnapshot | null = null;
+  private editedAnchors: readonly TranscriptAnchor[] | null = null;
   private recordingUri: string | null = null;
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
@@ -414,6 +500,22 @@ export class VoiceInputController {
 
   get currentState(): VoiceInputState {
     return this.state;
+  }
+
+  get transcriptAnchors(): readonly TranscriptAnchor[] {
+    return (
+      this.editedAnchors ?? (this.capturedDraft ? [{ ...this.capturedDraft, firstWord: 0 }] : [])
+    );
+  }
+
+  /** Keep the original draft for cleanup. Moving the caret only redirects future words. */
+  setTranscriptAnchors(anchors: readonly TranscriptAnchor[]): void {
+    if (
+      anchors.length &&
+      anchors.every((anchor) => anchor.ownerKey === this.capturedDraft?.ownerKey)
+    ) {
+      this.editedAnchors = anchors;
+    }
   }
 
   async start(): Promise<void> {
@@ -734,6 +836,7 @@ export class VoiceInputController {
       }
       if (!this.isCurrent(operationToken)) return;
 
+      const rawTranscript = transcript;
       const postProcessingAbortController = new AbortController();
       const cleanup =
         transcript.trim().length > 0
@@ -746,7 +849,6 @@ export class VoiceInputController {
         this.setState({ phase: "post-processing", error: null, errorAction: null });
         this.postProcessingAbortController = postProcessingAbortController;
         this.skipPostProcessingRequested = false;
-        const rawTranscript = transcript;
         try {
           // Skip resolves immediately with the raw transcript; the abort signal tells the
           // provider request to stop but its settlement is not awaited.
@@ -773,8 +875,20 @@ export class VoiceInputController {
         await pendingInput;
         if (!this.isCurrent(operationToken)) return;
       }
-      const result = resolveTranscriptCommit(
-        capturedDraft,
+      const anchors = this.transcriptAnchors;
+      // A rewrite that adds or removes words invalidates the live split
+      // points. Prefer the original speech over moving words between lines
+      // or putting deleted words back into an edited range.
+      if (
+        anchors.length > 1 &&
+        transcript !== rawTranscript &&
+        Array.from(transcript.matchAll(TRANSCRIPT_WORD_PATTERN)).length !==
+          Array.from(rawTranscript.matchAll(TRANSCRIPT_WORD_PATTERN)).length
+      ) {
+        transcript = rawTranscript;
+      }
+      const result = commitTranscriptParts(
+        anchors,
         this.dependencies.readDraft(),
         transcript,
         transcription.locale,
@@ -794,7 +908,7 @@ export class VoiceInputController {
 
       const { locale } = transcription;
       this.dependencies.commitDraft(result.text, result.selection, (draft, edit) =>
-        resolveTranscriptCommit(capturedDraft, draft, transcript, locale, edit),
+        commitTranscriptParts(anchors, draft, transcript, locale, edit),
       );
       this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);
@@ -841,6 +955,7 @@ export class VoiceInputController {
     releaseSession(this.sessionToken);
     this.sessionToken = null;
     this.capturedDraft = null;
+    this.editedAnchors = null;
     this.transcription = null;
     this.recordingHandler = null;
     this.transcriptionAbortController = null;

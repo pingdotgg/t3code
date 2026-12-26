@@ -213,6 +213,7 @@ import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "../../speech/useEnvironmentSpeechInput";
+import { useLiveVoicePreviewEnabled } from "../../speech/voiceLivePreview";
 import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
@@ -1468,15 +1469,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
-  // A pending question stays expanded: its card moves into the banner dock,
-  // so collapsing would leave the surface empty and squashed beneath it.
-  const isComposerCollapsedMobile =
-    isMobileViewport &&
-    keys.length === 0 &&
-    !forceExpandedOnMobile &&
-    !isComposerFocused &&
-    !hasMultilinePrompt &&
-    pendingUserInputs.length === 0;
 
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
   const footerStopRef = useRef<ComposerStopHandle>(null);
@@ -1653,7 +1645,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
   const showComposerTopDrawer = pendingUserInputs.length > 0;
-  const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
     (!activePendingProgress ||
@@ -1716,8 +1707,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : props.resumeCompactionTokens !== null && !props.keepFullHistory
         ? gt`Open composer to compact and send`
         : gt`Send message`;
-  const showMobilePendingAnswerActions =
-    isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
 
   const setPrompt = (nextPrompt: string) => {
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
@@ -2424,6 +2413,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderStatus.models.some(
       (model) => model.slug === selectedModel && model.supportsAudioInput === true,
     );
+  const speechOwnerKey = questionAttachmentTarget ?? composerDraftTargetKey;
+  const liveVoicePreviewEnabled = useLiveVoicePreviewEnabled();
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
     attachAudio: async (wav, addition) => {
@@ -2435,12 +2426,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     projectId: activeProjectId,
     projectName,
-    ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+    ownerKey: speechOwnerKey,
     disabled: dictationDisabled,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     allowDraftEdits: true,
     readsActivity: false,
+    partialText: liveVoicePreviewEnabled,
     offerSetup: false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
@@ -2468,14 +2460,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
     commitDraft: (text, selection) => {
       const snapshot = readComposerSnapshot();
+      // Redrawing a chip flushes pending React updates. Remove provisional words
+      // before queueing the prompt, or its update runs inside that redraw and the
+      // older document overwrites it. A select-all still covers the final text.
+      const selectedAll = composerEditorRef.current?.endLiveTranscript();
       applyPromptReplacement(0, snapshot.value.length, text, {
         expectedText: snapshot.value,
-        selectionAfterReplace: selection,
+        selectionAfterReplace: selectedAll ? { start: 0, end: text.length } : selection,
         focusEditorAfterReplace: false,
       });
     },
   });
   const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
+  const voiceLivePreviewOwnerKey =
+    liveVoicePreviewEnabled &&
+    !speechInput.rawAudio &&
+    (speechInput.state.phase === "recording" ||
+      speechInput.state.phase === "transcribing" ||
+      speechInput.state.phase === "post-processing")
+      ? speechOwnerKey
+      : null;
+  // A pending question or active live voice preview stays expanded so the editor remains visible.
+  const isComposerCollapsedMobile =
+    isMobileViewport &&
+    keys.length === 0 &&
+    !forceExpandedOnMobile &&
+    !isComposerFocused &&
+    !hasMultilinePrompt &&
+    pendingUserInputs.length === 0 &&
+    voiceLivePreviewOwnerKey === null;
+  const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
+  const showMobilePendingAnswerActions =
+    isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =
     speechInput.busyElsewhere &&
@@ -5409,6 +5425,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onCitationSubmitAndSend={submitCitationAndSendStable}
                     onCitationDraftSave={saveCitationDraftToPromptStable}
                     citationVoiceDraft={citationVoiceDraft}
+                    voiceLivePreviewOwnerKey={voiceLivePreviewOwnerKey}
                     onPaste={onComposerPasteStable}
                     placeholder={
                       isComposerApprovalState

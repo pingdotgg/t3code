@@ -417,6 +417,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       scale: 1 0.2;
     }
   }
+  /* The caret moves with the whole update. Give every word visible ink on that frame. */
+  @keyframes voice-live-word-in {
+    from {
+      opacity: 0.5;
+    }
+  }
   @keyframes status-ping {
     /* Burst first (immediate feedback for click ripples), then hold
        invisible for the rest of the cycle. Mirrors animate-ping's
@@ -3013,6 +3019,37 @@ code {
 ) {
   outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
+}
+
+/* Live streaming dictation words rendered inside the composer without React re-renders. */
+[data-voice-live-preview="true"] [data-composer-placeholder] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.composer-voice-live-word {
+  transition: color 150ms ease-out;
+}
+
+.composer-voice-live-word[data-voice-word="committed"] {
+  color: var(--foreground);
+}
+
+.composer-voice-live-word[data-voice-word="tentative"] {
+  color: color-mix(in srgb, var(--foreground) 50%, transparent);
+}
+
+.composer-voice-live-word[data-voice-animate="true"] {
+  animation: voice-live-word-in 165ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-voice-live-word,
+  .composer-voice-live-word[data-voice-animate="true"] {
+    transition: none;
+    animation: none;
+  }
 }
 
 .messages-timeline-scroll:focus-visible {
