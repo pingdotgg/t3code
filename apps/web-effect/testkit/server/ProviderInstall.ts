@@ -10,6 +10,8 @@ import type { ServerContext } from "./Context.ts";
 export interface ProviderInstallOptions {
   /** The version an install leaves installed; 1.0.0 unless set. */
   readonly version?: string;
+  /** Instances whose program T3 Code downloaded itself, so it can remove it. */
+  readonly downloaded?: ReadonlyArray<string>;
 }
 
 /**
@@ -19,6 +21,7 @@ export interface ProviderInstallOptions {
 export const install = (ctx: ServerContext, options: ProviderInstallOptions = {}) => {
   const { host } = ctx;
   const version = options.version ?? "1.0.0";
+  const downloaded = new Set(options.downloaded);
   const states = new Map<string, ProviderInstallState>();
   const providerOf = (instanceId: string) =>
     host.serverConfig.providers.find((provider) => provider.instanceId === instanceId);
@@ -33,7 +36,7 @@ export const install = (ctx: ServerContext, options: ProviderInstallOptions = {}
     totalBytes: null,
     version: null,
     installedVersion: provider?.version ?? null,
-    canRemove: false,
+    canRemove: downloaded.has(instanceId),
     message: null,
   });
   const stream = subscription(host, WS_METHODS.providerInstallSubscribe, ({ instanceId }) => [
@@ -65,7 +68,19 @@ export const install = (ctx: ServerContext, options: ProviderInstallOptions = {}
     stream.push([state], (payload) => payload.instanceId === instanceId);
     return state;
   });
-  return { starts };
+  // Removing the downloaded copy leaves whatever is on PATH, which the next check reports.
+  const removals = answer(host, WS_METHODS.providerInstallRemove, ({ instanceId }) => {
+    downloaded.delete(instanceId);
+    const state: ProviderInstallState = {
+      ...(states.get(instanceId) ?? idle(instanceId, providerOf(instanceId))),
+      installedVersion: null,
+      canRemove: false,
+    };
+    states.set(instanceId, state);
+    stream.push([state], (payload) => payload.instanceId === instanceId);
+    return state;
+  });
+  return { starts, removals };
 };
 
 export type FakeProviderInstall = ReturnType<typeof install>;

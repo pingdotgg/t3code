@@ -2,6 +2,7 @@ import { AcpRegistryDistribution } from "@t3tools/contracts/acpRegistry";
 import { ChatGptTransferredProfile, ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import { AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import { ServerSettings } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
@@ -13,6 +14,8 @@ export const AgentsProviderSettings = Schema.Struct({
   managedPolicy: Schema.NullOr(ManagedPolicySummary),
   /** Older servers silently drop per-project provider overrides. */
   projectProviderOverrides: Schema.Boolean,
+  /** This session's grants, which a project's provider override is checked against. */
+  scopes: Schema.Array(AuthEnvironmentScope),
   /** This session holds the providers:manage grant that adding a provider needs. */
   canManageProviders: Schema.Boolean,
   /** The orchestration:read grant listing an agent's native sessions needs. */

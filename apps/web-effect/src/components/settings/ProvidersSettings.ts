@@ -1,8 +1,11 @@
 import { newProviderInstance } from "@t3tools/client-runtime/new-provider";
 import {
+  buildProviderInstanceOverridePatch,
   canManageProviderAccount,
+  canWriteProviderOverride,
   missingProviderProgram,
   providerInstanceRemovalPrompt,
+  resolveProviderInstanceEnablement,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import {
   getProviderInstanceSummary,
@@ -38,6 +41,7 @@ import {
   Download,
   EllipsisVertical,
   Info,
+  Layers,
   Plus,
   RefreshCw,
   TriangleAlert,
@@ -55,7 +59,8 @@ import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { formatRelativeTime } from "../../lib/time.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
+import { providerRuntimeState } from "@t3tools/client-runtime/provider-install";
 
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { projectAgentsEnvironment } from "../../services/SettingsAgentsApi.ts";
@@ -132,6 +137,7 @@ import {
 } from "./AgentsProviderUpdates.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { projectScopeMembers } from "./DataProjectScope.ts";
 import { PROVIDER_PRESENTATION } from "../usage/usagePresentation.ts";
 import { usageAccessReadsText } from "../usage/UsageAccess.ts";
 import {
@@ -162,6 +168,7 @@ import {
   ConfirmDialog,
   LucideIcon,
   Menu,
+  Popover,
   Settings,
   Skeleton,
   Spinner,
@@ -472,6 +479,35 @@ class RunProviderInstall extends Command.Service<RunProviderInstall>()(
   );
 }
 
+class RemoveProviderInstallation extends Command.Service<RemoveProviderInstallation>()(
+  "settings/ProvidersSettings/RemoveProviderInstallation",
+  {
+    args: { instanceId: ProviderInstanceId },
+    success: AgentsInstallState,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SettingsAgentsApi.SettingsAgentsApi,
+      (api) =>
+        ({ instanceId }) =>
+          api.removeProviderInstallation(instanceId),
+    ),
+  );
+}
+
+/** apps/web's search.refresh: asks the registry again after a failed search. */
+class RetryAcpSearch extends Command.Service<RetryAcpSearch>()(
+  "settings/ProvidersSettings/RetryAcpSearch",
+  { args: { query: Schema.String }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) => SearchAcpRegistry.invalidate(args).pipe(Effect.as(Component.noop))),
+  );
+}
+
 class PrepareAcpAgent extends Command.Service<PrepareAcpAgent>()(
   "settings/ProvidersSettings/PrepareAcpAgent",
   {
@@ -571,7 +607,7 @@ const providerSettingsOf = (
 const rowOf = (environment: AgentsEnvironment | null, instanceId: ProviderInstanceId) =>
   environment === null
     ? undefined
-    : buildProviderRows(environment).find((row) => row.instanceId === instanceId);
+    : buildProviderRows(environment, instanceId).find((row) => row.instanceId === instanceId);
 
 /** Leaves the wizard's current driver draft aside and loads `driver`'s, as apps/web keeps one per driver. */
 const switchAddDriver = (model: ProvidersSettingsModel, driver: string) => {
@@ -846,30 +882,6 @@ function withSecretValue(
   return withEnvironmentField(row.instance, { name: key, sensitive }, value);
 }
 
-function overridePatch(
-  settings: AgentsProviderSettings,
-  project: ProjectId,
-  id: ProviderInstanceId,
-  value: boolean | undefined,
-) {
-  const current = settings.settings.projectSettingsOverrides[project];
-  const instances = { ...current?.providerInstances };
-  const instance = { ...instances[id] };
-  if (value === undefined) delete instance.enabled;
-  else instance.enabled = value;
-  if (Object.keys(instance).length > 0) instances[id] = instance;
-  else delete instances[id];
-  const { providerInstances: _omit, ...rest } = current ?? {};
-  return {
-    projectSettingsOverrides: {
-      [project]:
-        Object.keys(rest).length === 0 && Object.keys(instances).length === 0
-          ? null
-          : { ...rest, providerInstances: instances },
-    },
-  };
-}
-
 const DOT_CLASS = {
   success: "bg-success",
   warning: "bg-warning",
@@ -877,19 +889,75 @@ const DOT_CLASS = {
   muted: "bg-muted-foreground/50",
 } as const;
 
+/** apps/web's switch for a picked project: that project's choice over the device setting. */
+interface ProjectOverride {
+  readonly overridden: boolean;
+  readonly mixed: boolean;
+  readonly effectiveEnabled: boolean;
+  readonly disabled: boolean;
+  /** Why this environment cannot take a choice for the project. */
+  readonly denial: string | undefined;
+}
+
+/** apps/web's resolveProviderInstanceEnablement, or undefined outside a project scope. */
+const projectOverrideOf = (
+  m: M,
+  row: AgentsProviderRow,
+  settings: AgentsProviderSettings | null,
+  members: ReadonlyArray<ProjectId>,
+): ProjectOverride | undefined => {
+  if (settings === null || members.length === 0) return undefined;
+  const enablement = resolveProviderInstanceEnablement(
+    settings.settings,
+    {
+      instanceId: row.instanceId,
+      driver: ProviderDriverKind.make(row.driver),
+      explicitInstance: row.instance,
+      isDefault: row.isDefault,
+    },
+    members,
+    settings.projectProviderOverrides,
+  );
+  const denied = enablement.projectDenial !== undefined;
+  return {
+    overridden: enablement.overridden,
+    mixed: enablement.mixed,
+    effectiveEnabled: enablement.enabled,
+    disabled:
+      denied ||
+      !canWriteProviderOverride(
+        { authenticated: true, scopes: settings.scopes },
+        settings.settings,
+        members,
+        row.instanceId,
+      ),
+    denial: denied
+      ? m(msg("This environment does not support this setting. Update T3 Code on it."))
+      : undefined,
+  };
+};
+
 /** apps/web's providerInstanceView: what the list and the open provider both say about it. */
 const providerView = (
   m: M,
   row: AgentsProviderRow,
   pushed: ServerProvider | undefined,
   dispatching: boolean,
-) => ({
-  tone: providerStatusTone(pushed, row.enabled),
-  summary: getProviderInstanceSummary(pushed, row.enabled, m),
-  versionLabel: installedProviderVersion(pushed),
-  version: providerVersionState(pushed, { enabled: row.enabled, dispatching }, m),
-  hasCompatibilityWarning: row.enabled && hasProviderCompatibilityWarning(pushed),
-});
+  projectOverride: ProjectOverride | undefined,
+) => {
+  const switchedOn = projectOverride?.effectiveEnabled ?? row.enabled;
+  // On in some of a project's checkouts still runs there, so its status shows.
+  const enabled = switchedOn || projectOverride?.mixed === true;
+  return {
+    switchedOn,
+    enabled,
+    tone: providerStatusTone(pushed, enabled),
+    summary: getProviderInstanceSummary(pushed, enabled, m),
+    versionLabel: installedProviderVersion(pushed),
+    version: providerVersionState(pushed, { enabled, dispatching }, m),
+    hasCompatibilityWarning: enabled && hasProviderCompatibilityWarning(pushed),
+  };
+};
 
 const RowIcon = (h: H, row: AgentsProviderRow) =>
   h.span
@@ -959,12 +1027,14 @@ const ListRow = (
   selected: boolean,
   dispatching: boolean,
   pushed: ServerProvider | undefined,
+  projectOverride: ProjectOverride | undefined,
 ) => {
-  const { tone, summary, versionLabel, version, hasCompatibilityWarning } = providerView(
+  const { enabled, tone, summary, versionLabel, version, hasCompatibilityWarning } = providerView(
     m,
     row,
     pushed,
     dispatching,
+    projectOverride,
   );
   // Next to a green dot, the plan alone says it is signed in.
   const plan = version.progress === null ? summary.account : undefined;
@@ -982,7 +1052,7 @@ const ListRow = (
     .on("click", Msg.PressedProvider({ instanceId: row.instanceId }))
     .children(
       h.span
-        .class("flex w-8 shrink-0 justify-center", row.enabled ? "" : "opacity-50")
+        .class("flex w-8 shrink-0 justify-center", enabled ? "" : "opacity-50")
         .children(RowIcon(h, row)),
       h.span.class("min-w-0 flex-1").children(
         h.span.class("flex items-baseline gap-2").children(
@@ -990,7 +1060,7 @@ const ListRow = (
             .attr("dir", "auto")
             .class(
               "min-w-0 truncate text-sm font-medium",
-              row.enabled ? "text-foreground" : "text-muted-foreground",
+              enabled ? "text-foreground" : "text-muted-foreground",
             )
             .children(row.displayName),
           versionLabel
@@ -1145,6 +1215,84 @@ const ManualCommand = (
       }),
     );
 
+type ProgramAction = "reinstall" | "remove-runtime";
+
+/**
+ * apps/web's useProviderProgramActions: what can be done to a program that already works, for
+ * the provider's own menu. Managed Codex installs with its sign-in, and the others only where the
+ * server offers it.
+ */
+const programActionsOf = (
+  m: M,
+  row: AgentsProviderRow,
+  pushed: ServerProvider | undefined,
+  model: ProvidersSettingsModel,
+  enabled: boolean,
+  headerOffersUpdate: boolean,
+): ReadonlyArray<{
+  readonly value: ProgramAction;
+  readonly label: string;
+  readonly disabled: boolean;
+}> => {
+  const state = model.install[row.instanceId];
+  if (
+    pushed?.setup === undefined ||
+    state === undefined ||
+    (row.driver === "codex" && configValue(row.instance.config, "setupMode") === "managed") ||
+    (row.driver !== "antigravity" && pushed.setup.canInstall !== true)
+  ) {
+    return [];
+  }
+  const binaryPath = configValue(row.instance.config, "binaryPath");
+  const runtime = providerRuntimeState(
+    pushed,
+    {
+      driver: pushed.driver,
+      phase: state.phase,
+      operationId: state.operationId,
+      downloadedBytes: state.downloadedBytes,
+      totalBytes: state.totalBytes,
+      version: state.version ?? null,
+      installedVersion: state.installedVersion,
+      canRemove: state.canRemove === true,
+      message: state.message,
+    },
+    {
+      name: row.driverLabel,
+      enabled,
+      customBinary: typeof binaryPath === "string" && binaryPath.trim() !== "",
+      managedRuntime: row.driver === "antigravity",
+    },
+    new Intl.NumberFormat(localeOf(m), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+    m,
+  );
+  const offer =
+    runtime.install !== null &&
+    (enabled || runtime.installed) &&
+    !(runtime.install.isUpdate && headerOffersUpdate)
+      ? runtime.install
+      : null;
+  const auth = model.auth[row.instanceId];
+  const disabled =
+    model.removingRuntime === row.instanceId ||
+    model.installWatching === row.instanceId ||
+    (auth !== undefined && AUTH_ACTIVE.has(auth.phase));
+  return [
+    ...(offer !== null && runtime.installed && !offer.isUpdate && !runtime.failed
+      ? [{ value: "reinstall" as const, label: offer.label, disabled }]
+      : []),
+    ...(runtime.canRemove
+      ? [
+          {
+            value: "remove-runtime" as const,
+            label: m(msg("Remove downloaded runtime")),
+            disabled,
+          },
+        ]
+      : []),
+  ];
+};
+
 /** apps/web's ProviderInstanceDetail header: the name, how it is doing, its menu and switch. */
 const DetailHeader = (
   h: H,
@@ -1155,8 +1303,13 @@ const DetailHeader = (
     readonly showEmail: boolean;
     readonly switchDisabled: boolean;
     readonly menuOpen: boolean;
+    readonly projectOverride: ProjectOverride | undefined;
+    readonly inheritanceOpen: boolean;
+    readonly programActions: ReturnType<typeof programActionsOf>;
   },
 ) => {
+  const override = options.projectOverride;
+  const programActions = options.programActions;
   const email = row.live?.authEmail?.trim();
   const removal = row.isDefault ? (row.isDirty ? "reset" : null) : "remove";
   return h.header.class("flex items-center gap-3 px-3 sm:px-4").children(
@@ -1192,18 +1345,25 @@ const DetailHeader = (
         ),
     ),
     h.div.class("flex shrink-0 items-center gap-2").children(
-      removal === null
+      removal === null && programActions.length === 0
         ? null
         : Menu.Root(h, {
             key: `provider-actions-${row.instanceId}`,
             props: {
               open: options.menuOpen,
               items: [
-                {
-                  value: removal,
-                  label:
-                    removal === "remove" ? m(msg("Remove provider")) : m(msg("Reset to defaults")),
-                },
+                ...programActions,
+                ...(removal === null
+                  ? []
+                  : [
+                      {
+                        value: removal,
+                        label:
+                          removal === "remove"
+                            ? m(msg("Remove provider"))
+                            : m(msg("Reset to defaults")),
+                      },
+                    ]),
               ],
               side: "bottom",
               align: "end",
@@ -1211,10 +1371,16 @@ const DetailHeader = (
             onEmit: Menu.events(h, {
               onOpen: () => Msg.ToggledActionsMenu({ instanceId: row.instanceId }),
               onClose: () => Msg.ToggledActionsMenu({ instanceId: null }),
-              onPick: () =>
-                removal === "remove"
-                  ? Msg.PressedDelete({ instanceId: row.instanceId })
-                  : Msg.PressedReset({ instanceId: row.instanceId }),
+              onPick: (value) =>
+                value === "reinstall"
+                  ? Msg.PressedInstall({ instanceId: row.instanceId })
+                  : value === "remove-runtime"
+                    ? Msg.PressedRemoveRuntime({ instanceId: row.instanceId })
+                    : value === "remove"
+                      ? Msg.PressedDelete({ instanceId: row.instanceId })
+                      : value === "reset"
+                        ? Msg.PressedReset({ instanceId: row.instanceId })
+                        : undefined,
             }),
             view: (menu) =>
               h.div.class("contents").children(
@@ -1231,23 +1397,169 @@ const DetailHeader = (
                       .children(LucideIcon(h, EllipsisVertical)),
                 }),
                 Menu.Popup(h, menu).children(
-                  Menu.Item(h, menu, { value: removal, variant: "destructive" }).children(
-                    removal === "remove" ? m(msg("Remove provider")) : m(msg("Reset to defaults")),
+                  programActions.map((action) =>
+                    Menu.Item(h, menu, {
+                      value: action.value,
+                      variant: action.value === "remove-runtime" ? "destructive" : "default",
+                    })
+                      .key(action.value)
+                      .children(action.label),
                   ),
+                  programActions.length > 0 && removal !== null ? Menu.Separator(h, menu) : null,
+                  removal === null
+                    ? null
+                    : Menu.Item(h, menu, { value: removal, variant: "destructive" })
+                        .key(removal)
+                        .children(
+                          removal === "remove"
+                            ? m(msg("Remove provider"))
+                            : m(msg("Reset to defaults")),
+                        ),
                 ),
               ),
           }),
-      Switch(h, {
-        checked: row.enabled,
-        label: m(msg`Enable ${{ provider: row.displayName }}`),
-        disabled: options.switchDisabled,
-        onToggle: Msg.ToggledProviderEnabled({
-          instanceId: row.instanceId,
-          enabled: !row.enabled,
-        }),
-      }),
+      h.span.class("flex shrink-0 items-center gap-1").children(
+        override?.overridden
+          ? h.span.class("flex items-center").children(
+              OverrideInheritance(h, m, override, row.enabled, options.inheritanceOpen),
+              Settings.ResetButton(h, {
+                label: m(msg`Reset ${{ provider: row.displayName }} enablement to default`),
+                tooltip: m(msg("Reset to the device setting")),
+                resolve: m,
+                onPress: Msg.ChangedProjectOverride({ instanceId: row.instanceId, enabled: null }),
+              }).attr("disabled", override.disabled ? "" : undefined),
+            )
+          : null,
+        EnableSwitch(h, m, row, view, options.switchDisabled, override),
+      ),
     ),
   );
+};
+
+/** apps/web's ProviderEnableControl: on or off, for the picked project when there is one. */
+const EnableSwitch = (
+  h: H,
+  m: M,
+  row: AgentsProviderRow,
+  view: ReturnType<typeof providerView>,
+  // The policy refuses switching it on; switching it off stays the user's call.
+  policyRefusesOn: boolean,
+  override: ProjectOverride | undefined,
+) => {
+  const mixed = override?.mixed === true;
+  const denial = override?.denial;
+  const options = {
+    checked: view.switchedOn,
+    mixed,
+    label: m(msg`Enable ${{ provider: row.displayName }}`),
+    disabled: override
+      ? override.disabled || (!view.switchedOn && !mixed && policyRefusesOn)
+      : policyRefusesOn,
+    focusableWhenDisabled: denial !== undefined,
+    onToggle: override
+      ? Msg.ChangedProjectOverride({ instanceId: row.instanceId, enabled: !view.switchedOn })
+      : Msg.ToggledProviderEnabled({ instanceId: row.instanceId, enabled: !row.enabled }),
+  };
+  return denial === undefined
+    ? Switch(h, options)
+    : Tooltip.Trigger(h, {
+        key: `provider-enable-tip-${row.instanceId}`,
+        label: denial,
+        render: (trigger) => Switch(h, { ...options, element: trigger(h.button) }),
+      });
+};
+
+/** apps/web's ProjectOverrideInheritance: the project's value over the device's. */
+const OverrideInheritance = (
+  h: H,
+  m: M,
+  override: ProjectOverride,
+  deviceEnabled: boolean,
+  open: boolean,
+) => {
+  const state = (enabled: boolean | null) =>
+    enabled === null
+      ? m(msg({ context: "values differ across targets" })`Mixed`)
+      : enabled
+        ? m(msg({ context: "setting state" })`On`)
+        : m(msg({ context: "setting state" })`Off`);
+  const layers = [
+    {
+      key: "project",
+      label: m(msg({ context: "settings layer" })`Project`),
+      value: state(override.mixed ? null : override.effectiveEnabled),
+      effective: true,
+    },
+    {
+      key: "device",
+      label: m(msg({ context: "settings layer" })`Device`),
+      value: state(deviceEnabled),
+      effective: false,
+    },
+  ];
+  return Popover.Root(h, {
+    key: "provider-override-inheritance",
+    props: { open, side: "bottom", align: "end" },
+    onEmit: Popover.events(h, {
+      onOpen: () => Msg.ToggledOverrideInheritance({ open: true }),
+      onClose: () => Msg.ToggledOverrideInheritance({ open: false }),
+    }),
+    view: (popover) =>
+      h.span.class("contents").children(
+        Button(h, {
+          size: "icon-micro",
+          variant: "ghost-muted",
+          element: popover.trigger({ element: h.button }),
+        })
+          .attr(
+            "aria-label",
+            m(msg("Overridden for this project. Show where this value comes from")),
+          )
+          .attr("title", m(msg("Overridden for this project")))
+          .children(LucideIcon(h, Layers, { size: 12 }).attr("class", "size-3 text-primary")),
+        Popover.Content(h, popover, {
+          padding: "none",
+          popupClass: "w-80",
+          children: [
+            h.ol
+              .attr("role", "list")
+              .class("px-3 py-2.5 text-sm")
+              .children(
+                layers.map((layer) =>
+                  h.li
+                    .key(layer.key)
+                    .class(
+                      "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
+                      layer.effective ? "bg-foreground/[0.06]" : "",
+                    )
+                    .children(
+                      h.span
+                        .class(
+                          "min-w-0 truncate",
+                          layer.effective ? "font-medium text-foreground" : "text-muted-foreground",
+                        )
+                        .children(layer.label),
+                      h.span
+                        .class(
+                          "flex items-center gap-1.5",
+                          layer.effective ? "text-foreground" : "text-muted-foreground",
+                        )
+                        .children(
+                          layer.value,
+                          layer.effective
+                            ? LucideIcon(h, Check, { size: 14 }).attr(
+                                "class",
+                                "size-3.5 shrink-0 text-primary",
+                              )
+                            : h.span.attr("aria-hidden", "true").class("size-3.5 shrink-0"),
+                        ),
+                    ),
+                ),
+              ),
+          ],
+        }),
+      ),
+  });
 };
 
 /** apps/web's detail alerts: a problem the account rows don't fix, the version's advice, a restart. */
@@ -1377,10 +1689,13 @@ const Editor = (
   projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>,
   live: ProviderVersionFacts | undefined,
   pushed: ServerProvider | undefined,
+  projectOverride: ProjectOverride | undefined,
+  /** apps/web's useSignInPlace: the environment, named while the page can reach several. */
+  signInPlace: string | null,
 ) => {
   const pushedModels = pushed?.models;
   const dispatching = model.updating.includes(row.instanceId);
-  const view = providerView(m, row, pushed, dispatching);
+  const view = providerView(m, row, pushed, dispatching, projectOverride);
   const removal = model.removal?.instanceId === row.instanceId ? model.removal : null;
   // apps/web's providerInstanceRemovalPrompt: the question, then what it removes.
   const removalPrompt =
@@ -1414,6 +1729,7 @@ const Editor = (
             autoStart: false,
             allowExistingCli: true,
             headerOffersUpdate: view.version.run !== null,
+            signInPlace,
           },
           onEmit: (event) =>
             event._tag === "RequestedExistingCli"
@@ -1468,7 +1784,55 @@ const Editor = (
       showEmail: accountRows.length === 0,
       switchDisabled: !row.enabled && !driverAllowed(policy, row.driver),
       menuOpen: model.actionsOpen === row.instanceId,
+      projectOverride,
+      inheritanceOpen: model.overrideInheritanceOpen,
+      programActions: programActionsOf(
+        m,
+        row,
+        pushed,
+        model,
+        view.enabled,
+        view.version.run !== null,
+      ),
     }),
+    projectOverride
+      ? h.div.class("space-y-3 px-3 sm:px-4").children(
+          h.p
+            .class("text-xs text-muted-foreground")
+            .children(
+              m(
+                msg(
+                  "The switch applies to this project. Everything below applies to the whole environment.",
+                ),
+              ),
+            ),
+          accountRows.length > 0 && !row.enabled
+            ? Alert(h, { variant: "info" })
+                .attr("role", "note")
+                .children(
+                  AlertLayout(h, {
+                    icon: LucideIcon(h, Info),
+                    content: [
+                      AlertDescription(h).children(
+                        m(
+                          msg`${{ provider: row.displayName }} is off for this environment. Turn it on there to install it or sign in.`,
+                        ),
+                      ),
+                    ],
+                    action: Button(h, {
+                      size: "xs",
+                      variant: "outline",
+                      disabled: !driverAllowed(policy, row.driver),
+                      onPress: Msg.ToggledProviderEnabled({
+                        instanceId: row.instanceId,
+                        enabled: true,
+                      }),
+                    }).children(m(msg({ context: "verb, enables a provider" })`Turn on`)),
+                  }),
+                )
+            : null,
+        )
+      : null,
     removal
       ? h.div.class("px-3 sm:px-4").children(
           Alert(h, { variant: "error", size: "sm" })
@@ -1593,7 +1957,10 @@ export const restoreProvidersSettings = (
   updating: [],
   updatingAll: false,
   confirmSignOut: null,
+  confirmRemoveRuntime: null,
+  removingRuntime: null,
   actionsOpen: null,
+  accountMenu: null,
   saveMarks: {},
 });
 
@@ -1629,6 +1996,26 @@ const ProvidersSettingsDefinition = Html.component({
   },
   restore: restoreProvidersSettings,
 });
+
+/** The open provider when the server can set its program up, and any install still running. */
+const installWatchedIds = (
+  model: ProvidersSettingsModel,
+  environment: AgentsEnvironment | null,
+): ReadonlyArray<ProviderInstanceId> => {
+  const rows = environment === null ? [] : buildProviderRows(environment, model.selectedInstanceId);
+  const open =
+    rows.find((row) => row.instanceId === model.selectedInstanceId) ??
+    (model.selectedInstanceId === null ? rows[0] : undefined);
+  const watched =
+    open?.live !== undefined &&
+    (open.driver === "antigravity" || open.live.canInstall) &&
+    !(open.driver === "codex" && configValue(open.instance.config, "setupMode") === "managed")
+      ? [open.instanceId]
+      : [];
+  return model.installWatching === null || watched.includes(model.installWatching)
+    ? watched
+    : [...watched, model.installWatching];
+};
 
 /** Runs `next` with the row for `instanceId`, or leaves the Model alone when it is gone. */
 const withRow = <
@@ -1669,6 +2056,8 @@ export const ProvidersSettingsLayers = [
   RunProviderAuth.layer,
   RunProviderAuthStep.layer,
   RunProviderInstall.layer,
+  RemoveProviderInstallation.layer,
+  RetryAcpSearch.layer,
   SaveAgentsSettings.layer,
   SaveServerSettings.layer,
   PrepareAcpAgent.layer,
@@ -1686,6 +2075,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     updating: [],
     updatingAll: false,
     actionsOpen: null,
+    accountMenu: null,
     saveMarks: {},
     error: null,
     notice: null,
@@ -1727,7 +2117,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     customModelDraft: null,
     customModelEdit: null,
     modelFilter: "",
-    overrideProjectId: null,
+    overrideInheritanceOpen: false,
+    confirmRemoveRuntime: null,
+    removingRuntime: null,
     nowMs: 0,
     manualRefresh: null,
   }),
@@ -2294,6 +2686,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     CompletedSaveSettings: ($, { error }) => $.evolve({ error }),
     PressedSignIn: ($, { instanceId }) =>
       $.evolve({
+        accountMenu: null,
         authPending: instanceId,
         authWatching: instanceId,
         terminalError: ({ [instanceId]: _cleared, ...rest }) => rest,
@@ -2302,6 +2695,14 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           methodId: $.model.authMethod[instanceId] || null,
         }),
       ),
+    PressedSignInWith: ($, { instanceId, methodId }) =>
+      $.evolve({
+        accountMenu: null,
+        authPending: instanceId,
+        authWatching: instanceId,
+        terminalError: ({ [instanceId]: _cleared, ...rest }) => rest,
+      }).run(authStep("start", instanceId, undefined, { methodId })),
+    ToggledAccountMenu: ($, { instanceId }) => $.evolve({ accountMenu: instanceId }),
     PressedOpenSignIn: ($, { instanceId }) => {
       const state = $.model.auth[instanceId];
       return state?.consentInteractionId
@@ -2322,6 +2723,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           environmentLabel,
         );
         return $.evolve({
+          accountMenu: null,
           confirmSignOut: ConfirmDialog.opened(
             {
               title: m(
@@ -2451,6 +2853,69 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         installWatching: (watching) =>
           INSTALL_RUNNING.has(state.phase) || watching !== instanceId ? watching : null,
       }),
+    PressedRemoveRuntime: ($, { instanceId }) => {
+      const environment = environmentOf($.queries);
+      if (environment === null) return $.model;
+      return $.evolve({
+        actionsOpen: null,
+        confirmRemoveRuntime: ConfirmDialog.opened(
+          {
+            title: messagesFor($.reads.i18n.locale)(
+              msg`Remove the downloaded Antigravity runtime from ${{ environment: environment.environmentLabel }}? Google sign-in and thread history are kept.`,
+            ),
+            confirmLabel: messagesFor($.reads.i18n.locale)(msg("Remove")),
+            destructive: true,
+          },
+          { instanceId },
+        ),
+      });
+    },
+    CancelledRemoveRuntime: ($) =>
+      $.evolve({ confirmRemoveRuntime: (confirm) => ConfirmDialog.closed(confirm) }),
+    ConfirmedRemoveRuntime: ($) => {
+      const confirm = $.model.confirmRemoveRuntime;
+      if (confirm === null || !confirm.open) return $.model;
+      const { instanceId } = confirm.subject;
+      return $.evolve({
+        confirmRemoveRuntime: ConfirmDialog.closed(confirm),
+        removingRuntime: instanceId,
+      }).run(
+        RemoveProviderInstallation.make({ instanceId }).pipe(
+          Command.match({
+            onSuccess: (state) => Msg.CompletedRemoveRuntime({ instanceId, state, error: null }),
+            onFailure: (error: SettingsAgentsApi.SettingsAgentsError) =>
+              Msg.CompletedRemoveRuntime({
+                instanceId,
+                state: null,
+                error: SettingsAgentsApi.settingsAgentsErrorText(error),
+              }),
+          }),
+        ),
+      );
+    },
+    CompletedRemoveRuntime: ($, { instanceId, state, error }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve({
+        removingRuntime: null,
+        install: (install) => (state === null ? install : { ...install, [instanceId]: state }),
+      }).send(
+        Toast.Owner,
+        Toast.add(
+          error === null
+            ? {
+                id: `provider-remove-runtime:${instanceId}`,
+                variant: "success",
+                title: m(msg("Removed the downloaded runtime")),
+              }
+            : {
+                id: `provider-remove-runtime:${instanceId}`,
+                variant: "error",
+                title: m(msg("Could not remove the downloaded runtime")),
+                description: error,
+              },
+        ),
+      );
+    },
     ChangedCodexSetupMode: ($, { instanceId, mode }) =>
       withRow($, instanceId, (row) =>
         $.run(
@@ -2460,22 +2925,22 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           }),
         ),
       ),
-    ChangedOverrideProject: ($, { projectId }) => $.evolve({ overrideProjectId: projectId }),
-    ChangedProjectOverride: ($, { instanceId, value }) => {
+    ChangedProjectOverride: ($, { instanceId, enabled }) => {
       const settings = providerSettingsOf($.queries.settings);
-      const projectId = $.model.overrideProjectId ?? $.props.projects[0]?.id;
-      if (settings === null || projectId === undefined) return $.model;
+      const members = projectScopeMembers($.props);
+      if (settings === null || members.length === 0) return $.model;
       return $.run(
-        saveSettings(
-          overridePatch(
-            settings,
-            projectId,
+        saveSettings({
+          projectSettingsOverrides: buildProviderInstanceOverridePatch(
+            settings.settings,
+            members,
             instanceId,
-            value === "inherit" ? undefined : value === "on",
-          ) as Parameters<typeof saveSettings>[0],
-        ),
+            enabled ?? undefined,
+          ),
+        } as Parameters<typeof saveSettings>[0]),
       );
     },
+    ToggledOverrideInheritance: ($, { open }) => $.evolve({ overrideInheritanceOpen: open }),
     PressedAddProvider: ($) => {
       const driver =
         WIZARD_DRIVERS.find((definition) => definition.featured !== false)?.driverKind ??
@@ -2544,7 +3009,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addManualMenuOpen: false,
         addStep: 1,
         addConfig: LOCAL_ACP_DRAFT,
-        addLabel: messagesFor($.reads.i18n.locale)(msg("Local ACP")),
+        addLabel: "",
         addInstanceId: null,
         addAttempted: false,
         addCommandArgs: [],
@@ -2690,6 +3155,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       );
     },
     ChangedAcpQuery: ($, { value }) => $.evolve({ acpQuery: value, acpPrepareError: null }),
+    PressedRetryAcpSearch: ($) => $.run(RetryAcpSearch.make({ query: $.model.acpQuery })),
     PressedAddAcpAgent: ($, { agent }) =>
       $.model.acpPreparing !== null
         ? $.model
@@ -2784,25 +3250,26 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
             ),
           ),
         ),
-    model.installWatching === null
-      ? null
-      : Subscription.make(
-          `provider-install:${model.installWatching}`,
-          Stream.unwrap(
-            Effect.map(SettingsAgentsApi.SettingsAgentsApi, (api) => {
-              const instanceId = model.installWatching!;
-              return api.providerInstallUpdates(instanceId).pipe(
-                Stream.map((state) => Msg.ReceivedInstallState({ instanceId, state })),
-                Stream.catch(() => Stream.empty),
-              );
-            }),
+    // apps/web's providerInstallState query: the open provider's program, and any install running.
+    ...installWatchedIds(model, environmentOf(queries)).map((instanceId) =>
+      Subscription.make(
+        `provider-install:${instanceId}`,
+        Stream.unwrap(
+          Effect.map(SettingsAgentsApi.SettingsAgentsApi, (api) =>
+            api.providerInstallUpdates(instanceId).pipe(
+              Stream.map((state) => Msg.ReceivedInstallState({ instanceId, state })),
+              Stream.catch(() => Stream.empty),
+            ),
           ),
         ),
+      ),
+    ),
   ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const settings = providerSettingsOf(h.queries.settings);
     const projects = h.props.projects.map((project) => ({ id: project.id, title: project.title }));
+    const members = projectScopeMembers(h.props);
     const policy = settings?.managedPolicy ?? null;
     return Settings.Page(h)
       .class("@container/providers")
@@ -2890,6 +3357,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                                 selected?.instanceId === row.instanceId,
                                 model.updating.includes(row.instanceId),
                                 pushedProviderOf(h.queries.config, environment, row),
+                                projectOverrideOf(m, row, settings, members),
                               ),
                             ),
                           ),
@@ -2913,6 +3381,10 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                             projects,
                             liveProviderOf(h.queries.config, selected),
                             pushedProviderOf(h.queries.config, environment, selected),
+                            projectOverrideOf(m, selected, settings, members),
+                            (h.props.environments?.length ?? 0) >= 2
+                              ? environment.environmentLabel
+                              : null,
                           )
                         : h.p
                             .class("px-3 py-6 text-sm text-muted-foreground sm:px-4")
@@ -2937,6 +3409,13 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         model.error === null
           ? null
           : AgentsBanner(h, { tone: "error", text: model.error, onDismiss: Msg.DismissedBanner() }),
+        ConfirmDialog.Root(h, {
+          key: "provider-remove-runtime",
+          m,
+          state: model.confirmRemoveRuntime,
+          onConfirm: Msg.ConfirmedRemoveRuntime(),
+          onCancel: Msg.CancelledRemoveRuntime(),
+        }),
         ConfirmDialog.Root(h, {
           key: "provider-sign-out",
           m,

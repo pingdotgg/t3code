@@ -1,5 +1,4 @@
 import * as UiSchema from "effect/ui/UiSchema";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   SecretProviderId,
@@ -45,7 +44,6 @@ const AddDraft = Schema.Struct({
 });
 
 export const SecretTarget = Schema.Literals(["config", "environment"]);
-export const ProjectOverrideValue = Schema.Literals(["inherit", "on", "off"]);
 
 /** apps/web's SaveFeedback: a field's latest save, shown next to its title. */
 export const SaveMarkState = Schema.Struct({
@@ -70,6 +68,8 @@ export const ProvidersSettingsModel = Schema.Struct({
   saveMarks: Schema.Record(Schema.String, SaveMarkState),
   /** The provider whose More actions menu is open. */
   actionsOpen: Schema.NullOr(ProviderInstanceId),
+  /** The provider whose signed-in account menu (apps/web's Manage) is open. */
+  accountMenu: Schema.NullOr(ProviderInstanceId),
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
   auth: Schema.Record(ProviderInstanceId, AgentsAuthState),
@@ -136,6 +136,9 @@ export const ProvidersSettingsModel = Schema.Struct({
   confirmSignOut: ConfirmDialog.State(
     Schema.Struct({ instanceId: ProviderInstanceId, name: Schema.String }),
   ),
+  /** apps/web asks before removing the runtime T3 Code downloaded. */
+  confirmRemoveRuntime: ConfirmDialog.State(Schema.Struct({ instanceId: ProviderInstanceId })),
+  removingRuntime: Schema.NullOr(ProviderInstanceId),
   variableDraft: Schema.NullOr(VariableDraft),
   customModelDraft: Schema.NullOr(CustomModelDraft),
   /** The saved custom model open in apps/web's CustomModelEditor (name and composer options). */
@@ -147,7 +150,8 @@ export const ProvidersSettingsModel = Schema.Struct({
     }),
   ),
   modelFilter: Schema.String,
-  overrideProjectId: Schema.NullOr(ProjectId),
+  /** The open provider's "Overridden for this project" popover. */
+  overrideInheritanceOpen: Schema.Boolean,
   /** When the "Checked … ago" label was last brought up to date. */
   nowMs: Schema.Number,
   /** The last manual refresh, which the label shows while the server's check stamp stays put. */
@@ -249,6 +253,8 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedCancelCustomModelEdit: {},
   CompletedSaveSettings: NullableError,
   PressedSignIn: Instance,
+  PressedSignInWith: { ...Instance, methodId: Schema.String },
+  ToggledAccountMenu: { instanceId: Schema.NullOr(ProviderInstanceId) },
   PressedOpenSignIn: Instance,
   PressedCancelSignIn: Instance,
   PressedSignOut: Instance,
@@ -279,8 +285,17 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   CompletedInstall: { ...Instance, state: Schema.NullOr(AgentsInstallState), ...NullableError },
   ReceivedInstallState: { ...Instance, state: AgentsInstallState },
   ChangedCodexSetupMode: { ...Instance, mode: Schema.String },
-  ChangedOverrideProject: { projectId: ProjectId },
-  ChangedProjectOverride: { ...Instance, value: ProjectOverrideValue },
+  PressedRemoveRuntime: Instance,
+  CancelledRemoveRuntime: {},
+  ConfirmedRemoveRuntime: {},
+  CompletedRemoveRuntime: {
+    ...Instance,
+    state: Schema.NullOr(AgentsInstallState),
+    ...NullableError,
+  },
+  /** Null resets the project to the device setting. */
+  ChangedProjectOverride: { ...Instance, enabled: Schema.NullOr(Schema.Boolean) },
+  ToggledOverrideInheritance: { open: Schema.Boolean },
   PressedAddProvider: {},
   PressedCancelAdd: {},
   ChangedAddDriver: { driver: Schema.String },
@@ -322,6 +337,7 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   ChangedLocalVariableSource: { index: Schema.Number, provider: Schema.NullOr(SecretProviderId) },
   CompletedCreateProvider: { ...Instance, ...NullableError },
   ChangedAcpQuery: { value: Schema.String },
+  PressedRetryAcpSearch: {},
   PressedAddAcpAgent: { agent: AgentsAcpAgent },
   CompletedPrepareAcp: { agent: AgentsAcpAgent, ...NullableError },
   DismissedBanner: {},

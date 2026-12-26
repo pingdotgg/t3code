@@ -1,19 +1,25 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
+import { scopeProjectKey } from "../src/components/settings/CoreScopeSentence.ts";
+import type { ProjectItem } from "../src/model.ts";
 import { codex, CODEX_ENCODED, provider } from "../testkit/fixtures/ServerData.ts";
 import {
+  DEFAULT_CAPABILITIES,
   makePlayApp,
   type PlayHost,
   PlayServers,
@@ -503,12 +509,14 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(HtmlLocator.role("button", { name: "Switch account" })).toExist();
-      const signOut = HtmlLocator.role("group", { name: "Sign out" });
+      yield* play.click(HtmlLocator.role("button", { name: "Manage account" }));
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Switch account" })).toExist();
+      const signOut = HtmlLocator.role("menuitem", { name: "Sign out" });
+      yield* play.expect(signOut).toHaveAttribute("aria-disabled", "true");
       yield* play
         .expect(signOut)
         .toHaveAttribute(
-          "title",
+          "aria-description",
           "Copilot is using your GitHub CLI login, so you can't sign out here. Use Switch account to give Copilot its own login.",
         );
     }).pipe(
@@ -558,7 +566,8 @@ it.effect(
       const auth = (yield* PlayServers).primary.providerAuth;
       yield* play.click(providerRow("GitHub Copilot"));
       const confirm = HtmlLocator.role("alertdialog");
-      yield* play.click(HtmlLocator.role("button", { name: "Sign out" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Manage account" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Sign out" }));
       yield* play
         .expect(
           Locator.inside(
@@ -578,7 +587,8 @@ it.effect(
       yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Cancel" })));
       assert.lengthOf(auth.logouts, 0);
 
-      yield* play.click(HtmlLocator.role("button", { name: "Sign out" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Manage account" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Sign out" }));
       yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Sign out" })));
       yield* play.expect(Locator.text("Signed out of GitHub Copilot", { exact: false })).toExist();
       assert.lengthOf(auth.logouts, 1);
@@ -627,4 +637,267 @@ it.effect("a browser sign-in offers to copy its link, as apps/web", () =>
       }),
     ),
   ),
+);
+
+const PROJECT = ProjectId.make("proj-1");
+const projectKey = scopeProjectKey({
+  environmentId: PRIMARY_ENVIRONMENT_ID,
+  id: PROJECT,
+  workspaceRoot: "/workspace/codething-mvp",
+} as ProjectItem);
+
+it.effect(
+  "with a project picked, a provider's switch turns it off for that project only, says so, and resets to the device setting, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const overrideOf = () =>
+        host.serverConfig.settings.projectSettingsOverrides[PROJECT]?.providerInstances?.[
+          ProviderInstanceId.make("claudeAgent")
+        ]?.enabled;
+      yield* play.click(providerRow("Claude"));
+      yield* play
+        .expect(
+          Locator.text(
+            "The switch applies to this project. Everything below applies to the whole environment.",
+          ),
+        )
+        .toExist();
+      yield* play.click(HtmlLocator.role("switch", { name: "Enable Claude", checked: true }));
+      yield* play
+        .expect(HtmlLocator.role("switch", { name: "Enable Claude", checked: false }))
+        .toExist();
+      assert.strictEqual(overrideOf(), false);
+      assert.notStrictEqual(
+        host.serverConfig.settings.providerInstances[ProviderInstanceId.make("claudeAgent")]
+          ?.enabled,
+        false,
+      );
+      yield* play.click(
+        HtmlLocator.role("button", {
+          name: "Overridden for this project. Show where this value comes from",
+        }),
+      );
+      yield* play
+        .expect(Locator.inside(HtmlLocator.role("listitem"), Locator.text("Device")))
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Reset Claude enablement to default" }));
+      yield* play
+        .expect(HtmlLocator.role("switch", { name: "Enable Claude", checked: true }))
+        .toExist();
+      assert.strictEqual(overrideOf(), undefined);
+    }).pipe(
+      Effect.provide(
+        providersApp(`/settings/providers?project=${encodeURIComponent(projectKey)}`, {
+          capabilities: { ...DEFAULT_CAPABILITIES, projectProviderInstanceOverrides: true },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a provider's menu reinstalls a working program and removes the runtime T3 Code downloaded, after asking, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for Antigravity" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Reinstall Antigravity" }));
+      yield* play.expect(HtmlLocator.role("menu")).toHaveCount(0);
+      assert.strictEqual(server.providerInstall.starts.length, 1);
+
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for Antigravity" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Remove downloaded runtime" }));
+      yield* play
+        .expect(
+          Locator.text(
+            "Remove the downloaded Antigravity runtime from Local? Google sign-in and thread history are kept.",
+            { exact: false },
+          ),
+        )
+        .toExist();
+      assert.strictEqual(server.providerInstall.removals.length, 0);
+      yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
+      yield* play.expect(Locator.text("Removed the downloaded runtime")).toExist();
+      assert.strictEqual(server.providerInstall.removals.length, 1);
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for Antigravity" }));
+      yield* play
+        .expect(HtmlLocator.role("menuitem", { name: "Remove downloaded runtime" }))
+        .toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        providersApp(
+          `/settings/providers?environmentId=${PRIMARY_ENVIRONMENT_ID}&instanceId=antigravity`,
+          {
+            providerInstall: { downloaded: ["antigravity"] },
+            serverConfig: {
+              providers: [
+                codex,
+                provider({
+                  instanceId: "antigravity",
+                  displayName: "Antigravity",
+                  setup: { canInstall: true, canAuthenticate: true },
+                }),
+              ],
+            },
+          },
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a usage source the server can't read says why, and one a policy manages stays as it is, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Hub returned 401")).toExist();
+      yield* play.expect(Locator.text("Hub returned 500")).toHaveCount(0);
+      yield* play
+        .expect(HtmlLocator.role("group", { name: "Gateway" }))
+        .toHaveAttribute("aria-description", "Managed by Acme.");
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "More actions for hub.example.com" }))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [codex, claude],
+            managedPolicy: { organization: "Acme", lockedSettings: ["usageLimitSources.gateway"] },
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              usageLimitSources: {
+                [UsageLimitSourceId.make("hub")]: {
+                  kind: "cliproxy",
+                  url: "https://hub.example.com",
+                  managementKey: "",
+                  enabled: true,
+                },
+                [UsageLimitSourceId.make("gateway")]: {
+                  kind: "http",
+                  label: "Gateway",
+                  url: "https://gateway.example.com/quota",
+                  managementKey: "",
+                  enabled: false,
+                },
+              },
+            },
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("hub"),
+                kind: "cliproxy",
+                label: "hub.example.com",
+                checkedAt: "2026-11-26T00:00:00.000Z",
+                accounts: [],
+                error: "Hub returned 401",
+              },
+              {
+                id: UsageLimitSourceId.make("gateway"),
+                kind: "http",
+                label: "Gateway",
+                checkedAt: "2026-11-26T00:00:00.000Z",
+                accounts: [],
+                error: "Hub returned 500",
+              },
+            ],
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a text generator moved to a new URL leaves its key behind, saves while off, and one a policy manages stays as it is, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const local = ProviderInstanceId.make("local");
+      yield* play
+        .expect(HtmlLocator.role("group", { name: "OpenAI" }))
+        .toHaveAttribute("aria-description", "Managed by Acme.");
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for 127.0.0.1:1234" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
+      const url = HtmlLocator.role("textbox", { name: "Base URL" });
+      yield* play.type(url, "http://127.0.0.1:5678/v1");
+      yield* play
+        .expect(
+          Locator.text(
+            "The saved key isn't sent to a new URL. Enter it again if the new URL needs it.",
+          ),
+        )
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Save" }));
+      yield* play.expect(Locator.text("Saved 127.0.0.1:5678")).toExist();
+      yield* play.expect(url).toHaveCount(0);
+      const saved = host.serverConfig.settings.textGenerators[local];
+      assert.strictEqual(saved?.baseUrl, "http://127.0.0.1:5678/v1");
+      assert.strictEqual(saved?.apiKey, "");
+      assert.strictEqual(saved?.enabled, false);
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [codex, claude],
+            managedPolicy: { organization: "Acme", lockedSettings: ["textGenerators.openai"] },
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              textGenerators: {
+                [ProviderInstanceId.make("openai")]: {
+                  kind: "openaiCompatible",
+                  baseUrl: "https://api.openai.com/v1",
+                  apiKey: "sk-saved",
+                  enabled: true,
+                },
+                [ProviderInstanceId.make("local")]: {
+                  kind: "openaiCompatible",
+                  baseUrl: "http://127.0.0.1:1234/v1",
+                  apiKey: "sk-saved",
+                  enabled: false,
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a provider page reopened before the server's config arrives shows each provider's fetched status, as apps/web (#65586)",
+  () => {
+    const history = Router.memoryHistory("/settings/providers");
+    const held = Deferred.makeUnsafe<void>();
+    const primary = { serverConfig: { providers: [codex, claude] } };
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* play.expect(providerRow("Claude")).toHaveText(/Signed in/);
+        yield* (yield* Router.Router).navigate("/settings/general");
+        yield* play.expect(providerRow("Claude")).toHaveCount(0);
+      }).pipe(
+        Effect.provide(Layer.mergeAll(makePlayApp({ history, primary }), TestGlobalEvents.layer)),
+      );
+      // Reloaded with the server holding its config: the page reads what it fetched before.
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* (yield* Router.Router).back;
+        yield* play.expect(providerRow("Claude")).toHaveText(/Signed in/);
+        yield* play.expect(providerRow("Codex")).toHaveText(/Signed in/);
+        yield* play.expect(Locator.text("Checking provider status")).toHaveCount(0);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            makePlayApp({
+              history,
+              primary: { ...primary, transport: (host) => host.setDeferInitialConfig(held) },
+            }),
+            TestGlobalEvents.layer,
+          ),
+        ),
+      );
+    });
+  },
 );

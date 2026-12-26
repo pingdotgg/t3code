@@ -326,3 +326,43 @@ it.effect("Codex says Preparing sign-in… until it can sign in, as apps/web (#6
     ),
   ),
 );
+
+it.effect(
+  "Codex setup offers Retry when its status can't be read, and reads it again, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("Could not read Codex setup status. Reconnect and try again."))
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Retry" }));
+      yield* play
+        .expect(Locator.text("Could not read Codex setup status. Reconnect and try again."))
+        .toHaveCount(0);
+      yield* play.expect(HtmlLocator.role("button", { name: "Retry" })).toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        codexApp({
+          primary: codexHost({
+            origin: LOOPBACK,
+            providerAuth: { interactions: { [INSTANCE]: chatGptPage }, failedReads: 1 },
+          }),
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "with several environments, Codex setup names the one a sign-in is for, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Sign in to use it on Local.")).toExist();
+    }).pipe(
+      Effect.provide(
+        codexApp({
+          saved: [{ environmentId: EnvironmentId.make("studio"), label: "Studio" }],
+        }),
+      ),
+    ),
+);

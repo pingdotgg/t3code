@@ -1,10 +1,12 @@
 import {
+  AcpRegistryOperationError,
   type AcpRegistrySearchAgent,
   type AcpRegistrySession,
 } from "@t3tools/contracts/acpRegistry";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
+import * as Effect from "effect/Effect";
 
 import type { ServerContext } from "./Context.ts";
 
@@ -14,6 +16,8 @@ export interface AcpRegistryOptions {
   readonly agents?: ReadonlyArray<AcpRegistrySearchAgent>;
   /** The sessions an agent lists for a project; none unless set. */
   readonly sessions?: ReadonlyArray<AcpRegistrySession>;
+  /** The first this many searches fail, as a registry that can't be reached yet. */
+  readonly failedSearches?: number;
 }
 
 const registryAgent = (
@@ -52,9 +56,23 @@ export const REGISTRY_AGENTS: ReadonlyArray<AcpRegistrySearchAgent> = [
 export const install = (ctx: ServerContext, options: AcpRegistryOptions = {}) => {
   const agents = options.agents ?? REGISTRY_AGENTS;
   let sessions = options.sessions ?? [];
-  answer(ctx.host, WS_METHODS.serverSearchAcpRegistry, ({ query }) => ({
-    agents: agents.filter((agent) => agent.name.toLowerCase().includes(query.trim().toLowerCase())),
-  }));
+  let failedSearches = options.failedSearches ?? 0;
+  answer(ctx.host, WS_METHODS.serverSearchAcpRegistry, ({ query }) => {
+    if (failedSearches > 0) {
+      failedSearches -= 1;
+      return Effect.fail(
+        new AcpRegistryOperationError({
+          reason: "registry_unavailable",
+          message: "The ACP Registry could not be reached.",
+        }),
+      );
+    }
+    return Effect.succeed({
+      agents: agents.filter((agent) =>
+        agent.name.toLowerCase().includes(query.trim().toLowerCase()),
+      ),
+    });
+  });
   answer(ctx.host, WS_METHODS.serverPrepareAcpRegistryAgent, ({ agentId }) => ({
     agentId,
     version: "1.0.0",

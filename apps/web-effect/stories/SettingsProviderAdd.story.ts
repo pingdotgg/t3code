@@ -52,9 +52,17 @@ it.effect(
 
       yield* play.click(HtmlLocator.role("button", { name: "Set up manually" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Run a local command" }));
+      // apps/web suggests no name for a command, and keeps its variables under Advanced.
+      yield* play.expect(HtmlLocator.role("textbox", { name: "Name" })).toHaveValue("");
       yield* play.type(HtmlLocator.label("Executable"), "my-agent");
       yield* play.click(HtmlLocator.role("button", { name: "Add argument" }));
       yield* play.type(HtmlLocator.label("Argument 1"), "--acp");
+      const addVariable = Locator.inside(
+        wizard,
+        HtmlLocator.role("button", { name: "Add variable" }),
+      );
+      yield* play.expect(addVariable).toHaveCount(0);
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
       yield* play.click(
         Locator.inside(wizard, HtmlLocator.role("button", { name: "Add variable" })),
       );
@@ -106,6 +114,14 @@ it.effect("a registry ID entered by hand is required before adding, as apps/web 
     yield* play.click(addProvider);
     yield* play.click(HtmlLocator.role("button", { name: "Set up manually" }));
     yield* play.click(HtmlLocator.role("menuitem", { name: "Enter a registry ID" }));
+    // apps/web asks for the ID, and keeps the command and sign-in method under Advanced.
+    const advanced = (field: string) =>
+      Locator.inside(Locator.attr("data-advanced", ""), HtmlLocator.label(field));
+    yield* play.expect(HtmlLocator.label("Agent ID")).toExist();
+    yield* play.expect(advanced("Agent ID")).toHaveCount(0);
+    yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+    yield* play.expect(advanced("Command")).toExist();
+    yield* play.expect(advanced("Sign-in method")).toExist();
     yield* play.type(HtmlLocator.role("textbox", { name: "Name" }), "Devin");
     yield* play.click(footerButton("Add provider"));
     yield* play
@@ -117,4 +133,28 @@ it.effect("a registry ID entered by hand is required before adding, as apps/web 
       ),
     );
   }).pipe(Effect.provide(providersApp)),
+);
+
+it.effect(
+  "a registry search that fails offers Try again, which searches again, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(addProvider);
+      yield* TestClock.adjust("300 millis");
+      yield* play.expect(HtmlLocator.role("button", { name: "Choose Goose" })).toHaveCount(0);
+      yield* play.click(HtmlLocator.role("button", { name: "Try again" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Choose Goose" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Try again" })).toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/providers",
+            primary: { acpRegistry: { failedSearches: 1 } },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );

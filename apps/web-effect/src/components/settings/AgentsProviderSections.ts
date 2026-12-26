@@ -55,6 +55,16 @@ import { providerDefinition } from "./AgentsProviderLogic.ts";
 import { GetAgentsProviderSettings } from "../../queries/settings/GetAgentsProviderSettings.ts";
 import { GetTextGeneratorModels } from "../../queries/settings/GetTextGeneratorModels.ts";
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import {
+  nextTextGeneratorId,
+  TEXT_GENERATOR_PRESETS,
+  textGeneratorBrand,
+  textGeneratorDisplayName,
+  textGeneratorKeyNote,
+  textGeneratorKeyProblem,
+} from "@t3tools/client-runtime/text-generators";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import { SecretSourceInput } from "./SecretSourceInput.ts";
@@ -292,6 +302,13 @@ export const UsageSourcesSettings = Html.component({
       query: GetAgentsEnvironment,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    // The server's latest read of each source, which says when one failed.
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.environmentId === null ? undefined : { environmentId: props.environmentId },
+      restore: false,
+    },
   },
 }).make({
   init: () => ({ draft: null, removing: null, addMenuOpen: false, sourceMenu: null, error: null }),
@@ -412,6 +429,12 @@ export const UsageSourcesSettings = Html.component({
     const environmentLabel = environment?.environmentLabel ?? "";
     const sources = settings?.usageLimitSources ?? {};
     const entries = Record.toEntries(sources);
+    const readings = AsyncResult.isSuccess(h.queries.config)
+      ? (h.queries.config.value.usageLimitSources ?? [])
+      : [];
+    const policy = AsyncResult.isSuccess(h.queries.settings)
+      ? (h.queries.settings.value.managedPolicy ?? undefined)
+      : undefined;
     const kinds = [
       { kind: "cliproxy", description: m(msg("Limits of every account a hub pools")) },
       { kind: "http", description: m(msg("Limits your own endpoint reports as JSON")) },
@@ -474,6 +497,13 @@ export const UsageSourcesSettings = Html.component({
                   `${usageSourceKindLabel(source.kind, m)} · `,
                   h.bdi.attr("dir", "ltr").children(source.url),
                 ],
+                problem: source.enabled
+                  ? readings.find((reading) => reading.id === id)?.error
+                  : undefined,
+                lock:
+                  policy !== undefined && isManagedSettingPath(policy, `usageLimitSources.${id}`)
+                    ? m(msg`Managed by ${{ organization: policy.organization }}.`)
+                    : null,
                 enabled: source.enabled,
                 menuOpen: model.sourceMenu === id,
                 onMenuOpen: (open) =>
@@ -523,23 +553,31 @@ export const UsageSourcesSettings = Html.component({
   },
 });
 
+interface SettingsItemOptions<M> {
+  readonly key: string;
+  readonly icon: View.Input<M>;
+  readonly name: string;
+  readonly detail: View.Input<M>;
+  /** Why the server could not read it. */
+  readonly problem?: string | undefined;
+  /** Why an administrator's policy keeps it as it is. */
+  readonly lock?: string | null | undefined;
+  readonly enabled: boolean;
+  readonly menuOpen: boolean;
+  /** Between Edit and Remove, as apps/web's `menuItems`. */
+  readonly menuItems?: ReadonlyArray<{
+    readonly value: string;
+    readonly label: string;
+    readonly onPick: M;
+  }>;
+  readonly onMenuOpen: (open: boolean) => M;
+  readonly onEdit: M;
+  readonly onRemove: M;
+  readonly onToggle: M;
+}
+
 /** apps/web's SettingsItemRow: one saved connection, its More actions menu and its switch. */
-const SettingsItemRow = <M>(
-  h: Html.H<M>,
-  m: Messages,
-  options: {
-    readonly key: string;
-    readonly icon: View.Input<M>;
-    readonly name: string;
-    readonly detail: View.Input<M>;
-    readonly enabled: boolean;
-    readonly menuOpen: boolean;
-    readonly onMenuOpen: (open: boolean) => M;
-    readonly onEdit: M;
-    readonly onRemove: M;
-    readonly onToggle: M;
-  },
-) =>
+const SettingsItemRow = <M>(h: Html.H<M>, m: Messages, options: SettingsItemOptions<M>) =>
   h.div
     .attr("data-slot", "settings-row")
     .class("flex items-center gap-3 px-3 py-3 sm:px-4")
@@ -555,53 +593,72 @@ const SettingsItemRow = <M>(
             .class("truncate text-sm font-medium text-foreground")
             .children(options.name),
           h.p.class("truncate text-xs text-muted-foreground").children(options.detail),
+          options.problem ? h.p.class("text-xs text-destructive").children(options.problem) : null,
         ),
-      h.div.class("flex shrink-0 items-center gap-2").children(
-        Menu.Root(h, {
-          key: `${options.key}-menu`,
-          props: {
-            open: options.menuOpen,
-            items: [
-              { value: "edit", label: m(msg("Edit")) },
-              { value: "remove", label: m(msg("Remove")) },
-            ],
-            side: "bottom",
-            align: "end",
-          },
-          onEmit: Menu.events(h, {
-            onOpen: () => options.onMenuOpen(true),
-            onClose: () => options.onMenuOpen(false),
-            onPick: (value) => (value === "edit" ? options.onEdit : options.onRemove),
-          }),
-          view: (menu) =>
-            h.div.class("contents").children(
-              Tooltip.Trigger(h, {
-                key: `${options.key}-menu-tip`,
-                label: m(msg("More actions")),
-                render: (trigger) =>
-                  Button(h, {
-                    variant: "ghost-muted",
-                    size: "icon-sm",
-                    element: menu.trigger({ element: trigger(h.button) }),
-                  })
-                    .attr("aria-label", m(msg`More actions for ${{ name: options.name }}`))
-                    .children(LucideIcon(h, EllipsisVertical)),
-              }),
-              Menu.Popup(h, menu).children(
-                Menu.Item(h, menu, { value: "edit" }).children(m(msg("Edit"))),
-                Menu.Item(h, menu, { value: "remove", variant: "destructive" }).children(
-                  m(msg("Remove")),
-                ),
-              ),
-            ),
-        }),
-        Switch(h, {
-          checked: options.enabled,
-          label: m(msg`Enable ${{ name: options.name }}`),
-          onToggle: options.onToggle,
-        }),
-      ),
+      SettingsItemControls(h, m, options),
     );
+
+const SettingsItemControls = <M>(h: Html.H<M>, m: Messages, options: SettingsItemOptions<M>) => {
+  const controls = h.div.class("flex shrink-0 items-center gap-2").children(
+    Menu.Root(h, {
+      key: `${options.key}-menu`,
+      props: {
+        open: options.menuOpen,
+        items: [
+          { value: "edit", label: m(msg("Edit")) },
+          ...(options.menuItems ?? []).map(({ value, label }) => ({ value, label })),
+          { value: "remove", label: m(msg("Remove")) },
+        ],
+        side: "bottom",
+        align: "end",
+      },
+      onEmit: Menu.events(h, {
+        onOpen: () => options.onMenuOpen(true),
+        onClose: () => options.onMenuOpen(false),
+        onPick: (value) =>
+          value === "edit"
+            ? options.onEdit
+            : value === "remove"
+              ? options.onRemove
+              : options.menuItems?.find((item) => item.value === value)?.onPick,
+      }),
+      view: (menu) =>
+        h.div.class("contents").children(
+          Tooltip.Trigger(h, {
+            key: `${options.key}-menu-tip`,
+            label: m(msg("More actions")),
+            render: (trigger) =>
+              Button(h, {
+                variant: "ghost-muted",
+                size: "icon-sm",
+                element: menu.trigger({ element: trigger(h.button) }),
+              })
+                .attr("aria-label", m(msg`More actions for ${{ name: options.name }}`))
+                .children(LucideIcon(h, EllipsisVertical)),
+          }),
+          Menu.Popup(h, menu).children(
+            Menu.Item(h, menu, { value: "edit" })
+              .key("edit")
+              .children(m(msg("Edit"))),
+            (options.menuItems ?? []).map((item) =>
+              Menu.Item(h, menu, { value: item.value }).key(item.value).children(item.label),
+            ),
+            Menu.Item(h, menu, { value: "remove", variant: "destructive" })
+              .key("remove")
+              .children(m(msg("Remove"))),
+          ),
+        ),
+    }),
+    Switch(h, {
+      checked: options.enabled,
+      label: m(msg`Enable ${{ name: options.name }}`),
+      onToggle: options.onToggle,
+    }),
+  );
+  return options.lock
+    ? Settings.InertControl(h, { control: controls, reason: options.lock, label: options.name })
+    : controls;
+};
 
 /** apps/web's UsageLimitSourceDialog: adds a source of a kind, or edits a saved one. */
 const UsageSourceDialog = (
@@ -815,32 +872,6 @@ const DialogField = <M>(
       ),
   });
 
-const TEXT_GENERATOR_PRESETS = [
-  { id: "openai", label: "OpenAI", kind: "openaiCompatible", baseUrl: "https://api.openai.com/v1" },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    kind: "openaiCompatible",
-    baseUrl: "https://openrouter.ai/api/v1",
-  },
-  {
-    id: "anthropic",
-    label: "Anthropic",
-    kind: "anthropic",
-    baseUrl: "https://api.anthropic.com/v1",
-  },
-  { id: "custom", label: msg("Custom (OpenAI-compatible)"), kind: "openaiCompatible", baseUrl: "" },
-] as const;
-
-function textGeneratorName(config: TextGeneratorConfig, resolve: Messages = mSource): string {
-  if (config.label) return config.label;
-  const preset = TEXT_GENERATOR_PRESETS.find(
-    (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
-  );
-  if (preset) return resolve(preset.label);
-  return config.baseUrl.replace(/^[a-z]+:\/\//i, "").split("/")[0] ?? config.baseUrl;
-}
-
 const GeneratorDraft = Schema.Struct({
   editingId: Schema.NullOr(ProviderInstanceId),
   preset: Schema.String,
@@ -856,6 +887,8 @@ const GeneratorDraft = Schema.Struct({
   /** Fixed once saved, so editing the form again after Back updates the same generator. */
   savedId: Schema.NullOr(ProviderInstanceId),
   modelCount: Schema.Number,
+  /** Connect was pressed, so the form's problems show. */
+  attempted: Schema.Boolean,
 });
 type GeneratorDraft = typeof GeneratorDraft.Type;
 
@@ -894,6 +927,7 @@ const TextGeneratorsMessage = UiSchema.TaggedEnum({
   PressedRemove: { id: ProviderInstanceId },
   PressedCancelRemove: {},
   PressedConfirmRemove: {},
+  CompletedRemove: { name: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedShowModels: { id: ProviderInstanceId },
   PressedCloseModels: {},
   ChangedModelsQuery: { query: Schema.String },
@@ -927,48 +961,46 @@ const generatorEntry = (
   environment: AgentsEnvironment | null,
 ) => (update && environment?.textGeneratorUpdates === true ? { update: config } : config);
 
-/** apps/web's textGeneratorBrand, as the driver a ProviderIcon draws. */
-function textGeneratorBrand(config: Pick<TextGeneratorConfig, "kind" | "baseUrl">): string {
-  if (config.kind === "anthropic") return "anthropic";
-  const host = URL.parse(config.baseUrl)?.hostname ?? "";
-  if (host === "openrouter.ai" || host.endsWith(".openrouter.ai")) return "openrouter";
-  if (host === "api.openai.com") return "openai";
-  return "openaiCompatible";
-}
-
 const brandIcon = <M>(h: Html.H<M>, brand: string, displayName: string) =>
   ProviderIcon(h, { driver: brand, displayName, size: 20 });
 
-function nextGeneratorId(base: string, settings: ServerSettings, environment: AgentsEnvironment) {
-  const taken = new Set<string>([
-    ...Object.keys(settings.providerInstances),
-    ...Object.keys(settings.textGenerators),
-    ...environment.providers.map((provider) => provider.instanceId),
-  ]);
-  let id = base;
-  for (let suffix = 2; taken.has(id); suffix += 1) id = `${base}-${suffix}`;
-  // A new generator's id is minted here, from its preset.
-  return ProviderInstanceId.make(id);
-}
-
-/** The draft's config, or null while it can't be checked; apps/web's TextGeneratorWizard rules. */
-function draftConfig(draft: GeneratorDraft, existing: TextGeneratorConfig | undefined) {
+/** The draft's config and what keeps it from saving; apps/web's TextGeneratorWizard rules. */
+function draftForm(draft: GeneratorDraft, settings: ServerSettings, resolve: Messages) {
+  const existing = draft.editingId === null ? undefined : settings.textGenerators[draft.editingId];
   const preset =
     TEXT_GENERATOR_PRESETS.find((candidate) => candidate.id === draft.preset) ??
-    TEXT_GENERATOR_PRESETS[0];
-  // A saved literal key arrives redacted; sending the marker back keeps it.
-  const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
-  const apiKey = draft.apiKeyReference ?? (draft.apiKey.trim() || storedKey);
+    TEXT_GENERATOR_PRESETS[0]!;
+  // The live entry, which also covers one this wizard just added and Back returned to.
+  const current =
+    draft.savedId !== null && Object.hasOwn(settings.textGenerators, draft.savedId)
+      ? settings.textGenerators[draft.savedId]
+      : undefined;
+  const key = secretForUrl(
+    current === undefined ? null : { url: current.baseUrl, secret: current.apiKey },
+    draft.baseUrl.trim(),
+    draft.apiKeyReference ?? draft.apiKey.trim(),
+  );
   const keyRequired = existing === undefined && preset.id !== "custom";
-  if (keyRequired && apiKey === "") return null;
-  const decoded = decodeTextGenerator({
-    kind: existing?.kind ?? preset.kind,
-    ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
-    baseUrl: draft.baseUrl.trim(),
-    apiKey,
-    enabled: existing?.enabled ?? true,
-  });
-  return Option.getOrNull(decoded);
+  const config = Option.getOrNull(
+    decodeTextGenerator({
+      kind: existing?.kind ?? preset.kind,
+      ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
+      baseUrl: draft.baseUrl.trim(),
+      apiKey: key.value,
+      enabled: current?.enabled ?? existing?.enabled ?? true,
+    }),
+  );
+  return {
+    existing,
+    preset,
+    key,
+    keyRequired,
+    config,
+    urlProblem: config === null ? resolve(msg("Enter an http:// or https:// address.")) : null,
+    keyProblem: !draft.keyValid
+      ? resolve(msg("Enter a valid secret reference."))
+      : textGeneratorKeyProblem(key, keyRequired, resolve),
+  };
 }
 
 /** "instanceId model" pairs a text task can use, from providers and listed generator models. */
@@ -1024,7 +1056,7 @@ function taskModels(
         .filter((selection) => selection.instanceId === id)
         .map((selection) => selection.model)
         .filter((model) => !listed.some((entry) => entry.id === model));
-      const label = textGeneratorName(config, resolve);
+      const label = textGeneratorDisplayName(config, resolve);
       return [...listed, ...selected.map((model) => ({ id: model, name: model }))].map(
         (model): DataModelOption => ({
           provider: id,
@@ -1054,6 +1086,7 @@ const newDraft = (
   checkError: null,
   savedId: fields.editingId,
   modelCount: 0,
+  attempted: false,
 });
 
 const editDraft = (id: ProviderInstanceId, config: TextGeneratorConfig) =>
@@ -1145,7 +1178,7 @@ export const TextGeneratorsSettings = Html.component({
         draft: newDraft({
           editingId: null,
           preset: "openai",
-          baseUrl: TEXT_GENERATOR_PRESETS[0].baseUrl,
+          baseUrl: TEXT_GENERATOR_PRESETS[0]?.baseUrl ?? "",
           label: "",
         }),
       }),
@@ -1159,7 +1192,7 @@ export const TextGeneratorsSettings = Html.component({
         draft: (draft) =>
           draft === null || !found || draft.checking
             ? draft
-            : { ...draft, preset, baseUrl: found.baseUrl, checkError: null },
+            : { ...draft, preset, baseUrl: found.baseUrl, checkError: null, attempted: false },
       });
     },
     ChangedDraftField: ($, { field, value }) =>
@@ -1205,13 +1238,15 @@ export const TextGeneratorsSettings = Html.component({
         draftRemoved(draft, settings)
       )
         return $.model;
-      const existing =
-        draft.editingId === null ? undefined : settings.textGenerators[draft.editingId];
-      const plain = draftConfig(draft, existing);
-      if (plain === null) return $.model;
-      const config = Redacted.make(plain);
-      const id = draft.savedId ?? nextGeneratorId(draft.preset, settings, environment);
-      return $.evolve({ draft: { ...draft, checking: true, checkError: null } }).run(
+      const form = draftForm(draft, settings, messagesFor($.reads.i18n.locale));
+      if (form.config === null || form.keyProblem !== null)
+        return $.evolve({ draft: { ...draft, attempted: true } });
+      const config = Redacted.make(form.config);
+      const id =
+        draft.savedId ?? nextTextGeneratorId(draft.preset, settings, environment.providers);
+      return $.evolve({
+        draft: { ...draft, attempted: true, checking: true, checkError: null },
+      }).run(
         CheckTextGenerator.make({ id, config }).pipe(
           Command.match({
             onSuccess: (modelCount) =>
@@ -1240,6 +1275,20 @@ export const TextGeneratorsSettings = Html.component({
         ? $.queries.environment.value
         : null;
       const entry = generatorEntry(Redacted.value(config), draft.savedId !== null, environment);
+      // Pickers leave out a generator that is off, so there is nothing to switch to it.
+      if (!Redacted.value(config).enabled) {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({ draft: null })
+          .run(saveGenerators({ textGenerators: { [id]: entry } }))
+          .send(
+            Toast.Owner,
+            Toast.add({
+              id: "text-generator-saved",
+              variant: "success",
+              title: m(msg`Saved ${{ name: textGeneratorDisplayName(Redacted.value(config), m) }}`),
+            }),
+          );
+      }
       return $.evolve({
         draft: { ...draft, checking: false, savedId: id, modelCount, step: 1 },
       }).run(saveGenerators({ textGenerators: { [id]: entry } }));
@@ -1259,15 +1308,29 @@ export const TextGeneratorsSettings = Html.component({
     },
     PressedRemove: ($, { id }) => $.evolve({ removing: id }),
     PressedCancelRemove: ($) => $.evolve({ removing: null }),
-    PressedConfirmRemove: ($) =>
-      $.model.removing === null
-        ? $.model
-        : $.evolve({ removing: null }).run(
-            saveGenerators({
-              textGenerators: { [$.model.removing]: null },
+    PressedConfirmRemove: ($) => {
+      const id = $.model.removing;
+      const config = id === null ? undefined : settingsOf($.queries.settings)?.textGenerators[id];
+      if (id === null || config === undefined) return $.evolve({ removing: null });
+      const name = textGeneratorDisplayName(config, messagesFor($.reads.i18n.locale));
+      return $.evolve({ removing: null }).run(
+        SaveServerSettings.make({ patch: { textGenerators: { [id]: null } } }).pipe(
+          agentsResult((error) => TextGeneratorsMessage.CompletedRemove({ name, error })),
+        ),
+      );
+    },
+    CompletedRemove: ($, { name, error }) =>
+      error !== null
+        ? $.evolve({ error })
+        : $.send(
+            Toast.Owner,
+            Toast.add({
+              id: "text-generator-removed",
+              variant: "success",
+              title: messagesFor($.reads.i18n.locale)(msg`Removed ${{ name }}`),
             }),
           ),
-    PressedShowModels: ($, { id }) => $.evolve({ showingModels: id, modelsQuery: "" }),
+    PressedShowModels: ($, { id }) => $.evolve({ menu: null, showingModels: id, modelsQuery: "" }),
     PressedCloseModels: ($) => $.evolve({ showingModels: null }),
     ChangedModelsQuery: ($, { query }) => $.evolve({ modelsQuery: query }),
     PressedRefreshModels: ($) => {
@@ -1291,7 +1354,7 @@ export const TextGeneratorsSettings = Html.component({
         error:
           error === null
             ? null
-            : `${m(msg`Couldn't load ${{ name: config ? textGeneratorName(config, m) : "" }} models`)}: ${error}`,
+            : `${m(msg`Couldn't load ${{ name: config ? textGeneratorDisplayName(config, m) : "" }} models`)}: ${error}`,
       });
     },
     RequestedOpenMenu: ($, { id }) => $.evolve({ menu: id }),
@@ -1363,6 +1426,9 @@ export const TextGeneratorsSettings = Html.component({
       ? h.queries.environment.value
       : null;
     const generatorIds = Record.keys(settings.textGenerators);
+    const policy = AsyncResult.isSuccess(h.queries.settings)
+      ? (h.queries.settings.value.managedPolicy ?? undefined)
+      : undefined;
     const generatorModels = generatorIds.flatMap((id, index) => {
       const result = h.queries.models[index]?.result;
       return result && AsyncResult.isSuccess(result) ? [{ id, models: result.value }] : [];
@@ -1457,6 +1523,11 @@ export const TextGeneratorsSettings = Html.component({
       Settings.Section(h, {
         id: "text-generators",
         title: m(msg("Text generators")),
+        description: m(
+          msg(
+            "Model APIs that write thread titles, commit messages, and other short text without starting a coding agent.",
+          ),
+        ),
         headerAction: Button(h, {
           variant: "outline",
           size: "xs",
@@ -1464,78 +1535,41 @@ export const TextGeneratorsSettings = Html.component({
         }).children(Icons.plus(h, 12), m(msg("Add generator"))),
         children: [
           generatorIds.length === 0
-            ? Settings.Row(h, {
-                title: m(msg("No text generators yet")),
-                description: m(
-                  msg(
-                    "Add a model API to write thread titles, commit messages, and other short text without starting a coding agent.",
-                  ),
-                ),
-              })
+            ? Settings.Row(h, { title: m(msg("No text generators yet")) })
             : null,
           ...generatorIds.map((id) => {
             const config = settings.textGenerators[id]!;
-            const name = textGeneratorName(config, m);
+            const name = textGeneratorDisplayName(config, m);
             return h.div.key(id).children(
-              Settings.Row(h, {
-                title: h.span
-                  .class("inline-flex items-center gap-2.5")
-                  .children(brandIcon(h, textGeneratorBrand(config), name), name),
-                // Indented past the icon so it lines up with the name.
-                description: h.span
-                  .class("block truncate ps-7.5")
-                  .children(
-                    `${config.enabled ? "" : m(msg("Off · "))}${config.baseUrl.replace(/^https?:\/\//, "")}`,
-                  ),
-                control: h.div.class("flex items-center gap-2").children(
-                  Menu.Root(h, {
-                    key: `generator-menu-${id}`,
-                    props: {
-                      open: model.menu === id,
-                      items: [
-                        { value: "edit", label: m(msg("Edit")) },
-                        {
-                          value: "models",
-                          label: m(msg("Show models")),
-                          disabled: !config.enabled,
-                        },
-                        { value: "remove", label: m(msg("Remove")) },
-                      ],
-                      side: "bottom",
-                      align: "end",
-                    },
-                    onEmit: Menu.events(h, {
-                      onOpen: () => TextGeneratorsMessage.RequestedOpenMenu({ id }),
-                      onClose: () => TextGeneratorsMessage.RequestedCloseMenu(),
-                      onPick: (value) => TextGeneratorsMessage.PickedMenuItem({ id, value }),
-                    }),
-                    view: (menu) =>
-                      h.div.class("contents").children(
-                        Button(h, {
-                          variant: "ghost-muted",
-                          size: "icon-sm",
-                          element: menu.trigger({ element: h.button }),
-                        })
-                          .attr("aria-label", m(msg`More actions for ${{ name }}`))
-                          .children(LucideIcon(h, EllipsisVertical)),
-                        Menu.Popup(h, menu).children(
-                          Menu.Item(h, menu, { value: "edit" }).children(m(msg("Edit"))),
-                          Menu.Item(h, menu, { value: "models" }).children(m(msg("Show models"))),
-                          Menu.Item(h, menu, { value: "remove", variant: "destructive" }).children(
-                            m(msg("Remove")),
-                          ),
-                        ),
-                      ),
-                  }),
-                  Switch(h, {
-                    checked: config.enabled,
-                    label: m(msg`Enable ${{ name }}`),
-                    onToggle: TextGeneratorsMessage.ToggledGenerator({
-                      id,
-                      enabled: !config.enabled,
-                    }),
-                  }),
-                ),
+              SettingsItemRow(h, m, {
+                key: `generator-${id}`,
+                icon: brandIcon(h, textGeneratorBrand(config), name),
+                name,
+                detail: h.bdi
+                  .attr("dir", "ltr")
+                  .children(config.baseUrl.replace(/^https?:\/\//, "")),
+                lock:
+                  policy !== undefined && isManagedSettingPath(policy, `textGenerators.${id}`)
+                    ? m(msg`Managed by ${{ organization: policy.organization }}.`)
+                    : null,
+                enabled: config.enabled,
+                menuOpen: model.menu === id,
+                menuItems: config.enabled
+                  ? [
+                      {
+                        value: "models",
+                        label: m(msg("Show models")),
+                        onPick: TextGeneratorsMessage.PressedShowModels({ id }),
+                      },
+                    ]
+                  : [],
+                onMenuOpen: (open) =>
+                  open
+                    ? TextGeneratorsMessage.RequestedOpenMenu({ id })
+                    : TextGeneratorsMessage.RequestedCloseMenu(),
+                onEdit: TextGeneratorsMessage.PickedMenuItem({ id, value: "edit" }),
+                onRemove: TextGeneratorsMessage.PickedMenuItem({ id, value: "remove" }),
+                onToggle: TextGeneratorsMessage.ToggledGenerator({ id, enabled: !config.enabled }),
               }),
             );
           }),
@@ -1557,9 +1591,11 @@ export const TextGeneratorsSettings = Html.component({
                   : {
                       open: true,
                       question: {
-                        title: m(msg`Remove ${{ label: textGeneratorName(removingConfig, m) }}?`),
+                        title: m(
+                          msg`Remove ${{ name: textGeneratorDisplayName(removingConfig, m) }}?`,
+                        ),
                         description: m(
-                          msg`This deletes the API key stored on ${{ environment: environment?.environmentLabel ?? "" }}. Anything set to use this generator falls back to the text generation model.`,
+                          msg`Anything set to use it falls back to the text generation model. Any key stored on ${{ environment: environment?.environmentLabel ?? "" }} is deleted.`,
                         ),
                         confirmLabel: m(msg("Remove")),
                         destructive: true,
@@ -1576,7 +1612,7 @@ export const TextGeneratorsSettings = Html.component({
         const result = index < 0 ? undefined : h.queries.models[index]?.result;
         return config === undefined
           ? null
-          : GeneratorModelsDialog(h, m, textGeneratorName(config, m), result, model);
+          : GeneratorModelsDialog(h, m, textGeneratorDisplayName(config, m), result, model);
       })(),
       model.error === null
         ? null
@@ -1777,18 +1813,16 @@ const GeneratorWizard = (
   m: Messages,
   taskRow: (task: (typeof TASKS)[number]) => ReadonlyArray<View.Input<GeneratorMsg>>,
 ) => {
-  const existing = draft.editingId === null ? undefined : settings.textGenerators[draft.editingId];
-  const preset =
-    TEXT_GENERATOR_PRESETS.find((candidate) => candidate.id === draft.preset) ??
-    TEXT_GENERATOR_PRESETS[0];
-  const config = draftConfig(draft, existing);
-  const keyRequired = existing === undefined && preset.id !== "custom";
+  const { existing, preset, key, keyRequired, config, urlProblem, keyProblem } = draftForm(
+    draft,
+    settings,
+    m,
+  );
   const showBaseUrl =
     existing === undefined
       ? preset.id === "custom"
       : !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing));
-  const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
-  const name = config ? textGeneratorName(config, m) : m(preset.label);
+  const name = config ? textGeneratorDisplayName(config, m) : m(preset.label);
   const removed = draftRemoved(draft, settings);
   return Dialog.Root(h, {
     key: "text-generator-wizard",
@@ -1804,7 +1838,7 @@ const GeneratorWizard = (
           Dialog.Header(h).children(
             Dialog.Title(h, dialog).children(
               existing
-                ? m(msg`Edit ${{ name: textGeneratorName(existing, m) }}`)
+                ? m(msg`Edit ${{ name: textGeneratorDisplayName(existing, m) }}`)
                 : m(msg("Add a text generator")),
             ),
             Dialog.Description(h, dialog).children(
@@ -1814,7 +1848,7 @@ const GeneratorWizard = (
                 ),
               ),
             ),
-            GeneratorSteps(h, m, draft.step),
+            existing?.enabled === false ? null : GeneratorSteps(h, m, draft.step),
           ),
           Dialog.Panel(h, { variant: "wizard" }).children(
             draft.step === 0
@@ -1879,6 +1913,8 @@ const GeneratorWizard = (
                           placeholder: "http://localhost:11434/v1",
                           disabled: draft.checking,
                           autofocus: existing === undefined,
+                          dir: "ltr",
+                          problem: draft.attempted ? urlProblem : null,
                           onInput: (value) =>
                             TextGeneratorsMessage.ChangedDraftField({ field: "baseUrl", value }),
                         })
@@ -1888,7 +1924,7 @@ const GeneratorWizard = (
                       label: keyRequired ? m(msg("API key")) : m(msg("API key (optional)")),
                       ariaLabel: m(msg("API key")),
                       value: draft.apiKeyReference ?? draft.apiKey,
-                      configured: storedKey !== "",
+                      configured: key.stored,
                       disabled: draft.checking,
                       autofocus: existing === undefined && preset.id !== "custom",
                       environment,
@@ -1899,11 +1935,18 @@ const GeneratorWizard = (
                       onValidity: (valid) =>
                         TextGeneratorsMessage.ChangedDraftKeyValidity({ valid }),
                     }),
+                    draft.attempted && keyProblem !== null
+                      ? FieldProblem(h, keyProblem)
+                      : key.leftBehind && draft.apiKey === "" && draft.apiKeyReference === null
+                        ? h.p
+                            .class("-mt-2.5 text-xs text-muted-foreground")
+                            .children(textGeneratorKeyNote(m))
+                        : null,
                     DialogField(h, {
                       label: m(msg("Name (optional)")),
                       value: draft.label,
                       placeholder: existing
-                        ? textGeneratorName(existing, m)
+                        ? textGeneratorDisplayName(existing, m)
                         : preset.id === "custom"
                           ? m(msg("e.g. My local model"))
                           : m(preset.label),
@@ -1954,20 +1997,24 @@ const GeneratorWizard = (
                 ]
               : [
                   Button(h, {
-                    variant: "outline",
+                    variant: "ghost",
                     disabled: draft.checking,
                     onPress: TextGeneratorsMessage.PressedCancelDraft(),
                   }).children(m(msg("Cancel"))),
                   Button(h, {
-                    disabled: config === null || !draft.keyValid || draft.checking || removed,
+                    disabled: draft.checking || removed,
                     onPress: TextGeneratorsMessage.PressedConnect(),
-                  }).children(
-                    draft.checking
-                      ? m(msg("Connecting"))
-                      : existing
-                        ? m(msg("Save and continue"))
-                        : m(msg("Connect")),
-                  ),
+                  })
+                    .attr("aria-busy", draft.checking ? "true" : "false")
+                    .children(
+                      draft.checking
+                        ? m(msg("Connecting"))
+                        : existing === undefined
+                          ? m(msg("Connect"))
+                          : existing.enabled
+                            ? m(msg("Save and continue"))
+                            : m(msg("Save")),
+                    ),
                 ],
           ),
         ],

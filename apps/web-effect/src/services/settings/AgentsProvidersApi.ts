@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
 import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -63,6 +64,7 @@ const PROVIDERS_REQUEST_LABELS = {
   providerInstallUpdates: msg("Could not read install state"),
   startProviderInstall: msg("Install failed"),
   cancelProviderInstall: msg("Could not cancel install"),
+  removeProviderInstallation: msg("Could not remove the downloaded runtime"),
   searchAcpRegistry: msg("Could not search the ACP Registry"),
   prepareAcpAgent: msg("Could not prepare the agent"),
   uninstallAcpManagedBinary: msg("Managed binary cleanup failed"),
@@ -93,6 +95,7 @@ export class AgentsProvidersRequestError extends Schema.TaggedError<AgentsProvid
       "providerInstallUpdates",
       "startProviderInstall",
       "cancelProviderInstall",
+      "removeProviderInstallation",
       "searchAcpRegistry",
       "prepareAcpAgent",
       "uninstallAcpManagedBinary",
@@ -193,6 +196,10 @@ export interface AgentsProvidersApi {
     readonly instanceId: ProviderInstanceId;
     readonly operationId: string;
   }) => Effect.Effect<AgentsInstallState, AgentsProvidersError>;
+  /** Removes the copy T3 Code downloaded itself, as apps/web's removeProviderInstallation. */
+  readonly removeProviderInstallation: (
+    instanceId: ProviderInstanceId,
+  ) => Effect.Effect<AgentsInstallState, AgentsProvidersError>;
   readonly searchAcpRegistry: (
     query: string,
   ) => Effect.Effect<ReadonlyArray<AgentsAcpAgent>, AgentsProvidersError>;
@@ -354,7 +361,7 @@ export const make = Effect.gen(function* () {
       rpc.environmentId.pipe(
         Effect.flatMap(environments.sessionGrants),
         Effect.map((grants) => grants.scopes),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        Effect.orElseSucceed((): ReadonlyArray<AuthEnvironmentScope> => []),
       ),
     ]).pipe(
       Effect.map(([config, scopes]) => ({
@@ -362,6 +369,7 @@ export const make = Effect.gen(function* () {
         managedPolicy: config.managedPolicy ?? null,
         projectProviderOverrides:
           config.environment.capabilities.projectProviderInstanceOverrides === true,
+        scopes,
         canManageProviders: scopes.includes(AuthProvidersManageScope),
         canReadThreads: scopes.includes(AuthOrchestrationReadScope),
         canOperateThreads: scopes.includes(AuthOrchestrationOperateScope),
@@ -496,6 +504,12 @@ export const make = Effect.gen(function* () {
           instanceId,
           operationId,
         }).pipe(Effect.map(projectInstallState)),
+      ),
+    removeProviderInstallation: (instanceId) =>
+      call("removeProviderInstallation", (client) =>
+        client[WS_METHODS.providerInstallRemove]({ instanceId }).pipe(
+          Effect.map(projectInstallState),
+        ),
       ),
     searchAcpRegistry: (query) =>
       call("searchAcpRegistry", (client) =>

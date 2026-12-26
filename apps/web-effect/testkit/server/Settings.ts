@@ -156,8 +156,13 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
     });
     return Effect.succeed({ keybindings, issues: [] });
   });
+  // A text generator's API answers with one model, as a reachable OpenAI-compatible server does.
+  const textGeneratorChecks = answer(host, WS_METHODS.serverListTextGeneratorModels, () =>
+    Effect.succeed({ models: [{ id: "gpt-4o-mini", name: "GPT-4o mini" }] }),
+  );
   return {
     settingsWrites,
+    textGeneratorChecks,
     telemetryWrites,
     providerRefreshes,
     providerUpdates,
