@@ -504,6 +504,35 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls.map(([data]) => data)).toEqual(["日本"]);
   });
 
+  it("sends each edit on Android while the keyboard composes a word", async () => {
+    // Chrome's desktop site on an Android tablet.
+    vi.stubGlobal("navigator", {
+      platform: "Linux armv81",
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/157.0.0.0 Safari/537.36",
+    });
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.focus();
+    const input = surface.input as unknown as { value: string };
+
+    surface.input.dispatchEvent(new Event("compositionstart"));
+    for (const composed of ["t", "te", "teh", "the", "the👍", "the"]) {
+      input.value = composed;
+      surface.input.dispatchEvent(new Event("input"));
+    }
+    expect(harness.onData.mock.calls.map(([data]) => data)).toEqual([
+      "t",
+      "e",
+      "h",
+      "\x7f\x7fhe",
+      "👍",
+      "\x7f",
+    ]);
+
+    surface.input.dispatchEvent(Object.assign(new Event("compositionend"), { data: "the" }));
+    expect(harness.onData).toHaveBeenCalledTimes(6);
+  });
+
   it("copies on Ctrl+Shift+C when a non-Latin layout reports another letter on KeyC", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

@@ -188,12 +188,11 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
         lineLength = 0;
         return;
       }
-      if (data === "\x7f" || data === "\b") {
-        if (lineLength > 0) {
-          created.write("\b \b");
-          lineLength -= 1;
-        }
-        return;
+      // An Android autocorrect sends its deletions and the new text together.
+      const erased = Math.min(data.search(/[^\x7f\b]|$/), lineLength);
+      if (erased > 0) {
+        created.write("\b \b".repeat(erased));
+        lineLength -= erased;
       }
       if (data.startsWith("\x1b")) return;
       const printable = [...data]
