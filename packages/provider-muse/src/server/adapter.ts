@@ -23,7 +23,6 @@ import type { MuseSettings } from "../settings.ts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { trackAgentProcess, AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -414,11 +413,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               nodeId: turn.input.rootNodeId,
               itemOrdinal: base.ordinal,
               failure: makeProviderFailure({
-                // Clients show only the failure message, so a waiting row carries its delay.
-                message:
-                  status === "running"
-                    ? `${row.cause}. Retrying in ${formatDuration(row.retry.retryDelayMs ?? 0)}.`
-                    : row.cause,
+                // Clients append the wait from `retry` after this sentence.
+                message: status === "running" ? `${row.cause}.` : row.cause,
                 code: row.code,
                 class: "provider_error",
                 retryable: true,
