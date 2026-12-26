@@ -4505,6 +4505,12 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         // Claude keeps the hooks it loaded, whatever happens to the file afterwards.
         if (held) yield* fs.remove(path.join(homePath, "skills"), { recursive: true, force: true });
         assert.equal(yield* h.runtime.holdsSkillHooks!, held, prompt);
+        // Moving to a compacted copy closes the process, so the guard would be gone.
+        assert.equal(
+          yield* h.runtime.preparedCompactionBlocked!(h.lastProviderThread()),
+          held,
+          prompt,
+        );
       }
       // Hooks are not work: they must not keep the thread from settling or detaching.
       assert.isFalse(yield* h.hasPendingBackgroundWork);
@@ -5835,6 +5841,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       );
       assert.deepInclude(card.turnItem, { runId: null, prompt: "Refresh now?" });
       assert.isTrue(yield* h.runtime.hasPendingBackgroundWork!);
+      assert.isTrue(yield* h.runtime.preparedCompactionBlocked!(h.lastProviderThread()));
       yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "accept" });
       assert.deepEqual(yield* Fiber.join(asked), { action: "accept", content: {} });
       yield* Deferred.succeed(finishCall, undefined);

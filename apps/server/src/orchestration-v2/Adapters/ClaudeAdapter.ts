@@ -18777,7 +18777,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 Deferred.await(live.closed).pipe(Effect.as(false)),
               )) ||
               adoptedCompactions.has(sourceNativeThreadId) ||
-              // The copy could not be applied while it runs, so do not pay for the summary.
+              // The copy could not be applied while these last, so do not pay for the summary.
+              live.hasSkillHooks ||
               (yield* live.query.hasListeningServer) ||
               live.lastTurn !== turn ||
               live.stopping ||
@@ -18904,9 +18905,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return (
             (yield* Ref.get(activeTurn)) !== null ||
             (live?.nativeThreadId === source &&
-              (live.replyProgress.inTurn || live.replyProgress.notice !== undefined)) ||
+              // Hooks a skill added end with the process; Claude's own compaction keeps them.
+              (live.hasSkillHooks ||
+                live.replyProgress.inTurn ||
+                live.replyProgress.notice !== undefined)) ||
             scheduledWakeupsByNativeThread.has(source) ||
             sessionCronsByNativeThread.has(source) ||
+            openAppToolCalls.size > 0 ||
             // An idle rate limit report starts no wake, so it would stay buffered and block for good.
             ((yield* Ref.get(wakeBuffers)).get(source)?.messages ?? []).some(
               (message) => message.type !== "rate_limit_event",
