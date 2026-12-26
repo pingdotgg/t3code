@@ -9,6 +9,8 @@ export function createSpeechAudio(config: {
   const rate = 16_000;
   const frame = config.frameSamples;
   const prefill = Math.ceil((450 * rate) / 1000 / frame);
+  // Clients record 450 ms past Stop; the rest is the pause before someone presses it.
+  const ending = Math.ceil((600 * rate) / 1000 / frame);
   const onset = Math.ceil((60 * rate) / 1000 / frame);
   const tail = Math.ceil(((config.nativeStreaming ? 1650 : 450) * rate) / 1000 / frame);
   const eligible = !config.nativeStreaming && !config.longForm;
@@ -27,6 +29,7 @@ export function createSpeechAudio(config: {
   let streamAt = 0;
   let inSpeech = false;
   let onsetCount = 0;
+  let lastVoiced = -1;
   let hangover = 0;
 
   const emptyPcm = new Float32Array(0);
@@ -127,6 +130,7 @@ export function createSpeechAudio(config: {
         probs.push(probability);
         keep.push(false);
         const voiced = probability > 0.3;
+        if (voiced) lastVoiced = i;
         if (!inSpeech && voiced) {
           if (++onsetCount >= onset) {
             inSpeech = true;
@@ -150,15 +154,15 @@ export function createSpeechAudio(config: {
     samples: () => length,
     take(final = false): Float32Array[] {
       const samples = Math.min(length, probs.length * frame);
-      // Preserve a very short utterance or syllable stopped before onset confirms.
-      if (final && onsetCount > 0)
-        for (let i = Math.max(0, probs.length - 1 - prefill); i < probs.length; i++) keep[i] = true;
+      // Preserve a very short utterance or syllable whose onset never confirmed.
+      if (final && lastVoiced >= 0 && lastVoiced >= probs.length - ending)
+        for (let i = Math.max(0, lastVoiced - prefill); i < probs.length; i++) keep[i] = true;
       if (config.nativeStreaming) {
         const output = read(streamAt, samples);
         let lastKept = streamAt;
         for (let i = Math.floor(streamAt / frame); i < probs.length; i++)
           if (!config.filterSilence || keep[i]) lastKept = Math.min(samples, (i + 1) * frame);
-        streamAt = Math.max(lastKept, Math.max(0, samples - prefill * frame));
+        streamAt = Math.max(lastKept, Math.max(0, samples - ending * frame));
         return output.length ? [output] : [];
       }
       const chunks: Float32Array[] = [];

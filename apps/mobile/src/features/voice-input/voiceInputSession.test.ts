@@ -462,7 +462,9 @@ describe("global voice input", () => {
       expect(session.getSnapshot().elapsedSeconds).toBe(2);
       expect(publishAudioLevels).toHaveBeenLastCalledWith(expect.arrayContaining([1]));
 
-      await session.controller.stop();
+      const stopping = session.controller.stop();
+      await vi.runAllTimersAsync();
+      await stopping;
       expect(releaseKeepAwake).toHaveBeenCalledTimes(1);
       const publishedLevels = publishAudioLevels.mock.calls.length;
       const publishedSnapshots = snapshots.length;
