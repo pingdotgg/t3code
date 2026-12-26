@@ -1,5 +1,5 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { blankMarkdownCode, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
@@ -721,13 +721,22 @@ export function githubEmojiAliases(
   return found;
 }
 
-/** Finds the aliases in `searched`: `text` with any part to leave as written blanked in place. */
-export function expandGithubEmojiAliases(text: string, searched = text): string {
+export function expandGithubEmojiAliases(
+  text: string,
+  aliases: ReturnType<typeof githubEmojiAliases> = githubEmojiAliases(text),
+): string {
   let expanded = "";
   let start = 0;
-  for (const alias of githubEmojiAliases(searched)) {
+  for (const alias of aliases) {
     expanded += text.slice(start, alias.index) + alias.emoji;
     start = alias.index + alias.text.length;
   }
   return start === 0 ? text : expanded + text.slice(start);
+}
+
+/** Expands aliases in Markdown source, leaving its code as written. */
+export function expandGithubEmojiAliasesInMarkdown(markdown: string): string {
+  // Most text has no alias, so only text that has one pays for the code scan.
+  if (githubEmojiAliases(markdown).length === 0) return markdown;
+  return expandGithubEmojiAliases(markdown, githubEmojiAliases(blankMarkdownCode(markdown)));
 }
