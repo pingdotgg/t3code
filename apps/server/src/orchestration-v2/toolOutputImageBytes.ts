@@ -11,8 +11,19 @@ const IMAGE_MIME_KEYS = ["mimeType", "mime_type", "media_type", "type"] as const
 const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);
 const MAX_DEPTH = 32;
 const MIN_BODY_LENGTH = 64;
-const BASE64_BODY = /^[A-Za-z0-9+/_-]+={0,2}$/;
 const IMAGE_DATA_URL_PREFIX = /^data:image\/[\w.+-]{1,64};base64,/i;
+
+function isBase64Char(code: number): boolean {
+  return (
+    (code >= 0x61 && code <= 0x7a) || // a-z
+    (code >= 0x41 && code <= 0x5a) || // A-Z
+    (code >= 0x30 && code <= 0x39) || // 0-9
+    code === 0x2b || // +
+    code === 0x2f || // /
+    code === 0x5f || // _
+    code === 0x2d // -
+  );
+}
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -33,8 +44,23 @@ function isImageBody(record: UnknownRecord, key: string | undefined): boolean {
   );
 }
 
+// This check must never run a regex across the body: V8's regex engine borrows
+// the JS call stack, so matching a multi-megabyte body from a deep call stack
+// (e.g. inside fiber execution during event ingestion) throws
+// "Maximum call stack size exceeded". See parseBase64DataUrl for the same trap.
 function isBase64Body(value: unknown): value is string {
-  return typeof value === "string" && value.length >= MIN_BODY_LENGTH && BASE64_BODY.test(value);
+  if (typeof value !== "string" || value.length < MIN_BODY_LENGTH) return false;
+  // '=' is only valid as one or two trailing padding characters.
+  let end = value.length;
+  let padding = 0;
+  while (padding < 2 && end > 0 && value.charCodeAt(end - 1) === 0x3d) {
+    end -= 1;
+    padding += 1;
+  }
+  for (let index = 0; index < end; index += 1) {
+    if (!isBase64Char(value.charCodeAt(index))) return false;
+  }
+  return true;
 }
 
 // With viewedImagePath previewing the file, a data:image URL anywhere repeats its bytes.
