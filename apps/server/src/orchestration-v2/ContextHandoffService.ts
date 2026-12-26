@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2ContextHandoff,
+  type OrchestrationV2HistoricalMessage,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
@@ -450,6 +451,8 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   return [header, ...selected].join("\n\n");
 }
 
+const EXCERPT_CUT = "[truncated]";
+
 function mapContextExcerpts(
   record: ComposerContextRecord,
   map: (excerpt: string, keep: "start" | "end") => string,
@@ -484,10 +487,7 @@ function mapContextExcerpts(
   }
 }
 
-/**
- * History keeps a message whole or drops it, so large captured excerpts would cost the person's
- * own words. Only the excerpts share `limit`; comments and requested changes are never cut.
- */
+/** Only captured excerpts share `limit`; comments and requested changes are never cut. */
 function limitContextExcerpts(
   records: ReadonlyArray<ComposerContextRecord>,
   limit: number,
@@ -502,13 +502,14 @@ function limitContextExcerpts(
     });
   }
   if (size <= limit) return records;
-  const share = Math.max(1, Math.floor(limit / count));
+  const share = Math.floor(limit / count);
   return records.map((record) =>
     mapContextExcerpts(record, (excerpt, keep) => {
       if (excerpt.length <= share + " [truncated]".length) return excerpt;
+      if (share === 0) return EXCERPT_CUT;
       return keep === "start"
-        ? `${graphemePrefix(excerpt, share)} [truncated]`
-        : `[truncated] ${excerpt.slice(-share).replace(/^[\uDC00-\uDFFF]/u, "")}`;
+        ? `${graphemePrefix(excerpt, share)} ${EXCERPT_CUT}`
+        : `${EXCERPT_CUT} ${excerpt.slice(-share).replace(/^[\uDC00-\uDFFF]/u, "")}`;
     }),
   );
 }
@@ -520,12 +521,11 @@ function escapeHandoffJson(value: Record<string, string>): string {
     .replaceAll(">", "\\u003e");
 }
 
-/** The prompt text the first provider got, so no kind of attached context is left behind. */
+/** The prompt text the first provider got, with its captured excerpts cut to `excerptLimit`. */
 function withContextSources(
   item: OrchestrationV2TurnItem,
   attachmentsDir: string,
-  historyBudget: number,
-  excerptLimit = Math.floor(historyBudget / 8),
+  excerptLimit: number,
 ): OrchestrationV2TurnItem {
   if (item.type !== "user_message") return item;
   const text =
@@ -533,12 +533,6 @@ function withContextSources(
       text: item.text,
       records: limitContextExcerpts(item.context?.records ?? [], excerptLimit),
     }) + pastedTextSources(item, attachmentsDir);
-  // Line numbers and escaping can outgrow the budget. selectHistory needs up to an eighth of it for
-  // omitted IDs and about 2.5 KB for its header and the message's own IDs.
-  const room = historyBudget - historyBudget / 8 - 2_560;
-  if (item.context && excerptLimit > 0 && Buffer.byteLength(JSON.stringify(text)) > room) {
-    return withContextSources(item, attachmentsDir, historyBudget, Math.floor(excerptLimit / 8));
-  }
   return text === item.text ? item : { ...item, text };
 }
 
@@ -568,6 +562,26 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     const historyBudget = handoffByteCap(
       yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
     );
+
+    // Messages are selected with their excerpts cut, so an excerpt never costs the person's own words
+    // and only selected messages pay for formatting one.
+    const expandExcerpts = (items: ReadonlyArray<ProviderSwitchHistoryItem>) => {
+      const sources = new Map(
+        items.flatMap((item) =>
+          "type" in item && item.type === "user_message" && item.context
+            ? [[item.id, item] as const]
+            : [],
+        ),
+      );
+      return (message: OrchestrationV2HistoricalMessage) => {
+        const source = sources.get(message.itemId);
+        if (source === undefined || !message.text.includes(EXCERPT_CUT)) return undefined;
+        const full = historicalMessage(
+          withContextSources(source, attachmentsDir, Math.floor(historyBudget / 8)),
+        );
+        return full === null ? undefined : { ...message, text: full.text, shortText: message.text };
+      };
+    };
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
       function* (input: {
@@ -600,12 +614,13 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
             const message = historicalMessage(
-              limitCommandOutput(withContextSources(item, attachmentsDir, historyBudget)),
+              limitCommandOutput(withContextSources(item, attachmentsDir, 0)),
             );
             return message === null ? [] : [message];
           }),
           coverage,
           budget: historyBudget,
+          expand: expandExcerpts(input.items),
         });
         observe?.("handoff", input.items, selected.messages);
         return {
@@ -673,12 +688,13 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
             const message = historicalMessage(
-              limitCommandOutput(withContextSources(item, attachmentsDir, historyBudget)),
+              limitCommandOutput(withContextSources(item, attachmentsDir, 0)),
             );
             return message === null ? [] : [message];
           }),
           coverage,
           budget: historyBudget,
+          expand: expandExcerpts(input.deltaItems),
         });
         observe?.("handoff", input.deltaItems, selected.messages);
         return {
@@ -754,7 +770,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         messages: input.items.flatMap((item) => {
           if ("skipped" in item || "unread" in item) return [];
           const message = historicalMessage(
-            limitCommandOutput(withContextSources(item, attachmentsDir, historyBudget)),
+            limitCommandOutput(withContextSources(item, attachmentsDir, 0)),
           );
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
@@ -774,6 +790,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         coverage,
         omittedItems: unread.length,
         budget: historyBudget,
+        expand: expandExcerpts(input.items),
       });
       observe?.("handoff", input.items, selected.messages);
       return {

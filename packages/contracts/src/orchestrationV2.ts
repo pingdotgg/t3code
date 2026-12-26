@@ -1504,6 +1504,8 @@ export type OrchestrationV2ProviderThread = typeof OrchestrationV2ProviderThread
 export const OrchestrationV2HistoricalMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
+  /** `text` with its attached excerpts cut, for a delivery that has no room for them. */
+  shortText: Schema.optional(Schema.String),
   runStatus: Schema.optional(Schema.String),
   usageLimitResume: Schema.optional(Schema.Boolean),
   /** Set when the text is a compaction command: false when it was sent with attachments. */

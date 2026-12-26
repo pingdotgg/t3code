@@ -919,6 +919,29 @@ describe("handoff delivery", () => {
     }),
   );
 
+  it.effect("keeps the person's words when an attached excerpt outgrows the delivery budget", () =>
+    Effect.gen(function* () {
+      const attached = {
+        ...message("item:attached", "user", `Keep the schema. ${"line\n".repeat(2_000)}`),
+        shortText: "Keep the schema. [truncated]",
+      };
+      const deliver = (budget: number) =>
+        deliverContextHandoffs({
+          handoffs: [
+            { ...handoff, history: { ...handoff.history!, messages: [...messages, attached] } },
+          ],
+          providerThread,
+          budget,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+      const small = yield* deliver(7_990);
+      assert.include(small.context, attached.shortText);
+      assert.include(small.context, messages[0]!.text);
+      assert.include((yield* deliver(32_000)).context, attached.text);
+    }),
+  );
+
   it.effect("fails before delivery when even the coverage marker cannot fit", () =>
     Effect.gen(function* () {
       let calls = 0;
