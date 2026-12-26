@@ -1221,9 +1221,10 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     },
   );
 
-  it.effect("[#65641] a grouped command removed after it ran still leaves its missed file", () => {
+  it.effect("[#65641] a changed command list neither loses nor resends a missed file", () => {
     const t = Thread.ref("removed-command-file");
     const path = Thread.ref("path-prompt-file");
+    const added = Thread.ref("added-command-file");
     let commands = ["git/hello"];
     const droppedRecording = (thread: ThreadId) =>
       [
@@ -1252,6 +1253,14 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       ...droppedRecording(path),
       ...prompt(path, "/etc/hosts looks wrong", ["recording.wav"]),
       ...prompt(path, "unrelated question", []),
+
+      // Not listed yet, so this run carries the file. Listing it later must not send the file again.
+      ...droppedRecording(added),
+      ...prompt(added, "/git/hello WORLD", ["recording.wav"]),
+      Story.projection(added, () => {
+        commands = ["git/hello"];
+      }),
+      ...prompt(added, "unrelated question", []),
     ).pipe(listsCommands(codexModel.instanceId, () => commands));
   });
 });

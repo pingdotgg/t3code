@@ -2002,10 +2002,13 @@ export const layer: Layer.Layer<
           delivery?.runId === undefined || delivery.status === "pending" ? [] : [delivery.runId],
         ),
       );
-      // The list may have changed since a run, so its own delivery record tells a command from a path.
+      const plainCommandMessageIds = new Set(
+        projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
+      );
+      // The list may have changed since a run, so its own delivery record tells a grouped command from a path.
       const ranAsCommand = (source: typeof run) =>
-        maybeCommandMessageIds.has(source.userMessageId) &&
-        (compactionMessageIds().has(source.userMessageId) || !contextRunIds.has(source.id));
+        plainCommandMessageIds.has(source.userMessageId) ||
+        (maybeCommandMessageIds.has(source.userMessageId) && !contextRunIds.has(source.id));
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
