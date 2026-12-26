@@ -37,16 +37,18 @@ const FORKABLE_RUN_STATUSES = new Set<Run["status"]>([
   "cancelled",
 ]);
 
+export const QUEUED_RUN_SEND_PENDING_LABEL = msg("Waiting for the agent to start");
+
 export interface QueuedThreadRun {
   readonly run: Run;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly messageId: Message["id"];
   readonly context?: Message["context"];
-  /** After Stop the server still moves a queued command first, but rejects a steer. */
-  readonly stopBlocksPromotion: boolean;
-  /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
-  readonly startsOwnTurn: boolean;
+  /** Send now does something: it starts the message, or hands it to the active run. */
+  readonly canSend: boolean;
+  /** Already sent, to a turn that has not started: the server hands it over once it has. */
+  readonly sendPending: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -260,13 +262,32 @@ export function deriveThreadQueueWorkflowState(
       : projection.messages.find((message) => message.id === activeRun.userMessageId);
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+  const activeAttemptProviderTurn =
+    activeRun?.activeAttemptId == null
+      ? undefined
+      : projection.providerTurns.findLast(
+          (turn) => turn.runAttemptId === activeRun.activeAttemptId,
+        );
   const hasSteerableProviderTurn =
-    activeRun?.status === "running" &&
-    activeRun.activeAttemptId !== null &&
-    projection.providerTurns.some(
-      (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
-    );
+    activeRun?.status === "running" && activeAttemptProviderTurn?.status === "running";
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const canSendNow =
+    activeRun === null &&
+    projection.thread.archivedAt == null &&
+    projection.thread.deletedAt == null;
+  const canPromoteToSteer =
+    promoteSkipsCompaction ||
+    ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
+      (capabilities === undefined || canSteer)) ||
+    (hasSteerableProviderTurn && canSteer);
+  // Until its turn starts, the server keeps what is sent to a run in the queue, held or not.
+  // A terminal provider turn is no longer starting even if the app run has not settled yet.
+  const activeRunStarting =
+    activeRun !== null &&
+    activeRun.status !== "waiting" &&
+    (activeAttemptProviderTurn === undefined || activeAttemptProviderTurn.status === "pending") &&
+    !stopRequested &&
+    !promoteSkipsCompaction;
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -274,14 +295,28 @@ export function deriveThreadQueueWorkflowState(
       left.ordinal - right.ordinal,
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const startsOwnTurn = run.freshContext === true || run.outputSchema !== undefined;
+    const sendPending =
+      activeRunStarting &&
+      run.steerWhenReadyRunId === activeRun.id &&
+      !startsOwnTurn &&
+      !(message !== undefined && isSlashCommand(message));
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      sendPending,
+      canSend:
+        canSendNow ||
+        promoteSkipsCompaction ||
+        (canPromoteToSteer &&
+          !sendPending &&
+          // A fresh session or a requested result needs its own turn.
+          !startsOwnTurn &&
+          // After Stop the server still moves a queued command first, but rejects a steer.
+          (!stopRequested || (message !== undefined && isSlashCommand(message)))),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -291,15 +326,8 @@ export function deriveThreadQueueWorkflowState(
     activeRun,
     queuedRuns,
     isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
-    canSendNow:
-      activeRun === null &&
-      projection.thread.archivedAt == null &&
-      projection.thread.deletedAt == null,
-    canPromoteToSteer:
-      promoteSkipsCompaction ||
-      ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
-        (capabilities === undefined || canSteer)) ||
-      (hasSteerableProviderTurn && canSteer),
+    canSendNow,
+    canPromoteToSteer,
     promoteSkipsCompaction,
   };
 }

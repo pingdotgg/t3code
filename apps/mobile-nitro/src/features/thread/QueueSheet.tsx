@@ -5,7 +5,10 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  QUEUED_RUN_SEND_PENDING_LABEL,
+  queuedRunMoves,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -177,7 +180,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && workspaceMissing) return;
+    if (action === "steer" && (workspaceMissing || !entry.canSend)) return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
@@ -245,15 +248,10 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map(({ run, text, attachments, context, message, ...row }, index) => {
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
-        const canSteer =
-          !workspaceMissing &&
-          (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
-        const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
+        const canSend = !busy && !workspaceMissing && row.canSend && !isEditing;
         const canEdit =
           !busy &&
           !savingEdit &&
@@ -305,6 +303,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>
+                  {row.sendPending && !isEditing ? (
+                    <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="label">
+                      {m(QUEUED_RUN_SEND_PENDING_LABEL)}
+                    </Text>
+                  ) : null}
                 </View>
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
@@ -357,7 +360,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   onPress={() => void act(run.id, "edit")}
                 />
               </Pressable>
-              {offersSend ? (
+              {offersSend && !row.sendPending ? (
                 <Pressable
                   onPress={() => {
                     if (canSend) void act(run.id, "steer");

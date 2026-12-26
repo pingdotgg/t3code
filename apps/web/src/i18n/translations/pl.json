@@ -1570,6 +1570,7 @@
   ],
   "435de8cfdaf4f8f6": [["total", "plural", { "few": [["live"], " z ", ["total"], " agentów pracuje"], "many": [["live"], " z ", ["total"], " agentów pracuje"], "one": [["live"], " z ", ["total"], " agenta pracuje"], "other": [["live"], " z ", ["total"], " agentów pracuje"] }]],
   "fdef871fce25764a": [["count", "plural", { "few": [["count"], " agenci gotowi"], "many": [["count"], " agentów gotowych"], "one": [["count"], " agent gotowy"], "other": [["count"], " agentów gotowych"] }]],
+  "5ab4b295b9be5147": "Oczekiwanie na uruchomienie agenta",
   "7ac271fd763812bc": "Wiadomość w kolejce",
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",

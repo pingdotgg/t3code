@@ -2467,6 +2467,7 @@
   "5ac735f4140f3a07": ["Impossible d’envoyer le message en file d’attente. ", ["reason"]],
   "6d49600afc9dede2": "Aucun message en attente dans cette file.",
   "509a461bc24d0107": "Pièces jointes",
+  "5ab4b295b9be5147": "En attente du démarrage de l’agent",
   "7ac271fd763812bc": "Message en file d’attente",
   "202218c66cf95127": "Envoyé par T3 Code",
   "79dc8f0e03d92a29": "En cours de modification",

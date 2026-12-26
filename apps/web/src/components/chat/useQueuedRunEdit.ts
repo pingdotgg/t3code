@@ -618,15 +618,8 @@ export function useQueuedRunEdit(input: {
     if (!projection) return;
     const workflow = deriveThreadQueueWorkflowState(projection);
     const queued = workflow.queuedRuns.find(({ run }) => run.id === edited.runId);
-    if (
-      queued === undefined ||
-      workflow.activeRun === null ||
-      !workflow.canPromoteToSteer ||
-      queued.stopBlocksPromotion ||
-      (queued.startsOwnTurn && !workflow.promoteSkipsCompaction)
-    ) {
-      return;
-    }
+    // An edit into a command may have ended the wait, which this projection may not show yet.
+    if (workflow.activeRun === null || !(queued?.canSend || queued?.sendPending)) return;
     await promoteQueuedRun({
       environmentId,
       input: {
