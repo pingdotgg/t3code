@@ -744,7 +744,7 @@ export interface ProjectionRecordFilter {
   readonly turnItemRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
   readonly turnItemStatuses?: ReadonlyArray<OrchestrationV2TurnItem["status"]>;
-  /** Keep app-owned tasks, live nodes, attempts of queued or preparing runs and workspace preparation commands. */
+  /** Keep live nodes, active provider threads, and the attempts and commands of unfinished runs. */
   readonly archiveWorkOnly?: true;
   readonly omitSettledLeafNodes?: boolean;
   /**
@@ -6847,9 +6847,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ? // Equality, not IN, lets the latest-usage index return its first entry.
                       sql`AND provider_thread_id = ${filter.providerTurnThreadIds[0]}`
                     : sql`AND provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnThreadIds)}))`
-              }
-              ${
-                filter?.archiveWorkOnly === true ? sql`AND status IN ('pending', 'running')` : sql``
               }
               ${
                 filter?.runningProviderTurnsOnly === true

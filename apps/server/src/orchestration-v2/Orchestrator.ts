@@ -5845,6 +5845,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             {
               archiveWorkOnly: true,
               omitSettledSubagents: true,
+              runningProviderTurnsOnly: true,
               runtimeRequestStatuses: ["pending"],
               turnItemTypes: ["command_execution", "approval_request", "user_input_request"],
               turnItemStatuses: ["pending", "running", "waiting"],
@@ -7215,16 +7216,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     }
 
-    const cancelledRunningProviderTurns: Array<OrchestrationV2ProviderTurn> = [];
     if (command.type === "thread.archive" && archive) {
       const emitEvent = emit(events, command);
       const runsToCancel = archive.runs.filter(
-        (run) =>
-          run.status === "queued" ||
-          run.status === "preparing" ||
-          run.status === "starting" ||
-          run.status === "running" ||
-          run.status === "waiting",
+        (run) => run.status === "queued" || isActiveRun(run),
       );
       const cancelledRuns = new Map<RunId, OrchestrationV2Run>();
       for (const run of runsToCancel) {
@@ -7244,21 +7239,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: cancelled,
         });
       }
-      const originalRunsById = new Map(runsToCancel.map((run) => [run.id, run] as const));
       for (const item of archive.turnItems) {
-        if (
-          item.type !== "command_execution" ||
-          item.runId === null ||
-          !["pending", "running", "waiting"].includes(item.status)
-        ) {
-          continue;
-        }
+        if (item.type !== "command_execution" || item.runId === null) continue;
         const run = cancelledRuns.get(item.runId);
         if (run === undefined) continue;
-        const isPreparation =
-          originalRunsById.get(item.runId)?.status === "preparing" &&
-          item.input === WORKSPACE_PREPARATION_INPUT &&
-          item.status === "running";
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: command.threadId,
@@ -7266,20 +7250,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nodeId: item.nodeId ?? undefined,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: isPreparation
-            ? {
-                ...item,
-                status: "cancelled",
-                title: "Workspace preparation cancelled",
-                completedAt: now,
-                updatedAt: now,
-              }
-            : {
-                ...item,
-                status: "interrupted",
-                completedAt: now,
-                updatedAt: now,
-              },
+          payload: {
+            ...item,
+            ...(item.input === WORKSPACE_PREPARATION_INPUT
+              ? { status: "cancelled", title: "Workspace preparation cancelled" }
+              : { status: "interrupted" }),
+            completedAt: now,
+            updatedAt: now,
+          },
         });
       }
       const cancelledRunByAttemptId = new Map<RunAttemptId, OrchestrationV2Run>();
@@ -7332,16 +7310,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       for (const providerTurn of archive.providerTurns) {
-        if (providerTurn.status !== "pending" && providerTurn.status !== "running") {
-          continue;
-        }
         const run =
           providerTurn.runAttemptId === null
             ? undefined
             : cancelledRunByAttemptId.get(providerTurn.runAttemptId);
-        if (providerTurn.status === "running") {
-          cancelledRunningProviderTurns.push(providerTurn);
-        }
         yield* emitEvent({
           type: "provider-turn.updated",
           threadId: command.threadId,
@@ -7353,9 +7325,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       for (const providerThread of archive.providerThreads) {
-        if (providerThread.appThreadId !== command.threadId || providerThread.status !== "active") {
-          continue;
-        }
         yield* emitEvent({
           type: "provider-thread.updated",
           threadId: command.threadId,
@@ -7433,11 +7402,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (liveSessions.length > 0) {
-      const providerThreadSessionById = new Map(
-        [...(archive?.providerThreads ?? []), ...(providerContext?.providerThreads ?? [])].map(
-          (providerThread) => [providerThread.id, providerThread.providerSessionId] as const,
-        ),
-      );
       yield* Effect.forEach(
         liveSessions,
         (session) =>
@@ -7477,14 +7441,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                             : "Provider or model selection changed.",
               },
             });
-            const interruptProviderTurnIds =
-              command.type === "thread.archive"
-                ? cancelledRunningProviderTurns
-                    .filter(
-                      (turn) => providerThreadSessionById.get(turn.providerThreadId) === session.id,
-                    )
-                    .map((turn) => turn.id)
-                : [];
             const pendingEffect = {
               id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
               commandId: command.commandId,
@@ -7506,7 +7462,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                             : "Provider or model selection changed.",
                 // Terminal detaches revoke MCP credentials; reattachments need other detach reasons to preserve them.
                 ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
-                ...(interruptProviderTurnIds.length > 0 ? { interruptProviderTurnIds } : {}),
+                ...(archive === undefined || archive.providerTurns.length === 0
+                  ? {}
+                  : {
+                      interruptProviderTurns: archive.providerTurns.map(
+                        ({ id, providerThreadId }) => ({ id, providerThreadId }),
+                      ),
+                    }),
               },
             } satisfies PendingOrchestrationEffectV2;
             yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);

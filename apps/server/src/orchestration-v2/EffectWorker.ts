@@ -237,9 +237,9 @@ export const layerExecutor: Layer.Layer<
               ...(effect.request.handoffProviderThread === undefined
                 ? {}
                 : { handoffProviderThread: effect.request.handoffProviderThread }),
-              ...(effect.request.interruptProviderTurnIds === undefined
+              ...(effect.request.interruptProviderTurns === undefined
                 ? {}
-                : { interruptProviderTurnIds: effect.request.interruptProviderTurnIds }),
+                : { interruptProviderTurns: effect.request.interruptProviderTurns }),
             });
             return Effect.gen(function* () {
               if (handoffRunId === undefined) return yield* detach;
