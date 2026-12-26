@@ -312,7 +312,7 @@ function SubagentRowLayout(props: {
         />
       ) : null}
       {props.tooltip ? (
-        <Tooltip>
+        <Tooltip key={props.triggerProps ? "button" : "row"}>
           <TooltipTrigger
             delay={300}
             render={

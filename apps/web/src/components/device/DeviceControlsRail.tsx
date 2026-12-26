@@ -312,7 +312,7 @@ function RailButton(props: {
     </Button>
   );
   return (
-    <Tooltip>
+    <Tooltip key={props.disabled && props.description ? "wrapped" : "button"}>
       {props.disabled && props.description ? (
         <TooltipTrigger
           render={

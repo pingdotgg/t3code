@@ -135,7 +135,7 @@ function WorkflowMemberRow(props: {
     "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
   return (
     <li>
-      <Tooltip>
+      <Tooltip key={threadId === null ? "row" : "button"}>
         <TooltipTrigger
           delay={200}
           render={

@@ -597,7 +597,7 @@ function SubagentTimelineLink(props: {
     const { action, onOpen } = props.background;
     const showDetail = detail && detail !== props.title;
     return (
-      <Tooltip>
+      <Tooltip key={open === null ? "row" : "button"}>
         <TooltipTrigger
           render={
             <ThreadDetailsControl
@@ -730,7 +730,7 @@ function SubagentTimelineLink(props: {
     ),
   };
   return (
-    <Tooltip>
+    <Tooltip key={open === null ? "row" : "button"}>
       <TooltipTrigger
         delay={200}
         render={

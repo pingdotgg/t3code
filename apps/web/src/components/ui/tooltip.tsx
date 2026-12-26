@@ -86,6 +86,11 @@ function TooltipScrollDismissArea({
   );
 }
 
+/**
+ * Base UI attaches hover listeners to the first element the trigger renders. When the trigger can
+ * change element type while mounted, give `Tooltip` a `key` that changes with it. A `key` on
+ * `TooltipTrigger` alone leaves an open popup without its anchor.
+ */
 function Tooltip<Payload>(props: TooltipPrimitive.Root.Props<Payload>) {
   const tracker = useTooltipScrollTracker();
   const localActionsRef = useRef<TooltipPrimitive.Root.Actions | null>(null);
