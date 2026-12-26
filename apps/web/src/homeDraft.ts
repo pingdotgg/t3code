@@ -7,10 +7,11 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { hasPendingKeys } from "./components/chat/pendingKeys";
+import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
 import { sortScopedProjectsForSidebar } from "./components/Sidebar.logic";
 import { composerDraftHasUserContent, useComposerDraftStore } from "./composerDraftStore";
 import { getClientSettings } from "./hooks/useSettings";
@@ -76,6 +77,7 @@ export function isHomeDraftOpen(router: AnyRouter): boolean {
     draft.promotedTo == null &&
     readThreadShell(scopeThreadRef(draft.environmentId, draft.threadId)) === null &&
     !hasPendingKeys(target.draftId) &&
+    countPreparingComposerImages(target.draftId) === 0 &&
     !composerDraftHasUserContent(getComposerDraft(target.draftId))
   );
 }

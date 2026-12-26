@@ -20,14 +20,14 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
+import { serverUpdateFailureText, splitMoreInfoLink } from "@t3tools/client-runtime/state/server";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
-  type EnvironmentId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -304,6 +304,10 @@ export function ServerUpdateSection(props: {
           ? m(msg("You are up to date."))
           : m(msg`Version ${{ version: release.targetVersion }} is available.`);
 
+  const failureMessage =
+    error ?? (state.status === "failed" ? serverUpdateFailureText(state, m) : null);
+  const failure = failureMessage === null ? null : splitMoreInfoLink(failureMessage);
+
   return (
     <GroupedSection title="T3 Code">
       <TextBlock
@@ -327,10 +331,12 @@ export function ServerUpdateSection(props: {
           onPress={() => openUrl(supportUrl)}
         />
       )}
-      {error !== null || state.status === "failed" ? (
-        <TextBlock
-          lines={[error ?? (state.status === "failed" ? serverUpdateFailureText(state, m) : null)]}
-          tone="danger"
+      {failure === null ? null : <TextBlock lines={[failure.text]} tone="danger" />}
+      {failure?.moreInfoUrl ? (
+        <ActionRow
+          icon="safari"
+          title={m(msg("More info"))}
+          onPress={() => openUrl(failure.moreInfoUrl!)}
         />
       ) : null}
       {updatesDenial !== undefined ? null : (

@@ -1,14 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import {
-  type ModelSelection,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2CommandOutputFrame,
-  type OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2CommandOutputFrame,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
@@ -197,7 +195,7 @@ layer("CommandOutputHub", (it) => {
         assert.equal(first.kind, "replace");
         assert.isTrue(first.running);
         let client = applyFrame(EMPTY_TERMINAL_OUTPUT, first);
-        assert.equal(client.text, "\u001b[0;32mbuilding\u001b[0m\n55%");
+        assert.equal(client.text, "\u001b[32mbuilding\u001b[0m\n55%");
 
         yield* TestClock.adjust("1 second");
         yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "1m" });
@@ -308,6 +306,38 @@ layer("CommandOutputHub", (it) => {
       });
       const late = yield* subscribeFrames(threadId);
       assert.equal((yield* takeFrame(late)).text, "retained\nmore\n");
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "", replace: true });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(existing)).text, "");
+      assert.equal((yield* takeFrame(late)).text, "");
+    }),
+  );
+
+  it.effect("recovers an evicted tail for existing and late viewers on the next append", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running" });
+      const target = { threadId, itemId: ITEM_ID };
+      yield* hub.append({ ...target, chunk: "start", replace: true });
+      const existing = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(existing)).text, "start");
+      let reads = 0;
+      const snapshot = () => {
+        reads++;
+        return "start middle end";
+      };
+      yield* hub.append({ ...target, chunk: " middle", snapshot });
+      assert.equal(reads, 0);
+      for (let i = 0; i < 64; i++) {
+        yield* hub.append({ threadId, itemId: TurnItemId.make("other-" + i), chunk: "busy" });
+      }
+      yield* hub.append({ ...target, chunk: " end", snapshot });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(existing)).text, "start middle end");
+      const late = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(late)).text, "start middle end");
+      assert.equal(reads, 1);
     }),
   );
 
