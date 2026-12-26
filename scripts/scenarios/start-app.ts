@@ -118,6 +118,22 @@ export const start = Effect.fn("startApp.start")(function* (input: {
   readonly onLine: (line: string) => Effect.Effect<void, never, FileSystem.FileSystem>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // An interrupted e2e worker exits without waiting for this scope. The child has its own process
+  // group, so it would outlive the worker and still run while the app removes its home.
+  let pid: number | undefined;
+  const killOnExit = () => {
+    if (pid === undefined) return;
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  };
+  // Registered before the spawn, so it is only lifted once the child has ended.
+  yield* Effect.acquireRelease(
+    Effect.sync(() => process.on("exit", killOnExit)),
+    () => Effect.sync(() => process.off("exit", killOnExit)),
+  );
   const child = yield* spawner.spawn(
     ChildProcess.make(input.command, [...input.args], {
       cwd: input.cwd,
@@ -129,6 +145,7 @@ export const start = Effect.fn("startApp.start")(function* (input: {
       forceKillAfter: "5 seconds",
     }),
   );
+  pid = child.pid;
   yield* child.stdout.pipe(
     Stream.decodeText(),
     Stream.splitLines,
