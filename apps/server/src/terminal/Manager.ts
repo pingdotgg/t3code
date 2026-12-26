@@ -141,6 +141,29 @@ const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
 const DEFAULT_OPEN_ROWS = 30;
+const REDRAW_NUDGE_RESTORE_DELAY = Duration.millis(50);
+const REDRAW_NUDGE_COOLDOWN_MS = 1_000;
+const ALTERNATE_SCREEN_SEQUENCE = /\u001b(?:\[\?([0-9;]+)([hl])|(c))/gu;
+const FULL_SCREEN_CLEAR_SEQUENCE = /\u001b(?:\[2J|c)/u;
+
+function nextAlternateScreen(current: number | undefined, text: string): number | undefined {
+  if (!text.includes("\u001b")) return current;
+  let alternateScreen = current;
+  for (const match of text.matchAll(ALTERNATE_SCREEN_SEQUENCE)) {
+    if (match[3]) alternateScreen = undefined;
+    for (const parameter of (match[1] ?? "").split(";")) {
+      const mode = Number(parameter);
+      if (mode === 47 || mode === 1047 || mode === 1049) {
+        alternateScreen = match[2] === "h" ? (alternateScreen ?? mode) : undefined;
+      }
+    }
+  }
+  return alternateScreen;
+}
+
+function hasFullScreenClear(history: string): boolean {
+  return history.includes("\u001b") && FULL_SCREEN_CLEAR_SEQUENCE.test(history);
+}
 // The tmux/screen/Zellij keys name the multiplexer pane that launched the server,
 // so inheriting them points multiplexer-aware tools at that unrelated pane.
 const TERMINAL_ENV_BLOCKLIST = new Set([
@@ -384,6 +407,10 @@ interface TerminalSessionState {
   runtimeUnsetEnv: ReadonlyArray<string>;
   stopOnSettle: boolean;
   startupError: string | null;
+  alternateScreen: number | undefined;
+  lastRedrawNudgeAt: number | null;
+  pendingRedrawNudge: Fiber.Fiber<void, never> | null;
+  redrawNudgeDirty: boolean;
 }
 
 interface TerminalGrid {
@@ -424,6 +451,7 @@ type DrainProcessEventAction =
   | {
       type: "exit";
       process: PtyAdapter.PtyProcess | null;
+      pendingRedrawNudge: Fiber.Fiber<void, never> | null;
       threadId: string;
       terminalId: string;
       sequence: number;
@@ -1235,11 +1263,20 @@ export class BoundedTerminalHistory {
   private cachedValue: string | null = "";
   private generation = 0;
   private appendedLength = 0;
+  private trimmed = false;
 
   constructor(maxLines: number, initial: string, maxBytes = DEFAULT_HISTORY_BYTE_LIMIT) {
     this.maxLines = maxLines;
     this.maxBytes = maxBytes;
     this.append(initial);
+  }
+
+  get wasTrimmed(): boolean {
+    return this.trimmed;
+  }
+
+  get currentByteLength(): number {
+    return this.byteLength;
   }
 
   append(text: string): void {
@@ -1248,6 +1285,7 @@ export class BoundedTerminalHistory {
     this.cachedValue = null;
     if (this.maxBytes <= 0 || this.maxLines <= 0) {
       this.clear();
+      this.trimmed = true;
       if (this.maxBytes > 0 && text.endsWith("\n")) this.appendChunk("\n");
       return;
     }
@@ -1317,6 +1355,7 @@ export class BoundedTerminalHistory {
     this.byteLength -= first.byteLength;
     this.lineBreaks -= first.lineBreaks;
     this.chunks[this.start++] = undefined;
+    this.trimmed = true;
   }
 
   private trimChunk(offset: number, byteLength: number, lineBreaks: number): void {
@@ -1331,6 +1370,7 @@ export class BoundedTerminalHistory {
     first.lineBreaks -= lineBreaks;
     this.byteLength -= byteLength;
     this.lineBreaks -= lineBreaks;
+    this.trimmed = true;
   }
 
   private trim(): void {
@@ -1392,6 +1432,7 @@ export class BoundedTerminalHistory {
   clear(): void {
     this.generation += 1;
     this.appendedLength = 0;
+    this.trimmed = false;
     this.chunks = [];
     this.start = 0;
     this.byteLength = 0;
@@ -1512,16 +1553,7 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
   if (!history.includes("\u001b")) return history;
   // An unconditional 1049 reset restores a stale saved cursor on the main
   // screen. The exit must match the inherited screen's cursor-save behavior.
-  let alternateScreen: number | undefined;
-  for (const match of history.matchAll(/\u001b(?:\[\?([0-9;]+)([hl])|(c))/gu)) {
-    if (match[3]) alternateScreen = undefined;
-    for (const parameter of (match[1] ?? "").split(";")) {
-      const mode = Number(parameter);
-      if (mode === 47 || mode === 1047 || mode === 1049) {
-        alternateScreen = match[2] === "h" ? (alternateScreen ?? mode) : undefined;
-      }
-    }
-  }
+  const alternateScreen = nextAlternateScreen(undefined, history);
   // A client may trim away the entry, leaving us on main: save its current
   // cursor before exiting. On alternate this saves only the alternate cursor.
   const leaveAlternateScreen =
@@ -2901,6 +2933,27 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return shared ? { ...input, cols: shared.cols, rows: shared.rows } : input;
   };
 
+  const cancelPendingRedrawNudge = (
+    session: TerminalSessionState,
+  ): Fiber.Fiber<void, never> | null => {
+    const fiber = session.pendingRedrawNudge;
+    session.pendingRedrawNudge = null;
+    return fiber;
+  };
+
+  const repairDirtyRedrawGrid = Effect.fnUntraced(function* (
+    session: TerminalSessionState,
+    process: PtyAdapter.PtyProcess,
+  ) {
+    if (!session.redrawNudgeDirty) return;
+    yield* resizePtyProcess(session, process, session.cols, session.rows);
+    session.redrawNudgeDirty = false;
+    const pendingRestore = cancelPendingRedrawNudge(session);
+    if (pendingRestore) {
+      yield* Fiber.interrupt(pendingRestore).pipe(Effect.ignore);
+    }
+  });
+
   // Renderers draw the PTY grid, so every size change reaches them. It rides on activity
   // because older clients reject unknown event types.
   const resizeSession = Effect.fnUntraced(function* (
@@ -2910,8 +2963,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     rows: number,
   ) {
     yield* resizePtyProcess(session, process, cols, rows);
+    session.redrawNudgeDirty = false;
     session.cols = cols;
     session.rows = rows;
+    const pendingRestore = cancelPendingRedrawNudge(session);
+    if (pendingRestore) {
+      yield* Fiber.interrupt(pendingRestore).pipe(Effect.ignore);
+    }
     session.updatedAt = yield* nowIso;
     const eventStamp = advanceEventSequence(session);
     yield* publishEvent({
@@ -2931,15 +2989,116 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (Option.isNone(session)) return;
     const process = session.value.process;
     const shared = sharedViewerGrid(toSessionKey(threadId, terminalId));
-    if (
-      !process ||
-      session.value.status !== "running" ||
-      !shared ||
-      (shared.cols === session.value.cols && shared.rows === session.value.rows)
-    ) {
+    if (!process || session.value.status !== "running" || !shared) {
+      return;
+    }
+    if (shared.cols === session.value.cols && shared.rows === session.value.rows) {
+      yield* repairDirtyRedrawGrid(session.value, process);
       return;
     }
     yield* resizeSession(session.value, process, shared.cols, shared.rows);
+  });
+
+  const snapshotTruncated = (
+    session: TerminalSessionState,
+    maxHistoryBytes: number | undefined,
+  ): boolean =>
+    session.history.wasTrimmed || session.history.currentByteLength > (maxHistoryBytes ?? Infinity);
+
+  // Full-screen TUIs skip redrawing unchanged cells when attach keeps the same grid size.
+  const maybeNudgeTerminalRedraw = Effect.fnUntraced(function* (
+    session: TerminalSessionState,
+    snap: TerminalSessionSnapshot,
+    maxHistoryBytes: number | undefined,
+  ) {
+    const process = session.process;
+    if (!process || session.status !== "running") return;
+    if (session.pendingRedrawNudge !== null) return;
+    if (session.redrawNudgeDirty) {
+      const repaired = yield* resizePtyProcess(session, process, session.cols, session.rows).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (repaired && session.process === process) {
+        session.redrawNudgeDirty = false;
+        session.lastRedrawNudgeAt = clock.currentTimeMillisUnsafe();
+      }
+      return;
+    }
+    if (session.alternateScreen === undefined && !session.hasRunningSubprocess) return;
+    if (snap.incremental === true) return;
+    if (!snapshotTruncated(session, maxHistoryBytes) || hasFullScreenClear(snap.history)) {
+      return;
+    }
+    const now = clock.currentTimeMillisUnsafe();
+    if (
+      session.lastRedrawNudgeAt !== null &&
+      now - session.lastRedrawNudgeAt < REDRAW_NUDGE_COOLDOWN_MS
+    ) {
+      return;
+    }
+    const { cols, rows } = session;
+    const nudgeCols = cols > 1 ? cols - 1 : cols + 1;
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (
+          session.process !== process ||
+          session.status !== "running" ||
+          session.cols !== cols ||
+          session.rows !== rows
+        ) {
+          return;
+        }
+        const nudged = yield* resizePtyProcess(session, process, nudgeCols, rows).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!nudged) return;
+        session.redrawNudgeDirty = true;
+        session.lastRedrawNudgeAt = now;
+        let fiber: Fiber.Fiber<void, never> | null = null;
+        fiber = yield* Effect.gen(function* () {
+          yield* Effect.sleep(REDRAW_NUDGE_RESTORE_DELAY);
+          if (
+            session.process !== process ||
+            session.status !== "running" ||
+            session.cols !== cols ||
+            session.rows !== rows
+          ) {
+            return;
+          }
+          const restored = yield* resizePtyProcess(session, process, cols, rows).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (restored && session.process === process) {
+            session.redrawNudgeDirty = false;
+          }
+        }).pipe(
+          Effect.interruptible,
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (session.pendingRedrawNudge === fiber) {
+                session.pendingRedrawNudge = null;
+              }
+            }),
+          ),
+          Effect.forkIn(workerScope),
+        );
+        if (fiber.pollUnsafe() === undefined) {
+          if (
+            session.process === process &&
+            session.status === "running" &&
+            session.cols === cols &&
+            session.rows === rows
+          ) {
+            session.pendingRedrawNudge = fiber;
+          } else {
+            yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
+          }
+        }
+      }),
+    );
   });
 
   const clearKillFiber = Effect.fn("terminal.clearKillFiber")(function* (
@@ -3470,6 +3629,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
+            session.alternateScreen = nextAlternateScreen(
+              session.alternateScreen,
+              sanitized.visibleText,
+            );
           }
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
@@ -3493,11 +3656,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         }
 
         const process = session.process;
+        const pendingRedrawNudge = cancelPendingRedrawNudge(session);
         cleanupProcessHandles(session);
         session.process = null;
         releasePaste(process);
         finishOutput(session.history);
         session.pid = null;
+        session.alternateScreen = undefined;
+        session.lastRedrawNudgeAt = null;
+        session.redrawNudgeDirty = false;
         session.hasRunningSubprocess = false;
         session.childCommandLabel = null;
         session.status = "exited";
@@ -3517,6 +3684,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         return {
           type: "exit",
           process,
+          pendingRedrawNudge,
           threadId: session.threadId,
           terminalId: session.terminalId,
           sequence: eventStamp.sequence,
@@ -3544,6 +3712,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         continue;
       }
 
+      if (action.pendingRedrawNudge) {
+        yield* Fiber.interrupt(action.pendingRedrawNudge).pipe(Effect.ignore);
+      }
       yield* clearKillFiber(action.process);
       yield* unregisterTerminal({
         threadId: action.threadId,
@@ -3567,12 +3738,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!process) return;
 
     const updatedAt = yield* nowIso;
-    yield* modifyManagerState((state) => {
+    const pendingRedrawNudge = yield* modifyManagerState((state) => {
+      const pending = cancelPendingRedrawNudge(session);
       cleanupProcessHandles(session);
       session.process = null;
       releasePaste(process);
       finishOutput(session.history);
       session.pid = null;
+      session.alternateScreen = undefined;
+      session.lastRedrawNudgeAt = null;
+      session.redrawNudgeDirty = false;
       session.hasRunningSubprocess = false;
       session.childCommandLabel = null;
       session.status = "exited";
@@ -3582,9 +3757,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
       session.updatedAt = updatedAt;
-      return [undefined, state] as const;
+      return [pending, state] as const;
     });
 
+    if (pendingRedrawNudge) {
+      yield* Fiber.interrupt(pendingRedrawNudge).pipe(Effect.ignore);
+    }
     yield* clearKillFiber(process);
     yield* unregisterTerminal({
       threadId: session.threadId,
@@ -3718,7 +3896,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     });
 
     const startingAt = yield* nowIso;
-    yield* modifyManagerState((state) => {
+    const pendingRedrawNudge = yield* modifyManagerState((state) => {
+      const pending = cancelPendingRedrawNudge(session);
       session.status = "starting";
       session.startupError = null;
       session.shell = null;
@@ -3728,14 +3907,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.rows = input.rows;
       session.exitCode = null;
       session.exitSignal = null;
+      session.alternateScreen = undefined;
+      session.lastRedrawNudgeAt = null;
+      session.redrawNudgeDirty = false;
       session.hasRunningSubprocess = false;
       session.childCommandLabel = null;
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
       session.updatedAt = startingAt;
-      return [undefined, state] as const;
+      return [pending, state] as const;
     });
+    if (pendingRedrawNudge) {
+      yield* Fiber.interrupt(pendingRedrawNudge).pipe(Effect.ignore);
+    }
 
     let ptyProcess: PtyAdapter.PtyProcess | null = null;
     let startedShell: string | null = null;
@@ -4239,6 +4424,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
         stopOnSettle: input.stopOnSettle ?? false,
         startupError: null,
+        alternateScreen: undefined,
+        lastRedrawNudgeAt: null,
+        pendingRedrawNudge: null,
+        redrawNudgeDirty: false,
       };
 
       const createdSession = session;
@@ -4325,6 +4514,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     if (liveSession.cols !== targetCols || liveSession.rows !== targetRows) {
       yield* resizeSession(liveSession, liveSession.process, targetCols, targetRows);
+    } else if (liveSession.redrawNudgeDirty && liveSession.pendingRedrawNudge === null) {
+      yield* repairDirtyRedrawGrid(liveSession, liveSession.process).pipe(Effect.ignore);
     }
 
     return liveSession;
@@ -4405,11 +4596,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
-    if (
-      session.process &&
+    const resized =
+      session.process !== null &&
       session.status === "running" &&
-      (session.cols !== targetCols || session.rows !== targetRows)
-    ) {
+      (session.cols !== targetCols || session.rows !== targetRows);
+    if (resized && session.process) {
       yield* resizeSession(session, session.process, targetCols, targetRows);
     }
 
@@ -4417,7 +4608,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!input.resume && input.stopOnSettle !== undefined) {
       session.stopOnSettle = input.stopOnSettle;
     }
-    return snapshotForAttach(session, input);
+    const snap = snapshotForAttach(session, input);
+    if (!resized) {
+      yield* maybeNudgeTerminalRedraw(session, snap, input.maxHistoryBytes);
+    }
+    return snap;
   });
 
   const listMetadata = readManagerState.pipe(
@@ -4666,10 +4861,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     streamSession(
       input,
       getSession(input.threadId, input.terminalId).pipe(
-        Effect.map((session) =>
-          Option.isSome(session)
-            ? snapshot(session.value, input.supportsSnapshotSequenceState, input.maxHistoryBytes)
-            : null,
+        Effect.flatMap((session) =>
+          Effect.gen(function* () {
+            if (Option.isNone(session)) return null;
+            const snap = snapshot(
+              session.value,
+              input.supportsSnapshotSequenceState,
+              input.maxHistoryBytes,
+            );
+            yield* maybeNudgeTerminalRedraw(session.value, snap, input.maxHistoryBytes);
+            return snap;
+          }),
         ),
       ),
       listener,
@@ -5097,11 +5299,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return;
     }
     const process = session.value.process;
-    if (
-      !process ||
-      session.value.status !== "running" ||
-      (session.value.cols === input.cols && session.value.rows === input.rows)
-    ) {
+    if (!process || session.value.status !== "running") {
+      return;
+    }
+    if (session.value.cols === input.cols && session.value.rows === input.rows) {
+      yield* repairDirtyRedrawGrid(session.value, process);
       return;
     }
     yield* resizeSession(session.value, process, input.cols, input.rows);
@@ -5125,10 +5327,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             break;
           }
           if (event?.type === "output") {
-            session.pendingHistoryControlSequence = sanitizeTerminalHistoryChunk(
+            const sanitized = sanitizeTerminalHistoryChunk(
               session.pendingHistoryControlSequence,
               event.data,
-            ).pendingControlSequence;
+            );
+            session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
+            if (sanitized.visibleText.length > 0) {
+              session.alternateScreen = nextAlternateScreen(
+                session.alternateScreen,
+                sanitized.visibleText,
+              );
+            }
           }
         }
         // Controls embedded in an unfinished CSI have already run before the clear.
