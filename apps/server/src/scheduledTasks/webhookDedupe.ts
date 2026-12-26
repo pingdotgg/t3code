@@ -4,7 +4,11 @@ import { ScheduledTask, ScheduledTaskError } from "@t3tools/contracts/scheduledT
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { renderWebhookPrompt, type WebhookRequest } from "./webhookTemplate.ts";
+import {
+  renderWebhookPrompt,
+  type RenderedWebhookPrompt,
+  type WebhookRequest,
+} from "./webhookTemplate.ts";
 
 function key(template: string | undefined, request: WebhookRequest): string {
   if (template === undefined) return "";
@@ -91,36 +95,48 @@ export const acceptWebhookDedupe = Effect.fn("ScheduledTaskService.acceptWebhook
   return "pending" as const;
 });
 
-export const acceptImmediateWebhookDedupe = Effect.fn(
-  "ScheduledTaskService.acceptImmediateWebhookDedupe",
-)(function* (
-  task: ScheduledTask,
-  request: WebhookRequest,
-  deliveryId: string,
-  now: number,
-  reserve: Effect.Effect<void, "first_rejected" | "rejected" | "queue_full" | ScheduledTaskError>,
-) {
-  const replayKey = key(
-    task.schedule.type === "webhook" ? task.schedule.dedupe?.replayKey : undefined,
-    request,
-  );
-  if (yield* hasReplayKey(task.id, replayKey, now)) return "duplicate" as const;
-  yield* reserve;
-  yield* claimReplayKey(task.id, replayKey, deliveryId, now);
-  return "run" as const;
-});
+export const enqueueImmediateWebhook = Effect.fn("ScheduledTaskService.enqueueImmediateWebhook")(
+  function* (
+    task: ScheduledTask,
+    request: WebhookRequest,
+    deliveryId: string,
+    now: number,
+    rendered: RenderedWebhookPrompt,
+    reserve: Effect.Effect<void, "first_rejected" | "rejected" | "queue_full" | ScheduledTaskError>,
+  ) {
+    const replayKey = key(
+      task.schedule.type === "webhook" ? task.schedule.dedupe?.replayKey : undefined,
+      request,
+    );
+    yield* reserve;
+    yield* claimReplayKey(task.id, replayKey, deliveryId, now);
+    // Immediate deliveries have no open window. Keep the exact prompt we accepted, including
+    // its random frame, without retaining unused headers or relying on the truncated log.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO scheduled_task_webhook_pending
+    (delivery_id, task_id, coalesce_key, due_at, state, task_json, request_json, delivery_ids_json)
+    VALUES (${deliveryId}, ${task.id}, '', ${now}, 'dispatching', ${yield* encodePendingTask(task)},
+      ${yield* encodePendingRequest(rendered)}, json_array(${deliveryId}))`;
+  },
+);
 
 const PendingTaskJson = Schema.fromJsonString(ScheduledTask);
-export const encodePendingTask = Schema.encodeEffect(PendingTaskJson);
+const encodeTask = Schema.encodeEffect(PendingTaskJson);
+// The endpoint contains the URL token. A queued delivery has already authenticated.
+export const encodePendingTask = ({ webhook: _webhook, ...task }: ScheduledTask) =>
+  encodeTask(task);
 export const decodePendingTask = Schema.decodeUnknownEffect(PendingTaskJson);
 const PendingRequestJson = Schema.fromJsonString(
-  Schema.Struct({
-    method: Schema.String,
-    path: Schema.String,
-    query: Schema.String,
-    headers: Schema.Record(Schema.String, Schema.String),
-    bodyText: Schema.String,
-  }),
+  Schema.Union([
+    Schema.Struct({
+      method: Schema.String,
+      path: Schema.String,
+      query: Schema.String,
+      headers: Schema.Record(Schema.String, Schema.String),
+      bodyText: Schema.String,
+    }),
+    Schema.Struct({ prompt: Schema.String, missing: Schema.Array(Schema.String) }),
+  ]),
 );
 const encodePendingRequest = Schema.encodeEffect(PendingRequestJson);
 export const decodePendingRequest = Schema.decodeUnknownEffect(PendingRequestJson);

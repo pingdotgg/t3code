@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
@@ -447,6 +448,59 @@ it.effect("a delivery queued behind a run does not start once the task is paused
   }),
 );
 
+it.effect("an immediate delivery queued behind a run survives a restart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const gate = yield* Deferred.make<void>();
+    const { task, queued, first } = yield* withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({ threadMode: "new_thread" }),
+          );
+          yield* service.triggerWebhook(requestFor(task));
+          const first = yield* Queue.take(launches);
+          const accepted = yield* service.triggerWebhook(
+            requestFor(task, { relayDeliveryId: "next" }),
+          );
+          assert(accepted._tag === "accepted");
+          assert.equal(accepted.outcome, "accepted");
+          const { delivery: queued } = yield* service.getWebhookDelivery({
+            id: task.id,
+            deliveryId: accepted.deliveryId,
+          });
+          assert.isFalse(queued.pendingWindow);
+          return { task, queued, first };
+        }),
+      { sql, gate, workers: new Map() },
+    );
+
+    // Both commands must be recoverable after the first service's scope has closed.
+    assert.lengthOf(yield* sql`SELECT 1 FROM scheduled_task_webhook_pending`, 2);
+    const workers = new Map<string, Effect.Effect<void>>();
+    yield* withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          const replay = yield* service.triggerWebhook(
+            requestFor(task, { relayDeliveryId: "next" }),
+          );
+          assert.deepInclude(replay, { _tag: "accepted", outcome: "duplicate" });
+          yield* waitForSpan(
+            workers.get("webhook-coalescing")!,
+            "ScheduledTaskService.dispatchPendingWebhook",
+          );
+          assert.equal(yield* Queue.size(launches), 2);
+          assert.equal((yield* Queue.take(launches)).commandId, first.commandId);
+          const next = yield* Queue.take(launches);
+          assert.equal(next.commandId, `scheduled-task:${task.id}:webhook:${queued.id}`);
+          assert.equal(next.initialMessage?.text, queued.renderedPrompt);
+          assert.equal((yield* service.list()).tasks[0]?.runCount, 2);
+        }),
+      { sql, workers },
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a held request already delivered directly runs only once", () =>
   withService(({ service, launches }) =>
     Effect.gen(function* () {
@@ -722,7 +776,7 @@ it.effect("start failures release both replay keys and relay claims for redelive
         const request = requestFor(task, { relayDeliveryId: "failed-start" });
         yield* waitForSpan(
           service.triggerWebhook(request),
-          "ScheduledTaskService.runWebhookDelivery",
+          "ScheduledTaskService.dispatchPendingWebhook",
         );
         yield* Queue.take(launches);
         assert.equal((yield* sql`SELECT * FROM scheduled_task_webhook_replay_keys`).length, 0);
@@ -730,7 +784,7 @@ it.effect("start failures release both replay keys and relay claims for redelive
         assert.equal((yield* service.list()).tasks[0]!.lastRunError, "injected start failure");
         const retry = yield* waitForSpan(
           service.triggerWebhook(request),
-          "ScheduledTaskService.runWebhookDelivery",
+          "ScheduledTaskService.dispatchPendingWebhook",
         );
         assert.equal(retry._tag === "accepted" && retry.outcome, "accepted");
         yield* Queue.take(launches);
