@@ -420,6 +420,12 @@ function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number)
   );
 }
 
+const isWaitingChild = (thread: AgentAwarenessThread) => subagentUserWait(thread) !== null;
+
+/**
+ * Waiting subagents come first. After a restart nothing else tells what their parent waits on,
+ * so publishing the parent first sends a transient running state that repeats the alert.
+ */
 export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: number;
@@ -430,7 +436,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   return input.threads
     .filter((thread) => {
       // Publishing a waiting subagent republishes its top-level thread.
-      if (subagentUserWait(thread) !== null) return true;
+      if (isWaitingChild(thread)) return true;
       const project = projectById.get(thread.projectId);
       if (!project) {
         return false;
@@ -447,6 +453,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
           : terminalWorkSinceStart(thread, input.startedAt))
       );
     })
+    .toSorted((left, right) => Number(isWaitingChild(right)) - Number(isWaitingChild(left)))
     .map((thread) => thread.id);
 }
 
