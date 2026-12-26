@@ -20,7 +20,8 @@ import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice } from "./agentScope.ts";
+import { isMacApp, make, ownedAgentSlice } from "./agentScope.ts";
+import { parseMacProcessLaunch } from "./macProcessEnvironment.ts";
 
 const GiB = 1024 ** 3;
 
@@ -590,4 +591,37 @@ describe("AgentScope service", () => {
       }),
     ),
   );
+});
+
+describe("macOS launch marker", () => {
+  it.each([
+    ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", true],
+    ["/Applications/Visual Studio Code.app/Contents/MacOS/Electron", true],
+    [
+      "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+      false,
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
+      false,
+    ],
+    ["/Applications/Xcode.app/Contents/Developer/usr/bin/python3", false],
+    ["/opt/homebrew/bin/node", false],
+  ])("tells an app from a job: %s", (executable, app) => {
+    expect(isMacApp(executable)).toBe(app);
+  });
+
+  it("reads the marker from the environment, never from an argument", () => {
+    const launch = (args: ReadonlyArray<string>, env: ReadonlyArray<string>) => {
+      const body = Buffer.from(["/usr/bin/job", "", "", ...args, ...env, ""].join("\0"));
+      const output = Buffer.concat([Buffer.alloc(4), body]);
+      output.writeInt32LE(args.length, 0);
+      return parseMacProcessLaunch(output, output.byteLength, "UNIT");
+    };
+    expect(launch(["job", "UNIT=argument"], ["HOME=/", "UNIT=marked"])).toEqual({
+      executable: "/usr/bin/job",
+      value: "marked",
+    });
+    expect(launch(["job", "UNIT=argument"], ["HOME=/"]).value).toBeUndefined();
+  });
 });

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -21,6 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as MacProcessEnvironment from "./macProcessEnvironment.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
@@ -151,26 +153,184 @@ function makeWindows(): AgentScopeShape {
   };
 }
 
+// macOS has no scope or job to hold a process tree. A launch is marked with this variable
+// instead: its descendants inherit it, and keep it once launchd adopts them.
+const MAC_UNIT_VARIABLE = "T3CODE_AGENT_SCOPE_UNIT";
+// One pass serves every agent that ended meanwhile, after their jobs had time to end themselves.
+const MAC_REAP_DELAY = "2 seconds";
+const MAC_TERMINATE_GRACE = "2 seconds";
+const MAC_READ_CHUNK = 64;
+
+/**
+ * Whether a process launchd runs is an app the user opened, as opposed to a job. A runtime in a
+ * framework's helper bundle is a job: `Python3.framework/…/Python.app/Contents/MacOS/Python`,
+ * also under `Xcode.app`. An app's own helpers have the app as their root and are not asked.
+ */
+export function isMacApp(executable: string): boolean {
+  return /\.app\/Contents\/MacOS\/[^/]+$/i.test(executable) && !/\.framework\//i.test(executable);
+}
+
+/** Parses the C-locale, UTC output of `ps -o pid=,ppid=,lstart=`. */
+function parseMacProcessTable(table: string) {
+  const rows = new Map<number, { readonly ppid: number; readonly startedAt: number }>();
+  for (const line of table.split("\n")) {
+    const [pid, ppid, ...started] = line.trim().split(/\s+/);
+    const startedAt = Date.parse(`${started.join(" ")} GMT`);
+    if (!Number.isNaN(startedAt)) rows.set(Number(pid), { ppid: Number(ppid), startedAt });
+  }
+  return rows;
+}
+
+const makeMac = Effect.gen(function* () {
+  const clock = yield* Clock.Clock;
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const nativeBinding = yield* MacProcessEnvironment.NativeBinding;
+  const layerScope = yield* Effect.scope;
+  const roots = new Map<number, AgentProcess>();
+  /** When each running unit was launched, then when each ended unit was, until the next pass. */
+  const launched = new Map<string, number>();
+  const ended = new Map<string, number>();
+  let passScheduled = false;
+
+  // Each read is a synchronous sysctl, so a long list is read in parts between other work.
+  const readLaunches = (pids: ReadonlyArray<number>) =>
+    Effect.forEach(Arr.chunksOf(pids, MAC_READ_CHUNK), (chunk) =>
+      MacProcessEnvironment.readMacProcessLaunches(chunk, MAC_UNIT_VARIABLE).pipe(
+        Effect.provideService(MacProcessEnvironment.NativeBinding, nativeBinding),
+        Effect.tap(() => Effect.yieldNow),
+      ),
+    ).pipe(Effect.map((parts) => new Map(parts.flatMap((part) => [...part]))));
+
+  const signal = (pids: ReadonlyArray<number>, name: NodeJS.Signals) => {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, name);
+      } catch {}
+    }
+  };
+
+  const listProcesses = runner
+    .run({
+      command: "/bin/ps",
+      args: ["-x", "-o", "pid=,ppid=,lstart="],
+      env: { LC_ALL: "C", TZ: "UTC0" },
+      timeout: "5 seconds",
+    })
+    .pipe(
+      Effect.map((listed) => (listed.code === 0 ? parseMacProcessTable(listed.stdout) : undefined)),
+      Effect.orElseSucceed(() => undefined),
+    );
+
+  const reap = Effect.fn("agentScope.reapMacJobs")(function* (units: ReadonlyMap<string, number>) {
+    if (units.size === 0) return;
+    const table = yield* listProcesses;
+    if (table === undefined) return;
+    // Only what started since the oldest of the units can be theirs, which bounds the reads
+    // below. `lstart` has whole seconds.
+    const since = Math.min(...units.values()) - 1000;
+    const started = [...table].flatMap(([pid, row]) =>
+      row.startedAt >= since && pid !== process.pid ? [pid] : [],
+    );
+    const launches = yield* readLaunches(started);
+    const marked = started.filter((pid) => units.has(launches.get(pid)?.value ?? ""));
+    if (marked.length === 0) return;
+
+    const rootOf = (pid: number) => {
+      const seen = new Set([pid]);
+      let root = pid;
+      for (;;) {
+        const parent = table.get(root)?.ppid;
+        if (parent === undefined || parent === 1 || !table.has(parent) || seen.has(parent)) break;
+        seen.add(parent);
+        root = parent;
+      }
+      return root;
+    };
+    const launchdRoots = new Map(
+      marked.flatMap((pid) => {
+        const root = rootOf(pid);
+        return table.get(root)?.ppid === 1 ? [[pid, root] as const] : [];
+      }),
+    );
+    const unread = [...new Set(launchdRoots.values())].filter((root) => !launches.has(root));
+    for (const [root, launch] of yield* readLaunches(unread)) launches.set(root, launch);
+    // An app the agent opened stays, with its helpers; so does a root that cannot be read.
+    const jobs = marked.filter((pid) => {
+      const root = launchdRoots.get(pid);
+      if (root === undefined) return true;
+      const executable = launches.get(root)?.executable;
+      return executable !== undefined && !isMacApp(executable);
+    });
+    if (jobs.length === 0) return;
+    // SIP hides the environment of Apple's own tools, such as a `/bin/sleep` a job waits on.
+    const children = Map.groupBy(table, ([, row]) => row.ppid);
+    for (const parent of jobs) {
+      for (const [pid] of children.get(parent) ?? []) if (!jobs.includes(pid)) jobs.push(pid);
+    }
+
+    yield* Effect.logInfo("Stopping processes an agent left running", {
+      units: [...units.keys()],
+      pids: jobs,
+    });
+    signal(jobs, "SIGTERM");
+    yield* Effect.sleep(MAC_TERMINATE_GRACE);
+    // A pid may be another process by now: only one that started before the pass is the same.
+    const remaining = yield* listProcesses;
+    signal(
+      jobs.filter((pid) => remaining?.get(pid)?.startedAt === table.get(pid)?.startedAt),
+      "SIGKILL",
+    );
+  });
+
+  const takeEnded = () => {
+    passScheduled = false;
+    const units = new Map(ended);
+    ended.clear();
+    return units;
+  };
+  // Agents the server closes while it shuts down have no later pass.
+  yield* Effect.addFinalizer(() => reap(takeEnded()));
+
+  return {
+    ...AgentScope.defaultValue(),
+    processes: {
+      roots,
+      register(pid, agent, threadId) {
+        const entry = { agent, threadId, registeredAt: clock.currentTimeMillisUnsafe() };
+        roots.set(pid, entry);
+        return () => {
+          if (roots.get(pid) === entry) roots.delete(pid);
+        };
+      },
+    },
+    wrap: ({ command, args, name }) =>
+      Effect.sync(() => {
+        // Only the ACP runtime launches with `env`; nothing else would carry the marker.
+        if (name !== "acp") return { command, args };
+        const unit = `t3code-${name}-${NodeCrypto.randomUUID()}.launch`;
+        launched.set(unit, clock.currentTimeMillisUnsafe());
+        return { command, args, unit, env: { [MAC_UNIT_VARIABLE]: unit } };
+      }),
+    // Returns at once: closing a session never waits for the process table.
+    stop: Effect.fn("AgentScope.stop")(function* (unit) {
+      const launchedAt = launched.get(unit);
+      if (launchedAt === undefined) return;
+      launched.delete(unit);
+      ended.set(unit, launchedAt);
+      if (passScheduled) return;
+      passScheduled = true;
+      yield* Effect.sleep(MAC_REAP_DELAY).pipe(
+        Effect.andThen(Effect.uninterruptible(Effect.suspend(() => reap(takeEnded())))),
+        Effect.forkIn(layerScope),
+      );
+    }),
+  } satisfies AgentScopeShape;
+});
+
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") return makeWindows();
-  if (platform === "darwin") {
-    const clock = yield* Clock.Clock;
-    const roots = new Map<number, AgentProcess>();
-    return {
-      ...AgentScope.defaultValue(),
-      processes: {
-        roots,
-        register(pid, agent, threadId) {
-          const entry = { agent, threadId, registeredAt: clock.currentTimeMillisUnsafe() };
-          roots.set(pid, entry);
-          return () => {
-            if (roots.get(pid) === entry) roots.delete(pid);
-          };
-        },
-      },
-    } satisfies AgentScopeShape;
-  }
+  if (platform === "darwin") return yield* makeMac;
   if (platform !== "linux") return AgentScope.defaultValue();
 
   const runner = yield* ProcessRunner.ProcessRunner;
