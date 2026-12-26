@@ -840,4 +840,90 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
     }),
   );
+
+  it.effect(
+    "grants shared jj metadata dirs for linked workspaces while respecting repo boundaries",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* makeTempDir;
+        const main = path.join(tmp, "main");
+        const mainJjRepo = path.join(main, ".jj", "repo");
+        const other = path.join(tmp, "other");
+        const wt = path.join(tmp, "wt");
+        const bogus = path.join(tmp, "bogus");
+        const tampered = path.join(tmp, "tampered");
+
+        for (const dir of [
+          path.join(mainJjRepo, "store"),
+          path.join(mainJjRepo, "op_store"),
+          path.join(other, ".jj", "repo", "store"),
+          path.join(other, ".jj", "repo", "op_store"),
+          path.join(wt, ".jj"),
+          path.join(bogus, ".jj"),
+          path.join(tampered, ".jj"),
+          path.join(tmp, "not-a-repo"),
+        ]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+        }
+        yield* fileSystem.writeFileString(path.join(wt, ".jj", "repo"), "../../main/.jj/repo");
+        yield* fileSystem.writeFileString(path.join(bogus, ".jj", "repo"), "../../not-a-repo");
+        yield* fileSystem.writeFileString(
+          path.join(tampered, ".jj", "repo"),
+          "../../other/.jj/repo",
+        );
+
+        yield* Effect.gen(function* () {
+          const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+          assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: null }), {
+            folders: [],
+            extraRoots: [],
+          });
+          assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: wt }), {
+            folders: [],
+            extraRoots: [mainJjRepo],
+          });
+          assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: bogus }), {
+            folders: [],
+            extraRoots: [],
+          });
+          assert.deepEqual(
+            yield* workspaceFolders.forThread({ projectId, worktreePath: tampered }),
+            {
+              folders: [],
+              extraRoots: [],
+            },
+          );
+        }).pipe(Effect.provide(layerFor({ workspaceRoot: main, trackedFolders: [] })));
+
+        // An inner independent Git repo must not cross its `.git` boundary to inherit an outer `.jj/repo`.
+        const outer = path.join(tmp, "outer");
+        const inner = path.join(outer, "inner");
+        const innerWt = path.join(tmp, "inner-wt");
+        for (const dir of [
+          path.join(outer, ".jj", "repo", "store"),
+          path.join(outer, ".jj", "repo", "op_store"),
+          path.join(inner, ".git", "objects"),
+          path.join(innerWt, ".jj"),
+        ]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+        }
+        yield* fileSystem.writeFileString(
+          path.join(inner, ".git", "HEAD"),
+          "ref: refs/heads/main\n",
+        );
+        yield* fileSystem.writeFileString(
+          path.join(innerWt, ".jj", "repo"),
+          `../../outer/.jj/repo`,
+        );
+        yield* Effect.gen(function* () {
+          const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+          assert.deepEqual(
+            yield* workspaceFolders.forThread({ projectId, worktreePath: innerWt }),
+            { folders: [], extraRoots: [] },
+          );
+        }).pipe(Effect.provide(layerFor({ workspaceRoot: inner, trackedFolders: [] })));
+      }),
+  );
 });

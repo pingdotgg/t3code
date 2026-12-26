@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts/workspaceFolders";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Cache from "effect/Cache";
@@ -624,7 +624,78 @@ const make = Effect.gen(function* () {
   const taskFolders = yield* TaskFolderStore.TaskFolderStore;
   const git = yield* GitVcsDriver.GitVcsDriver;
 
-  const { exists, realPath, classify } = yield* folderProbes();
+  const { exists, realPath, classify, stat } = yield* folderProbes();
+  const hostPlatform = yield* HostProcess.Platform;
+  const lstat = (target: string) =>
+    probe(fileSystem.lstat(target)).pipe(Effect.orElseSucceed(() => undefined));
+  // Match TaskFolders path normalization: macOS accepts NFD/NFC interchangeably and Windows ignores case.
+  const comparablePath = (target: string) => {
+    const normalized = hostPlatform === "darwin" ? target.normalize("NFC") : target;
+    return hostPlatform === "win32" ? normalized.toLowerCase() : normalized;
+  };
+  const isWithinNormalizedRoot = (candidate: string, root: string) =>
+    isWithinRoot(path, comparablePath(candidate), comparablePath(root));
+
+  const jjRepoDir = Effect.fnUntraced(function* (dir: string) {
+    const jjRepoPath = path.join(dir, ".jj", "repo");
+    const info = yield* lstat(jjRepoPath);
+    let target: string | undefined;
+    if (info?.type === "Directory") {
+      target = jjRepoPath;
+    } else if (info?.type === "File" && info.size <= 1024n * 1024n) {
+      const raw = (yield* probe(fileSystem.readFileString(jjRepoPath)).pipe(
+        Effect.orElseSucceed(() => undefined),
+      ))?.replace(/[\r\n]+$/u, "");
+      if (raw && !isNetworkPath(raw)) {
+        target = path.resolve(path.join(dir, ".jj"), raw);
+      }
+    }
+    if (target === undefined) return undefined;
+    if ((yield* lstat(target))?.type !== "Directory") return undefined;
+    const [store, opStore] = yield* Effect.all([
+      stat(path.join(target, "store")),
+      stat(path.join(target, "op_store")),
+    ]);
+    return store?.type === "Directory" && opStore?.type === "Directory" ? target : undefined;
+  });
+
+  const authorizedJjRoot = Effect.fnUntraced(function* (anchor: string) {
+    let current = anchor;
+    for (;;) {
+      const jjDir = yield* jjRepoDir(current);
+      if (jjDir !== undefined) return yield* realPath(jjDir);
+      // Stop at an enclosing independent Git repo boundary so an inner repo cannot inherit an outer `.jj/repo`.
+      if ((yield* stat(path.join(current, ".git"))) !== undefined) return undefined;
+      const parent = path.dirname(current);
+      if (parent === current) return undefined;
+      current = parent;
+    }
+  });
+
+  // Secondary jj workspaces store shared metadata outside the thread's writable roots. Bind
+  // discovered targets to the trusted anchor outside writableRoots and grant only the canonical path.
+  const linkedJjRoots = Effect.fnUntraced(function* (
+    checkout: string,
+    anchor: string,
+    writableRoots: ReadonlyArray<string>,
+  ) {
+    const anchorReal = yield* realPath(anchor);
+    if (writableRoots.some((root) => isWithinNormalizedRoot(anchorReal, root))) return [];
+    const allowed = yield* authorizedJjRoot(anchorReal);
+    if (allowed === undefined) return [];
+    if (
+      writableRoots.some(
+        (root) => isWithinNormalizedRoot(allowed, root) || isWithinNormalizedRoot(root, allowed),
+      )
+    ) {
+      return [];
+    }
+    const checkoutReal = yield* realPath(checkout);
+    const jjDir = yield* jjRepoDir(checkoutReal);
+    if (jjDir === undefined) return [];
+    const real = yield* realPath(jjDir);
+    return comparablePath(real) === comparablePath(allowed) ? [allowed] : [];
+  });
 
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
     const row = yield* projects.get(projectId).pipe(
@@ -766,16 +837,51 @@ const make = Effect.gen(function* () {
     "WorkspaceFolders.forThread",
   )(function* (input) {
     if (input.worktreePath !== null) {
+      const cwd = input.worktreePath;
       const taskFolder = yield* taskFolders
-        .findContaining(input.worktreePath)
+        .findContaining(cwd)
         .pipe(
           Effect.mapError(
             (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
           ),
         );
-      return taskFolder === null
+      let base: ThreadWorkspace;
+      let jjPairs: ReadonlyArray<readonly [checkout: string, anchor: string]> = [];
+      if (taskFolder === null) {
+        base = EMPTY_WORKSPACE;
+        const project = yield* readProject(input.projectId).pipe(Effect.option);
+        if (Option.isSome(project)) {
+          jjPairs = [[cwd, project.value.workspaceRoot]];
+        }
+      } else {
+        base = yield* forTaskFolder(cwd, taskFolder);
+        // Only recorded task-folder repositories may grant external jj metadata, never agent-created checkouts.
+        jjPairs = [
+          ...(taskFolder.projectIsWorktree
+            ? ([[taskFolder.projectPath, taskFolder.projectRoot]] as const)
+            : []),
+          ...taskFolder.repositories.map(
+            (repository) => [repository.worktreePath, repository.repositoryPath] as const,
+          ),
+        ];
+      }
+      const writableRoots = [
+        ...new Set([
+          yield* realPath(cwd),
+          ...(yield* Effect.forEach(base.extraRoots, realPath, {
+            concurrency: DETECTION_CONCURRENCY,
+          })),
+        ]),
+      ];
+      const jjRoots = yield* Effect.forEach(
+        jjPairs,
+        ([checkout, anchor]) => linkedJjRoots(checkout, anchor, writableRoots),
+        { concurrency: DETECTION_CONCURRENCY },
+      );
+      const extraRoots = [...new Set([...base.extraRoots, ...jjRoots.flat()])];
+      return base.folders.length === 0 && extraRoots.length === 0
         ? EMPTY_WORKSPACE
-        : yield* forTaskFolder(input.worktreePath, taskFolder);
+        : { folders: base.folders, extraRoots };
     }
     const project = yield* readProject(input.projectId);
     const tracked = yield* foldersOf(project);
