@@ -10,7 +10,7 @@ import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import {
   liveThoughtLine,
   resolveViewedImageAsset,
-  workEntriesViewedImagePaths,
+  workEntriesViewedImages,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
@@ -146,12 +146,13 @@ function useWorkGroupViewedImages(
   const gt = useGT();
   const fallbackName = gt({ context: "fallback name of an image without alt text" })`image`;
   const viewed = threadRef
-    ? workEntriesViewedImagePaths(groupedEntries).flatMap((path) => {
-        const asset = resolveViewedImageAsset(path, {
+    ? workEntriesViewedImages(groupedEntries).flatMap((image) => {
+        if (image.pending) return [];
+        const asset = resolveViewedImageAsset(image, {
           threadId: threadRef.threadId,
           workspaceRoot,
         });
-        return asset ? [{ path, asset }] : [];
+        return asset ? [{ key: image.key, asset }] : [];
       })
     : [];
   const environmentId = threadRef?.environmentId ?? activeThreadEnvironmentId;
@@ -159,13 +160,13 @@ function useWorkGroupViewedImages(
     environmentId,
     viewed.map(({ asset }) => asset.resource),
   );
-  return viewed.map(({ path, asset }, index) => {
+  return viewed.map(({ key, asset }, index) => {
     const url = urls[index];
-    if (!url) return { path, item: null };
+    if (!url) return { key, item: null };
     const src = url + asset.srcFragment;
     const name = asset.alt.trim() || fallbackName;
     return {
-      path,
+      key,
       item: {
         src,
         name,

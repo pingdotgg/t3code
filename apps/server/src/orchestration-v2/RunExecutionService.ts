@@ -59,7 +59,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
+import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+import * as ViewedImageSnapshots from "../assets/ViewedImageSnapshots.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -836,6 +837,7 @@ export const layer: Layer.Layer<
   | Path.Path
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
+  | ViewedImageSnapshots.ViewedImageSnapshots
 > = Layer.effect(
   RunExecutionServiceV2,
   Effect.gen(function* () {
@@ -860,6 +862,7 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
+    const viewedImages = yield* ViewedImageSnapshots.ViewedImageSnapshots;
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
     const readWithinDeadline = <A, E>(
       read: Effect.Effect<
@@ -1990,14 +1993,21 @@ export const layer: Layer.Layer<
             event.turnItem.type === "dynamic_tool" &&
             event.turnItem.status === "completed" &&
             event.turnItem.viewedImagePath !== undefined &&
-            event.turnItem.viewedImageDimensions === undefined
+            event.turnItem.viewedImageSnapshotId === undefined
           ) {
-            const viewedImageDimensions = yield* readWithinDeadline(
-              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
-            );
-            return viewedImageDimensions
-              ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
-              : event;
+            const kept = yield* viewedImages.keep({
+              threadId: event.turnItem.threadId,
+              viewedPath: event.turnItem.viewedImagePath,
+              workspaceRoot: input.checkpointScope.cwd,
+            });
+            return {
+              ...event,
+              turnItem: {
+                ...event.turnItem,
+                ...(kept?.dimensions ? { viewedImageDimensions: kept.dimensions } : {}),
+                ...(kept?.snapshotId ? { viewedImageSnapshotId: kept.snapshotId } : {}),
+              },
+            };
           }
           return event;
         });

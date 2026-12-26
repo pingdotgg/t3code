@@ -514,6 +514,23 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
+      const snapshotId = "thread-completion-reads-3f0c2a4e-1b7d-4c58-8e19-6d5a4b3c2f1e";
+      yield* store.apply({
+        id: EventId.make("attachment:viewed-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:viewed"),
+          type: "dynamic_tool",
+          toolName: "Read",
+          input: { file_path: "/tmp/shot.png" },
+          viewedImagePath: "/tmp/shot.png",
+          viewedImageSnapshotId: snapshotId,
+        },
+      });
       yield* store.apply({
         id: EventId.make("attachment:fetch-event"),
         type: "turn-item.updated",
@@ -553,6 +570,7 @@ it.effect.each(["sqlite"] as const)(
         "attachment:old",
         "message-file",
         recordingId,
+        snapshotId,
       ]);
 
       // Omitted IDs reach the start only from a handoff it can deliver, count as covered or write back.

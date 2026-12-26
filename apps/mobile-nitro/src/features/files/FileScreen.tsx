@@ -58,6 +58,7 @@ import {
   reviewCommentSelectionAtom,
 } from "../review/reviewCommentSelection.ts";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
+import { attachmentTextAtom } from "./AttachmentScreen.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
@@ -224,6 +225,7 @@ export function ThreadFileScreen() {
           {...fileProps}
           kind={view}
           {...(params.line === undefined ? {} : { line: params.line })}
+          {...(params.snapshotId === undefined ? {} : { snapshotId: params.snapshotId })}
         />
       )}
     </>
@@ -294,7 +296,13 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
 }
 
 /** A text file as highlighted source, Markdown, CSV/TSV table, or SVG vector preview. */
-function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: number }) {
+function TextFile(
+  props: FileProps & {
+    readonly kind: TextView;
+    readonly line?: number;
+    readonly snapshotId?: string;
+  },
+) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -318,9 +326,28 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null,
   );
   // The HTML preview loads the file itself; its source is read only when shown.
-  const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
-    previewsHtml ? IDLE_FILE_ATOM : fileAtom,
+  const liveFileResult: Atom.Type<typeof fileAtom> = useAtomValue(
+    previewsHtml || props.snapshotId !== undefined ? IDLE_FILE_ATOM : fileAtom,
   );
+  // A viewed image opens as the agent saw it; without a copy, this URL is the file's own.
+  const snapshotUrl = useAssetUrl(
+    threadRef.environmentId,
+    props.snapshotId === undefined
+      ? null
+      : {
+          _tag: "media-file",
+          threadId: threadRef.threadId,
+          path: resolveWorkspaceFilePath(path, cwd),
+          snapshotId: props.snapshotId,
+        },
+  );
+  const snapshotAtom =
+    snapshotUrl === null ? IDLE_FILE_ATOM : attachmentTextAtom({ url: snapshotUrl, ranged: false });
+  const snapshotResult = useAtomValue(snapshotAtom);
+  const fileResult =
+    props.snapshotId === undefined
+      ? liveFileResult
+      : AsyncResult.map(snapshotResult, ({ text }) => ({ contents: text, truncated: false }));
   const file = AsyncResult.getOrElse(fileResult, () => null);
   const delimiter = filePreviewDelimiter({ name: path });
   const table =
@@ -480,7 +507,10 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
           },
         ]),
   ];
-  const refresh = () => appAtomRegistry.refresh(fileAtom);
+  const refresh = () => {
+    if (props.snapshotId === undefined) appAtomRegistry.refresh(fileAtom);
+    else appAtomRegistry.refresh(snapshotAtom);
+  };
 
   const body = (() => {
     if (fileError !== null && file === null) {

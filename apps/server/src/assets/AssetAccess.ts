@@ -68,6 +68,8 @@ import {
   realPathWithoutNativeResolver,
   type OpenMediaFile,
 } from "./MediaFile.ts";
+import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import * as ViewedImageSnapshots from "./ViewedImageSnapshots.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -152,6 +154,14 @@ const AssetClaimsSchema = Schema.Union([
     download: Schema.optionalKey(Schema.Boolean),
     device: Schema.String,
     inode: Schema.String,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("viewed-image-snapshot"),
+    /** The copy's file name in the attachments directory, so serving it searches for nothing. */
+    storedName: Schema.String,
+    download: Schema.optionalKey(Schema.Boolean),
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -641,6 +651,28 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
+      const { snapshotId } = input.resource;
+      const snapshot =
+        snapshotId === undefined
+          ? null
+          : yield* (yield* ViewedImageSnapshots.ViewedImageSnapshots).resolve(
+              snapshotId,
+              input.resource.path,
+            );
+      // A copy that is missing (an image too large to keep, a cleaned thread) falls back to the file.
+      if (snapshotId !== undefined && snapshot !== null) {
+        fileName = path.basename(input.resource.path);
+        claims = {
+          version: 1,
+          kind: "viewed-image-snapshot",
+          storedName: path.basename(snapshot.path),
+          ...(input.resource.disposition === "attachment" ? { download: true } : {}),
+          expiresAt,
+        };
+        imageDimensions = snapshot.dimensions;
+        fileRevision = snapshotId;
+        break;
+      }
       let requestedPath = expandHomePath(
         yield* toHostDrivePath(input.resource.path),
         yield* HostProcess.HomeDirectory,
@@ -1025,6 +1057,26 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   const claims = decodeClaims(encodedPayload);
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
 
+  if (claims.kind === "viewed-image-snapshot") {
+    const config = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const snapshotPath = resolveAttachmentRelativePath({
+      attachmentsDir: config.attachmentsDir,
+      relativePath: claims.storedName,
+    });
+    const info =
+      snapshotPath === null ? null : yield* fileSystem.stat(snapshotPath).pipe(Effect.option);
+    if (snapshotPath === null || info === null || Option.isNone(info)) return null;
+    return info.value.type === "File"
+      ? ({
+          kind: "file",
+          path: snapshotPath,
+          ...(claims.download
+            ? { download: true, fileName: decodeRelativePath(relativePath) ?? claims.storedName }
+            : {}),
+        } satisfies ResolvedAsset)
+      : null;
+  }
   if (claims.kind === "attachment") {
     const config = yield* ServerConfig.ServerConfig;
     const attachmentPath = resolveAttachmentPathById({

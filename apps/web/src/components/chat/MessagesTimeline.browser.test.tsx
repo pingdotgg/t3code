@@ -2124,6 +2124,7 @@ describe("MessagesTimeline attachments", () => {
             id: "viewed",
             createdAt: CREATED_AT,
             images: ["/repo/first.png", "/repo/second.png", "/repo/third.png"].map((path) => ({
+              key: path,
               path,
               pending: false,
             })),

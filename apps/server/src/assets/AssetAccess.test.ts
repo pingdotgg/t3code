@@ -48,6 +48,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
+import * as ViewedImageSnapshots from "./ViewedImageSnapshots.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -224,6 +225,8 @@ const layerTest = Layer.mergeAll(
     Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
   ),
   WorkspacePreviewRevisions.layer,
+  // Not the orchestrator's memoized instance, which keeps copies under another base directory.
+  Layer.fresh(ViewedImageSnapshots.layer).pipe(Layer.provide(layerConfig)),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
@@ -774,6 +777,13 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
 
       const icon = path.join(config.baseDir, "icon.png");
       yield* fs.symlink(stateFile, icon);
+      const secretImage = path.join(config.secretsDir, "example.png");
+      yield* fs.writeFile(secretImage, screenshotPng);
+      const snapshots = yield* ViewedImageSnapshots.ViewedImageSnapshots;
+      for (const viewedPath of [icon, secretImage]) {
+        const kept = yield* snapshots.keep({ threadId, viewedPath, workspaceRoot: root });
+        expect(yield* snapshots.resolve(kept!.snapshotId!, viewedPath)).toBeNull();
+      }
       yield* fs.writeFileString(path.join(config.baseDir, "page.html"), '<img src="icon.png">');
       const page = yield* issueAssetUrl({
         resource: { _tag: "draft-workspace-file", cwd: config.baseDir, path: "page.html" },
@@ -856,6 +866,54 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           yield* fs.remove(filePath);
           yield* fs.rename(savedPath, filePath);
         }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "[#41918] serves the picture each read saw after its file is rewritten or deleted",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-image-" });
+        const filePath = path.join(root, "shot.png");
+        const threadId = ThreadId.make("thread-1");
+        const snapshots = yield* ViewedImageSnapshots.ViewedImageSnapshots;
+        const read = Effect.fnUntraced(function* () {
+          const kept = yield* snapshots.keep({
+            threadId,
+            viewedPath: "shot.png",
+            workspaceRoot: root,
+          });
+          // Waits for the background copy, as a client's request for the picture does.
+          expect(yield* snapshots.resolve(kept!.snapshotId!, filePath)).not.toBeNull();
+          return kept!.snapshotId!;
+        });
+        const serve = Effect.fnUntraced(function* (snapshotId: string) {
+          const issued = yield* issueAssetUrl({
+            resource: { _tag: "media-file", threadId, path: filePath, snapshotId },
+          });
+          const [token, name] = issued.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1).split("/");
+          const asset = yield* resolveAsset(token!, name!);
+          return [name, asset?.kind === "file" ? yield* fs.readFileString(asset.path) : null];
+        });
+
+        yield* fs.writeFileString(filePath, "first");
+        const first = yield* read();
+        expect(yield* read()).toBe(first);
+        yield* fs.writeFileString(filePath, "second, longer");
+        const second = yield* read();
+        // A read whose copy is gone shows the file, as every read did before copies were kept.
+        expect(yield* serve("thread-1-3f0c2a4e-1b7d-4c58-8e19-6d5a4b3c2f1e")).toEqual([
+          "shot.png",
+          "second, longer",
+        ]);
+        yield* fs.remove(filePath);
+
+        expect(yield* Effect.forEach([first, second], serve)).toEqual([
+          ["shot.png", "first"],
+          ["shot.png", "second, longer"],
+        ]);
       }).pipe(Effect.provide(layerTest)),
   );
 
