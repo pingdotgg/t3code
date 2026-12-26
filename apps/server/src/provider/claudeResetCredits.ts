@@ -12,10 +12,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+
+import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -248,8 +249,8 @@ const requestCreditBlock = Effect.fn("claudeResetCredits.requestCreditBlock")(fu
 }, Effect.timeout("10 seconds"));
 
 interface KnownCredits {
-  readonly token: string | undefined;
-  readonly account: string | undefined;
+  readonly token: string;
+  readonly redemptions: number;
   /** Claude's raw answer, so grants still expire while it is reused. */
   readonly block: unknown;
   readonly retryAtMs: number;
@@ -257,66 +258,47 @@ interface KnownCredits {
 
 /**
  * Reads one login's reset credits. A read that fails says nothing about the credits, so the last
- * answer for the same account stands until Claude gives a new one.
+ * answer stands until Claude gives a new one, the token changes, or any instance sharing the login
+ * directory redeems a credit.
  */
 export const makeClaudeResetCreditsReader = Effect.gen(function* () {
-  const nothingKnown: KnownCredits = {
-    token: undefined,
-    account: undefined,
-    block: undefined,
-    retryAtMs: 0,
-  };
-  const known = yield* Ref.make(nothingKnown);
-  const lock = yield* Semaphore.make(1);
+  const coordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
+  const known = yield* Ref.make<KnownCredits | undefined>(undefined);
 
-  const read = Effect.fn("readClaudeResetCredits")(
-    function* (input: {
-      readonly configDir: string;
-      readonly accountConfigPath: string;
-      readonly version: string;
-    }) {
-      const token = yield* readAccessToken(input.configDir);
-      if (!token) {
-        yield* Ref.set(known, nothingKnown);
-        return undefined;
-      }
-      const login = yield* readClaudeOauthAccount(input.accountConfigPath);
-      const previous = yield* Ref.get(known);
-      // An organization can hold several accounts, so its ID alone does not identify the login.
-      const account =
-        login?.organizationUuid && typeof login.accountUuid === "string"
-          ? `${login.organizationUuid}:${login.accountUuid}`
-          : undefined;
-      // Tokens rotate within an account, so they only stand in while its file does not name one.
-      const sameLogin =
-        account && previous.account ? account === previous.account : token === previous.token;
-      const base = sameLogin ? previous : nothingKnown;
-      let current = { ...base, token, account: account ?? base.account };
+  return Effect.fn("readClaudeResetCredits")(
+    function* (configDir: string, version: string) {
+      const token = yield* readAccessToken(configDir);
+      if (!token) return undefined;
+      const redemptions = yield* coordinator.redemptions(configDir);
+      const stillKnown = (previous: KnownCredits | undefined): KnownCredits =>
+        previous?.token === token && previous.redemptions === redemptions
+          ? previous
+          : { token, redemptions, block: undefined, retryAtMs: 0 };
+
+      let current = stillKnown(yield* Ref.get(known));
       if ((yield* Clock.currentTimeMillis) >= current.retryAtMs) {
-        const answer = yield* requestCreditBlock(token, input.version).pipe(
+        const answer = yield* requestCreditBlock(token, version).pipe(
           Effect.orElseSucceed(() => undefined),
         );
-        if (answer?._tag === "read") {
-          current = { ...current, block: answer.block, retryAtMs: 0 };
-        } else if (answer?._tag === "rateLimited") {
-          const nowMs = yield* Clock.currentTimeMillis;
-          current = { ...current, retryAtMs: nowMs + rateLimitWaitMs(answer.retryAfter, nowMs) };
-        }
+        // A credit was redeemed meanwhile, so this answer may still list it.
+        if ((yield* coordinator.redemptions(configDir)) !== redemptions) return undefined;
+        const nowMs = yield* Clock.currentTimeMillis;
+        current = yield* Ref.modify(known, (latest) => {
+          let next = stillKnown(latest);
+          if (answer?._tag === "read") {
+            next = { ...next, block: answer.block, retryAtMs: 0 };
+          } else if (answer?._tag === "rateLimited") {
+            next = { ...next, retryAtMs: nowMs + rateLimitWaitMs(answer.retryAfter, nowMs) };
+          }
+          return [next, next];
+        });
       }
-      yield* Ref.set(known, current);
       return claudeResetCreditsToContract(current.block, yield* Clock.currentTimeMillis);
     },
-    // Longer than the request's own timeout, which keeps the last credits; this one only frees the
-    // lock from a stalled file read.
+    // Longer than the request's own timeout, which keeps the last credits.
     Effect.timeout("15 seconds"),
-    lock.withPermits(1),
     Effect.orElseSucceed(() => undefined),
   );
-
-  /** After a redemption or a sign-in change, the next read asks Claude at once. */
-  const forget = lock.withPermits(1)(Ref.set(known, nothingKnown));
-
-  return { read, forget };
 });
 
 export const readClaudeOauthAccount = (accountConfigPath: string) =>
