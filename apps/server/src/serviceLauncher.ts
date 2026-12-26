@@ -69,7 +69,8 @@ const LOCK_RETRY_MS = 500;
 const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
-const STATE_DIR_OWNER_POLL_MS = 30_000;
+const STATE_DIR_OWNER_POLL_MS = 1_000;
+const DESKTOP_RELAUNCH_GRACE_MS = 30_000;
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
 type ChildRole = "active" | "trial";
@@ -1545,7 +1546,8 @@ export class Launcher {
   readonly #serviceUnit: ServiceUnit | undefined;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #stateDirOwnerPollMs: number;
-  #stateDirFreeProbes = 0;
+  readonly #desktopRelaunchGraceMs: number;
+  #stateDirFreeSince: number | undefined;
   readonly #output: number | undefined;
   readonly #writeLog: ((line: string) => void) | undefined;
   readonly #onChildSpawn: ((child: NodeChildProcess.ChildProcess) => void) | undefined;
@@ -1563,6 +1565,7 @@ export class Launcher {
       readonly serviceUnit?: ServiceUnit;
       readonly environment?: Readonly<NodeJS.ProcessEnv>;
       readonly stateDirOwnerPollMs?: number;
+      readonly desktopRelaunchGraceMs?: number;
       /** Launcher and server output, for managers that cannot redirect it. */
       readonly output?: number;
       readonly writeLog?: (line: string) => void;
@@ -1576,6 +1579,7 @@ export class Launcher {
   ) {
     this.#baseDir = baseDir;
     this.#stateDirOwnerPollMs = options.stateDirOwnerPollMs ?? STATE_DIR_OWNER_POLL_MS;
+    this.#desktopRelaunchGraceMs = options.desktopRelaunchGraceMs ?? DESKTOP_RELAUNCH_GRACE_MS;
     this.#backupSpaceProbe = options.backupSpaceProbe;
     this.#readStartFreeBytes = options.readStartFreeBytes;
     this.#serviceUnit = options.serviceUnit;
@@ -2236,7 +2240,7 @@ export class Launcher {
     this.#log(
       "[service-launcher] Another T3 Code server owns this T3 home. This service starts again once it stops.\n",
     );
-    this.#stateDirFreeProbes = 0;
+    this.#stateDirFreeSince = undefined;
     // The interval also keeps Node alive: signal listeners alone do not.
     this.#timer = setInterval(
       () => this.#enqueue(() => this.#reclaimStateDir()),
@@ -2253,11 +2257,21 @@ export class Launcher {
     const owned = await stateDirOwned(this.#baseDir);
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
-    // A relaunching desktop app frees the home for a few seconds; leave it that gap.
-    this.#stateDirFreeProbes = owned ? 0 : this.#stateDirFreeProbes + 1;
-    if (this.#stateDirFreeProbes < 2) return;
-    this.#clearTimer();
+    if (owned) {
+      this.#stateDirFreeSince = undefined;
+      this.#releaseServing();
+      return;
+    }
+    // Ask SSH launches to wait as soon as the home is free. A relaunching
+    // desktop can still take the owner lock during its usual grace period.
+    this.#stateDirFreeSince ??= performance.now();
     await this.#claimServing();
+    if (
+      this.#timer === undefined ||
+      performance.now() - this.#stateDirFreeSince < this.#desktopRelaunchGraceMs
+    )
+      return;
+    this.#clearTimer();
     this.#log("[service-launcher] The T3 home is free again. Starting the server.\n");
     const update = this.#state.update;
     if (update?.status === "pending") await this.#startTrial(update);
