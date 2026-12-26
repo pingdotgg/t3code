@@ -12404,6 +12404,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         cause: failure,
                         class: "provider_error",
                       }),
+                    // An answered RPC error leaves the agent alive: like an idle error, its
+                    // surviving background work keeps reporting to this run.
+                    {
+                      childTurnsContinue: !interrupted && hasSurvivingBackgroundWork(context),
+                    },
                   ).pipe(
                     Effect.andThen(
                       Effect.logWarning("orchestration-v2.acp-prompt-failed", {
