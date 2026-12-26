@@ -505,6 +505,7 @@ describe("markdownWithFileLinkLabelPositions", () => {
   it.each([
     "[app.ts:141](/repo/app.ts:7)",
     "[other.ts:141](/repo/app.ts)",
+    "[app.ts:9999999999999999999999](D:/repo/app.ts)",
     "[#L141](/repo/app.ts)",
     "[example.com:141](https://example.com)",
     "`[app.ts:141](/repo/app.ts)`",

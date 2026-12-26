@@ -520,6 +520,8 @@ export function markdownFileLinkLabelSuffix(label: string, href: string): string
   }
   const { path, line, column, endLine } = labelled;
   if (line === undefined || path === "") return "";
+  // A larger number prints rounded or as `1e+22`, which would read as part of the file name.
+  if (![line, column ?? 0, endLine ?? 0].every(Number.isSafeInteger)) return "";
   const destination = parseMarkdownFileLink(href);
   if (!destination || destination.line !== undefined) return "";
   if (!labelNamesFile(text, { ...labelled, path: destination.path })) return "";
@@ -529,8 +531,13 @@ export function markdownFileLinkLabelSuffix(label: string, href: string): string
 }
 
 function labelNamesFile(label: string, destination: FilePathPosition): boolean {
-  const normalize = (path: string) =>
-    path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  const normalize = (path: string) => {
+    const slashed = path.replaceAll("\\", "/").replace(/^\.\//, "");
+    // `/\/+$/` retries at every slash of a long run inside the path.
+    let end = slashed.length;
+    while (slashed[end - 1] === "/") end -= 1;
+    return slashed.slice(0, end);
+  };
   const trimmed = label.trim();
   const isWindowsDestination = isWindowsAbsolutePath(destination.path);
   const destinationPath = isWindowsDestination
@@ -1325,7 +1332,8 @@ export function markdownWithFileLinkLabelPositions(markdown: string): string {
       isWindowsAbsolutePath(href) ? href : decodeString(href),
     );
     if (suffix === "") return;
-    const end = source.indexOf(href, from) + href.trimEnd().length;
+    const path = trimAscii(href);
+    const end = source.indexOf(path, from) + path.length;
     result += markdown.slice(cursor, end) + suffix;
     cursor = end;
   });
