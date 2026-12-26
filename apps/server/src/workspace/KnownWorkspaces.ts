@@ -125,7 +125,7 @@ export const make = Effect.gen(function* () {
         if (managedDirectories.some((directory) => isWithinRoot(path, lexical, directory))) {
           return true;
         }
-        if (yield* isProjectWorktree(projectId, lexical)) return true;
+        if (yield* isProjectWorktree(projectId, real)) return true;
       }
       return false;
     },

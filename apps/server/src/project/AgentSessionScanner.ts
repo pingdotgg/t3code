@@ -1306,7 +1306,7 @@ export const make = Effect.gen(function* () {
             .run({
               command: "sh",
               // Text files hold no NUL, so one after each file keeps them apart.
-              args: ["-c", `for f do cat -- "$f"; printf '\\0'; done`, "sh", ...batch],
+              args: ["-c", `for f do cat -- "$f" || exit 1; printf '\\0'; done`, "sh", ...batch],
               timeout: GIT_FILE_READ_DEADLINE,
               timeoutBehavior: "timedOutResult",
               maxOutputBytes: MAX_GIT_FILE_BATCH_BYTES,
@@ -1314,10 +1314,13 @@ export const make = Effect.gen(function* () {
             })
             .pipe(
               Effect.map((result) => {
+                if (result.timedOut || result.code !== 0 || result.stdoutTruncated) return;
                 const texts = result.stdout.split("\0");
-                if (result.timedOut || result.code !== 0 || texts.length !== batch.length + 1)
-                  return;
-                batch.forEach((filePath, index) => batched.set(filePath, texts[index]!));
+                if (texts.length !== batch.length + 1) return;
+                batch.forEach((filePath, index) => {
+                  const text = texts[index]!;
+                  if (Buffer.byteLength(text) <= MAX_GIT_FILE_BYTES) batched.set(filePath, text);
+                });
               }),
               Effect.ignore,
             ),

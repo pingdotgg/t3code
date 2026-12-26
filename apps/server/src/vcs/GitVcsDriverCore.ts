@@ -5988,7 +5988,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
         // lines "ours" already holds are content.
         const readAddedLines = (files: ReadonlyArray<string>) =>
-          runGitStdoutWithOptions(
+          executeGit(
             operation,
             cwd,
             [
@@ -6006,16 +6006,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--",
               ...files.map((file) => `:(top,literal)${file}`),
             ],
-            { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
+            {
+              ...(env ? { env } : {}),
+              maxOutputBytes:
+                files.length === 1 ? Number.POSITIVE_INFINITY : REVIEW_METADATA_MAX_OUTPUT_BYTES,
+            },
           );
         // Resolved files add no marker lines, so one read usually clears a whole group of them.
         const suspects = (yield* Effect.forEach(
           Arr.chunksOf([...unmergedPaths.entries()], CONFLICT_CHECK_GROUP_SIZE),
           (group) =>
             readAddedLines(group.map(([, file]) => file)).pipe(
-              Effect.map((added) =>
+              Effect.map(({ stdout, stdoutTruncated }) =>
+                stdoutTruncated ||
                 addsConflictMarkers(
-                  added,
+                  stdout,
                   group.map(([index]) => markerSizeOf(index)),
                 )
                   ? group
@@ -6026,7 +6031,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         )).flat();
         const conflicted: string[] = [];
         for (const [index, file] of suspects) {
-          const added = yield* readAddedLines([file]).pipe(
+          const { stdout: added } = yield* readAddedLines([file]).pipe(
             Effect.mapError(
               (cause) =>
                 new GitCommandError({

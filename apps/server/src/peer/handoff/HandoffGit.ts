@@ -757,11 +757,6 @@ const make = Effect.gen(function* () {
     );
   });
 
-  interface PackLfsCache {
-    readonly blobIsPointer: Map<string, boolean>;
-    remoteObjects?: Set<string>;
-  }
-
   /**
    * The blobs in `trees` that are Git LFS pointers. Pointer files are under 1024 bytes (the
    * spec's limit, and git-lfs's own cutoff), so only blobs that small are read: grepping the
@@ -873,9 +868,9 @@ const make = Effect.gen(function* () {
     remote: string | null,
     trees: ReadonlyArray<string>,
     checkout?: { readonly index: string; readonly working: string },
-    lfsCache?: PackLfsCache,
+    lfsCache?: Map<string, boolean>,
   ) {
-    const pointers = yield* lfsPointerBlobs(topLevel, trees, lfsCache?.blobIsPointer);
+    const pointers = yield* lfsPointerBlobs(topLevel, trees, lfsCache);
     if (pointers.size === 0) return false;
 
     // Pull hydrates the index. An unstaged rename would recreate the old path and leave
@@ -922,26 +917,9 @@ const make = Effect.gen(function* () {
       }
       // A restored file can be absent from every boundary tree but still in remote history.
       if (pointers.size > 0) {
-        if (lfsCache !== undefined) {
-          if (lfsCache.remoteObjects === undefined) {
-            const remoteObjects = new Set<string>();
-            yield* revList(
-              topLevel,
-              ["--objects", "--no-object-names", `--remotes=${remote}`],
-              (oid) => remoteObjects.add(oid),
-            );
-            lfsCache.remoteObjects = remoteObjects;
-          }
-          for (const oid of pointers) {
-            if (lfsCache.remoteObjects.has(oid)) pointers.delete(oid);
-          }
-        } else {
-          yield* revList(
-            topLevel,
-            ["--objects", "--no-object-names", `--remotes=${remote}`],
-            (oid) => pointers.delete(oid),
-          );
-        }
+        yield* revList(topLevel, ["--objects", "--no-object-names", `--remotes=${remote}`], (oid) =>
+          pointers.delete(oid),
+        );
       }
     }
     if (pointers.size > 0) {
@@ -1353,7 +1331,7 @@ const make = Effect.gen(function* () {
       readonly repository: string;
       readonly snapshot: string;
       readonly remote: string | null;
-      readonly lfsCache: PackLfsCache;
+      readonly lfsCache: Map<string, boolean>;
     },
     extra: Pick<HandoffExtra, "branch" | "cwd">,
     indexName: string,
@@ -1465,7 +1443,7 @@ const make = Effect.gen(function* () {
       yield* readConfiguredRemote(topLevel, branch),
     ]);
     const remote = baseRemote?.name ?? null;
-    const lfsCache: PackLfsCache = { blobIsPointer: new Map() };
+    const lfsCache: Map<string, boolean> = new Map();
     const lfs = yield* requireLfsOnRemote(
       topLevel,
       tip,
@@ -2293,18 +2271,6 @@ const make = Effect.gen(function* () {
             ...extras,
             ...(input.branch === null ? [] : [{ branch: input.branch, commit: input.tip }]),
           ];
-          // Read checked-out branches once under the repository lock; undo rechecks after release.
-          const checkedOutBranches = new Set<string>();
-          if (branches.length > 0) {
-            yield* streamNullRecords(
-              repoRoot,
-              ["worktree", "list", "--porcelain", "-z"],
-              (field) => {
-                if (field.startsWith("branch "))
-                  checkedOutBranches.add(field.slice("branch ".length));
-              },
-            );
-          }
           for (const { branch: name, commit } of branches) {
             const ref = `refs/heads/${name}`;
             // A checkout can claim the branch without moving its tip. Check again on undo.
@@ -2323,7 +2289,7 @@ const make = Effect.gen(function* () {
               allowNonZeroExit: true,
             });
             const previous = existing.exitCode === 0 ? existing.stdout.trim() : null;
-            if (checkedOutBranches.has(ref)) {
+            if (!(yield* branchAvailable)) {
               if (name === targetBranch) {
                 targetBranch = null;
                 continue;
