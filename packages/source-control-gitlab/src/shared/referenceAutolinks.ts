@@ -70,6 +70,8 @@ export function gitLabReferenceAutolinks(
         kind: "commit",
       });
     } else if (mention && mention.toLowerCase() !== "all") {
+      // Bot emails like `renovate[bot]@users.noreply.github.com` are not GitLab user mentions.
+      if (text.slice(Math.max(0, match.index - 5), match.index).toLowerCase() === "[bot]") continue;
       links.push({
         index: match.index,
         text: matched,

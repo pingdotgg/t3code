@@ -2294,7 +2294,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             className={codeBlock.className}
             code={codeBlock.code}
             themeName={diffThemeName}
-            isStreaming={isStreaming}
+            isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
           />
         </Suspense>
       </RenderErrorBoundary>

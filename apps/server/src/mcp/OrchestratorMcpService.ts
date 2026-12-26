@@ -12,6 +12,7 @@ import {
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isMovedThreadId,
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
@@ -69,6 +70,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
+  orchestratorMcpQueueSendNext,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
@@ -100,7 +102,9 @@ import {
 } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -122,6 +126,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -140,6 +145,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import type {
+  ActiveThreadListEntry,
   ProjectionRecordField,
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
@@ -1598,34 +1604,53 @@ function textPageStart(text: string | null, offset: number): number {
 }
 
 function commandPage(
-  item: Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
+  { inputEnd, hasOutput }: { readonly inputEnd: number; readonly hasOutput: boolean },
   text: string,
   offset: number,
   end: number,
 ) {
-  // The legacy cursor counts "$ " and the separating newline, after redaction.
-  const inputEnd = COMMAND_PREFIX.length + withoutWebhookUrlToken(item.input).length;
   return {
     commandInput: text.slice(Math.max(offset, COMMAND_PREFIX.length), Math.min(end, inputEnd)),
-    ...(item.output !== undefined && end > inputEnd
+    ...(hasOutput && end > inputEnd
       ? { commandOutput: text.slice(Math.max(offset, inputEnd + 1), end) }
       : {}),
   };
 }
 
-function timelineItem(input: {
+// A single large item can take many budget probes. Format and redact the full source once.
+function prepareTimelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
   readonly pastedTextSources: string;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
-}): OrchestratorMcpThreadTimelineItem {
+}) {
   const { item } = input.row;
   const itemText = turnItemText(item);
   const text =
     itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
   const offset = textPageStart(text, input.textOffset ?? 0);
-  const end = textPageEnd(text, offset, input.maxChars);
+  const description =
+    offset === 0 && item.type === "command_execution" && item.description !== undefined
+      ? withoutWebhookUrlToken(item.description)
+      : undefined;
+  const command =
+    item.type === "command_execution"
+      ? {
+          // The legacy cursor counts "$ " and the separating newline, after redaction.
+          inputEnd: COMMAND_PREFIX.length + withoutWebhookUrlToken(item.input).length,
+          hasOutput: item.output !== undefined,
+        }
+      : undefined;
+  return { input, text, offset, description, command };
+}
+
+function timelineItem(
+  source: ReturnType<typeof prepareTimelineItem>,
+  maxChars = source.input.maxChars,
+): OrchestratorMcpThreadTimelineItem {
+  const { input, text, offset, description, command } = source;
+  const end = textPageEnd(text, offset, maxChars);
   const textTruncated = text !== null && text.length > end;
   const operation =
     input.row.item.type === "file_change" ? fileChangeOperation(input.row.item) : undefined;
@@ -1639,12 +1664,7 @@ function timelineItem(input: {
       : input.messagesByThreadId
           .get(input.row.sourceThreadId)
           ?.find((candidate) => candidate.id === messageId);
-  const activity = input.row.item;
-  const description =
-    offset === 0 && activity.type === "command_execution" && activity.description !== undefined
-      ? withoutWebhookUrlToken(activity.description)
-      : undefined;
-  const descriptionEnd = textPageEnd(description ?? null, 0, input.maxChars);
+  const descriptionEnd = textPageEnd(description ?? null, 0, maxChars);
   return {
     position: input.row.position,
     visibility: input.row.visibility,
@@ -1668,9 +1688,7 @@ function timelineItem(input: {
       ? { commandDescriptionTruncated: true }
       : {}),
     text: text === null ? null : text.slice(offset, end),
-    ...(item.type === "command_execution" && text !== null
-      ? commandPage(item, text, offset, end)
-      : {}),
+    ...(command !== undefined && text !== null ? commandPage(command, text, offset, end) : {}),
     textTruncated,
     ...(textTruncated ? { nextTextOffset: end } : {}),
     updatedAt: DateTime.formatIso(input.row.item.updatedAt),
@@ -1696,12 +1714,13 @@ function longestFitting(low: number, high: number, fits: (length: number) => boo
 
 /** The item with its text cut, and an oversized title too, until its JSON fits `maxBytes`. */
 function timelineItemWithin(
-  input: Parameters<typeof timelineItem>[0],
+  source: ReturnType<typeof prepareTimelineItem>,
   maxBytes: number,
   itemBytes: (item: OrchestratorMcpThreadTimelineItem) => number,
 ): OrchestratorMcpThreadTimelineItem {
+  const { input } = source;
   const longestText = (title: string | null) => {
-    const withText = (maxChars: number) => ({ ...timelineItem({ ...input, maxChars }), title });
+    const withText = (maxChars: number) => ({ ...timelineItem(source, maxChars), title });
     const chars = longestFitting(2, input.maxChars - 1, (n) => itemBytes(withText(n)) <= maxBytes);
     return withText(Math.max(chars, 1));
   };
@@ -1726,7 +1745,7 @@ function timelineItemWithin(
  */
 function timelineItemsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
-  inputs: ReadonlyArray<Parameters<typeof timelineItem>[0]>,
+  inputs: ReadonlyArray<Parameters<typeof prepareTimelineItem>[0]>,
   newestFirst: boolean,
   pageFor: (read: OrchestratorMcpThreadReadResult) => OrchestratorMcpThreadReadPage,
 ): { readonly items: Array<OrchestratorMcpThreadTimelineItem>; readonly start: number } {
@@ -1738,13 +1757,14 @@ function timelineItemsWithinBudget(
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
   let bytes = 0;
   for (const input of newestFirst ? inputs.toReversed() : inputs) {
-    const item = timelineItem(input);
+    const source = prepareTimelineItem(input);
+    const item = timelineItem(source);
     bytes += itemBytes(item) + (items.length === 0 ? 0 : 1);
     if (bytes <= budget) {
       items.push(item);
       continue;
     }
-    if (items.length === 0) items.push(timelineItemWithin(input, budget, itemBytes));
+    if (items.length === 0) items.push(timelineItemWithin(source, budget, itemBytes));
     break;
   }
   return newestFirst
@@ -1788,6 +1808,7 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const sql = yield* SqlClient.SqlClient;
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -1809,8 +1830,11 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = resolveProjectSettings(settings, project.id, project).settings
-      .defaultModelSelection;
+    const selection = replaceHiddenModel(
+      { settings, providers: yield* providerRegistry.getProviders },
+      project.id,
+      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
+    );
     if (selection === null)
       return yield* failure(
         "invalid_request",
@@ -2029,7 +2053,10 @@ const make = Effect.gen(function* () {
         threadManagement,
         scope,
         threadId,
-        `Thread ${threadId} is no longer available.`,
+        // Handoff sources of every version match this exact text when an import never landed.
+        scope.client?.linked === true && isMovedThreadId(threadId)
+          ? `Thread ${threadId} is no longer available.`
+          : `Thread ${threadId} was not found.`,
       );
     }
     const input = { projectId: shell.projectId, threadId: shell.id };
@@ -4258,6 +4285,10 @@ const make = Effect.gen(function* () {
                 Effect.provideService(Digest.Digest, digest),
               ),
             );
+      const liveCandidatesOnly =
+        !archived &&
+        statuses !== null &&
+        [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status));
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       const unfiltered =
@@ -4268,52 +4299,51 @@ const make = Effect.gen(function* () {
         input.settled === undefined &&
         statuses === null &&
         input.snoozed === undefined;
-      const listing = unfiltered
-        ? yield* threadManagement
-            .listActiveThreadPage({ projectId, cursor, limit })
-            .pipe(Effect.mapError(listFailure))
-        : yield* threadManagement
-            .listProjectThreads({
-              threadId,
-              projectId: projectId ?? undefined,
-              includeSubagents: input.includeSubagents !== false,
-              archived,
-              // The index can rule out inactive threads. Shells still determine the exact status.
-              liveCandidatesOnly:
-                !archived &&
-                statuses !== null &&
-                [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
-            })
-            .pipe(Effect.mapError(listFailure));
       const nowMs = yield* Clock.currentTimeMillis;
       // Shells are the costly part, so build them only for the threads the page needs.
-      const shellsOf = (threads: ReadonlyArray<{ readonly id: ThreadId }>) =>
+      const readShells = (threads: ReadonlyArray<{ readonly id: ThreadId }>) =>
         threads.length === 0
-          ? Effect.succeed([])
+          ? Effect.succeed(Effect.succeed([]))
           : threadManagement
-              .getShellSnapshot({
+              .readShellSnapshot({
                 location: archived ? "archive" : "active",
                 threadIds: threads.map(({ id }) => id),
               })
               .pipe(
-                Effect.map((snapshot) => {
-                  const shells = archived ? snapshot.archivedThreads : snapshot.threads;
-                  const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
-                  return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
-                }),
-                Effect.mapError(listFailure),
+                Effect.map(
+                  Effect.map((snapshot) =>
+                    archived ? snapshot.archivedThreads : snapshot.threads,
+                  ),
+                ),
               );
-      let page: ReadonlyArray<OrchestrationV2ThreadShell>;
-      // What `cursor` counts. A thread with no shell is in here and not in `page`.
-      let counted: ReadonlyArray<{ readonly id: ThreadId }>;
-      let total: number;
-      if ("total" in listing) {
-        total = listing.total;
-        counted = listing.threads;
-        page = yield* shellsOf(counted);
-      } else {
+      const readPage = Effect.gen(function* () {
+        if (unfiltered) {
+          const listing = yield* threadManagement.listActiveThreadPage({
+            projectId,
+            cursor,
+            limit,
+          });
+          return {
+            total: listing.total,
+            counted: listing.threads,
+            decided: [],
+            decodeShells: yield* readShells(listing.threads),
+          };
+        }
+        const listing = yield* threadManagement.listProjectThreads({
+          threadId,
+          projectId: projectId ?? undefined,
+          includeSubagents: input.includeSubagents !== false,
+          archived,
+          // The index can rule out inactive threads. Shells still determine the exact status.
+          liveCandidatesOnly,
+          statuses: statuses === null || liveCandidatesOnly ? undefined : [...statuses],
+        });
         const titleContains =
           input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);
+        // Only a snooze that ends later can hold.
+        const maySnooze = ({ snoozedUntil }: ActiveThreadListEntry) =>
+          snoozedUntil != null && DateTime.toEpochMillis(snoozedUntil) > nowMs;
         const candidates = listing
           .filter(
             (thread) =>
@@ -4323,28 +4353,45 @@ const make = Effect.gen(function* () {
             (thread) =>
               titleContains === undefined || foldSearchText(thread.title).includes(titleContains),
           )
-          // Only a snooze that ends later can hold, so the rest skip building a shell.
+          .filter((thread) => input.snoozed !== true || maySnooze(thread))
           .filter(
-            (thread) =>
-              input.snoozed !== true ||
-              (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs),
+            ({ knownStatus }) =>
+              statuses === null || knownStatus === undefined || statuses.has(knownStatus),
           );
-        if (statuses === null && input.snoozed === undefined) {
-          total = candidates.length;
-          counted = candidates.slice(cursor, cursor + limit);
-          page = yield* shellsOf(counted);
-        } else {
-          // Status and snooze state are derived from the shell.
-          const filtered = (yield* shellsOf(candidates))
-            .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
-            .filter(
-              (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
-            );
-          total = filtered.length;
-          page = filtered.slice(cursor, cursor + limit);
-          counted = page;
-        }
-      }
+        // Status and snooze state are derived from the shell where the listing cannot settle them.
+        const undecided = candidates.filter(
+          (thread) =>
+            (statuses !== null && thread.knownStatus === undefined) ||
+            (input.snoozed !== undefined && maySnooze(thread)),
+        );
+        const undecidedIds = new Set(undecided.map(({ id }) => id));
+        const decided = (yield* Effect.flatten(readShells(undecided)))
+          .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
+          .filter(
+            (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
+          );
+        const decidedIds = new Set(decided.map(({ id }) => id));
+        const matches = candidates.filter(({ id }) => !undecidedIds.has(id) || decidedIds.has(id));
+        const counted = matches.slice(cursor, cursor + limit);
+        return {
+          total: matches.length,
+          counted,
+          decided,
+          decodeShells: yield* readShells(counted.filter(({ id }) => !decidedIds.has(id))),
+        };
+      });
+      // One snapshot for every read, so a run that starts meanwhile cannot make a row contradict
+      // the filter or the total. `cursor` counts `counted`, which includes threads with no shell.
+      const { total, counted, decided, decodeShells } = yield* sql
+        .withTransaction(readPage)
+        .pipe(NodeSqliteClient.readOnly, Effect.mapError(listFailure));
+      const shells = new Map(
+        [...decided, ...(yield* decodeShells.pipe(Effect.mapError(listFailure)))].map((shell) => [
+          shell.id,
+          shell,
+        ]),
+      );
+      const page = counted.flatMap(({ id }) => shells.get(id) ?? []);
       const currentThreadId = parent?.thread.id ?? null;
       const rows = page.map((shell) =>
         threadListRowFor(scope, projectId, listItemFromShell(scope, shell, nowMs)),
@@ -4633,6 +4680,19 @@ const make = Effect.gen(function* () {
         status: result.run.status,
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
+        // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
+        ...(input.mode === "queue" &&
+        !input.freshContext &&
+        input.outputSchema === undefined &&
+        input.threadId !== parent?.thread.id
+          ? {
+              next: orchestratorMcpQueueSendNext(result.delivery, {
+                ...(scope.client?.linked === true ? { environmentId: scope.environmentId } : {}),
+                threadId: input.threadId,
+                queuedRunId: result.run.id,
+              }),
+            }
+          : {}),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
@@ -4891,4 +4951,5 @@ export const layer: Layer.Layer<
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation
+  | SqlClient.SqlClient
 > = Layer.effect(OrchestratorMcpService, make);
