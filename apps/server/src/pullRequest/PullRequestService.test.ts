@@ -389,6 +389,70 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
   }),
 );
 
+it.effect(
+  "reads a PR by number on the discovered web host of a stored unknown SSH repository",
+  () =>
+    Effect.gen(function* () {
+      const kind = SourceControlProviderKind.make("bitbucket-data-center");
+      const webHost = "bitbucket.acme.test:7990";
+      const asked: Array<string> = [];
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "p1",
+            title: "shop",
+            workspaceRoot: "/repo",
+            repository: "web/shop",
+            provider: "unknown",
+            host: "bitbucket.acme.test",
+            remoteUrl: "ssh://git@bitbucket.acme.test:7999/web/shop.git",
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(kind, {
+            getChangeRequest: ({ host }) => {
+              asked.push(host);
+              return Effect.succeed(hostedChangeRequest("Body"));
+            },
+          }),
+        ],
+        sourceControlRegistrations: [
+          {
+            kind,
+            provider: fakeSourceControlProvider(kind, {
+              resolveRemoteWebHost: () => Effect.succeed(webHost),
+            }),
+            discovery: {
+              type: "managed-cli",
+              kind,
+              label: "Bitbucket Data Center",
+              installHint: "Save the server.",
+              probe: () => Effect.die("unused"),
+              refineUnknownRemote: () =>
+                Effect.succeed({
+                  kind,
+                  name: "Bitbucket Data Center",
+                  baseUrl: `https://${webHost}`,
+                }),
+            },
+          },
+        ],
+      });
+      const projectId = "p1" as ProjectId;
+      const target = yield* resolveTarget(
+        { number: 12 },
+        yield* service.addressedProject(projectId),
+      );
+      yield* service.detail({
+        projectId,
+        host: target.host,
+        repository: target.repository,
+        number: target.number,
+      });
+      assert.deepStrictEqual(asked, [webHost]);
+    }),
+);
+
 function batchedChangeRequest(number: number, repository: string, updatedAt: string) {
   return { ...changeRequest(number, updatedAt), repository };
 }
