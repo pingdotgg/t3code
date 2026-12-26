@@ -3351,6 +3351,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? yield* fileSystem.readFileString(file)
       : null;
   });
+  const readCheckoutGitDir = Effect.fnUntraced(function* (worktreeRoot: string) {
+    const dotGit = path.join(worktreeRoot, ".git");
+    const dotGitType = (yield* fileSystem.lstat(dotGit)).type;
+    if (dotGitType === "Directory") return dotGit;
+    const gitFile = dotGitType === "File" ? yield* readBoundedMetadataFile(dotGit, 4_096) : null;
+    const linkedGitDir = gitFile === null ? undefined : /^gitdir: ([^\n]+)\n?$/.exec(gitFile)?.[1];
+    return linkedGitDir === undefined ? null : path.resolve(worktreeRoot, linkedGitDir);
+  });
   // Plain components only: no traversal, no reftable `.invalid` placeholder, no lock names.
   const isPlainRefComponent = (component: string) =>
     /^[\w-][\w+-]*(?:\.[\w+-]+)*$/.test(component) && !component.endsWith(".lock");
@@ -3371,17 +3379,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Below the root, a repository created later in between owns the cwd; only Git sees it.
       if (path.relative(worktreeRoot, physicalCwd) !== "") return undefined;
       if ((yield* fileSystem.stat(physicalCwd)).type !== "Directory") return undefined;
-      const dotGit = path.join(worktreeRoot, ".git");
-      const dotGitType = (yield* fileSystem.lstat(dotGit)).type;
-      const gitFile = dotGitType === "File" ? yield* readBoundedMetadataFile(dotGit, 4_096) : null;
-      const linkedGitDir =
-        gitFile === null ? undefined : /^gitdir: ([^\n]+)\n?$/.exec(gitFile)?.[1];
-      const checkoutGitDir =
-        dotGitType === "Directory"
-          ? dotGit
-          : linkedGitDir === undefined
-            ? null
-            : path.resolve(worktreeRoot, linkedGitDir);
+      const checkoutGitDir = yield* readCheckoutGitDir(worktreeRoot);
       if (checkoutGitDir === null || path.normalize(checkoutGitDir) !== gitDir) return undefined;
       const head = yield* readBoundedMetadataFile(path.join(gitDir, "HEAD"), 4_096);
       const branch = head === null ? undefined : /^ref: refs\/heads\/([^\n]+)\n?$/.exec(head)?.[1];
@@ -7746,19 +7744,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     knownIndexPath: string | undefined,
     gitConfigArgs: ReadonlyArray<string>,
   ) {
-    const indexPath = yield* (
-      knownIndexPath !== undefined
-        ? Effect.succeed(knownIndexPath)
-        : runGitStdout("GitVcsDriver.readUnifiedWorkingTreeReviewDiff.indexPath", cwd, [
-            "rev-parse",
-            "--git-path",
-            "index",
-          ]).pipe(Effect.map((stdout) => path.resolve(cwd, stdout.replace(/\n$/, ""))))
-    ).pipe(Effect.forkScoped);
+    const resolveIndexPath = Effect.gen(function* () {
+      if (knownIndexPath !== undefined) return knownIndexPath;
+      const gitDir = yield* readCheckoutGitDir(cwd).pipe(Effect.orElseSucceed(() => null));
+      if (gitDir !== null) return path.join(gitDir, "index");
+      const stdout = yield* runGitStdout(
+        "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.indexPath",
+        cwd,
+        ["rev-parse", "--git-path", "index"],
+      );
+      return path.resolve(cwd, stdout.replace(/\n$/, ""));
+    });
     const prepare = (paths: ReadonlyArray<string>) =>
-      Fiber.join(indexPath).pipe(
-        Effect.flatMap((source) =>
-          prepareReviewIndex(cwd, paths, allowPartial, source, gitConfigArgs),
+      resolveIndexPath.pipe(
+        Effect.flatMap((indexPath) =>
+          prepareReviewIndex(cwd, paths, allowPartial, indexPath, gitConfigArgs),
         ),
       );
     // An untracked path is rarely a staged deletion, so prepare the index beside the check. The
@@ -7785,7 +7785,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* Fiber.join(prepared);
     }
     // Staged deletions never enter the index, so their worktree copies must not spend the budget.
-    yield* Fiber.interrupt(prepared);
+    // The first index is left to finish: stopping Git on Windows takes longer than the add.
     return yield* prepare(untrackedPaths.filter((file) => !stagedDeletions.has(file)));
   });
 
