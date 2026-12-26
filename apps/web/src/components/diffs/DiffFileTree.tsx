@@ -278,7 +278,7 @@ export function DiffFileTree({
           // Pierre emits no change for its sole selected row; read before the click to avoid double reveals.
           const selected = model.getSelectedPaths();
           const path = selected.length === 1 ? selected[0] : undefined;
-          if (!path || !modelPaths.includes(path)) return;
+          if (!path || path.endsWith("/") || !positions.has(path)) return;
           const clickedSelectedRow = event.nativeEvent
             .composedPath()
             .some(
