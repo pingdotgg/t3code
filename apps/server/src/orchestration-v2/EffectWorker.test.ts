@@ -1,3 +1,4 @@
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -27,6 +28,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -107,6 +109,101 @@ function makeExecutorLayer(input: {
     Layer.provide(Layer.merge(baseRuntime, overrides)),
   );
 }
+
+it.effect("a Go hold admits free delegates only after their own budget refills", () => {
+  const instanceId = ProviderInstanceId.make("opencode");
+  const instance = { instanceId, driverKind: "opencode" } as ProviderInstance;
+  const paid = "opencode-go/deepseek-v4.1-flash";
+  const free = "opencode-go/beam-contributor";
+  const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+  const checkedAt = iso(1);
+  const spent = { kind: "monthly", label: "Monthly", usedPercent: 100 } as const;
+  const layer = DelegateLaunches.layer.pipe(
+    Layer.updateService(ProviderRegistry.ProviderRegistry, (registry) => ({
+      ...registry,
+      getProviders: Effect.succeed([
+        {
+          instanceId,
+          driver: instance.driverKind,
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits: {
+            checkedAt,
+            windows: [
+              { ...spent, id: "go_monthly", resetsAt: iso(20_000) },
+              {
+                ...spent,
+                id: "budget_model",
+                modelIds: [free],
+                resetsAt: iso(10_000),
+              },
+            ],
+          },
+        },
+      ] as const),
+    })),
+    Layer.updateService(ProviderInstanceRegistry.ProviderInstanceRegistry, (registry) => ({
+      ...registry,
+      getInstance: () => Effect.succeed(instance),
+    })),
+    Layer.provide([ProviderRegistry.layerEmpty, ProviderInstanceRegistry.layerEmpty]),
+  );
+  return Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const updatedAt = yield* DateTime.now;
+    yield* TestClock.adjust(1);
+    yield* launches.observe(
+      instanceId,
+      {
+        id: TurnItemId.make("quota"),
+        providerThreadId,
+        startedAt: updatedAt,
+        updatedAt,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: "provider.quota",
+          message: "Subscription quota exceeded.",
+          retryable: false,
+        },
+      },
+      { model: paid, timedRetries: new Map() },
+    );
+    const started: string[] = [];
+    const batch = yield* Effect.forEach(
+      [paid, free],
+      (model) =>
+        Effect.gen(function* () {
+          const attempt = RunAttemptId.make(model);
+          const grant = yield* launches.acquire(
+            instanceId,
+            threadId,
+            attempt,
+            { capacity: 1, release: Effect.void },
+            model,
+          );
+          assert.isTrue(yield* grant.valid);
+          started.push(model);
+          yield* launches.finish(attempt, true);
+        }).pipe(Effect.scoped),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.forkScoped);
+    yield* TestClock.adjust(5_000);
+    assert.deepEqual(started, []);
+    yield* TestClock.adjust(5_000);
+    assert.deepEqual(started, [free]);
+    yield* TestClock.adjust(10_000);
+    yield* Fiber.join(batch);
+    assert.deepEqual(started, [free, paid]);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect(
   "a 429 delays only that provider and retries rotate parents at the configured capacity",
