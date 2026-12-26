@@ -1,7 +1,9 @@
 package expo.modules.t3composereditor
 
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -65,4 +67,60 @@ class ComposerPlaceholderTest {
     measureAt(editor.paint.measureText(placeholder).toInt() + 20)
     assertEquals(placeholder, editor.hint.toString())
   }
+
+  @Test
+  fun spaceAcceptsTheHintedPlaceholderInOneChangeWithTheCaretAtItsEnd() {
+    val events = mutableListOf<String>()
+    val tracker = trackEvents(events)
+    editor.placeholderHint = "Space to use"
+    val connection = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
+    val end = placeholder.length
+    val spaceDown = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SPACE)
+
+    val paths = mapOf<String, () -> Unit>(
+      "commitText" to { connection.commitText(" ", 1) },
+      "commitText ideographic" to { connection.commitText("\u3000", 1) },
+      "commitText with attribute" to { connection.commitText(" ", 1, null) },
+      "setComposingText" to { connection.setComposingText(" ", 1) },
+      "setComposingText with attribute" to { connection.setComposingText(" ", 1, null) },
+      "replaceText" to { connection.replaceText(0, 0, " ", 1, null) },
+      "hardware key" to { editor.onKeyDown(KeyEvent.KEYCODE_SPACE, spaceDown) },
+      "direct edit" to { editor.editableText.replace(0, 0, " ") },
+    )
+    for ((path, typeSpace) in paths) {
+      tracker.runApplying { editor.setText("") }
+      events.clear()
+      typeSpace()
+      assertEquals(path, listOf("change $placeholder $end-$end"), events)
+      assertEquals(path, end, editor.selectionStart)
+    }
+
+    editor.setSelection(3)
+    assertEquals("select 3-3", events.last())
+  }
+
+  @Test
+  fun spaceStaysLiteralWithoutAnOfferOrOverADraft() {
+    val events = mutableListOf<String>()
+    val tracker = trackEvents(events)
+    val connection = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
+
+    connection.commitText(" ", 1)
+    assertEquals(" ", editor.text.toString())
+
+    editor.placeholderHint = "Space to use"
+    tracker.runApplying {
+      editor.setText("hi")
+      editor.setSelection(0, 2)
+    }
+    connection.commitText(" ", 1)
+    assertEquals(" ", editor.text.toString())
+  }
+
+  private fun trackEvents(events: MutableList<String>) = ComposerEditTracker(
+    editor = editor,
+    onTextChange = { value, start, end -> events += "change $value $start-$end" },
+    onSelectionMove = { start, end -> events += "select $start-$end" },
+    updateImeSelection = { _, _ -> },
+  ).also { it.attach() }
 }

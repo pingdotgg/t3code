@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -25,9 +26,13 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.TextAttribute
 import android.webkit.MimeTypeMap
 import android.widget.EditText
+import androidx.annotation.RequiresApi
 import androidx.core.view.ViewCompat
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -64,6 +69,8 @@ private constructor(
   // A hinted placeholder is an offer the user can take: it shows whole, and an empty draft reports
   // its size, so the composer grows to fit it.
   private fun applyPlaceholder() {
+    editor.placeholderText = placeholder
+    editor.placeholderHintText = placeholderHint
     editor.hint = if (placeholderHint.isEmpty()) placeholder else hintedPlaceholder(placeholder, placeholderHint)
     reportContentSize()
   }
@@ -188,14 +195,30 @@ private constructor(
   private var lastHeight = -1.0
   private var lastLineWidth = -1.0
   private var lastViewWidth = -1.0
+  private var lastReportedSelectionStart = 0
+  private var lastReportedSelectionEnd = 0
 
   init {
     nativeState.bind(this)
     editor.onTextChanged = {
-      onChange?.callAndForget(readDocument())
+      val state = readDocument()
+      lastReportedSelectionStart = state.selectionStart.toInt()
+      lastReportedSelectionEnd = state.selectionEnd.toInt()
+      onChange?.callAndForget(state)
       reportContentSize()
     }
-    editor.onSelection = { onSelectionChange?.callAndForget(readDocument()) }
+    editor.onSelection = {
+      val state = readDocument()
+      val selStart = state.selectionStart.toInt()
+      val selEnd = state.selectionEnd.toInt()
+      // Android reports the edit's caret right after afterTextChanged, which already
+      // sent it; skip that duplicate so only pure caret moves emit here.
+      if (selStart != lastReportedSelectionStart || selEnd != lastReportedSelectionEnd) {
+        lastReportedSelectionStart = selStart
+        lastReportedSelectionEnd = selEnd
+        onSelectionChange?.callAndForget(state)
+      }
+    }
     editor.onChipTapped = { chip ->
       onChipPress?.callAndForget(chip.source, chip.start.toDouble(), chip.end.toDouble())
     }
@@ -291,11 +314,12 @@ private constructor(
     editor.setText(state.text)
     editor.applyChipsToCurrentText(state.text, chips)
     val length = state.text.length
-    editor.setSelection(
-      state.selectionStart.toInt().coerceIn(0, length),
-      state.selectionEnd.toInt().coerceIn(0, length),
-    )
+    val safeStart = state.selectionStart.toInt().coerceIn(0, length)
+    val safeEnd = state.selectionEnd.toInt().coerceIn(0, length)
+    editor.setSelection(safeStart, safeEnd)
     editor.applying = false
+    lastReportedSelectionStart = safeStart
+    lastReportedSelectionEnd = safeEnd
     reportContentSize()
   }
 
@@ -308,9 +332,13 @@ private constructor(
 
   override fun setSelection(start: Double, end: Double) {
     val length = editor.text?.length ?: 0
+    val safeStart = start.toInt().coerceIn(0, length)
+    val safeEnd = end.toInt().coerceIn(0, length)
     editor.applying = true
-    editor.setSelection(start.toInt().coerceIn(0, length), end.toInt().coerceIn(0, length))
+    editor.setSelection(safeStart, safeEnd)
     editor.applying = false
+    lastReportedSelectionStart = safeStart
+    lastReportedSelectionEnd = safeEnd
   }
 
   override fun focusEditor() {
@@ -472,6 +500,8 @@ internal class ComposerChipSpan(
 
 class ComposerEditText(context: Context) : EditText(context) {
   var applying = false
+  var placeholderText = ""
+  var placeholderHintText = ""
   var textPasteThresholdBytes = 0
   var maxInputChars = 0
   var hasImagePasteHandler = false
@@ -517,9 +547,11 @@ class ComposerEditText(context: Context) : EditText(context) {
     addTextChangedListener(
       object : TextWatcher {
         private var pendingAtomicDelete: Pair<Int, Int>? = null
+        private var wasEmpty = true
 
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
           if (applying) return
+          wasEmpty = s.isNullOrEmpty()
           pendingAtomicDelete = null
           if (s !is Spanned || count <= 0 || after != 0) return
           // Atomic deletion across a chip removes only the remaining chip fragment(s).
@@ -568,10 +600,111 @@ class ComposerEditText(context: Context) : EditText(context) {
               }
             }
           }
+          val fallbackSuggestion =
+            if (s != null && wasEmpty) suggestedPromptForLeadingSpace(s) else null
+          if (fallbackSuggestion != null && s != null) {
+            applying = true
+            try {
+              s.replace(0, s.length, fallbackSuggestion)
+              setSelection(fallbackSuggestion.length)
+            } finally {
+              applying = false
+            }
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.updateSelection(
+              this@ComposerEditText,
+              fallbackSuggestion.length,
+              fallbackSuggestion.length,
+              -1,
+              -1,
+            )
+          }
           onTextChanged?.invoke()
         }
       },
     )
+  }
+
+  private fun suggestedPromptForLeadingSpace(input: CharSequence?): String? {
+    val hasSuggestion = placeholderHintText.isNotEmpty() && placeholderText.isNotEmpty()
+    val raw = input?.toString()
+    val isSpace = raw == " " || raw == "\u3000"
+    return if (isEnabled && hasSuggestion && isSpace) placeholderText else null
+  }
+
+  private fun suggestedPromptForEmptySpace(input: CharSequence?): String? =
+    if (text.isNullOrEmpty()) suggestedPromptForLeadingSpace(input) else null
+
+  private fun acceptSuggestionOnSpace(event: KeyEvent): Boolean {
+    val suggestion =
+      if (event.hasNoModifiers() && event.repeatCount == 0) {
+        suggestedPromptForEmptySpace(" ")
+      } else {
+        null
+      }
+    if (suggestion != null) {
+      editableText.replace(0, length(), suggestion)
+      setSelection(suggestion.length)
+    }
+    return suggestion != null
+  }
+
+  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+    val handled = keyCode == KeyEvent.KEYCODE_SPACE && acceptSuggestionOnSpace(event)
+    return handled || super.onKeyDown(keyCode, event)
+  }
+
+  override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+    val connection = super.onCreateInputConnection(outAttrs) ?: return null
+    return object : InputConnectionWrapper(connection, false) {
+      override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        // Accept prompt suggestions before BaseInputConnection places the caret at offset 1.
+        val suggestion = suggestedPromptForEmptySpace(text)
+        if (suggestion != null) return super.commitText(suggestion, 1)
+        return super.commitText(text, newCursorPosition)
+      }
+
+      @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+      override fun commitText(
+        text: CharSequence,
+        newCursorPosition: Int,
+        textAttribute: TextAttribute?,
+      ): Boolean {
+        val suggestion = suggestedPromptForEmptySpace(text)
+        if (suggestion != null) return super.commitText(suggestion, 1, null)
+        return super.commitText(text, newCursorPosition, textAttribute)
+      }
+
+      override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        val suggestion = suggestedPromptForEmptySpace(text)
+        if (suggestion != null) return super.commitText(suggestion, 1)
+        return super.setComposingText(text, newCursorPosition)
+      }
+
+      @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+      override fun setComposingText(
+        text: CharSequence,
+        newCursorPosition: Int,
+        textAttribute: TextAttribute?,
+      ): Boolean {
+        val suggestion = suggestedPromptForEmptySpace(text)
+        if (suggestion != null) return super.commitText(suggestion, 1, null)
+        return super.setComposingText(text, newCursorPosition, textAttribute)
+      }
+
+      @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+      override fun replaceText(
+        start: Int,
+        end: Int,
+        text: CharSequence,
+        newCursorPosition: Int,
+        textAttribute: TextAttribute?,
+      ): Boolean {
+        val suggestion = if (start == 0 && end == 0) suggestedPromptForEmptySpace(text) else null
+        if (suggestion != null) return super.replaceText(0, 0, suggestion, 1, null)
+        return super.replaceText(start, end, text, newCursorPosition, textAttribute)
+      }
+    }
   }
 
   fun reapplyCurrentChips() {
