@@ -569,7 +569,12 @@ export const OpenCodeDriver: ProviderDriver<
             yield* Queue.offer(skillRescans, cwd);
           }
           return workspace;
-        }).pipe(Effect.scoped),
+        }).pipe(
+          // Inside the borrow, because a server start bounds itself. Leaves room for the reads
+          // around the scan wait, which uses the same override.
+          Effect.timeout(2 * resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv)),
+          Effect.scoped,
+        ),
       );
     const serverOwner = yield* OpenCodeServerOwner.make({
       binaryPath: effectiveConfig.binaryPath,
@@ -939,11 +944,6 @@ export const OpenCodeDriver: ProviderDriver<
                           ),
                         ),
                       listOpenCode2Workspace(cwd).pipe(
-                        // Leaves room for a server start's lock probe (up to two of these), then
-                        // the scan wait, which uses the same override, and the reads around it.
-                        Effect.timeout(
-                          4 * resolveProviderProbeTimeoutMs("opencode", 10_000, processEnv),
-                        ),
                         Effect.mapError(
                           (cause) =>
                             new ProviderDriverError({
