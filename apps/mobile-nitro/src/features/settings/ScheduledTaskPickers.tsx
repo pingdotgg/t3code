@@ -3,14 +3,11 @@ import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-
 import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
+  scheduledTaskWorktreeDefaults,
 } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
-import {
-  trimAsciiWhitespace,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -22,6 +19,8 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
@@ -190,12 +189,20 @@ export function ScheduledTaskBranchScreen() {
     sanitizedQuery,
   );
 
+  const config = useOptionalAtomValue(
+    session ? serverEnvironment.configValueAtom(session.environmentId) : null,
+  );
   if (session === null) return <MissingDraft />;
 
+  const worktree = scheduledTaskWorktreeDefaults(
+    session.draft,
+    config?.settings,
+    session.draft.projectId,
+  );
   const visibleBranches = scheduledTaskBaseBranches(pages.branches, query);
   const selectedBranchName =
-    trimAsciiWhitespace(session.draft.baseRef) || sanitizedQuery.length > 0 || !pages.loaded
-      ? session.draft.baseRef
+    worktree.baseRef || sanitizedQuery.length > 0 || !pages.loaded
+      ? worktree.baseRef
       : scheduledTaskWorktreeBaseRef("", pages.branches);
 
   return (
@@ -212,7 +219,7 @@ export function ScheduledTaskBranchScreen() {
           >
             <ToggleRow
               title={m(msg("Start from remote"))}
-              value={session.draft.startFromOrigin}
+              value={worktree.startFromOrigin}
               onChange={(startFromOrigin) =>
                 updateScheduledTaskEditorDraft((current) => ({ ...current, startFromOrigin }))
               }

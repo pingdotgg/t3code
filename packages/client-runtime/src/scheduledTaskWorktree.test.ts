@@ -1,12 +1,32 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it } from "vite-plus/test";
 
 import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
+  scheduledTaskWorktreeDefaults,
 } from "./scheduledTaskWorktree.ts";
 
 const ref = (name: string, isDefault = false) => ({ name, isDefault });
 const branch = (name: string, isRemote = false) => ({ name, isRemote });
+
+it("applies the project's worktree defaults without retargeting a saved schedule", () => {
+  const projectId = ProjectId.make("app");
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    projectSettingsOverrides: {
+      [projectId]: { defaultWorktreeBaseBranch: "develop", newWorktreesStartFromOrigin: false },
+    },
+  };
+  const fresh = { baseRef: "", startFromOrigin: null };
+  const saved = { baseRef: "release/1", startFromOrigin: true };
+  expect(scheduledTaskWorktreeDefaults(fresh, settings, projectId)).toEqual({
+    baseRef: "develop",
+    startFromOrigin: false,
+  });
+  expect(scheduledTaskWorktreeDefaults(saved, settings, projectId)).toEqual(saved);
+});
 
 it("keeps a picked base and otherwise uses the project's default branch", () => {
   expect(scheduledTaskWorktreeBaseRef(" release ", [ref("master", true)])).toBe("release");

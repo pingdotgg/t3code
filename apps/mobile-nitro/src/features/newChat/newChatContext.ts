@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/worktree-base-branch";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   resolveWorktreeRepositorySelection,
@@ -161,19 +162,21 @@ export function useNewChatContext(draft: NewChatDraft) {
   const isGitRepo = !isScratchDraft && (branchList?.isRepo ?? false);
   const currentBranch =
     branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
-  // The default may only exist as origin/<default>, so remote refs count too.
-  const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
+  const projectSettings = projectSettingsOf(config, project);
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
     : "local";
-  // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
-  const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
+  const baseBranch =
+    draft.baseBranch ??
+    resolveDefaultWorktreeBaseBranch(
+      branchList?.refs ?? [],
+      isGitRepo ? projectSettings.defaultWorktreeBaseBranch : null,
+    );
   const startFromOrigin =
-    isGitRepo &&
-    (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
+    isGitRepo && (draft.startFromOrigin ?? projectSettings.newWorktreesStartFromOrigin);
   const repositorySelection = resolveWorktreeRepositorySelection(
     { choices: repositories.choices, chosen: draft.repositories ?? undefined },
     m,
@@ -196,7 +199,6 @@ export function useNewChatContext(draft: NewChatDraft) {
     branchList,
     isGitRepo,
     currentBranch,
-    defaultBranch,
     canWorktree,
     workspaceMode,
     baseBranch,

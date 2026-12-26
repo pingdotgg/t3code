@@ -2,6 +2,7 @@ import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -20,7 +21,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
+import { alert, confirmAlert, prompt, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { themeRowStyles } from "./ThreadListRow.tsx";
@@ -78,16 +79,30 @@ export async function openPendingTask(task: PendingTask, environmentLabel: strin
     return;
   }
   if (task.failure !== undefined) {
+    const editableBase =
+      task.workspaceMode === "worktree" && !task.pullRequestReference && task.branch !== null;
     const index = await showAlert(mNow(msg("Could not start thread")), task.failure, [
       { title: mNow(msg("Cancel")), style: "cancel" },
-      {
-        title: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
-        style: "destructive",
-      },
+      editableBase
+        ? { title: mNow(msg("Choose branch")) }
+        : {
+            title: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
+            style: "destructive",
+          },
       { title: mNow(msg("Retry")) },
     ]);
-    if (index === 1) await confirmDelete(task);
     if (index === 2) await retryQueuedChat(task.messageId);
+    if (index === 1 && !editableBase) await confirmDelete(task);
+    if (index === 1 && editableBase) {
+      const base = await prompt({
+        title: mNow(msg("Base branch")),
+        message: task.failure,
+        initialValue: task.branch,
+        confirmText: mNow(msg("Retry")),
+      });
+      const branch = trimAsciiWhitespace(base ?? "");
+      if (branch) await retryQueuedChat(task.messageId, branch);
+    }
     return;
   }
   const index = await showAlert(

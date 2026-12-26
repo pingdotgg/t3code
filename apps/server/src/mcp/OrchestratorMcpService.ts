@@ -1810,23 +1810,13 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const projectDefaultModelSelection = Effect.fn(
-    "OrchestratorMcpService.projectDefaultModelSelection",
-  )(function* (project: Effect.Success<ReturnType<typeof requireProject>>) {
+  const projectDefaults = Effect.fn("OrchestratorMcpService.projectDefaults")(function* (
+    project: Effect.Success<ReturnType<typeof requireProject>>,
+  ) {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = replaceHiddenModel(
-      { settings, providers: yield* providerRegistry.getProviders },
-      project.id,
-      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
-    );
-    if (selection === null)
-      return yield* failure(
-        "invalid_request",
-        `Project ${project.id} has no default model, so this caller cannot pick one for it.`,
-      );
-    return selection;
+    return resolveProjectSettings(settings, project.id, project).settings;
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
 
@@ -2882,12 +2872,20 @@ const make = Effect.gen(function* () {
 
   const scheduledTaskWorkspaceStrategy = Effect.fn(
     "OrchestratorMcpService.scheduledTaskWorkspaceStrategy",
-  )(function* (boundToThread: boolean, projectId: ProjectId) {
-    if (boundToThread) return { type: "root" as const };
-    const { workspaceRoot } = yield* requireProject(projectId);
+  )(function* (
+    project: Effect.Success<ReturnType<typeof requireProject>>,
+    defaults: Effect.Success<ReturnType<typeof projectDefaults>>,
+  ) {
+    if (defaults.defaultWorktreeBaseBranch !== null) {
+      return {
+        type: "worktree" as const,
+        baseRef: defaults.defaultWorktreeBaseBranch,
+        startFromOrigin: defaults.newWorktreesStartFromOrigin,
+      };
+    }
     return {
       type: "worktree" as const,
-      baseRef: yield* resolveScheduledTaskBaseRef(workspaceRoot),
+      baseRef: yield* resolveScheduledTaskBaseRef(project.workspaceRoot),
       startFromOrigin: true,
     };
   });
@@ -3002,8 +3000,19 @@ const make = Effect.gen(function* () {
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
+      const defaults = yield* projectDefaults(project);
       const modelSelection =
-        parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
+        parent?.thread.modelSelection ??
+        replaceHiddenModel(
+          { settings: defaults, providers: yield* providerRegistry.getProviders },
+          project.id,
+          defaults.defaultModelSelection,
+        );
+      if (modelSelection === null)
+        return yield* failure(
+          "invalid_request",
+          `Project ${project.id} has no default model, so this caller cannot pick one for it.`,
+        );
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
@@ -3018,6 +3027,29 @@ const make = Effect.gen(function* () {
               operation: "schedule-task",
             });
       const createdFrom = callerThread(scope);
+      // A replayed key rewrites the task it created, which its user may since have raised or
+      // rebound: that is an edit of the task as it now stands.
+      let savedWorktree: ScheduledTask["workspaceStrategy"] | undefined;
+      if (commandId !== undefined) {
+        const replayedId = ScheduledTaskService.scheduledTaskIdForCommand(commandId);
+        const { tasks } = yield* scheduledTasks
+          .list()
+          .pipe(
+            Effect.mapError((error) =>
+              failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
+            ),
+          );
+        const replayed = tasks.find((candidate) => candidate.id === replayedId);
+        if (replayed !== undefined) {
+          yield* requireScheduledTaskWithinLimits(replayed, limits);
+          if (
+            replayed.projectId === projectId &&
+            replayed.threadId === null &&
+            replayed.workspaceStrategy.type === "worktree"
+          )
+            savedWorktree = replayed.workspaceStrategy;
+        }
+      }
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,
@@ -3030,7 +3062,9 @@ const make = Effect.gen(function* () {
           : bindToCurrentThread
             ? "continue"
             : "new_thread",
-        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
+        workspaceStrategy: bindToCurrentThread
+          ? { type: "root" }
+          : (savedWorktree ?? (yield* scheduledTaskWorkspaceStrategy(project, defaults))),
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
@@ -3040,20 +3074,6 @@ const make = Effect.gen(function* () {
         ...(createdFrom === undefined ? {} : { createdFrom }),
         ...(commandId === undefined ? {} : { commandId }),
       };
-      // A replayed key rewrites the task it created, which its user may since have raised or
-      // rebound: that is an edit of the task as it now stands.
-      if (commandId !== undefined) {
-        const replayedId = ScheduledTaskService.scheduledTaskIdForCommand(commandId);
-        const { tasks } = yield* scheduledTasks
-          .list()
-          .pipe(
-            Effect.mapError((error) =>
-              failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
-            ),
-          );
-        const replayed = tasks.find((candidate) => candidate.id === replayedId);
-        if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
-      }
       const { task } = yield* scheduledTasks
         .upsert(upsertInput)
         .pipe(
@@ -3125,10 +3145,16 @@ const make = Effect.gen(function* () {
               ? parent.thread.id
               : null;
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
-        const workspaceStrategy =
-          (threadId === null) === (existing.threadId === null)
-            ? existing.workspaceStrategy
-            : yield* scheduledTaskWorkspaceStrategy(threadId !== null, existing.projectId);
+        let workspaceStrategy = existing.workspaceStrategy;
+        if (threadId === null && existing.threadId !== null) {
+          const project = yield* requireProject(existing.projectId);
+          workspaceStrategy = yield* scheduledTaskWorkspaceStrategy(
+            project,
+            yield* projectDefaults(project),
+          );
+        } else if (threadId !== null && existing.threadId === null) {
+          workspaceStrategy = { type: "root" };
+        }
         const upsertInput: ScheduledTaskUpsertInput = {
           id: existing.id,
           requireExisting: true,

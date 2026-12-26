@@ -62,6 +62,7 @@ vi.mock("./gitSheetComponents", () => ({
     return null;
   },
 }));
+vi.mock("../../../state/entities", () => ({ useEnvironmentServerConfig: () => null }));
 vi.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: { environmentId: "environment-1", branch: null } }),
 }));

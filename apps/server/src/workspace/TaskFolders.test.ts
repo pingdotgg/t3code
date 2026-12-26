@@ -975,7 +975,11 @@ it.live("starts each repository from the base branch where it has one", () =>
 
       // Only the remote has published. A local branch named origin/published tracks main.
       yield* run(web, "push", "origin", "HEAD:refs/heads/published");
+      const folders = yield* TaskFolders.TaskFolders;
+      const plan = yield* folders.plan({ projectId, repositories: [{ path: web }] });
+      assert.isFalse(yield* folders.hasBaseBranch(plan, "refs/heads/origin/published", true));
       yield* run(web, "branch", "--track", "origin/published", "refs/remotes/origin/main");
+      assert.isTrue(yield* folders.hasBaseBranch(plan, "refs/heads/origin/published", true));
       for (const fresh of [false, true]) {
         const result = yield* create(
           fresh ? "fresh" : "cached",
@@ -1299,6 +1303,38 @@ it.live("stops a multi-repository folder when interrupted while a submodule clon
   ),
 );
 
+it.live("a failed optional fetch does not hide a later repository with the requested base", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { path, tmp, run, repository } = yield* fixture;
+      state.workspaceRoot = yield* repository("shop");
+      yield* repository("shop/api");
+      yield* repository("shop/web");
+      const folders = yield* TaskFolders.TaskFolders;
+      const plan = yield* folders.plan({ projectId });
+      const [first, second] = plan!.repositories;
+      assert.isTrue(plan?.optionalRepositories?.includes(first!.path));
+      yield* run(first!.path, "remote", "add", "origin", path.join(tmp, "gone.git"));
+      const check = folders.hasBaseBranch(plan, "release", true);
+      assert.equal((yield* Effect.flip(check))._tag, "GitCommandError");
+      yield* run(second!.path, "branch", "release");
+      assert.isTrue(yield* check);
+      const { taskFolder } = yield* folders.create({
+        plan: plan!,
+        branch: "feature",
+        projectStart: null,
+        baseBranch: "release",
+        startFromOrigin: true,
+        projectCommands: "permitted",
+      });
+      assert.deepEqual(
+        taskFolder.repositories.map((repo) => repo.repositoryPath),
+        [second!.path],
+      );
+    }),
+  ),
+);
+
 it.live("leaves out a repository found in the project when its worktree fails", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -1316,6 +1352,22 @@ it.live("leaves out a repository found in the project when its worktree fails", 
       const taskFolders = yield* TaskFolders.TaskFolders;
       const plan = yield* taskFolders.plan({ projectId });
       assert.deepEqual(plan?.optionalRepositories?.toSorted(), [copy, lib].toSorted());
+
+      yield* run(copy, "branch", "release");
+      const rejected = yield* taskFolders
+        .create({
+          plan: plan!,
+          branch: "needs-release",
+          projectStart: null,
+          baseBranch: "release",
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        })
+        .pipe(Effect.flip);
+      assert.include(rejected.detail, "release");
+      assert.equal(yield* worktreeCount(project), 1);
+      assert.equal(yield* worktreeCount(lib), 1);
+      assert.deepEqual(yield* (yield* TaskFolderStore.TaskFolderStore).list, []);
 
       const { taskFolder, skippedRepositories } = yield* create("feature");
 

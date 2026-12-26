@@ -98,7 +98,7 @@ export function SettingsScopeSentence() {
   };
   const group = scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
   const hasCheckouts = group ? settingsScopeCheckoutChoices(group, scope.search).length > 0 : false;
-  const project = <ProjectScopeMenu {...props} />;
+  const project = <ProjectScopeMenu />;
   const environment = <EnvironmentScopeMenu {...props} />;
   const checkout = <CheckoutScopeMenu {...props} />;
   const onEnvironment = scope.search.machine || scope.scope.kind === "checkout";
@@ -639,19 +639,32 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
   );
 }
 
-function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsScopeMenuProps) {
+export function ProjectScopeMenu({ requireProject = false }: { requireProject?: boolean }) {
   const gt = useGT();
+  const { search: value, groups, selectScope } = useSettingsScope();
+  const { environments } = useEnvironments();
   const selected = groups.find((group) => group.projectKey === value.project);
   const filteredGroups = projectScopeMenuGroups(groups, value);
+  if (requireProject && filteredGroups.length === 0) {
+    return (
+      <Button variant="outline" size="sm" disabled>
+        <T>No projects yet</T>
+      </Button>
+    );
+  }
   return (
     <ScopeMenu
       ariaLabel={gt`Project scope`}
       icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
-      label={selected?.displayName ?? (value.project ? gt`Unavailable project` : gt`All projects`)}
+      label={
+        requireProject
+          ? gt`Select a project`
+          : (selected?.displayName ?? (value.project ? gt`Unavailable project` : gt`All projects`))
+      }
       value={projectAxisValue(value)}
-      onChange={(next) => onChange(selectProjectAxis(value, next))}
+      onChange={(next) => selectScope(selectProjectAxis(value, next))}
       searchLabel={gt`Search projects`}
-      allOption={{ value: ALL_PROJECTS_VALUE, label: gt`All projects` }}
+      allOption={requireProject ? null : { value: ALL_PROJECTS_VALUE, label: gt`All projects` }}
       optionValues={filteredGroups.map((group) => group.projectKey)}
       getOptions={() => {
         const projects = filteredGroups.map((group) => ({

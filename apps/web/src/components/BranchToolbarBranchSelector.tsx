@@ -3,6 +3,7 @@ import { contextMenuSourceOf } from "../contextMenuSource";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useRightPanelStore } from "../rightPanelStore";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/worktree-base-branch";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import {
   type AtomCommandResult,
@@ -68,7 +69,6 @@ import {
   resolveBranchSelectionTarget,
   resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
-  resolveDefaultWorktreeBaseBranch,
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
   resolveEnvironmentSelectionAfterBranchChange,

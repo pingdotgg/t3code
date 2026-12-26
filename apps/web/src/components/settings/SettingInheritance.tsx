@@ -74,7 +74,7 @@ function formatValue(
       ? resolve(msg("Last selected"))
       : key === "sidebarAutoSettleAfterDays"
         ? resolve(msg("Never"))
-        : key === "defaultModelSelection"
+        : key === "defaultModelSelection" || key === "defaultWorktreeBaseBranch"
           ? resolve(msg("Automatic"))
           : key === "sourceControlWriterModelSelection"
             ? resolve(msg("Text generation model"))

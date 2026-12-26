@@ -1,6 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -53,6 +59,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 
 interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
+  readonly trackedFolders?: TaskFoldersTestState["trackedFolders"];
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
@@ -69,7 +76,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     defaultModelSelection: modelSelection,
     defaultThreadEnvMode: null,
     scripts: [],
-    trackedFolders: [],
+    trackedFolders: options.trackedFolders ?? [],
     pinnedAt: null,
     archivedAt: null,
     createdAt: "2026-06-20T00:00:00.000Z",
@@ -119,7 +126,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     options.taskFolders ??
       layerTaskFoldersWithGit({
         workspaceRoot: options.workspaceRoot,
-        trackedFolders: [],
+        trackedFolders: project.trackedFolders,
         thread: null,
       }).pipe(Layer.orDie),
     Layer.effect(
@@ -352,6 +359,211 @@ it.live(
         });
       }),
     ),
+);
+
+it.live("starts from a project base that only a selected repository has", () =>
+  withGitRepo("launch-selected-base-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const api = path.join(tmp, "api");
+      const run = (cwd: string, ...args: string[]) =>
+        git
+          .execute({ operation: "launch-test", cwd, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      yield* run(repo, "clone", repo, api);
+      yield* run(api, "checkout", "-b", "release");
+      yield* run(
+        api,
+        "-c",
+        "user.name=Launch",
+        "-c",
+        "user.email=launch@example.test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "release work",
+      );
+      yield* run(api, "checkout", "main");
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        trackedFolders: [{ path: api, name: "api" }],
+        serverSettings: {
+          projectSettingsOverrides: { [projectId]: { defaultWorktreeBaseBranch: "release" } },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const workspace = {
+          type: "worktree",
+          baseRef: "release",
+          startFromOrigin: false,
+          repositories: [{ path: api }],
+        } as const;
+        const excluded = yield* launches
+          .checkWorktreeBase({
+            projectId,
+            workspaceStrategy: { ...workspace, repositories: [] },
+          })
+          .pipe(Effect.flip);
+        assert.equal(excluded._tag, "ThreadLaunchBaseRefError");
+        yield* launches.checkWorktreeBase({ projectId, workspaceStrategy: workspace });
+        const launched = yield* launches.launch(
+          launchInput({ command: "command:selected-base", message: "Start", workspace }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        const checkout = settled.thread.worktreePath!;
+        assert.equal(
+          yield* run(checkout, "rev-parse", "HEAD"),
+          yield* run(repo, "rev-parse", "main"),
+        );
+        assert.equal(
+          yield* run(path.join(path.dirname(checkout), "api"), "rev-parse", "HEAD"),
+          yield* run(api, "rev-parse", "release"),
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a configured base in a plain folder must exist in a selected repository", () =>
+  withGitRepo("launch-plain-base-", ({ tmp, repo, git }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: tmp,
+      trackedFolders: [{ path: repo, name: "repo" }],
+      serverSettings: {
+        projectSettingsOverrides: { [projectId]: { defaultWorktreeBaseBranch: "release" } },
+      },
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const workspace = yield* launches.resolveClientWorkspaceStrategy({
+        projectId,
+        workspaceStrategy: {
+          type: "worktree",
+          repositories: [{ path: repo }],
+          startFromOrigin: false,
+        },
+      });
+      const check = launches.checkWorktreeBase({ projectId, workspaceStrategy: workspace });
+      assert.equal((yield* Effect.flip(check))._tag, "ThreadLaunchBaseRefError");
+      const launched = yield* launches.launch(
+        launchInput({ command: "command:plain-missing-base", message: "Start", workspace }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.runs[0]?.status, "failed");
+      assert.isNull(settled.thread.worktreePath);
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["branch", "release"] });
+      yield* check;
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.live("a deleted project base cannot start a worktree from a stale remote ref or from HEAD", () =>
+  withGitRepo("launch-project-base-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      for (const args of [
+        ["remote", "add", "origin", repo],
+        ["update-ref", "refs/remotes/origin/release", "HEAD"],
+      ]) {
+        yield* git.execute({ operation: "launch-test", cwd: repo, args });
+      }
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: {
+          projectSettingsOverrides: {
+            [projectId]: { defaultWorktreeBaseBranch: "origin/release" },
+          },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const workspace = yield* launches.resolveClientWorkspaceStrategy({
+          projectId,
+          workspaceStrategy: { type: "worktree" },
+        });
+        assert.deepEqual(workspace, {
+          type: "worktree",
+          baseRef: "origin/release",
+          startFromOrigin: true,
+        });
+        const rejected = yield* launches
+          .checkWorktreeBase({ projectId, workspaceStrategy: workspace })
+          .pipe(Effect.flip);
+        assert.equal(rejected._tag, "ThreadLaunchBaseRefError");
+        const launched = yield* launches.launch(
+          launchInput({ command: "command:deleted-project-base", message: "Start", workspace }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "failed");
+        assert.isNull(settled.thread.worktreePath);
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: repo,
+          args: ["branch", "origin/release"],
+        });
+        yield* launches.checkWorktreeBase({ projectId, workspaceStrategy: workspace });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a missing local default fails preflight but a saved schedule keeps its fallback", () =>
+  withGitRepo("launch-saved-base-", ({ repo, git }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: repo,
+      serverSettings: {
+        projectSettingsOverrides: { [projectId]: { defaultWorktreeBaseBranch: "release" } },
+      },
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["update-ref", "refs/remotes/origin/release", "HEAD"],
+      });
+      const check = (baseRef: string) =>
+        launches.checkWorktreeBase({
+          projectId,
+          workspaceStrategy: { type: "worktree", baseRef, startFromOrigin: false },
+        });
+      assert.equal((yield* Effect.flip(check("release")))._tag, "ThreadLaunchBaseRefError");
+      yield* check("origin/release");
+      yield* check("refs/remotes/origin/release");
+      const launched = yield* launches.launch({
+        ...launchInput({
+          command: "command:scheduled-deleted-base",
+          workspace: { type: "worktree", baseRef: "release" },
+        }),
+        initialMessage: {
+          messageId: MessageId.make("message:scheduled-deleted-base"),
+          scheduledTaskId: ScheduledTaskId.make("task:saved-base"),
+          text: "Start",
+          attachments: [],
+        },
+      });
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.runs[0]?.status, "starting");
+      assert.isNotNull(settled.thread.worktreePath);
+
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["tag", "release"] });
+      assert.equal((yield* Effect.flip(check("release")))._tag, "ThreadLaunchBaseRefError");
+      yield* check("refs/tags/release");
+      const direct = yield* launches.launch(
+        launchInput({
+          command: "command:missing-branch",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "release", startFromOrigin: false },
+        }),
+      );
+      const rejected = yield* preparationSettled(direct.threadId);
+      assert.equal(rejected.runs[0]?.status, "failed");
+      assert.isNull(rejected.thread.worktreePath);
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["branch", "release"] });
+      yield* check("release");
+    }).pipe(Effect.provide(fixture.layer));
+  }),
 );
 
 it.live("an agent's launch never starts work above the modes it asks for", () =>

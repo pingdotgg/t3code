@@ -1,4 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -63,10 +64,12 @@ import {
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
+  readEnvironmentReady,
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
+import { vcsEnvironment } from "./vcs.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -79,7 +82,7 @@ export type NewChatDraft = {
   readonly projectId: ProjectId | null;
   /** null follows the project's default (`defaultThreadEnvMode`). */
   readonly workspaceMode: "local" | "worktree" | null;
-  /** The new worktree's base branch; null takes the checkout's current branch. */
+  /** null follows the project's preferred worktree base or the repository default. */
   readonly baseBranch: string | null;
   /** null follows the project's `newWorktreesStartFromOrigin`. */
   readonly startFromOrigin: boolean | null;
@@ -167,6 +170,18 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
       if (!get(newChatReadyAtom(draftKey)) || get(creationStartedAtom(newChat))) return [];
       const attachments = get(draftAttachmentsAtom(draftKey));
       if (text.trim() === "" && attachments.length === 0) return [];
+      let branch = newChat.workspaceMode === "local" ? null : newChat.baseBranch;
+      if (newChat.workspaceMode !== "local" && !newChat.pullRequestReference && branch === null) {
+        const { environmentId, projectId } = newChat;
+        const project = get(environmentProjects.projectAtom({ environmentId, projectId }));
+        const settings = projectSettingsOf(
+          get(serverEnvironment.configValueAtom(environmentId)),
+          project,
+        );
+        if ((newChat.workspaceMode ?? settings.defaultThreadEnvMode) === "worktree") {
+          branch = settings.defaultWorktreeBaseBranch;
+        }
+      }
       return [
         {
           key: `draft-task:${draftKey}`,
@@ -174,7 +189,7 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
           draft: newChat,
           environmentId: newChat.environmentId,
           projectId: newChat.projectId,
-          branch: newChat.workspaceMode === "local" ? null : newChat.baseBranch,
+          branch,
           title: newChatTitle(text, attachments),
         },
       ];
@@ -448,6 +463,8 @@ export async function startNewChat(input: {
   readonly isGitRepo: boolean | null;
   /** A non-Git project folder whose tracked Git repositories can still get a worktree. */
   readonly tracksGitRepositories: boolean;
+  /** Includes automatic choices even when the launch leaves them up to the server. */
+  readonly selectedRepositories?: ReadonlyArray<string> | null;
 }): Promise<
   | { readonly failure: string; readonly discardDraft?: boolean }
   | { readonly failure: null; readonly queued: boolean }
@@ -482,9 +499,31 @@ export async function startNewChat(input: {
     : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
+  const projectSettings = projectSettingsOf(config, project);
   const startFromOrigin =
     input.isGitRepo !== false &&
-    (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
+    (draft.startFromOrigin ?? projectSettings.newWorktreesStartFromOrigin);
+  // Enqueueing hands the attachments and context to the outbox and closes the composer.
+  if (
+    workspaceMode === "worktree" &&
+    input.isGitRepo &&
+    !draft.pullRequestReference &&
+    branch !== null &&
+    branch === projectSettings.defaultWorktreeBaseBranch &&
+    readEnvironmentReady(environmentId)
+  ) {
+    const exists = await readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
+      environmentId,
+      cwd: project.workspaceRoot,
+      name: branch,
+      startFromOrigin,
+      selectedRepositories:
+        input.selectedRepositories ??
+        draft.repositories ??
+        (input.tracksGitRepositories ? null : []),
+    });
+    if (exists === false) return { failure: mNow(msg("Base branch unavailable")) };
+  }
   // Context chips added to the draft, such as the pull request it starts from.
   const chips = takeReviewComments(
     { environmentId, threadId: draft.threadId },

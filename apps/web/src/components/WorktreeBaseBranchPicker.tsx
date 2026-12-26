@@ -16,18 +16,21 @@ import {
 } from "./BranchToolbar.logic";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Button } from "./ui/button";
-import { ComboboxTrigger } from "./ui/combobox";
+import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
 
 const hasStatusSnapshot = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   result._tag !== "Initial";
+
+const AUTOMATIC_ITEM = ":automatic";
 
 export function WorktreeBaseBranchPicker({
   environmentId,
   cwd,
   value,
   onValueChange,
-  startFromOrigin,
+  startFromOrigin = false,
   onStartFromOriginChange,
+  projectDefault,
   disabled = false,
   id,
 }: {
@@ -35,8 +38,9 @@ export function WorktreeBaseBranchPicker({
   cwd: string | null;
   value: string;
   onValueChange: (branch: string) => void;
-  startFromOrigin: boolean;
-  onStartFromOriginChange: (checked: boolean) => void;
+  startFromOrigin?: boolean;
+  onStartFromOriginChange?: (checked: boolean) => void;
+  projectDefault?: { ariaLabel: string; mixed: boolean; onAutomatic: () => void };
   disabled?: boolean;
   id?: string;
 }) {
@@ -84,26 +88,33 @@ export function WorktreeBaseBranchPicker({
   );
   const selectedRef =
     listedSelectedRef ?? selectedRefQuery.data?.refs.find((branch) => branch.name === value);
-  const label = resolveBranchTriggerLabel(
-    {
-      activeWorktreePath: null,
-      effectiveEnvMode: "worktree",
-      resolvedActiveBranch: value || null,
-      resolvedActiveBranchIsRemote: selectedRef ? selectedRef.isRemote === true : null,
-      startFromOrigin,
-    },
-    messages,
-  );
+  const automatic = gt`Automatic`;
+  const label = projectDefault
+    ? projectDefault.mixed
+      ? gt({ context: "values differ across targets" })`Mixed`
+      : value || automatic
+    : resolveBranchTriggerLabel(
+        {
+          activeWorktreePath: null,
+          effectiveEnvMode: "worktree",
+          resolvedActiveBranch: value || null,
+          resolvedActiveBranchIsRemote: selectedRef ? selectedRef.isRemote === true : null,
+          startFromOrigin,
+        },
+        messages,
+      );
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
-  const items = [...branchByName.keys()];
+  const items = [...(projectDefault ? [AUTOMATIC_ITEM] : []), ...branchByName.keys()];
   const normalizedQuery = trimAsciiWhitespace(query).toLowerCase();
   const filteredItems = items.filter((itemValue) =>
-    shouldIncludeBranchPickerItem({
-      itemValue,
-      normalizedQuery,
-      createBranchItemValue: null,
-      checkoutPullRequestItemValue: null,
-    }),
+    itemValue === AUTOMATIC_ITEM
+      ? !normalizedQuery
+      : shouldIncludeBranchPickerItem({
+          itemValue,
+          normalizedQuery,
+          createBranchItemValue: null,
+          checkoutPullRequestItemValue: null,
+        }),
   );
   const hasNextPage = branches.data?.nextCursor != null;
   const shown = branches.refs.length;
@@ -123,46 +134,58 @@ export function WorktreeBaseBranchPicker({
     setOpen(next);
     if (!next) setQuery("");
   };
+  const selectItem = (name: string) => {
+    if (projectDefault && name === AUTOMATIC_ITEM) projectDefault.onAutomatic();
+    else onValueChange(name);
+    handleOpenChange(false);
+  };
   return (
     <BranchPicker
       items={items}
       filteredItems={filteredItems}
-      value={value || null}
+      value={value || (projectDefault && !projectDefault.mixed ? AUTOMATIC_ITEM : null)}
       query={query}
       onQueryChange={setQuery}
       open={open}
       onOpenChange={handleOpenChange}
-      onSelectItem={(name) => {
-        onValueChange(name);
-        handleOpenChange(false);
-      }}
+      onSelectItem={selectItem}
       hasNextPage={hasNextPage}
       isFetchingNextPage={branches.isFetchingNextPage}
       onLoadNext={branches.loadNext}
       statusText={statusText}
       isLoadingRefs={branches.isLoadingFirstPage}
-      originControl={{ checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }}
+      notice={projectDefault && branches.data?.isRepo === false ? gt`Not a Git repository` : null}
+      originControl={
+        onStartFromOriginChange
+          ? { checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }
+          : undefined
+      }
       popupProps={{ align: "start", side: "bottom", className: "flex w-80 flex-col" }}
       renderItem={(name, index) => {
+        if (name === AUTOMATIC_ITEM) {
+          return (
+            <ComboboxItem index={index} value={name} onClick={() => selectItem(name)}>
+              {automatic}
+            </ComboboxItem>
+          );
+        }
         const branch = branchByName.get(name);
         return branch ? (
           <BranchPickerRefItem
             branch={branch}
             projectCwd={cwd}
             index={index}
-            onClick={() => {
-              onValueChange(branch.name);
-              handleOpenChange(false);
-            }}
+            onClick={() => selectItem(name)}
           />
         ) : null;
       }}
     >
       <ComboboxTrigger
         id={id}
+        aria-label={projectDefault ? `${projectDefault.ariaLabel}: ${label}` : undefined}
         disabled={disabled || !cwd}
         render={<Button variant="outline" size="sm" />}
-        className="w-full justify-between "
+        className="w-full justify-between"
       >
         <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <MiddleTruncate value={label} className="flex-1 text-left" />

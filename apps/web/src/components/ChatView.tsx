@@ -2729,10 +2729,28 @@ export default function ChatView(props: ChatViewProps) {
   const envMode: DraftThreadEnvMode = canOverrideServerThreadEnvMode
     ? (pendingServerThreadEnvMode ?? draftThread?.envMode ?? derivedEnvMode)
     : derivedEnvMode;
+  // Keep the project default out of the draft so it follows the destination during automatic routing.
+  const defaultWorktreeBase =
+    (isLocalDraftThread || canOverrideServerThreadEnvMode) &&
+    ((envMode === "worktree" && !activeWorktreePath) || multipleModelSelections !== null) &&
+    isGitRepo
+      ? activeProjectSettings.settings.defaultWorktreeBaseBranch
+      : null;
+  const branchIsFromCheckout = pendingServerThreadEnvMode === "worktree" || envMode === "local";
   const activeThreadBranch =
     canOverrideServerThreadEnvMode && pendingServerThreadBranchEntryForThread !== null
       ? pendingServerThreadBranchEntryForThread.branch
-      : (activeThread?.branch ?? null);
+      : branchIsFromCheckout && defaultWorktreeBase
+        ? defaultWorktreeBase
+        : (activeThread?.branch ?? defaultWorktreeBase);
+  const branchOverrides = canOverrideServerThreadEnvMode
+    ? {
+        activeThreadBranchOverride: activeThreadBranch,
+        onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,
+      }
+    : defaultWorktreeBase
+      ? { activeThreadBranchOverride: activeThreadBranch }
+      : {};
   const startFromOrigin = isLocalDraftThread
     ? (draftThread?.startFromOrigin ?? false)
     : canOverrideServerThreadEnvMode
@@ -4735,13 +4753,7 @@ export default function ChatView(props: ChatViewProps) {
                                   startFromOrigin={startFromOrigin}
                                   onStartFromOriginChange={onStartFromOriginChange}
                                   envMode={envMode}
-                                  {...(canOverrideServerThreadEnvMode
-                                    ? {
-                                        activeThreadBranchOverride: activeThreadBranch,
-                                        onActiveThreadBranchOverrideChange:
-                                          setPendingServerThreadBranch,
-                                      }
-                                    : {})}
+                                  {...branchOverrides}
                                   envLocked={workspaceLocked}
                                   machineLocked={machineLocked}
                                   onComposerFocusRequest={scheduleComposerFocusStable}
@@ -4872,12 +4884,7 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   onEnvModeChange={onEnvModeChangeStable}
                   envMode={envMode}
-                  {...(canOverrideServerThreadEnvMode
-                    ? {
-                        activeThreadBranchOverride: activeThreadBranch,
-                        onActiveThreadBranchOverrideChange: setPendingServerThreadBranch,
-                      }
-                    : {})}
+                  {...branchOverrides}
                   startFromOrigin={startFromOrigin}
                   onStartFromOriginChange={onStartFromOriginChange}
                   {...(canCheckoutPullRequestIntoThread

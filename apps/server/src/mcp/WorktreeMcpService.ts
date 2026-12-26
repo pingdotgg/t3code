@@ -133,12 +133,9 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const readDefaultStartFromOrigin = (projectId: ProjectId) =>
+  const readProjectSettings = (projectId: ProjectId) =>
     serverSettings.getSettings.pipe(
-      Effect.map(
-        (settings) =>
-          resolveProjectSettings(settings, projectId).settings.newWorktreesStartFromOrigin,
-      ),
+      Effect.map((settings) => resolveProjectSettings(settings, projectId).settings),
       asOperationFailed("Unable to read server settings"),
     );
 
@@ -247,7 +244,9 @@ const make = Effect.gen(function* () {
       );
     }
 
-    let baseRef = input.baseRef;
+    const settings = yield* readProjectSettings(project.id);
+    const selectedBase = input.baseRef ?? settings.defaultWorktreeBaseBranch ?? undefined;
+    let baseRef = selectedBase;
     if (baseRef === undefined && !projectIsRepository) {
       // Each repository starts from its own default branch.
       baseRef = "HEAD";
@@ -264,8 +263,7 @@ const make = Effect.gen(function* () {
       baseRef = currentBranch;
     }
 
-    const startFromOrigin =
-      input.startFromOrigin ?? (yield* readDefaultStartFromOrigin(project.id));
+    const startFromOrigin = input.startFromOrigin ?? settings.newWorktreesStartFromOrigin;
 
     let worktreeBaseRef = baseRef;
     let baseRefName = baseRef;
@@ -290,6 +288,39 @@ const make = Effect.gen(function* () {
         baseRefName = `refs/remotes/${resolvedRemoteBase.remoteRefName}`;
         startedFromOrigin = true;
       }
+    }
+    const needsConfiguredBase =
+      input.baseRef === undefined &&
+      settings.defaultWorktreeBaseBranch !== null &&
+      !startedFromOrigin;
+    const localBase =
+      needsConfiguredBase && projectIsRepository
+        ? yield* gitWorkflow
+            .resolveWorktreeBaseBranch({
+              cwd: projectCwd,
+              refName: baseRef,
+              allowRemoteTracking: !startFromOrigin,
+            })
+            .pipe(asOperationFailed("Unable to check the default base branch"))
+        : null;
+    if (localBase !== null) {
+      worktreeBaseRef = localBase;
+      baseRefName = localBase;
+    }
+    const missingProjectBase = needsConfiguredBase && localBase === null;
+    if (
+      missingProjectBase &&
+      !(yield* taskFolders
+        .hasBaseBranch(taskPlan, baseRef, startFromOrigin)
+        .pipe(
+          withRepositoryHooksNow,
+          asOperationFailed("Unable to check the tracked repositories' base branch"),
+        ))
+    ) {
+      return yield* failure(
+        "invalid_request",
+        `The project's default base branch '${baseRef}' is unavailable. Pass baseRef explicitly.`,
+      );
     }
 
     const ids = yield* handoffIds(scope);
@@ -324,8 +355,10 @@ const make = Effect.gen(function* () {
                     .create({
                       plan: taskPlan,
                       branch: input.branch,
-                      projectStart: { refName: worktreeBaseRef, baseRefName },
-                      baseBranch: input.baseRef,
+                      projectStart: missingProjectBase
+                        ? null
+                        : { refName: worktreeBaseRef, baseRefName },
+                      baseBranch: selectedBase,
                       startFromOrigin,
                       projectCommands: projectCommandsNow,
                     })
@@ -541,7 +574,9 @@ const make = Effect.gen(function* () {
       const projection = yield* loadThread(scope);
       const project = yield* loadProject(scope, projection.thread.projectId);
 
-      const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
+      const { newWorktreesStartFromOrigin: defaultStartFromOrigin } = yield* readProjectSettings(
+        project.id,
+      );
       const { worktreePath, branch: recordedBranch } = projection.thread;
       // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
       const checkedOutBranch =

@@ -592,13 +592,13 @@ export async function enqueueNewChat(
   });
 }
 
-/** Sends a refused chat again. */
-export function retryQueuedChat(messageId: MessageId): Promise<boolean> {
+/** A base can disappear while a chat is queued offline. Keep the saved message and attachments. */
+export function retryQueuedChat(messageId: MessageId, baseBranch?: string): Promise<boolean> {
   return runSerialized(async () => {
     const chats = readOutbox().map((chat) => {
-      if (chat.messageId !== messageId) return chat;
+      if (chat.messageId !== messageId || chat.failure === undefined) return chat;
       const { failure: _failure, ...retry } = chat;
-      return retry;
+      return baseBranch === undefined ? retry : { ...retry, branch: baseBranch };
     });
     try {
       await writeOutbox(chats);

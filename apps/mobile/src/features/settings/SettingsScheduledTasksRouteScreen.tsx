@@ -4,11 +4,7 @@ import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import {
   type ScheduledTask,
@@ -48,7 +44,11 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskWorkspaceStrategy,
+  scheduledTaskWorktreeBaseRef,
+  scheduledTaskWorktreeDefaults,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   nextLocalHour,
   scheduleTimeZoneLabel,
@@ -716,22 +716,24 @@ function TaskForm({
           project.id === draft.task?.projectId),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
-  const automaticBaseRef = draft.workspace === "worktree" && !trimAsciiWhitespace(draft.baseRef);
+  const config = useEnvironmentServerConfig(environmentId);
+  const projectId = draft.projectId;
+  const worktree = scheduledTaskWorktreeDefaults(draft, config?.settings, projectId);
+  const automaticBaseRef = draft.workspace === "worktree" && !worktree.baseRef;
   const automaticBaseRefCwd = automaticBaseRef
-    ? (projects.find((project) => project.id === draft.projectId)?.workspaceRoot ?? null)
+    ? (projects.find((project) => project.id === projectId)?.workspaceRoot ?? null)
     : null;
   const automaticBaseRefs = usePaginatedBranches({
     environmentId,
     cwd: automaticBaseRefCwd,
     query: "",
   });
-  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.refs);
+  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(worktree.baseRef, automaticBaseRefs.refs);
   // Until the project's refs load, the automatic base would save as `main`. A failed lookup falls back to it.
   const automaticBaseRefLoading =
     automaticBaseRefCwd !== null &&
     automaticBaseRefs.data === null &&
     automaticBaseRefs.error === null;
-  const config = useEnvironmentServerConfig(environmentId);
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
   // Bound runs use the thread's current model, so the locked row shows that one.
@@ -781,8 +783,18 @@ function TaskForm({
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
   const save = async () => {
     const current = readEditor();
-    if (!current || current.environmentId !== environmentId) return;
+    if (
+      !current ||
+      current.environmentId !== environmentId ||
+      current.draft.projectId !== projectId
+    )
+      return;
     const draft = current.draft;
+    const workspaceStrategy = scheduledTaskWorkspaceStrategy(
+      draft,
+      config?.settings,
+      automaticBaseRef && !automaticBaseRefLoading ? automaticBaseRefs.refs : null,
+    );
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       submissionPending.current ||
@@ -790,7 +802,7 @@ function TaskForm({
       dictationPending ||
       taskMissing ||
       environmentUnavailable ||
-      automaticBaseRefLoading
+      workspaceStrategy === null
     )
       return;
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
@@ -870,16 +882,7 @@ function TaskForm({
       ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       ...(draft.sendMode === (draft.task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
-      workspaceStrategy:
-        draft.workspace === "root"
-          ? { type: "root" }
-          : draft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: draft.checkoutPath.trim() }
-            : {
-                type: "worktree",
-                baseRef: worktreeBaseRef,
-                startFromOrigin: draft.startFromOrigin,
-              },
+      workspaceStrategy,
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
@@ -1140,7 +1143,7 @@ function TaskForm({
               value={resolveNewTaskBranchLabel(
                 {
                   branchName: automaticBaseRefLoading ? null : worktreeBaseRef,
-                  startFromOrigin: draft.startFromOrigin,
+                  startFromOrigin: worktree.startFromOrigin,
                   workspaceMode: "worktree",
                 },
                 m,

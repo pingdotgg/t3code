@@ -1295,6 +1295,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     canChooseWorkspace: !projectDefaults.isScratch,
     defaultMode: projectDefaults.defaultWorkspaceMode,
     defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
+    defaultWorktreeBaseBranch: projectDefaults.projectSettings.settings.defaultWorktreeBaseBranch,
   };
   const draftBranchRefs = useBranches({
     environmentId: pendingTask.environmentId,

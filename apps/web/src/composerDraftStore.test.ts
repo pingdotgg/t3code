@@ -1274,6 +1274,20 @@ describe("composerDraftStore project draft thread mapping", () => {
     );
   });
 
+  it("does not mistake the current checkout for a base picked for a new worktree", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, {
+      threadId,
+      envMode: "local",
+      branch: "main",
+    });
+    store.setDraftThreadContext(draftId, { envMode: "worktree" });
+    expect(store.getDraftThread(draftId)?.branch).toBeNull();
+    store.setDraftThreadContext(draftId, { branch: "release/next" });
+    store.setDraftThreadContext(draftId, { startFromOrigin: false });
+    expect(store.getDraftThread(draftId)?.branch).toBe("release/next");
+  });
+
   it("clears branch and worktree but keeps env mode when remapping a draft to another environment", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, {

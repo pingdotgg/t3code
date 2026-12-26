@@ -18,7 +18,11 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskWorkspaceStrategy,
+  scheduledTaskWorktreeBaseRef,
+  scheduledTaskWorktreeDefaults,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
@@ -32,7 +36,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { ProjectId, trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   clampManagedRuntimeMode,
   managedRuntimeModeDenial,
@@ -548,10 +552,14 @@ function ScheduledTaskEditor(props: {
 
   const selectedProject = projects.find((project) => project.id === draft.projectId) ?? null;
 
-  const automaticBaseRef = draft.workspace === "worktree" && !trimAsciiWhitespace(draft.baseRef);
+  const worktree = scheduledTaskWorktreeDefaults(draft, config?.settings, draft.projectId);
+  const automaticBaseRef = draft.workspace === "worktree" && !worktree.baseRef;
   const automaticBaseRefCwd = automaticBaseRef ? (selectedProject?.workspaceRoot ?? null) : null;
   const automaticBaseRefs = useScheduledTaskBranches(environmentId, automaticBaseRefCwd, "");
-  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.branches);
+  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(
+    worktree.baseRef,
+    automaticBaseRefs.branches,
+  );
   const automaticBaseRefLoading =
     automaticBaseRefCwd !== null && !automaticBaseRefs.loaded && automaticBaseRefs.error === null;
 
@@ -625,6 +633,11 @@ function ScheduledTaskEditor(props: {
     const currentDraft = currentSession?.key === sessionKey ? currentSession.draft : draft;
     const currentEnvId =
       currentSession?.key === sessionKey ? currentSession.environmentId : environmentId;
+    const workspaceStrategy = scheduledTaskWorkspaceStrategy(
+      currentDraft,
+      config?.settings,
+      automaticBaseRef && !automaticBaseRefLoading ? automaticBaseRefs.branches : null,
+    );
     // A thread bound elsewhere during the edit is not the user's to drop.
     const savedThreadId =
       currentSession?.key === sessionKey ? currentSession.base.threadId : (task?.threadId ?? null);
@@ -633,7 +646,9 @@ function ScheduledTaskEditor(props: {
       submissionPending.current ||
       saving ||
       environmentUnavailable ||
-      automaticBaseRefLoading
+      currentEnvId !== environmentId ||
+      currentDraft.projectId !== draft.projectId ||
+      workspaceStrategy === null
     )
       return;
     const sendWebhookSettings = cannotInheritWebhookSettings(
@@ -732,16 +747,7 @@ function ScheduledTaskEditor(props: {
       ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
         ? {}
         : { sendMode: currentDraft.sendMode }),
-      workspaceStrategy:
-        currentDraft.workspace === "root"
-          ? { type: "root" }
-          : currentDraft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: currentDraft.checkoutPath.trim() }
-            : {
-                type: "worktree",
-                baseRef: worktreeBaseRef,
-                startFromOrigin: currentDraft.startFromOrigin,
-              },
+      workspaceStrategy,
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,
@@ -1082,7 +1088,7 @@ function ScheduledTaskEditor(props: {
             value={resolveWorktreeBranchLabel(
               {
                 branchName: automaticBaseRefLoading ? null : worktreeBaseRef,
-                startFromOrigin: draft.startFromOrigin,
+                startFromOrigin: worktree.startFromOrigin,
               },
               m,
             )}

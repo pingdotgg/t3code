@@ -1,6 +1,7 @@
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -11,6 +12,7 @@ import { FormField, FormSection } from "../../../components/ui/FormSection";
 import { ListChoiceRow } from "../../../components/ui/ListChoiceRow";
 import { ListSection } from "../../../components/ui/ListSection";
 import { useEnvironmentQuery } from "../../../state/query";
+import { useEnvironmentServerConfig } from "../../../state/entities";
 import { usePaginatedBranches } from "../../../state/queries";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
@@ -68,8 +70,14 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
 
   const [newBranchName, setNewBranchName] = useState("");
   const [worktreeBaseBranchOverride, setWorktreeBaseBranchOverride] = useState<string | null>(null);
+  const config = useEnvironmentServerConfig(selectedThread?.environmentId ?? null);
+  const projectBase =
+    config && selectedThread
+      ? resolveProjectSettings(config.settings, selectedThread.projectId).settings
+          .defaultWorktreeBaseBranch
+      : null;
   const worktreeBaseBranch =
-    worktreeBaseBranchOverride ?? currentBranch ?? selectedThread?.branch ?? "main";
+    worktreeBaseBranchOverride ?? projectBase ?? currentBranch ?? selectedThread?.branch ?? "main";
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranchName, setWorktreeBranchName] = useState("");
 

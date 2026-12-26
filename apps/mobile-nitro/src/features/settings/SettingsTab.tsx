@@ -68,7 +68,11 @@ import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
-import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
+import {
+  SERVER_SETTINGS_TITLES,
+  ServerSettingsScreen,
+  WorktreeBranchScreen,
+} from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
@@ -428,6 +432,11 @@ export function SettingsTab() {
           title:
             route.params.taskId === null ? m(msg("New scheduled task")) : m(msg("Scheduled task")),
         })}
+      />
+      <SettingsStack.Screen
+        name="WorktreeBranch"
+        component={WorktreeBranchScreen}
+        options={{ title: m(msg("Default base branch")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTaskBranch"

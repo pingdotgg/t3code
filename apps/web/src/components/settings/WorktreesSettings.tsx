@@ -1,11 +1,15 @@
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 
+import { Button } from "../ui/button";
+import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { BranchNamingSettings } from "./BranchNamingSettings";
 import { WorktreeSubmodulesRow } from "./ProjectDefaultsSettings";
+import { scopedSettingsTargetMember } from "./scopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { ProjectScopeMenu } from "./SettingsScopeSentence";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -14,7 +18,65 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
+
+function DefaultBaseBranchRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const setting = searchableSetting("default-worktree-base-branch");
+  const { scope, target } = useSettingsScope();
+  const mixed = useScopedSettingsMixed(["defaultWorktreeBaseBranch"]);
+  const updateSettings = useUpdateScopedSettings();
+  if (scope.kind !== "project" && scope.kind !== "checkout") {
+    return (
+      <SettingsRow
+        {...setting}
+        description={gt`Choose a project to set its starting branch for new worktrees.`}
+        control={<ProjectScopeMenu requireProject />}
+      />
+    );
+  }
+  const member = target && scopedSettingsTargetMember(scope, target);
+  const branch = target?.settings.defaultWorktreeBaseBranch;
+  return (
+    <SettingsRow
+      {...setting}
+      serverScoped
+      settingKeys={["defaultWorktreeBaseBranch"]}
+      description={
+        member && !mixed && !branch
+          ? gt`Use the repository’s default branch, or the current branch if no default is available.`
+          : gt`New worktrees start from this branch. You can choose a different one for each thread.`
+      }
+      control={
+        member ? (
+          <div className="w-full @min-[32rem]/settings-row:w-52">
+            <WorktreeBaseBranchPicker
+              key={member.physicalProjectKey}
+              environmentId={member.environmentId}
+              cwd={member.workspaceRoot}
+              value={mixed ? "" : (branch ?? "")}
+              onValueChange={(name) => updateSettings({ defaultWorktreeBaseBranch: name })}
+              projectDefault={{
+                ariaLabel: setting.title,
+                mixed,
+                onAutomatic: () => updateSettings({ defaultWorktreeBaseBranch: null }),
+              }}
+            />
+          </div>
+        ) : (
+          <Button variant="outline" size="sm" disabled>
+            {gt`Unavailable`}
+          </Button>
+        )
+      }
+    />
+  );
+}
 
 function StartFromRemoteRow() {
   const gt = useGT();
@@ -67,6 +129,7 @@ export function WorktreesSettingsPanel() {
         title={gt({ context: "settings section about creating worktrees" })`Creation`}
       >
         {!isProjectScope && <WorktreesDirectoryRow />}
+        <DefaultBaseBranchRow />
         <StartFromRemoteRow />
         <AdvancedSettings targetIds={[searchableSetting("worktree-submodules").id]}>
           <WorktreeSubmodulesRow />

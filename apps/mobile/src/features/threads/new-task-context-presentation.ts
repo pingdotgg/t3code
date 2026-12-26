@@ -1,5 +1,6 @@
 import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/worktree-base-branch";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
 import { mSource, msg, select, part } from "gt-react-native";
@@ -159,17 +160,17 @@ export function fillNewTaskWorkspaceBranch(input: {
   }>;
   readonly projectCwd: string | null;
   readonly worktreeDefaultSettled: boolean;
+  readonly defaultWorktreeBaseBranch?: string | null;
 }): ComposerDraftWorkspaceSelection {
   const { selection } = input;
   if (selection.branch !== null) return selection;
   if (selection.mode === "worktree") {
-    // The default may only exist as origin/<default>, so search remote refs too.
-    const base =
-      input.branches.find((branch) => branch.isDefault) ??
-      input.branches.find((branch) => !branch.isRemote && branch.current) ??
-      null;
+    const base = resolveDefaultWorktreeBaseBranch(
+      input.branches,
+      input.defaultWorktreeBaseBranch ?? null,
+    );
     return input.worktreeDefaultSettled && base
-      ? { ...selection, branch: base.name, worktreePath: null }
+      ? { ...selection, branch: base, worktreePath: null }
       : selection;
   }
   if (!selection.followsCurrentCheckout || input.projectCwd === null) return selection;
@@ -192,6 +193,7 @@ export function resolveNewTaskDraftWorkspace(input: {
   readonly canChooseWorkspace: boolean;
   readonly defaultMode: WorkspaceMode;
   readonly defaultModeSettled: boolean;
+  readonly defaultWorktreeBaseBranch?: string | null;
   readonly isGitRepo: boolean;
   readonly tracksGitRepositories?: boolean | undefined;
   readonly branches: Parameters<typeof fillNewTaskWorkspaceBranch>[0]["branches"];
@@ -208,5 +210,6 @@ export function resolveNewTaskDraftWorkspace(input: {
     branches: input.branches,
     projectCwd: input.projectCwd,
     worktreeDefaultSettled: selection?.mode !== undefined || input.defaultModeSettled,
+    defaultWorktreeBaseBranch: input.isGitRepo ? (input.defaultWorktreeBaseBranch ?? null) : null,
   });
 }

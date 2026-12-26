@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts/git";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { parseWorktreeBaseRef, trackedRepositoryBranch } from "@t3tools/shared/git";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -509,8 +510,8 @@ export { type VcsStatusError, type VcsStatusTarget } from "./vcsStatuses.ts";
 export * as VcsStatuses from "./vcsStatuses.ts";
 
 /**
- * Whether a ref with exactly this name exists in the checkout, for a base branch a draft carries
- * to another machine. Null when the machine could not answer.
+ * Whether the checkout has the named ref. A remote start can also fetch a branch the
+ * checkout hasn't seen, so leave that case to the server along with unavailable machines.
  */
 export async function readRefExists<E>(
   registry: AtomRegistry.AtomRegistry,
@@ -519,32 +520,52 @@ export async function readRefExists<E>(
     VcsListRefsResult,
     E
   >,
-  target: { readonly environmentId: EnvironmentId; readonly cwd: string; readonly name: string },
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly name: string;
+    readonly startFromOrigin?: boolean;
+    /** Null while the server's default selection isn't known to the client. */
+    readonly selectedRepositories?: ReadonlyArray<string> | null;
+  },
 ): Promise<boolean | null> {
   const signal = AbortSignal.timeout(5_000);
-  let cursor: number | undefined;
-  do {
-    const page = await runAtomCommand(
-      registry,
-      readRefs,
-      {
-        environmentId: target.environmentId,
-        input: {
-          cwd: target.cwd,
-          query: target.name.slice(0, 256),
-          includeMatchingRemoteRefs: true,
-          // Only a refresh confirms a ref created outside T3 Code since the last listing.
-          refresh: cursor === undefined,
-          ...(cursor === undefined ? {} : { cursor }),
+  const base = parseWorktreeBaseRef(target.name);
+  for (const cwd of [target.cwd, ...(target.selectedRepositories ?? [])]) {
+    const tracked = cwd !== target.cwd;
+    const name = tracked ? trackedRepositoryBranch(target.name) : base.name;
+    let cursor: number | undefined;
+    do {
+      const page = await runAtomCommand(
+        registry,
+        readRefs,
+        {
+          environmentId: target.environmentId,
+          input: {
+            cwd,
+            query: name.slice(0, 256),
+            includeMatchingRemoteRefs: true,
+            // Only a refresh confirms a ref created outside T3 Code since the last listing.
+            refresh: cursor === undefined,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
         },
-      },
-      { signal, reportFailure: false },
-    );
-    if (page._tag !== "Success") return null;
-    if (page.value.refs.some((ref) => ref.name === target.name)) return true;
-    cursor = page.value.nextCursor ?? undefined;
-  } while (cursor !== undefined);
-  return false;
+        { signal, reportFailure: false },
+      );
+      if (page._tag !== "Success") return null;
+      if (
+        page.value.refs.some((ref) => {
+          if (tracked) return ref.name === (ref.isRemote ? `origin/${name}` : name);
+          const kind = ref.isRemote ? "remote" : "local";
+          return ref.name === name && (base.kind === "short" || base.kind === kind);
+        })
+      )
+        return true;
+      if (target.startFromOrigin && page.value.hasPrimaryRemote) return null;
+      cursor = page.value.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+  }
+  return target.selectedRepositories === null ? null : false;
 }
 
 /** Call on each edit of a draft that will start in a new worktree, so it is ready on send. */

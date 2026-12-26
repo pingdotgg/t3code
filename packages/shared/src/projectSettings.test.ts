@@ -36,11 +36,19 @@ describe("resolveProjectSettings", () => {
       defaultAutoPull: true,
       sidebarAutoSettleAfterDays: 3,
       projectSettingsOverrides: {
-        [projectId]: { defaultAutoPull: false, sidebarAutoSettleAfterDays: null },
+        [projectId]: {
+          defaultAutoPull: false,
+          defaultWorktreeBaseBranch: "release/next",
+          sidebarAutoSettleAfterDays: null,
+        },
       },
     });
     const resolved = resolveProjectSettings(settings, projectId);
     expect(resolved.settings.defaultAutoPull).toBe(false);
+    expect(resolved.settings.defaultWorktreeBaseBranch).toBe("release/next");
+    expect(
+      resolveProjectSettings(settings, otherProjectId).settings.defaultWorktreeBaseBranch,
+    ).toBeNull();
     expect(resolved.settings.sidebarAutoSettleAfterDays).toBeNull();
     expect(resolved.settings.defaultThreadEnvMode).toBe(settings.defaultThreadEnvMode);
     expect(resolved.sources.defaultAutoPull).toBe("project");

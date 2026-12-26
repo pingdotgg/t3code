@@ -137,7 +137,7 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly sendMode: ScheduledTaskSendMode;
   readonly workspaceMode: WorkspaceMode;
   readonly baseRef: string;
-  readonly startFromOrigin: boolean;
+  readonly startFromOrigin: boolean | null;
   readonly existingWorktreePath: string;
   readonly modelSelection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
@@ -315,7 +315,7 @@ function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
   return {
     workspaceMode: strategy.type,
     baseRef: strategy.type === "worktree" ? strategy.baseRef : "",
-    startFromOrigin: strategy.type === "worktree" ? (strategy.startFromOrigin ?? false) : true,
+    startFromOrigin: strategy.type === "worktree" ? (strategy.startFromOrigin ?? false) : null,
     existingWorktreePath: strategy.type === "existing_worktree" ? strategy.worktreePath : "",
   } satisfies Partial<DraftState>;
 }
@@ -376,7 +376,7 @@ export function unbindDraftFromThread(draft: DraftState): DraftState {
     ...draft,
     threadId: "",
     ...(draft.workspaceMode === "root"
-      ? { workspaceMode: "worktree" as const, startFromOrigin: true }
+      ? { workspaceMode: "worktree" as const, startFromOrigin: null }
       : {}),
   };
 }
@@ -397,7 +397,12 @@ export function changeDraftProject(
     };
     return draft.threadMode === "new_thread" ? unbindDraftFromThread(restored) : restored;
   }
-  return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
+  return {
+    ...unbindDraftFromThread(draft),
+    projectId,
+    baseRef: "",
+    existingWorktreePath: "",
+  };
 }
 
 /**

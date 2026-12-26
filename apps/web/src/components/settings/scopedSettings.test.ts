@@ -188,6 +188,22 @@ describe("scoped settings targets", () => {
 });
 
 describe("scoped settings writes", () => {
+  it("keeps an automatic worktree base distinct from inheriting the environment branch", () => {
+    const host = environment("Server", { settings: { defaultWorktreeBaseBranch: "release" } });
+    const update = planScopedSettingsPatch(checkout, [host], { defaultWorktreeBaseBranch: null });
+    const automatic = environment("Server", {
+      settings: applyServerSettingsPatch(
+        host.serverConfig!.settings,
+        update.serverWrites[0]!.patch,
+      ),
+    });
+    expect(
+      resolveScopedSettingsTargets(checkout, [automatic])[0]?.settings.defaultWorktreeBaseBranch,
+    ).toBeNull();
+    const reset = planScopedSettingsClear(checkout, [automatic], ["defaultWorktreeBaseBranch"]);
+    expect(reset.serverWrites[0]?.patch.projectSettingsOverrides).toEqual({ [projectId]: null });
+  });
+
   it("edits the effective machine policy without changing other machines' rules", () => {
     const custom = environment("Laptop", {
       settings: {

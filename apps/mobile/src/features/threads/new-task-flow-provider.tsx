@@ -427,6 +427,7 @@ export function NewTaskFlowProvider(
       canChooseWorkspace,
       defaultMode: defaultWorkspaceMode,
       defaultModeSettled: projectDefaults.defaultWorkspaceModeSettled,
+      defaultWorktreeBaseBranch: projectSettings.settings.defaultWorktreeBaseBranch,
       isGitRepo,
       tracksGitRepositories,
       branches: allBranchRefs,
@@ -731,8 +732,8 @@ export function NewTaskFlowProvider(
     updateComposerDraftSettings(selectedProjectDraftKey, {
       workspaceSelection: {
         mode,
-        branch: mode === "local" ? localSelection.branch : selectedBranchName,
-        worktreePath: mode === "local" ? localSelection.worktreePath : selectedWorktreePath,
+        branch: mode === "local" ? localSelection.branch : null,
+        worktreePath: mode === "local" ? localSelection.worktreePath : null,
         ...(draftStartFromOrigin !== undefined ? { startFromOrigin: draftStartFromOrigin } : {}),
         ...(draftRepositories !== undefined ? { repositories: draftRepositories } : {}),
         // Refs have not named the current branch yet; the selection follows it.
@@ -768,14 +769,12 @@ export function NewTaskFlowProvider(
     }
     updateComposerDraftSettings(selectedProjectDraftKey, {
       workspaceSelection: {
-        mode: workspaceMode,
-        branch: selectedBranchName,
-        worktreePath: selectedWorktreePath,
+        ...(selectedProjectDraft.workspaceSelection ?? {
+          mode: workspaceMode,
+          branch: null,
+          worktreePath: null,
+        }),
         startFromOrigin: value,
-        ...(draftRepositories !== undefined ? { repositories: draftRepositories } : {}),
-        ...(selectedBranchName === null && workspaceSelection.followsCurrentCheckout
-          ? { followsCurrentCheckout: true }
-          : {}),
       },
     });
   };

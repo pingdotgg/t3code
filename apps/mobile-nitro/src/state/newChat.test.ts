@@ -2,6 +2,7 @@ import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
+import * as Effect from "effect/Effect";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const { enqueueNewChat, moveDraftAttachments, restoreDraftAttachments, saved } = vi.hoisted(() => ({
@@ -79,7 +80,25 @@ vi.mock("./preferences.ts", () => ({
 vi.mock("./server.ts", () => ({
   serverEnvironment: { configValueAtom: () => Atom.make(() => saved.config) },
 }));
+vi.mock("./vcs.ts", () => ({
+  vcsEnvironment: {
+    readRefs: {
+      label: "list refs",
+      run: (_registry: unknown, { input }: { input: { cwd: string; query?: string } }) =>
+        Effect.succeed({
+          refs: [
+            { name: input.cwd === "/api" ? "develop" : "development" },
+            { name: "origin/topic", isRemote: true },
+            { name: "origin/local-only" },
+          ].filter((ref) => ref.name.includes(input.query ?? "")),
+          nextCursor: null,
+          hasPrimaryRemote: false,
+        }),
+    },
+  },
+}));
 vi.mock("./threadOutbox.ts", () => ({
+  readEnvironmentReady: () => true,
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
   startThreadOutbox: vi.fn(async () => true).mockImplementationOnce(() => outboxReady.promise),
@@ -133,6 +152,7 @@ const outboxReady = Promise.withResolvers<boolean>();
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
 
 beforeEach(() => {
+  saved.config = null;
   enqueueNewChat.mockClear();
   beginNewChatFromPullRequest({
     environmentId: EnvironmentId.make("env"),
@@ -193,6 +213,59 @@ it("reopens only the unsent draft and leaves its content on its environment when
   ]);
   drafts.setComposerDraftText("env:unsent", " ");
   expect(pending()).toEqual([]);
+});
+
+it("keeps a missing base editable until a selected repository supplies it or the user changes it", async () => {
+  saved.config = {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: { project: { defaultWorktreeBaseBranch: "develop" } },
+    },
+  };
+  const draft = appAtomRegistry.get(newChatDraftAtom)!;
+  const { pullRequestReference: _pr, ...worktree } = draft;
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...worktree,
+    baseBranch: "develop",
+    startFromOrigin: false,
+  });
+  expect((await send()).failure).toBeTruthy();
+  expect(enqueueNewChat).not.toHaveBeenCalled();
+  updateNewChat({ repositories: ["/web"] });
+  expect((await send()).failure).toBeTruthy();
+  expect(enqueueNewChat).not.toHaveBeenCalled();
+  updateNewChat({ repositories: ["/api"] });
+  expect((await send()).failure).toBeNull();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    branch: "develop",
+    repositories: ["/api"],
+  });
+  updateNewChat({ baseBranch: "release" });
+  expect((await send()).failure).toBeNull();
+  expect(enqueueNewChat.mock.calls[1]?.[0]).toMatchObject({ branch: "release", text: "hello" });
+});
+
+it("keeps qualified worktree bases in their local or remote namespace", async () => {
+  const { pullRequestReference: _pr, ...worktree } = appAtomRegistry.get(newChatDraftAtom)!;
+  for (const baseBranch of [
+    "refs/heads/origin/topic",
+    "refs/heads/development",
+    "refs/remotes/origin/local-only",
+    "refs/remotes/origin/topic",
+  ]) {
+    saved.config = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: { project: { defaultWorktreeBaseBranch: baseBranch } },
+      },
+    };
+    appAtomRegistry.set(newChatDraftAtom, { ...worktree, baseBranch, startFromOrigin: false });
+    await send();
+  }
+  expect(enqueueNewChat.mock.calls.map(([chat]) => chat.branch)).toEqual([
+    "refs/heads/development",
+    "refs/remotes/origin/topic",
+  ]);
 });
 
 it("moves a removed checkout's unsent chat, files included, to one on another machine", async () => {

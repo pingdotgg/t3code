@@ -8,7 +8,7 @@ import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -194,8 +194,6 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   const { project, workspaceMode } = context;
   const worktree = workspaceMode === "worktree";
   const canSwitch = useEnvironmentScope(context.environmentId, AuthSourceControlWriteScope);
-  const [query, setQuery] = useState("");
-  const pages = useBranchPages(project, sanitizeNewRefName(query.trim()));
   const [switching, setSwitching] = useState<string | null>(null);
   const selected = worktree ? context.baseBranch : context.currentBranch;
 
@@ -235,59 +233,89 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
     );
   };
 
+  return (
+    <BranchPickerScreen
+      title={worktree ? m(msg("Base branch")) : m(msg("Branch"))}
+      project={project}
+      selected={selected}
+      checkout={!worktree}
+      disabled={!worktree && !canSwitch}
+      switching={switching}
+      onSelect={(branch) => void select(branch)}
+    >
+      {worktree && context.isGitRepo ? (
+        <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
+          <GroupedSection>
+            <Pressable
+              onPress={() => updateNewChat({ startFromOrigin: !context.startFromOrigin })}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+                height: 49,
+                paddingLeft: 14,
+                paddingRight: 14,
+              }}
+            >
+              <Text
+                fontSize={16}
+                fontWeight="medium"
+                color={theme.foreground}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={{ flex: 1 }}
+              >
+                {m(msg("Start from remote"))}
+              </Text>
+              <Switch
+                inRow
+                value={context.startFromOrigin}
+                accessibilityTitle={m(msg("Start from remote"))}
+                onChange={(startFromOrigin) => updateNewChat({ startFromOrigin })}
+              />
+            </Pressable>
+          </GroupedSection>
+        </View>
+      ) : null}
+      {!worktree && !canSwitch ? (
+        <Text
+          key="readonly"
+          fontSize={13}
+          color={theme.secondary}
+          numberOfLines={0}
+          layout={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 8 }}
+        >
+          {m(msg("This connection cannot switch branches."))}
+        </Text>
+      ) : null}
+    </BranchPickerScreen>
+  );
+}
+
+export function BranchPickerScreen(props: {
+  readonly title: string;
+  readonly project: EnvironmentProject | null;
+  readonly selected: string | null;
+  readonly checkout?: boolean;
+  readonly disabled: boolean;
+  readonly switching?: string | null;
+  readonly onSelect: (branch: VcsRef) => void;
+  readonly children: ReactNode;
+}) {
+  const { project, selected, switching } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const [query, setQuery] = useState("");
+  const pages = useBranchPages(project, sanitizeNewRefName(query.trim()));
   const branches = pages.branches;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
-        title={{ text: worktree ? m(msg("Base branch")) : m(msg("Branch")) }}
+        title={{ text: props.title }}
         search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
       />
       <ScrollPage lazy paddingTop={16} paddingBottom={24}>
-        {worktree && context.isGitRepo ? (
-          <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
-            <GroupedSection>
-              <Pressable
-                onPress={() => updateNewChat({ startFromOrigin: !context.startFromOrigin })}
-                layout={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 12,
-                  height: 49,
-                  paddingLeft: 14,
-                  paddingRight: 14,
-                }}
-              >
-                <Text
-                  fontSize={16}
-                  fontWeight="medium"
-                  color={theme.foreground}
-                  numberOfLines={1}
-                  iosRenderer="label"
-                  layout={{ flex: 1 }}
-                >
-                  {m(msg("Start from remote"))}
-                </Text>
-                <Switch
-                  inRow
-                  value={context.startFromOrigin}
-                  accessibilityTitle={m(msg("Start from remote"))}
-                  onChange={(startFromOrigin) => updateNewChat({ startFromOrigin })}
-                />
-              </Pressable>
-            </GroupedSection>
-          </View>
-        ) : null}
-        {!worktree && !canSwitch ? (
-          <Text
-            key="readonly"
-            fontSize={13}
-            color={theme.secondary}
-            numberOfLines={0}
-            layout={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 8 }}
-          >
-            {m(msg("This connection cannot switch branches."))}
-          </Text>
-        ) : null}
+        {props.children}
         {branches.length === 0 ? (
           <ListMessage
             key="empty"
@@ -308,7 +336,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
         {branches.map((branch, index) => {
           // The outbox starts a checkout in the project folder, so another worktree's branch waits.
           const elsewhere =
-            !worktree &&
+            props.checkout === true &&
             !branch.current &&
             branch.worktreePath !== null &&
             branch.worktreePath !== project?.workspaceRoot;
@@ -326,8 +354,8 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
                     : branchBadge(branch, project, m)?.toUpperCase()
               }
               selected={branch.name === selected}
-              disabled={switching !== null || elsewhere || (!worktree && !canSwitch)}
-              onPress={() => void select(branch)}
+              disabled={switching != null || elsewhere || props.disabled}
+              onPress={() => props.onSelect(branch)}
             />
           );
         })}

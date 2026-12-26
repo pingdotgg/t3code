@@ -33,6 +33,7 @@ import {
   flattenTemporaryWorktreeBranchName,
   isTemporaryWorktreeBranch,
   resolveBranchNameSuffix,
+  trackedRepositoryBranch,
 } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
@@ -163,6 +164,12 @@ export class TaskFolders extends Context.Service<
        */
       readonly discoveredOptional?: boolean | undefined;
     }) => Effect.Effect<TaskFolderPlan | null, TaskFolderError>;
+    /** Whether a selected repository can start from this base when the project root cannot. */
+    readonly hasBaseBranch: (
+      plan: TaskFolderPlan | null,
+      baseRef: string,
+      startFromOrigin: boolean,
+    ) => Effect.Effect<boolean, GitCommandError>;
     /**
      * Creates the folder and every worktree on one branch name, which is `branch` unless a
      * selected repository already has it. A failure removes what this call created.
@@ -170,8 +177,8 @@ export class TaskFolders extends Context.Service<
     readonly create: (input: {
       readonly plan: TaskFolderPlan;
       readonly branch: string;
-      /** Where the project folder's branch starts; unused when it is not a repository. */
-      readonly projectStart: { readonly refName: string; readonly baseRefName: string };
+      /** Null uses the project's own default and requires a tracked checkout to supply the base. */
+      readonly projectStart: { readonly refName: string; readonly baseRefName: string } | null;
       /**
        * The branch the thread starts from. A repository that has it starts there; one that does
        * not starts from its own default branch.
@@ -862,6 +869,30 @@ const make = Effect.gen(function* () {
     return desired + resolveBranchNameSuffix(taken, base).slice(base.length);
   };
 
+  const hasBaseBranch: TaskFolders["Service"]["hasBaseBranch"] = Effect.fn(
+    "TaskFolders.hasBaseBranch",
+  )(function* (plan, baseRef, startFromOrigin) {
+    const name = trackedRepositoryBranch(baseRef);
+    const localRef = `refs/heads/${name}`;
+    const matches = Effect.fnUntraced(function* (cwd: string) {
+      if (yield* git.resolveWorktreeBaseBranch({ cwd, refName: localRef })) return true;
+      if (startFromOrigin) {
+        return (yield* git.fetchWorktreeBaseCommit({ cwd, refName: localRef })) !== null;
+      }
+      return yield* git.remoteBranchExists({ cwd, remoteName: "origin", refName: name });
+    });
+    let firstFailure: GitCommandError | undefined;
+    for (const { path: cwd } of plan?.repositories ?? []) {
+      const result = yield* Effect.result(matches(cwd));
+      if (Result.isFailure(result)) {
+        if (!plan?.optionalRepositories?.includes(cwd)) return yield* result.failure;
+        firstFailure ??= result.failure;
+      } else if (result.success) return true;
+    }
+    if (firstFailure) return yield* firstFailure;
+    return false;
+  });
+
   /**
    * Where a repository's branch starts: `baseBranch` when the repository has it, else its
    * default branch. The remote commit of either when starting from origin.
@@ -875,7 +906,7 @@ const make = Effect.gen(function* () {
       // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
       if (!branchName || branchName === "HEAD") return null;
       const localRef = `refs/heads/${branchName}`;
-      const local = yield* git.hasCommit({ cwd, refName: localRef });
+      const local = (yield* git.resolveWorktreeBaseBranch({ cwd, refName: localRef })) !== null;
       if (
         !local &&
         !(yield* git.remoteBranchExists({ cwd, remoteName: "origin", refName: branchName }))
@@ -896,16 +927,18 @@ const make = Effect.gen(function* () {
             baseRefName: `refs/remotes/${fetched.remoteRefName}`,
           };
         }
+        if (!local) return null;
       }
       const refName = local ? localRef : `refs/remotes/origin/${branchName}`;
       return { refName, baseRefName: refName };
     });
-    const wanted = baseBranch?.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
+    const wanted = baseBranch === undefined ? undefined : trackedRepositoryBranch(baseBranch);
     const selected = yield* startAt(wanted);
-    if (selected) return selected;
+    if (selected) return { ...selected, usedBase: true };
     const defaultBranch =
       (yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ?? (yield* git.currentBranch(cwd));
-    return (yield* startAt(defaultBranch)) ?? { refName: "HEAD", baseRefName: "HEAD" };
+    const fallback = (yield* startAt(defaultBranch)) ?? { refName: "HEAD", baseRefName: "HEAD" };
+    return { ...fallback, usedBase: false };
   });
 
   /**
@@ -1327,6 +1360,7 @@ const make = Effect.gen(function* () {
     return {
       repository: created,
       fromOrigin: start.refName !== start.baseRefName,
+      usedBase: start.usedBase,
     };
   });
 
@@ -1519,14 +1553,19 @@ const make = Effect.gen(function* () {
           };
         }
         if (taskPlan.projectIsRepository) {
+          const projectStart =
+            input.projectStart ??
+            (yield* repositoryStart(taskPlan.projectRoot, input.startFromOrigin));
+          if (input.projectStart === null)
+            repositoriesStartedFromOrigin = projectStart.refName !== projectStart.baseRefName;
           yield* fileSystem.makeDirectory(path.dirname(empty.projectPath), { recursive: true });
           yield* git
             .createWorktree(
               {
                 cwd: taskPlan.projectRoot,
-                refName: input.projectStart.refName,
+                refName: projectStart.refName,
                 newRefName: branch,
-                baseRefName: input.projectStart.baseRefName,
+                baseRefName: projectStart.baseRefName,
                 path: empty.projectPath,
               },
               input.projectProgress === undefined ? {} : { progress: input.projectProgress },
@@ -1536,6 +1575,7 @@ const make = Effect.gen(function* () {
           yield* linkFolder(taskPlan.projectRoot, empty.projectPath, taskPlan.trackedRepositories);
         }
         let finished = 0;
+        let checkedOutBase = false;
         // Whatever the project put at a skipped path also stands for the repositories inside it.
         const skipped: string[] = [];
         let firstLeftOutCause: Cause.Cause<TaskFolderError> | undefined;
@@ -1585,7 +1625,10 @@ const make = Effect.gen(function* () {
                   Effect.suspend(() => {
                     finished += 1;
                     if (worktree === null) skipped.push(repository.path);
-                    else repositoriesStartedFromOrigin ||= worktree.fromOrigin;
+                    else {
+                      repositoriesStartedFromOrigin ||= worktree.fromOrigin;
+                      checkedOutBase ||= worktree.usedBase;
+                    }
                     return (
                       input.onRepository?.({
                         name: repository.name,
@@ -1639,6 +1682,13 @@ const make = Effect.gen(function* () {
           firstLeftOutCause !== undefined
         ) {
           return yield* Effect.failCause(firstLeftOutCause);
+        }
+        if (input.projectStart === null && baseBranch !== undefined && !checkedOutBase) {
+          return yield* new TaskFolderError({
+            operation: "create",
+            detail: `No repository could be checked out from the configured base '${baseBranch}'.`,
+            ...(firstLeftOutCause && { cause: Cause.squash(firstLeftOutCause) }),
+          });
         }
         const taskFolder = current();
         yield* store.put(taskFolder);
@@ -2229,6 +2279,7 @@ const make = Effect.gen(function* () {
 
   return TaskFolders.of({
     plan,
+    hasBaseBranch,
     create,
     createForProjectFolder,
     addRepository,

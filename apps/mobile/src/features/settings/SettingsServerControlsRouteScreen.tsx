@@ -80,6 +80,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
   ],
   "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
   worktrees: [
+    "defaultWorktreeBaseBranch",
     "newWorktreesStartFromOrigin",
     "worktreeSubmodules",
     "branchNamingMode",
@@ -589,6 +590,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "worktrees" ? (
               <>
                 <SettingsSection title={gt`New worktrees`}>
+                  <SettingsRow
+                    icon="arrow.triangle.branch"
+                    label={gt`Default base branch`}
+                    valuePosition="below"
+                    value={
+                      !projectSelected
+                        ? gt`Choose a project to set its starting branch for new worktrees.`
+                        : managedSubtitle(
+                            "defaultWorktreeBaseBranch",
+                            isMixed("defaultWorktreeBaseBranch")
+                              ? gt`Mixed`
+                              : (reference.settings.defaultWorktreeBaseBranch ?? gt`Automatic`),
+                          )
+                    }
+                    disabled={projectSelected && disabledFor("defaultWorktreeBaseBranch")}
+                    onPress={() => navigation.navigate("SettingsWorktreeBranch")}
+                  />
                   <SettingsSwitchRow
                     icon="arrow.triangle.branch"
                     label={gt`Start from remote`}

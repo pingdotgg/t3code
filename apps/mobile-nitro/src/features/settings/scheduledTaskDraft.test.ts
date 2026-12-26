@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { scheduledTaskWorktreeDefaults } from "@t3tools/client-runtime/scheduled-task-worktree";
 import { cannotInheritWebhookSettings } from "@t3tools/client-runtime/scheduled-task-webhook";
 
 import {
@@ -58,7 +59,7 @@ describe("scheduledTaskDraft", () => {
   it("defaults new drafts to a new worktree starting from origin in full-access mode", () => {
     const draft = createDraft(projectA, selection);
     expect(draft.workspace).toBe("worktree");
-    expect(draft.startFromOrigin).toBe(true);
+    expect(scheduledTaskWorktreeDefaults(draft, undefined, projectA).startFromOrigin).toBe(true);
     expect(draft.threadMode).toBe("new_thread");
     expect(draft.runtimeMode).toBe("full-access");
   });
@@ -74,7 +75,7 @@ describe("scheduledTaskDraft", () => {
     const unbound = unbindDraftFromThread(bound);
     expect(unbound.threadId).toBeNull();
     expect(unbound.workspace).toBe("worktree");
-    expect(unbound.startFromOrigin).toBe(true);
+    expect(scheduledTaskWorktreeDefaults(unbound, undefined, projectA).startFromOrigin).toBe(true);
   });
 
   it("clears branch, checkout path, and thread when changing projects", () => {

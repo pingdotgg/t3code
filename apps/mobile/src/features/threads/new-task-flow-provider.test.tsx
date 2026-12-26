@@ -308,6 +308,40 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
   });
 });
 
+it("follows the project's base after leaving local mode until a branch is chosen", async () => {
+  using screen = setup();
+  const configureBase = (branch: string) =>
+    mocks.serverConfig.mockReturnValue({
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: { a: { defaultWorktreeBaseBranch: branch } },
+      },
+      providers: [],
+    });
+  configureBase("develop");
+  await screen.render(true);
+  act(() => screen.current.setWorkspaceMode("local"));
+  expect(screen.current.selectedBranchName).toBe("main");
+  act(() => screen.current.setWorkspaceMode("worktree"));
+  expect(screen.current.selectedBranchName).toBe("develop");
+
+  act(() => screen.current.setStartFromOrigin(false));
+  configureBase("release");
+  await screen.render(true);
+  expect(screen.current.selectedBranchName).toBe("release");
+  act(() =>
+    screen.current.selectBranch({
+      name: "feature",
+      current: false,
+      isDefault: false,
+      worktreePath: null,
+    }),
+  );
+  configureBase("develop");
+  await screen.render(true);
+  expect(screen.current.selectedBranchName).toBe("feature");
+});
+
 it.each(["new", "saved"])("blocks a %s draft after its project is removed", async (source) => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({

@@ -35,7 +35,7 @@ export type ScheduledTaskDraft = {
   readonly baseRef: string;
   readonly checkoutPath: string;
   readonly enabled: boolean;
-  readonly startFromOrigin: boolean;
+  readonly startFromOrigin: boolean | null;
   readonly runtimeMode: RuntimeMode;
   readonly gateScript: string;
 };
@@ -147,7 +147,7 @@ export function unbindDraftFromThread(draft: ScheduledTaskDraft): ScheduledTaskD
     ...draft,
     threadId: null,
     ...(draft.workspace === "root"
-      ? { workspace: "worktree" as const, startFromOrigin: true }
+      ? { workspace: "worktree" as const, startFromOrigin: null }
       : {}),
   };
 }
@@ -157,7 +157,7 @@ function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
     workspace: strategy.type,
     baseRef: strategy.type === "worktree" ? strategy.baseRef : "",
     checkoutPath: strategy.type === "existing_worktree" ? strategy.worktreePath : "",
-    startFromOrigin: strategy.type === "worktree" ? (strategy.startFromOrigin ?? false) : true,
+    startFromOrigin: strategy.type === "worktree" ? (strategy.startFromOrigin ?? false) : null,
   } satisfies Partial<ScheduledTaskDraft>;
 }
 
@@ -199,7 +199,7 @@ export function createDraft(
     baseRef: "",
     checkoutPath: "",
     enabled: true,
-    startFromOrigin: true,
+    startFromOrigin: null,
     runtimeMode: "full-access",
     gateScript: "",
   };
