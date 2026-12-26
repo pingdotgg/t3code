@@ -55,7 +55,8 @@ const buttonVariants = cva(
       },
       variant: {
         default:
-          "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-primary bg-primary text-primary-foreground shadow-primary/24 shadow-xs focus-visible:ring-primary-foreground focus-visible:ring-offset-ring [:active,[data-pressed]]:inset-shadow-[0_1px_--theme(--color-black/8%)] [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:bg-primary/90",
+          // Edge and sheen step from the theme's own primary, so a pale one still reads as a button.
+          "[--button-edge:oklch(from_var(--primary)_calc(l-0.085)_c_h)] [--button-sheen:oklch(from_var(--primary)_calc(l+0.035)_c_h)] dark:[--button-edge:oklch(from_var(--primary)_calc(l+0.07)_c_h)] border-(--button-edge) bg-primary bg-linear-to-b from-(--button-sheen) to-primary text-primary-foreground shadow-[0_1px_1.5px_--theme(--color-black/10%),inset_0_1px_0_oklch(from_var(--primary)_calc(l+0.08)_c_h),inset_0_-1px_0_--theme(--color-black/5%)] dark:shadow-[0_1px_2px_--theme(--color-black/40%),inset_0_1px_0_--theme(--color-white/6%)] focus-visible:ring-primary-foreground focus-visible:ring-offset-ring [:hover,[data-pressed]]:from-primary [:active,[data-pressed]]:shadow-[inset_0_1px_2px_--theme(--color-black/12%)] disabled:shadow-none",
         destructive:
           "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-destructive bg-destructive text-white shadow-destructive/24 shadow-xs [:active,[data-pressed]]:inset-shadow-[0_1px_--theme(--color-black/8%)] [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:bg-destructive/90",
         "destructive-outline":
