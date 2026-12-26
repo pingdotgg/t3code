@@ -330,13 +330,23 @@ export function mergeOlderHistoryIntoProjection(
       else turnItems[index] = updated.item;
     }
   } else {
-    visible = detached
-      ? placeByOrdinal(projection.visibleTurnItems, page, keyOf, currentIndex)
-      : // Outside deferred work, every held row the page names joins it.
-        requestedIndices.length > 0
-        ? interleavePage(projection.visibleTurnItems, page, keyOf, currentIndex, requestedIndices)
-        : // With no shared row to place it by, interleavePage puts the whole page first.
-          [...page, ...projection.visibleTurnItems];
+    const current = projection.visibleTurnItems;
+    const first = current[0];
+    const last = page.at(-1);
+    const isLocal = (row: ThreadHistoryRow) => row.visibility === "local" && isOwnRow(row);
+    // Outside deferred work, every held row the page names joins it.
+    const overlapsCurrent = requestedIndices.length > 0;
+    // A live update can restore a row before the end of the page.
+    const crossesCurrent =
+      first !== undefined &&
+      last !== undefined &&
+      first.item.ordinal < last.item.ordinal &&
+      current.every(isLocal) &&
+      page.every(isLocal);
+    if (detached || crossesCurrent) visible = placeByOrdinal(current, page, keyOf, currentIndex);
+    else if (overlapsCurrent)
+      visible = interleavePage(current, page, keyOf, currentIndex, requestedIndices);
+    else visible = [...page, ...current];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&
