@@ -13,6 +13,14 @@ import type {
 const COPILOT_META_KEY = "github.com/copilot";
 const COPILOT_SESSION_EVENT = "github.com/copilot/sessionEvent";
 
+export function isCopilotInitializeResult(initializeResult: AcpSchema.InitializeResponse): boolean {
+  const meta = record(initializeResult._meta);
+  return (
+    initializeResult.agentInfo?.name === "Copilot" ||
+    (meta !== undefined && Object.hasOwn(meta, COPILOT_META_KEY))
+  );
+}
+
 export const copilotClientCapabilitiesMeta = {
   [COPILOT_META_KEY]: {
     events: [

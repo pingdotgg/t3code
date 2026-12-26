@@ -14,6 +14,7 @@ import { extractAcpSubagentSessionEvent } from "./subagentSessions.ts";
 import {
   copilotClientCapabilitiesMeta,
   extractCopilotSubagentUpdate,
+  isCopilotInitializeResult,
   isCopilotLostSessionError,
   makeCopilotSubagentRouting,
 } from "./copilotAcp.ts";
@@ -235,6 +236,9 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     registryAgentId === "github-copilot-cli" ||
     (options.settings.source === "local" &&
       /^copilot(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
+  const isCopilotSession = (
+    initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
+  ) => isCopilot || isCopilotInitializeResult(initializeResult);
   const isKimi =
     registryAgentId === "kimi-code" ||
     (options.settings.source === "local" &&
@@ -354,9 +358,10 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           restartRuntimeAfterPromptError: isCopilotLostSessionError,
           // A finished background agent wakes the root after assistant.idle settled the run.
           enablePostSettleContinuation: true,
-          // session/new reports a built-in default, not the model Copilot runs (github/copilot-cli#5363).
-          alwaysSetModel: true,
         }),
+    // session/new reports a built-in default, not the model Copilot runs (github/copilot-cli#5363).
+    // Local Copilot wrappers can hide the binary name, so also inspect the initialize reply.
+    alwaysSetModel: isCopilotSession,
     mcpOverHttp: useHttpMcpServers,
     makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
     ...(runtimeCoordinator === undefined
@@ -385,27 +390,24 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
               }
             : {}),
           // A new Copilot session starts at its own effort, not the one the composer shows.
-          ...(isCopilot
-            ? {
-                unsetOptionDefaults: runtimeCoordinator
-                  .getLiveConfiguration(options.instanceId)
-                  .pipe(
-                    Effect.map(
-                      Option.match({
-                        onNone: () => [],
-                        onSome: ({ configOptions }) =>
-                          configOptions.flatMap((descriptor) =>
-                            descriptor.type === "select" &&
-                            descriptor.role === "reasoning" &&
-                            descriptor.currentValue !== undefined
-                              ? [{ id: descriptor.id, value: descriptor.currentValue }]
-                              : [],
-                          ),
-                      }),
-                    ),
+          unsetOptionDefaults: runtimeCoordinator.getLiveConfiguration(options.instanceId).pipe(
+            Effect.map((live) => {
+              const defaults = Option.match(live, {
+                onNone: () => [],
+                onSome: ({ configOptions }) =>
+                  configOptions.flatMap((descriptor) =>
+                    descriptor.type === "select" &&
+                    descriptor.role === "reasoning" &&
+                    descriptor.currentValue !== undefined
+                      ? [{ id: descriptor.id, value: descriptor.currentValue }]
+                      : [],
                   ),
-              }
-            : {}),
+              });
+              return (
+                initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
+              ) => (isCopilotSession(initializeResult) ? defaults : []);
+            }),
+          ),
           onSessionConfigurationUpdate: (configOptions, modeState, modelState, updateOptions) => {
             const normalized = normalizeAcpRegistryLiveConfiguration(
               configOptions,
