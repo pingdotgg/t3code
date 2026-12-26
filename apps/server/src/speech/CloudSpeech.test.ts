@@ -316,11 +316,14 @@ it.effect("uploads to OpenRouter only for a listed exact model, as JSON WAV", ()
 
 it.effect("keeps requesting zero data retention for clients that still promise it", () =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(async (input) =>
-      new URL(String(input)).pathname.endsWith("/models")
-        ? Response.json({ data: [{ id: "acme/transcribe-1" }, { id: "acme/transcribe-1:free" }] })
-        : Response.json({ text: "hello" }),
-    );
+    const upstream = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (!url.pathname.endsWith("/models")) return Response.json({ text: "hello" });
+      const listed = [{ id: "acme/transcribe-1" }, { id: "acme/transcribe-1:free" }];
+      return Response.json({
+        data: url.searchParams.has("zdr") ? listed : [...listed, { id: "acme/transcribe-2" }],
+      });
+    });
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
@@ -337,6 +340,12 @@ it.effect("keeps requesting zero data retention for clients that still promise i
       { id: "acme/transcribe-1", name: "acme/transcribe-1" },
     ]);
     expect(new URL(String(upstream.mock.lastCall![0])).searchParams.get("zdr")).toBe("true");
+    // Settings lists every model, and knows which ones an earlier choice can't use.
+    expect(yield* service.models("account").pipe(fetching)).toEqual([
+      { id: "acme/transcribe-1", name: "acme/transcribe-1" },
+      { id: "acme/transcribe-1:free", name: "acme/transcribe-1:free", accountRetentionOnly: true },
+      { id: "acme/transcribe-2", name: "acme/transcribe-2", accountRetentionOnly: true },
+    ]);
     yield* service.setKey("openrouter", Redacted.make("router-key"));
     yield* service
       .transcribe(
@@ -443,7 +452,7 @@ it.effect(
         return Response.json({ text: "hello" });
       catalogRequests += 1;
       catalogRequested.resolve();
-      return (await catalog.promise).clone();
+      return await catalog.promise;
     });
     const cloudLayer = CloudSpeech.layer.pipe(
       Layer.provide(SecretResolverLayer.layer),
@@ -480,8 +489,7 @@ it.effect(
         provider: "openrouter",
         reason: "model-unavailable",
       });
-      // One per catalog, both warmed by the key check.
-      expect(catalogRequests).toBe(2);
+      expect(catalogRequests).toBe(1);
     }).pipe(Effect.provide(cloudLayer), Effect.provideService(FetchHttpClient.Fetch, upstream));
   },
 );

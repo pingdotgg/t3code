@@ -107,7 +107,12 @@ export const OpenRouterRetention = Schema.Literal("account");
 export type OpenRouterRetention = typeof OpenRouterRetention.Type;
 /** The OpenRouter model dictation starts with; it is changed in voice settings afterwards. */
 export const DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = "openai/whisper-large-v3-turbo";
-export const CloudSpeechModel = Schema.Struct({ id: CloudSpeechModelId, name: Schema.String });
+export const CloudSpeechModel = Schema.Struct({
+  id: CloudSpeechModelId,
+  name: Schema.String,
+  /** Can't honor zero data retention, so a choice without account retention can't use it. */
+  accountRetentionOnly: Schema.optionalKey(Schema.Literal(true)),
+});
 export type CloudSpeechModel = typeof CloudSpeechModel.Type;
 export const CloudSpeechModels = Schema.Struct({ models: Schema.Array(CloudSpeechModel) });
 export type CloudSpeechModels = typeof CloudSpeechModels.Type;

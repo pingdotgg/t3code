@@ -7,6 +7,7 @@ import {
   secretRequestReference,
 } from "@t3tools/client-runtime/secret-request";
 import {
+  canUseOpenRouterModel,
   getCloudSpeechKeys,
   getCloudSpeechModels,
   setCloudSpeechKey,
@@ -93,22 +94,24 @@ function ModelPicker({
   onChange,
   disabled,
   current,
+  retention,
 }: {
   models: ReadonlyArray<CloudSpeechModel>;
   value: string;
   onChange: (next: string) => void;
   disabled: boolean;
-  /** The grant's model, flagged when the catalog no longer lists it. */
+  /** The grant's model, flagged when dictation can no longer use it. */
   current: string | undefined;
+  retention: OpenRouterRetention | undefined;
 }) {
   const gt = useGT();
   const selected = models.find((model) => model.id === value) ?? null;
-  const delisted = current !== undefined && !models.some((model) => model.id === current);
+  const delisted = current !== undefined && !canUseOpenRouterModel(models, current, retention);
   return (
     <div className="grid gap-1">
       <CatalogCombobox
         items={models}
-        value={value}
+        value={delisted && value === current ? "" : value}
         onChange={onChange}
         disabled={disabled}
         id="voice-cloud-model"
@@ -154,9 +157,10 @@ export function OpenRouterDictationModel({
         models={listed}
         value={model}
         current={model}
+        retention={retention}
         disabled={false}
         onChange={async (next) => {
-          if (!next || next === model) return;
+          if (!next || (next === model && canUseOpenRouterModel(listed, model, retention))) return;
           // Without retention, this choice was made when T3 promised zero data retention.
           if (
             !retention &&

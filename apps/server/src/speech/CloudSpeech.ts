@@ -299,6 +299,7 @@ export class CloudSpeech extends Context.Service<
     ) => Stream.Stream<SpeechSynthesisPart, SpeechSynthesisError | ServerSettingsError>;
     readonly configured: (
       warm?: CloudSpeechProvider,
+      retention?: OpenRouterRetention,
     ) => Effect.Effect<CloudSpeechKeys, ServerSettingsError>;
     /**
      * OpenRouter's public transcription catalog, cached briefly on this server. Without account
@@ -366,9 +367,9 @@ export const layer = Layer.effect(
       );
     });
     // The catalog is public, so the cache holds no credential or consent state.
-    const cachedCatalog = (url: string) =>
+    const cachedCatalog = (fetch: ReturnType<typeof fetchCatalog>) =>
       Effect.cachedWithTTL(
-        fetchCatalog(url).pipe(
+        fetch.pipe(
           Effect.timeoutOrElse({
             duration: "10 seconds",
             orElse: () =>
@@ -377,13 +378,28 @@ export const layer = Layer.effect(
         ),
         (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
       );
-    const accountModels = yield* cachedCatalog(OPENROUTER_CATALOG_URL);
-    const zeroRetentionModels = (yield* cachedCatalog(`${OPENROUTER_CATALOG_URL}&zdr=true`)).pipe(
-      Effect.map((entries) => entries.filter(({ id }) => !id.includes(":"))),
+    const accountModels = yield* cachedCatalog(fetchCatalog(OPENROUTER_CATALOG_URL));
+    const zeroRetentionModels = yield* cachedCatalog(
+      fetchCatalog(`${OPENROUTER_CATALOG_URL}&zdr=true`).pipe(
+        Effect.map((entries) => entries.filter(({ id }) => !id.includes(":"))),
+      ),
     );
-    const models = (retention?: OpenRouterRetention) =>
+    const usableModels = (retention?: OpenRouterRetention) =>
       retention === "account" ? accountModels : zeroRetentionModels;
-    const configured = Effect.fn("CloudSpeech.configured")(function* (warm?: CloudSpeechProvider) {
+    const models = Effect.fn("CloudSpeech.models")(function* (retention?: OpenRouterRetention) {
+      if (retention !== "account") return yield* zeroRetentionModels;
+      const [all, zeroRetention] = yield* Effect.all([accountModels, zeroRetentionModels], {
+        concurrency: 2,
+      });
+      const ids = new Set<string>(zeroRetention.map(({ id }) => id));
+      return all.map((model) =>
+        ids.has(model.id) ? model : { ...model, accountRetentionOnly: true as const },
+      );
+    });
+    const configured = Effect.fn("CloudSpeech.configured")(function* (
+      warm?: CloudSpeechProvider,
+      retention?: OpenRouterRetention,
+    ) {
       const { openai, xai, openrouter, elevenlabs } = yield* credentials;
       const keys: CloudSpeechKeys = {
         openai: Boolean(openai),
@@ -391,11 +407,9 @@ export const layer = Layer.effect(
         openrouter: Boolean(openrouter),
         elevenlabs: Boolean(elevenlabs),
       };
-      // Warm the public catalogs while the user records so stopping does not wait on a cold fetch.
-      // The key check does not say which one the recording will need.
+      // Warm the public catalog while the user records so stopping does not wait on a cold fetch.
       if (warm === "openrouter" && keys.openrouter) {
-        yield* accountModels.pipe(Effect.ignore, Effect.forkIn(scope));
-        yield* zeroRetentionModels.pipe(Effect.ignore, Effect.forkIn(scope));
+        yield* usableModels(retention).pipe(Effect.ignore, Effect.forkIn(scope));
       }
       return keys;
     });
@@ -850,7 +864,7 @@ export const layer = Layer.effect(
         const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
         if (
           provider === "openrouter" &&
-          !(yield* models(retention)).some((entry) => entry.id === model)
+          !(yield* usableModels(retention)).some((entry) => entry.id === model)
         )
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         const key = yield* resolveKey(

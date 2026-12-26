@@ -945,6 +945,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       headers: OptionalBearerHeaders,
       query: Schema.Struct({
         warm: Schema.optionalKey(CloudSpeechProvider),
+        retention: Schema.optionalKey(OpenRouterRetention),
       }),
       success: CloudSpeechKeys,
       error: EnvironmentScopedOperationErrors,

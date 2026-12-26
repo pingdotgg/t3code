@@ -1,7 +1,7 @@
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
-import { setCloudSpeechKey } from "@t3tools/client-runtime/voice-input";
+import { canUseOpenRouterModel, setCloudSpeechKey } from "@t3tools/client-runtime/voice-input";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { VoiceStatusRow } from "./VoiceModelSection";
 import { CatalogPicker } from "./CatalogPicker";
@@ -24,6 +24,7 @@ import {
   CloudSpeechApiKey,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   type CloudSpeechModelId,
+  type OpenRouterRetention,
   type CloudSpeechModel,
 } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
@@ -108,22 +109,24 @@ function ModelPicker({
   models,
   value,
   current,
+  retention,
   disabled,
   onChange,
 }: {
   models: ReadonlyArray<CloudSpeechModel>;
   value: string;
-  /** The grant's model, flagged when the catalog no longer lists it. */
+  /** The grant's model, flagged when dictation can no longer use it. */
   current: string | undefined;
+  retention: OpenRouterRetention | undefined;
   disabled: boolean;
   onChange: (model: CloudSpeechModelId) => void;
 }) {
   const gt = useGT();
-  const delisted = current !== undefined && !models.some((model) => model.id === current);
+  const delisted = current !== undefined && !canUseOpenRouterModel(models, current, retention);
   return (
     <CatalogPicker
       items={models}
-      value={value}
+      value={delisted && value === current ? "" : value}
       disabled={disabled}
       onChange={(model) => onChange(model.id)}
       title={gt`Model`}
@@ -310,9 +313,14 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                 models={catalog}
                 value={routedModel}
                 current={activeModel}
+                retention={active.retention}
                 disabled={saving}
                 onChange={(next) => {
-                  if (next === activeModel) return;
+                  if (
+                    next === activeModel &&
+                    canUseOpenRouterModel(catalog, next, active.retention)
+                  )
+                    return;
                   const choose = () => enable(() => chooseVoiceDestination(id, "openrouter", next));
                   if (active.retention) return choose();
                   // This choice was made when T3 promised zero data retention.

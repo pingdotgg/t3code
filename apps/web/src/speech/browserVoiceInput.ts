@@ -106,7 +106,7 @@ export function createBrowserVoiceInputPlatform(input: {
           ...translatableMessage(msg("Choose an OpenRouter model in Settings → Voice.")),
         });
       await runEnvironmentSpeech(
-        requireCloudSpeechKey(input.prepared, input.cloudProvider),
+        requireCloudSpeechKey(input.prepared, input.cloudProvider, input.cloudRetention),
         options,
       );
       throwIfVoiceTranscriptionAborted(options.signal);
