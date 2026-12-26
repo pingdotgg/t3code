@@ -150,6 +150,7 @@ const NativeTodoList = Schema.Struct({
   ),
 });
 const isNativeTodoList = Schema.is(NativeTodoList);
+const isSessionId = Schema.is(Session.ID);
 
 import { OpenCode2ProviderCapabilities } from "../capabilities.ts";
 
@@ -362,6 +363,8 @@ interface ThreadState {
   readonly strandedSteers: Set<string>;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
+  // The credential belongs to the session tree even when a stream gap invalidates the registration.
+  mcpBinding?: { readonly providerSessionId: string; readonly release: () => void } | undefined;
   mcp:
     | {
         readonly name: string;
@@ -1145,6 +1148,59 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
     });
     const ownerOf = (sessionId: string) => childOwners.get(sessionId) ?? threads.get(sessionId);
+
+    // The first tools/call can beat session.created, or the stream can miss it entirely.
+    const resolveMcpChild = Effect.fnUntraced(
+      function* (state: ThreadState, sessionId: string, bound: () => boolean) {
+        const api = client;
+        const path = new Set<string>();
+        let current = sessionId;
+        while (ownerOf(current) === undefined) {
+          if (
+            !bound() ||
+            strays.has(current) ||
+            !isSessionId(current) ||
+            path.has(current) ||
+            path.size >= 8
+          )
+            return false;
+          path.add(current);
+          const info: Session.Info = yield* api.session.get({ sessionID: current });
+          if (api !== client || info.id !== current || info.parentID === undefined) return false;
+          current = info.parentID;
+        }
+        // Unload or an ownership announcement may have raced any of the reads.
+        if (!bound() || ownerOf(current) !== state || strays.has(current)) return false;
+        for (const id of path) {
+          const owner = ownerOf(id);
+          if (strays.has(id) || (owner !== undefined && owner !== state)) return false;
+        }
+        for (const id of path) childOwners.set(id, state);
+        return true;
+      },
+      Effect.timeout("2 seconds"),
+      Effect.orElseSucceed(() => false),
+    );
+
+    const bindMcpSession = (
+      state: ThreadState,
+      bind: NonNullable<McpProviderSession.McpProviderSessionConfig["bindOpenCodeSession"]>,
+    ) => {
+      let active = true;
+      const bound = () => active && threads.get(state.sessionId) === state;
+      const release = bind((id) => {
+        if (!bound() || strays.has(id)) return Effect.succeed(false);
+        const owner = ownerOf(id);
+        return owner === undefined
+          ? resolveMcpChild(state, id, bound)
+          : Effect.succeed(owner === state);
+      });
+      return () => {
+        active = false;
+        release();
+      };
+    };
+
     const markUnsettled = (state: ThreadState) => {
       state.unsettled = true;
       state.unsettledStarted = busy.has(state.sessionId);
@@ -2914,6 +2970,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       terminal: TurnTerminal,
       threadDisposition: "reusable" | "broken" = "reusable",
     ) {
+      if (threadDisposition === "broken") {
+        state.mcpBinding?.release();
+        state.mcpBinding = undefined;
+      }
       const turn = state.active;
       if (turn === undefined) return;
       const directory = directoryOf(turn.input.runtimePolicy.cwd);
@@ -5672,6 +5732,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         { concurrency: 8, discard: true },
       ),
     );
+    // Finalizers run in reverse order. Stop admitting calls before removing any server.
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const state of threads.values()) state.mcpBinding?.release();
+      }),
+    );
 
     /**
      * Registers the thread's MCP servers every turn, since idle Location
@@ -5850,10 +5916,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const directory = state.directory;
       const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
-      const wanted =
-        mcpSession === undefined || connection.external
-          ? undefined
-          : { name, directory, credential: mcpSession.authorizationHeader };
+      const control = connection.external ? undefined : mcpSession;
+      if (state.mcpBinding?.providerSessionId !== control?.providerSessionId) {
+        state.mcpBinding?.release();
+        state.mcpBinding = control?.bindOpenCodeSession
+          ? {
+              providerSessionId: control.providerSessionId,
+              release: bindMcpSession(state, control.bindOpenCodeSession),
+            }
+          : undefined;
+      }
+      const wanted = control && { name, directory, credential: control.authorizationHeader };
       if (
         state.mcp !== undefined &&
         (wanted === undefined ||
@@ -7071,6 +7144,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ) {
           return;
         }
+        state.mcpBinding?.release();
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;

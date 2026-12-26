@@ -1061,7 +1061,17 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         Effect.withTracer(traced.tracer),
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const call = (token: string | undefined) =>
+      const probe = (sessionID?: string, id = 2) => ({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: {
+          name: "probe",
+          arguments: {},
+          _meta: sessionID ? { "ai.opencode/sessionID": sessionID } : undefined,
+        },
+      });
+      const call = (token: string | undefined, message: unknown = probe()) =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
@@ -1081,10 +1091,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
               "mcp-session-id": initialize.headers["mcp-session-id"]!,
               "mcp-protocol-version": "2025-06-18",
             },
-            body: HttpBody.text(
-              `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"probe","arguments":{}}}`,
-              "application/json",
-            ),
+            body: HttpBody.text(JSON.stringify(message), "application/json"),
           });
         });
 
@@ -1109,6 +1116,40 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         providerIssued.config.providerSessionId,
         "client:session-1",
       ]);
+
+      const openCode = yield* registry.issue({
+        threadId: ThreadId.make("thread-opencode"),
+        providerInstanceId: ProviderInstanceId.make("opencode"),
+      });
+      const openCodeToken = openCode.config.authorizationHeader.slice("Bearer ".length);
+      const bind = openCode.config.bindOpenCodeSession!;
+      const release = bind((id) => Effect.succeed(id === "old"));
+      const reading = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<boolean>();
+      const unload = bind((id) =>
+        id === "pending"
+          ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(answer)))
+          : Effect.succeed(id === "root" || id === "child"),
+      );
+      release();
+      const list = { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} };
+      expect((yield* call(openCodeToken, list)).status).toBe(200);
+      expect((yield* call(openCodeToken, probe("root"))).status).toBe(200);
+      expect((yield* call(openCodeToken, probe("child"))).status).toBe(200);
+      expect((yield* call(openCodeToken, probe("sibling"))).status).toBe(403);
+      expect((yield* call(openCodeToken)).status).toBe(403);
+      expect((yield* call(openCodeToken, [probe("root"), probe("sibling", 3)])).status).toBe(403);
+      const pending = yield* call(openCodeToken, probe("pending")).pipe(Effect.forkScoped);
+      yield* Deferred.await(reading);
+      unload();
+      yield* Deferred.succeed(answer, true);
+      expect((yield* Fiber.join(pending)).status).toBe(403);
+      expect((yield* call(openCodeToken, probe("root"))).status).toBe(403);
+      bind(() =>
+        registry.revokeProviderSession(openCode.config.providerSessionId).pipe(Effect.as(true)),
+      );
+      expect((yield* call(openCodeToken, probe("child"))).status).toBe(403);
+      expect(seen).toHaveLength(4);
 
       const missing = yield* call(undefined);
       expect(missing.status).toBe(401);
