@@ -1,4 +1,4 @@
-import type { AuthPairingLink } from "@t3tools/contracts";
+import type { AuthPairingLink } from "@t3tools/contracts/auth";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -54,5 +54,26 @@ describe("createApprovalPromptQueue", () => {
     expect(shown).toEqual(["a", "a"]);
     answers.at(-1)!("done");
     expect(shown).toEqual(["a", "a", "b"]);
+  });
+
+  it("opens a request again on demand, and never beside the prompt on screen", () => {
+    const shown: string[] = [];
+    const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];
+    const queue = createApprovalPromptQueue<{ pairingLinkId: string }>((prompt, answer) => {
+      shown.push(prompt.pairingLinkId);
+      answers.push(answer);
+    });
+    queue.offer([{ pairingLinkId: "a" }, { pairingLinkId: "b" }, { pairingLinkId: "c" }]);
+    queue.open({ pairingLinkId: "a" });
+    queue.open({ pairingLinkId: "c" });
+    expect(shown).toEqual(["a"]);
+
+    answers.at(-1)!("later");
+    expect(shown).toEqual(["a"]);
+    queue.open({ pairingLinkId: "a" });
+    answers.at(-1)!("done");
+    answers.at(-1)!("done");
+    answers.at(-1)!("done");
+    expect(shown).toEqual(["a", "a", "c", "b"]);
   });
 });

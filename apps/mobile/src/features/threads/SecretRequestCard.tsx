@@ -19,13 +19,17 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type SecretProviderId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+  POP_DIRECTIONAL_ISOLATE,
+  textDirection,
+  textDirectionIsolate,
+  withTextDirectionMark,
+} from "@t3tools/shared/textDirection";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -90,7 +94,7 @@ export function SecretRequestCard(props: {
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
       <Text className="flex-1 font-sans text-sm text-foreground-muted" numberOfLines={2}>
-        {item.label} · {display.label}
+        {`${textDirectionIsolate(item.label)}${item.label}${POP_DIRECTIONAL_ISOLATE} · ${display.label}`}
       </Text>
     </View>
   );
@@ -201,24 +205,34 @@ function PendingSecretRequestForm(props: {
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground" numberOfLines={1}>
-          {item.label}
+        <Text
+          className="font-t3-bold text-base text-foreground"
+          numberOfLines={1}
+          style={{ writingDirection: textDirection(item.label) }}
+        >
+          {withTextDirectionMark(item.label)}
         </Text>
         {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
-            {secretRequestReasonSpans(item.reason).map(({ start, text, marks }) => (
-              <Text
-                key={start}
-                className={cn(
-                  "text-foreground-muted",
-                  marks.includes("bold") && "font-t3-bold",
-                  marks.includes("italic") && "italic",
-                  marks.includes("code") && "font-mono text-foreground",
-                )}
-              >
-                {text}
-              </Text>
-            ))}
+          <Text
+            className="font-sans text-sm leading-5 text-foreground-muted"
+            selectable
+            style={{ writingDirection: textDirection(item.reason) }}
+          >
+            {secretRequestReasonSpans(withTextDirectionMark(item.reason)).map(
+              ({ start, text, marks }) => (
+                <Text
+                  key={start}
+                  className={cn(
+                    "text-foreground-muted",
+                    marks.includes("bold") && "font-t3-bold",
+                    marks.includes("italic") && "italic",
+                    marks.includes("code") && "font-mono text-foreground",
+                  )}
+                >
+                  {text}
+                </Text>
+              ),
+            )}
           </Text>
         ) : null}
       </View>
@@ -291,7 +305,12 @@ function PendingSecretRequestForm(props: {
           );
           return multiple ? (
             <View key={input.key} className="gap-1.5">
-              <Text className="font-t3-medium text-sm text-foreground-muted">{input.label}</Text>
+              <Text
+                className="font-t3-medium text-sm text-foreground-muted"
+                style={{ writingDirection: input.labelDirection }}
+              >
+                {withTextDirectionMark(input.label, input.labelDirection)}
+              </Text>
               {field}
             </View>
           ) : (
@@ -339,7 +358,9 @@ function PendingSecretRequestForm(props: {
         <Pressable
           accessibilityRole="button"
           className="min-h-11 flex-1 flex-row items-center gap-1.5"
-          onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}
+          onPress={() =>
+            Dialog.alert(withTextDirectionMark(item.label), secretRequestPrivacyNote(item, m))
+          }
         >
           <SymbolView
             name={PRIVATE_SYMBOL}

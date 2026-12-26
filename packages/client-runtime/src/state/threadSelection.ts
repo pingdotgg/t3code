@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { threadRuntimeCanArchive } from "./models.ts";
 import type { EnvironmentThreadShell } from "./shell.ts";
@@ -126,9 +126,8 @@ export interface BulkThreadActionsPlan {
 }
 
 /**
- * Mark unread rewinds the visit to just before the latest run ended, and a stopped or cancelled
- * run or a scheduled check that said nothing never reads as unread, so none of those can be
- * marked unread.
+ * A stopped or cancelled run and a scheduled check that said nothing have no result of their own
+ * to mark unread, so the menus leave the action out after one.
  */
 export function canMarkThreadUnread(
   thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime" | "source">,

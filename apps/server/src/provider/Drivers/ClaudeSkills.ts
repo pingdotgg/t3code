@@ -1,4 +1,6 @@
-import type { ClaudeSettings, ServerProviderSkill } from "@t3tools/contracts";
+import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -6,7 +8,7 @@ import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { parseCliArgs, tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
@@ -36,6 +38,7 @@ type SkillFrontmatter =
       readonly description?: string;
       readonly userInvocationOnly?: boolean;
       readonly userInvocable?: boolean;
+      readonly addsSessionHooks?: true;
     };
 
 /** Claude accepts YAML 1.1 booleans that this YAML 1.2 parser leaves as strings or numbers. */
@@ -99,6 +102,14 @@ function parseSkillFrontmatter(
     ...(parseFrontmatterBoolean(record["user-invocable"]) === false
       ? { userInvocable: false }
       : {}),
+    // Claude ignores hooks written as a list. A forked skill's hooks end with its own agent.
+    ...(typeof record.hooks === "object" &&
+    record.hooks !== null &&
+    !Array.isArray(record.hooks) &&
+    Object.keys(record.hooks).length > 0 &&
+    record.context !== "fork"
+      ? { addsSessionHooks: true }
+      : {}),
   };
 }
 
@@ -139,7 +150,7 @@ export function claudeManagedSettingsPaths(
   ];
 }
 
-/** Claude Code settings files, lowest precedence first. */
+/** Claude Code settings files, lowest precedence first. `--settings` ranks just below the managed ones. */
 function claudeSettingsPaths(
   path: Path.Path,
   configDirPath: string,
@@ -229,18 +240,38 @@ const findPluginRepositoryRoot = Effect.fnUntraced(function* (cwd: string) {
  * siblings the CLI ignores.
  */
 const SkillOverrideValue = Schema.Literals(["on", "name-only", "user-invocable-only", "off"]);
+export const SkillOverrides = Schema.Record(Schema.String, SkillOverrideValue);
 
 // Lenient because these settings files are hand-edited and Claude Code itself
 // tolerates comments and trailing commas in them.
-const SkillSettings = fromLenientJson(
-  Schema.Struct({
-    skillOverrides: Schema.optional(Schema.Record(Schema.String, SkillOverrideValue)),
-    enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-    syncClaudeAiPlugins: Schema.optional(Schema.Unknown),
-    syncClaudeAiSkills: Schema.optional(Schema.Unknown),
-  }),
-);
-const decodeSkillSettings = Schema.decodeUnknownEffect(SkillSettings);
+const SkillSettings = Schema.Struct({
+  skillOverrides: Schema.optional(SkillOverrides),
+  enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  syncClaudeAiPlugins: Schema.optional(Schema.Unknown),
+  syncClaudeAiSkills: Schema.optional(Schema.Unknown),
+  strictPluginOnlyCustomization: Schema.optional(Schema.Unknown),
+  strictKnownMarketplaces: Schema.optional(Schema.Unknown),
+  blockedMarketplaces: Schema.optional(Schema.Unknown),
+});
+const decodeSkillSettings = Schema.decodeUnknownEffect(fromLenientJson(SkillSettings));
+const decodeLaunchArgSkillSettings = Schema.decodeUnknownEffect(SkillSettings);
+
+const LOCKABLE_CUSTOMIZATIONS = new Set<unknown>(["agents", "hooks", "mcp", "skills"]);
+const isSkillsDirSource = Schema.is(Schema.Struct({ source: Schema.Literal("skills-dir") }));
+
+/** Claude treats an invalid lock or allowlist in managed settings as restrictive. */
+function blocksSkillsDirPlugins(managed: typeof SkillSettings.Type): boolean {
+  const locked = managed.strictPluginOnlyCustomization ?? false;
+  const allowed = managed.strictKnownMarketplaces ?? undefined;
+  const blocked = managed.blockedMarketplaces;
+  return (
+    (Array.isArray(locked)
+      ? locked.some((kind) => LOCKABLE_CUSTOMIZATIONS.has(kind))
+      : locked !== false) ||
+    (allowed !== undefined && !(Array.isArray(allowed) && allowed.some(isSkillsDirSource))) ||
+    (Array.isArray(blocked) && blocked.some(isSkillsDirSource))
+  );
+}
 
 type SkillOverride = {
   readonly enabled: boolean;
@@ -263,6 +294,7 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   configDirPath: string,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
+  launchArgs: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -273,26 +305,17 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   const managedPaths = new Set(claudeManagedSettingsPaths(path, platform, environment));
   let syncedPluginsHidden = false;
   let syncedSkillsHidden = false;
+  let skillsDirPluginsBlocked = false;
   const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
   const projectSettingsPath =
     cwd === undefined ? undefined : path.join(cwd, ".claude", "settings.json");
 
-  for (const settingsPath of claudeSettingsPaths(
-    path,
-    configDirPath,
-    cwd,
-    platform,
-    environment,
-    repositoryRoot,
-  )) {
+  const readSettingsFile = Effect.fnUntraced(function* (settingsPath: string) {
     const contents = yield* fileSystem
       .readFileString(settingsPath)
       .pipe(Effect.orElseSucceed(() => undefined));
-    if (contents === undefined) {
-      continue;
-    }
-
-    const parsed = yield* decodeSkillSettings(contents).pipe(
+    if (contents === undefined) return undefined;
+    return yield* decodeSkillSettings(contents).pipe(
       Effect.tapError((cause) =>
         Effect.logDebug("claude settings file is unreadable; ignoring skill settings", {
           path: settingsPath,
@@ -301,6 +324,36 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
       ),
       Effect.orElseSucceed(() => undefined),
     );
+  });
+  // The turn reports an unreadable --settings value; discovery ignores it.
+  const launchArgSettings = yield* readClaudeLaunchArgSettings({
+    settings: { launchArgs },
+    cwd: cwd ?? null,
+    fileSystem,
+    path,
+  }).pipe(
+    Effect.flatMap((settings) => decodeLaunchArgSkillSettings(settings ?? {})),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const settingsPaths = claudeSettingsPaths(
+    path,
+    configDirPath,
+    cwd,
+    platform,
+    environment,
+    repositoryRoot,
+  );
+
+  for (const settingsPath of [
+    ...settingsPaths.filter((candidate) => !managedPaths.has(candidate)),
+    "--settings",
+    ...managedPaths,
+  ]) {
+    const parsed =
+      settingsPath === "--settings" ? launchArgSettings : yield* readSettingsFile(settingsPath);
+    if (parsed !== undefined && managedPaths.has(settingsPath) && blocksSkillsDirPlugins(parsed)) {
+      skillsDirPluginsBlocked = true;
+    }
     for (const [name, value] of Object.entries(parsed?.skillOverrides ?? {})) {
       overridesByName.set(name, parseSkillOverride(value));
     }
@@ -330,6 +383,7 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
     managedPluginNames,
     syncedPluginsHidden,
     syncedSkillsHidden,
+    skillsDirPluginsBlocked,
   };
 });
 
@@ -580,11 +634,46 @@ const discoverInlinePluginSkillRoots = Effect.fn("discoverInlinePluginSkillRoots
   return { roots, names };
 });
 
+/** Folders in the personal skills directory that Claude adopts as `<name>@skills-dir` plugins. */
+const readSkillsDirPlugins = Effect.fn("readSkillsDirPlugins")(function* (
+  configDirPath: string,
+  enabledPlugins: ReadonlyMap<string, boolean>,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = path.join(configDirPath, "skills");
+  const entries = yield* fileSystem.readDirectoryEntries(directory).pipe(
+    Effect.map(directoryCandidateNames),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+  const plugins = yield* Effect.forEach(
+    entries.filter((entry) => !entry.startsWith(".") && entry !== "synced").sort(),
+    (entry) => {
+      const pluginPath = path.join(directory, entry);
+      return readPluginManifest(pluginPath).pipe(
+        Effect.map((manifest) => ({ pluginPath, manifest })),
+      );
+    },
+    { concurrency: 16 },
+  );
+  return plugins.flatMap(({ pluginPath, manifest }) => {
+    const name = manifest?.name;
+    const defaultEnabled = manifest?.defaultEnabled ?? true;
+    // Unlike other plugins, Claude skips these when the manifest is missing or invalid.
+    if (name === undefined || typeof defaultEnabled !== "boolean") return [];
+    return (enabledPlugins.get(`${name}@skills-dir`) ?? defaultEnabled)
+      ? [{ pluginPath, name, manifest }]
+      : [];
+  });
+});
+
 const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function* (
   configDirPath: string,
   cwd: string | undefined,
   enabledPlugins: ReadonlyMap<string, boolean>,
   inlinePluginNames: ReadonlySet<string>,
+  managedPluginNames: ReadonlySet<string>,
+  skillsDirPluginsBlocked: boolean,
   syncedBucket: string | undefined,
   environment: NodeJS.ProcessEnv,
 ) {
@@ -717,6 +806,18 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
     // A registry record whose install is gone loads nothing and claims no namespace.
     if (Option.isSome(existing)) claimedPluginNames.add(pluginNameKey(prefix));
     roots.push(...(yield* pluginSkillRoots(installPath, scope, prefix, manifest, entrySkills)));
+  }
+
+  const skillsDirPlugins = skillsDirPluginsBlocked
+    ? []
+    : yield* readSkillsDirPlugins(configDirPath, enabledPlugins);
+  for (const { pluginPath, name, manifest } of skillsDirPlugins) {
+    const key = pluginNameKey(name);
+    if (claimedPluginNames.has(key) || managedPluginNames.has(key)) continue;
+    claimedPluginNames.add(key);
+    const pluginRoots = yield* pluginSkillRoots(pluginPath, "user", name, manifest);
+    // The folder's own SKILL.md is already an ordinary personal skill.
+    roots.push(...pluginRoots.filter((root) => root.directory !== pluginPath));
   }
   if (syncedBucket === undefined) return roots;
 
@@ -895,6 +996,59 @@ export function claudeLaunchArgDirectories(launchArgs?: string): ReadonlyArray<s
 // The Claude CLI takes the next token as this flag's value even when it starts with `--`.
 export const claudeLaunchArgParseOptions = { valueFlags: ["append-system-prompt"] };
 
+export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSettingsLaunchArgError>()(
+  "ClaudeSettingsLaunchArgError",
+  {
+    path: Schema.optional(Schema.String),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Claude could not read the --settings launch argument${this.path === undefined ? "" : ` at ${this.path}`} as a JSON object. Fix it in the Claude launch arguments, then send the message again.`;
+  }
+}
+
+const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
+  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+/**
+ * Reads the --settings launch argument: a value starting with a brace is inline
+ * JSON, anything else is a file path that expands a leading ~ and is otherwise
+ * relative to the thread's cwd (the project or its worktree).
+ * makeClaudeQueryOptions merges the result beneath T3's own settings.
+ */
+export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapter.readLaunchArgSettings")(
+  function* (input: {
+    readonly settings: Pick<ClaudeSettings, "launchArgs"> | undefined;
+    readonly cwd: string | null;
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly path: Path.Path;
+  }) {
+    if (input.settings === undefined) return undefined;
+    const value = parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags
+      .settings;
+    if (value === undefined) return undefined;
+    const trimmed = value?.trim() ?? "";
+    if (trimmed.length === 0) return yield* new ClaudeSettingsLaunchArgError({});
+    // The CLI also wants a closing brace, but then malformed JSON, secrets included, would
+    // become the file path in the error message.
+    if (trimmed.startsWith("{")) {
+      return (yield* decodeClaudeLaunchArgSettings(trimmed).pipe(
+        Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ cause })),
+      )) as ClaudeSdkSettings;
+    }
+    const filePath = input.path.resolve(
+      input.cwd ?? ".",
+      expandHomePath(trimmed, yield* HostProcess.HomeDirectory),
+    );
+    return (yield* input.fileSystem.readFileString(filePath).pipe(
+      Effect.flatMap(decodeClaudeLaunchArgSettings),
+      Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ path: filePath, cause })),
+    )) as ClaudeSdkSettings;
+  },
+);
+
 // Claude's --plugin-dir is repeatable; parseCliArgs keeps only the last one.
 export function claudeLaunchArgPluginDirectories(launchArgs?: string): ReadonlyArray<string> {
   const tokens = tokenizeCliArgs(launchArgs);
@@ -916,12 +1070,17 @@ export function claudeLaunchArgPluginDirectories(launchArgs?: string): ReadonlyA
   return directories;
 }
 
+interface ClaudeSkill extends ServerProviderSkill {
+  /** Claude keeps the hooks this skill brings until its process ends. */
+  readonly addsSessionHooks?: true;
+}
+
 /** First name wins: managed skills, then user skills, then project skills. */
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
   environment?: NodeJS.ProcessEnv,
-): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
+): Effect.fn.Return<ReadonlyArray<ClaudeSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const env = environment ?? process.env;
@@ -932,7 +1091,8 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
     managedPluginNames,
     syncedPluginsHidden,
     syncedSkillsHidden,
-  } = yield* readSkillSettings(configDirPath, cwd, env);
+    skillsDirPluginsBlocked,
+  } = yield* readSkillSettings(configDirPath, cwd, env, config.launchArgs ?? "");
   const managedDirectory = claudeManagedDirectory(path, yield* HostProcess.Platform, env);
   // Most installs have no synced folder; skip reading `.claude.json` for them.
   const hasSyncedPlugins =
@@ -975,12 +1135,14 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
       cwd,
       enabledPlugins,
       inlinePlugins.names,
+      managedPluginNames,
+      skillsDirPluginsBlocked,
       syncedBucket,
       env,
     )),
   ];
 
-  const skillsByName = new Map<string, ServerProviderSkill>();
+  const skillsByName = new Map<string, ClaudeSkill>();
   for (const root of roots) {
     const singleSkill =
       root.prefix !== undefined &&
@@ -1062,6 +1224,9 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
         ...(userInvocationOnly ? { userInvocationOnly: true } : {}),
         ...(frontmatter.kind === "parsed" && frontmatter.userInvocable === false
           ? { userInvocable: false }
+          : {}),
+        ...(frontmatter.kind === "parsed" && frontmatter.addsSessionHooks
+          ? { addsSessionHooks: true }
           : {}),
       });
     }

@@ -6,14 +6,10 @@ import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  CommandId,
-  type Project,
-  ProjectId,
-  type ProjectTrackedFolder,
-  ProviderInstanceId,
-  ServerSettingsError,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { Project, ProjectTrackedFolder } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -23,9 +19,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -899,6 +896,47 @@ it.effect("keeps project snapshots available when optional metadata enrichment f
       assert.isNull(snapshot.projects[0]?.faviconPath ?? null);
     }).pipe(Effect.provide(layerTestFor(layerFailingMetadata)));
   }),
+);
+
+it.effect("repairs a project whose folder is on a disconnected drive, not one it cannot read", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const root = "/work/mapped-drive";
+    let failure: "Unknown" | "PermissionDenied" = "PermissionDenied";
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fileSystem,
+        stat: (path) =>
+          path === root
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: failure,
+                  module: "FileSystem",
+                  method: "stat",
+                  pathOrDescriptor: path,
+                }),
+              )
+            : fileSystem.stat(path),
+      }),
+    );
+    const projectId = ProjectId.make("project:mapped-drive");
+    yield* service.create({
+      commandId: CommandId.make("command:mapped-drive:create"),
+      projectId,
+      title: "Mapped drive",
+      workspaceRoot: root,
+    });
+    const repair = (attempt: string) =>
+      service.update({
+        commandId: CommandId.make(`command:mapped-drive:${attempt}`),
+        projectId,
+        workspaceRoot: "/work/local",
+        expectedMissingWorkspaceRoot: root,
+      });
+    assert.equal((yield* repair("denied").pipe(Effect.flip))._tag, "ProjectInvalidError");
+    failure = "Unknown";
+    assert.equal((yield* repair("disconnected")).workspaceRoot, "/work/local");
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
 it.effect("serializes two projects claiming the same workspace root", () =>
