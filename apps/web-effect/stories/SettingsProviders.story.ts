@@ -509,12 +509,14 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(HtmlLocator.role("button", { name: "Switch account" })).toExist();
-      const signOut = HtmlLocator.role("group", { name: "Sign out" });
+      yield* play.click(HtmlLocator.role("button", { name: "Manage account" }));
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Switch account" })).toExist();
+      const signOut = HtmlLocator.role("menuitem", { name: "Sign out" });
+      yield* play.expect(signOut).toHaveAttribute("aria-disabled", "true");
       yield* play
         .expect(signOut)
         .toHaveAttribute(
-          "title",
+          "aria-description",
           "Copilot is using your GitHub CLI login, so you can't sign out here. Use Switch account to give Copilot its own login.",
         );
     }).pipe(
@@ -564,7 +566,8 @@ it.effect(
       const auth = (yield* PlayServers).primary.providerAuth;
       yield* play.click(providerRow("GitHub Copilot"));
       const confirm = HtmlLocator.role("alertdialog");
-      yield* play.click(HtmlLocator.role("button", { name: "Sign out" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Manage account" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Sign out" }));
       yield* play
         .expect(
           Locator.inside(
@@ -584,7 +587,8 @@ it.effect(
       yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Cancel" })));
       assert.lengthOf(auth.logouts, 0);
 
-      yield* play.click(HtmlLocator.role("button", { name: "Sign out" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Manage account" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Sign out" }));
       yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Sign out" })));
       yield* play.expect(Locator.text("Signed out of GitHub Copilot", { exact: false })).toExist();
       assert.lengthOf(auth.logouts, 1);

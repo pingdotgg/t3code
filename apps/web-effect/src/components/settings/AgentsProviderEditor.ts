@@ -39,7 +39,7 @@ import {
   type ProvidersSettingsMessage,
   type ProvidersSettingsModel,
 } from "./AgentsProvidersState.ts";
-import { ArrowDown, ArrowUp, Pencil, Plus, Star, X } from "lucide";
+import { ArrowDown, ArrowUp, ChevronDown, Pencil, Plus, Star, X } from "lucide";
 
 import { CustomModelEditor, type CopyFromModel } from "./AgentsCustomModelEditor.ts";
 import { SecretSourceInput } from "./SecretSourceInput.ts";
@@ -52,7 +52,9 @@ import {
   Input,
   LinkButton,
   LucideIcon,
+  Menu,
   Settings,
+  Spinner,
   Switch,
   Textarea,
   Tooltip,
@@ -1151,54 +1153,140 @@ export const AccountRow = (
             .attr("aria-label", m(msg("Cancel sign-in")))
             .children(m(msg("Cancel"))),
         ]
-      : [
-          methods.length > 1
-            ? SettingsSelect(h, {
-                key: `auth-method:${instanceId}`,
-                label: m(msg("Sign-in method")),
-                value: model.authMethod[instanceId] ?? "",
-                options: [
-                  { value: "", label: m(msg("Provider default")) },
-                  ...methods.map((method) => ({ value: method.id, label: method.name })),
-                ],
-                onChange: (methodId) => Msg.ChangedAuthMethod({ instanceId, methodId }),
-                width: "w-auto min-w-44!",
-              })
-            : null,
-          live.canAuthenticate
-            ? Button(h, {
-                variant: "outline",
-                size: "compact",
-                disabled: pending || !row.enabled,
-                onPress: Msg.PressedSignIn({ instanceId }),
-              }).children(signedIn ? m(msg("Switch account")) : m(msg("Sign in")))
-            : live.documentationUrl
-              ? LinkButton(h, {
-                  href: live.documentationUrl,
-                  variant: "outline",
-                  size: "compact",
-                }).children(m(msg("Open docs")))
-              : null,
-          signedIn && live.canLogout
-            ? Button(h, {
-                variant: "ghost-muted",
-                size: "compact",
-                disabled: pending,
-                onPress: Msg.PressedSignOut({ instanceId }),
-              }).children(m(msg("Sign out")))
-            : signedIn && live.signOutBlocked !== null
-              ? Settings.InertControl(h, {
-                  control: Button(h, {
-                    variant: "ghost-muted",
-                    size: "compact",
-                    disabled: true,
-                  }).children(m(msg("Sign out"))),
-                  reason: m(live.signOutBlocked),
-                  label: m(msg("Sign out")),
+      : signedIn
+        ? [AccountMenu(h, m, row, model, methods)]
+        : [
+            methods.length > 1
+              ? SettingsSelect(h, {
+                  key: `auth-method:${instanceId}`,
+                  label: m(msg("Sign-in method")),
+                  value: model.authMethod[instanceId] ?? "",
+                  options: [
+                    { value: "", label: m(msg("Provider default")) },
+                    ...methods.map((method) => ({ value: method.id, label: method.name })),
+                  ],
+                  onChange: (methodId) => Msg.ChangedAuthMethod({ instanceId, methodId }),
+                  width: "w-auto min-w-44!",
                 })
               : null,
-        ],
+            live.canAuthenticate
+              ? Button(h, {
+                  variant: "outline",
+                  size: "compact",
+                  disabled: pending || !row.enabled,
+                  onPress: Msg.PressedSignIn({ instanceId }),
+                }).children(m(msg("Sign in")))
+              : live.documentationUrl
+                ? LinkButton(h, {
+                    href: live.documentationUrl,
+                    variant: "outline",
+                    size: "compact",
+                  }).children(m(msg("Open docs")))
+                : null,
+          ],
     children: active ? [AuthFlow(h, m, row, model, label)] : [],
+  });
+};
+
+/** apps/web's ProviderAccountMenu: switches or signs out of the account that is signed in. */
+const AccountMenu = (
+  h: H,
+  m: M,
+  row: AgentsProviderRow,
+  model: ProvidersSettingsModel,
+  methods: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+) => {
+  const live = row.live!;
+  const instanceId = row.instanceId;
+  const pending = model.authPending === instanceId;
+  const switchLabel =
+    live.canAuthenticate && live.enabled && live.installed ? m(msg("Switch account")) : null;
+  const canSignOut = live.canLogout;
+  const blocked = canSignOut ? null : live.signOutBlocked;
+  if (switchLabel === null && !canSignOut) return null;
+  if (switchLabel === null || (!canSignOut && blocked === null && methods.length <= 1)) {
+    return Button(h, {
+      variant: "outline",
+      size: "sm",
+      disabled: pending,
+      onPress:
+        switchLabel === null
+          ? Msg.PressedSignOut({ instanceId })
+          : Msg.PressedSignIn({ instanceId }),
+    }).children(
+      pending ? Spinner(h, { size: 12, resolve: m }) : null,
+      switchLabel ?? m(msg("Sign out")),
+    );
+  }
+  const switchItems =
+    methods.length > 1
+      ? methods.map((method) => ({ value: `method:${method.id}`, label: method.name }))
+      : [{ value: "switch", label: switchLabel }];
+  return Menu.Root(h, {
+    key: `provider-account-menu-${instanceId}`,
+    props: {
+      open: model.accountMenu === instanceId,
+      items: [
+        ...switchItems.map((item) => ({ ...item, disabled: pending })),
+        ...(canSignOut || blocked !== null
+          ? [{ value: "sign-out", label: m(msg("Sign out")), disabled: pending || !canSignOut }]
+          : []),
+      ],
+      side: "bottom",
+      align: "end",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => Msg.ToggledAccountMenu({ instanceId }),
+      onClose: () => Msg.ToggledAccountMenu({ instanceId: null }),
+      onPick: (value) =>
+        value === "switch"
+          ? Msg.PressedSignIn({ instanceId })
+          : value === "sign-out"
+            ? Msg.PressedSignOut({ instanceId })
+            : value.startsWith("method:")
+              ? Msg.PressedSignInWith({ instanceId, methodId: value.slice("method:".length) })
+              : undefined,
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Button(h, {
+          size: "sm",
+          variant: "outline",
+          element: menu.trigger({ element: h.button }),
+        })
+          .attr("aria-label", m(msg("Manage account")))
+          .children(
+            m(msg({ context: "button, opens a menu for the signed-in account" })`Manage`),
+            pending
+              ? Spinner(h, { size: 12, resolve: m })
+              : LucideIcon(h, ChevronDown, { size: 14 }),
+          ),
+        Menu.Popup(h, menu).children(
+          methods.length > 1
+            ? h.div
+                .attr("data-slot", "menu-label")
+                .class("px-2 py-1.5 text-xs font-medium text-muted-foreground")
+                .children(switchLabel)
+            : null,
+          switchItems.map((item) =>
+            Menu.Item(h, menu, { value: item.value }).key(item.value).children(item.label),
+          ),
+          canSignOut || blocked !== null ? Menu.Separator(h, menu) : null,
+          canSignOut
+            ? Menu.Item(h, menu, { value: "sign-out", variant: "destructive" })
+                .key("sign-out")
+                .children(m(msg("Sign out")))
+            : blocked !== null
+              ? // The disabled item says why on hover, as apps/web's tooltip does.
+                h.div.attr("title", m(blocked)).children(
+                  Menu.Item(h, menu, { value: "sign-out", variant: "destructive" })
+                    .key("sign-out")
+                    .attr("aria-description", m(blocked))
+                    .children(m(msg("Sign out"))),
+                )
+              : null,
+        ),
+      ),
   });
 };
 

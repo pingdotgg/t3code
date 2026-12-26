@@ -164,6 +164,7 @@ it("providers: typed credentials, callback URLs and variable values are cleared 
     customModelEdit: null,
     modelFilter: "",
     overrideInheritanceOpen: false,
+    accountMenu: null,
     nowMs: 0,
     manualRefresh: null,
   };

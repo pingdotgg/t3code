@@ -1950,6 +1950,7 @@ export const restoreProvidersSettings = (
   confirmRemoveRuntime: null,
   removingRuntime: null,
   actionsOpen: null,
+  accountMenu: null,
   saveMarks: {},
 });
 
@@ -2063,6 +2064,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     updating: [],
     updatingAll: false,
     actionsOpen: null,
+    accountMenu: null,
     saveMarks: {},
     error: null,
     notice: null,
@@ -2673,6 +2675,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     CompletedSaveSettings: ($, { error }) => $.evolve({ error }),
     PressedSignIn: ($, { instanceId }) =>
       $.evolve({
+        accountMenu: null,
         authPending: instanceId,
         authWatching: instanceId,
         terminalError: ({ [instanceId]: _cleared, ...rest }) => rest,
@@ -2681,6 +2684,14 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           methodId: $.model.authMethod[instanceId] || null,
         }),
       ),
+    PressedSignInWith: ($, { instanceId, methodId }) =>
+      $.evolve({
+        accountMenu: null,
+        authPending: instanceId,
+        authWatching: instanceId,
+        terminalError: ({ [instanceId]: _cleared, ...rest }) => rest,
+      }).run(authStep("start", instanceId, undefined, { methodId })),
+    ToggledAccountMenu: ($, { instanceId }) => $.evolve({ accountMenu: instanceId }),
     PressedOpenSignIn: ($, { instanceId }) => {
       const state = $.model.auth[instanceId];
       return state?.consentInteractionId
@@ -2701,6 +2712,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           environmentLabel,
         );
         return $.evolve({
+          accountMenu: null,
           confirmSignOut: ConfirmDialog.opened(
             {
               title: m(

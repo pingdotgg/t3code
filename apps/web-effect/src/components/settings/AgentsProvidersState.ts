@@ -68,6 +68,8 @@ export const ProvidersSettingsModel = Schema.Struct({
   saveMarks: Schema.Record(Schema.String, SaveMarkState),
   /** The provider whose More actions menu is open. */
   actionsOpen: Schema.NullOr(ProviderInstanceId),
+  /** The provider whose signed-in account menu (apps/web's Manage) is open. */
+  accountMenu: Schema.NullOr(ProviderInstanceId),
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
   auth: Schema.Record(ProviderInstanceId, AgentsAuthState),
@@ -251,6 +253,8 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedCancelCustomModelEdit: {},
   CompletedSaveSettings: NullableError,
   PressedSignIn: Instance,
+  PressedSignInWith: { ...Instance, methodId: Schema.String },
+  ToggledAccountMenu: { instanceId: Schema.NullOr(ProviderInstanceId) },
   PressedOpenSignIn: Instance,
   PressedCancelSignIn: Instance,
   PressedSignOut: Instance,
