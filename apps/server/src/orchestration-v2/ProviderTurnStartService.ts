@@ -1993,7 +1993,9 @@ export const layer: Layer.Layer<
         (workspaceCommands ?? provider?.slashCommands ?? []).map((command) => command.name),
       );
       const isCommandMessage = (candidate: typeof message) =>
-        isSlashCommandMessage(candidate) || commandNames.has(leadingSlashName(candidate) ?? "");
+        isSlashCommandMessage(candidate) ||
+        (commandNames.has(leadingSlashName(candidate) ?? "") &&
+          (session.commandsRefuseFiles !== true || candidate.attachments.length === 0));
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||

@@ -40,6 +40,7 @@ export interface StoryProviderConfig {
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly rollbackKeepsBackgroundWork?: true;
+  readonly commandsRefuseFiles?: true;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   readonly idleTimeoutMs?: number;
@@ -188,6 +189,9 @@ export const make = (input: {
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
+          : {}),
+        ...(input.config.commandsRefuseFiles === true
+          ? { commandsRefuseFiles: true as const }
           : {}),
         ...(input.config.hasPendingBackgroundWork === undefined
           ? {}

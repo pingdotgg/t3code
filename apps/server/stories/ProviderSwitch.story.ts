@@ -1188,6 +1188,15 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     () => {
       const t = Thread.ref("grouped-command-handoff");
       const path = Thread.ref("path-prompt-handoff");
+      const refused = Thread.ref("command-with-refused-file");
+      const refusesFiles = Story.make({
+        name: "provider-switch-commands-refuse-files",
+        defaultModel: codexModel,
+        providers: {
+          codex: { driver: "codex" },
+          claude: { driver: "claudeAgent", commandsRefuseFiles: true },
+        },
+      });
       const switchedToClaude = (thread: ThreadId) =>
         [
           Story.runningTurn(thread, "Review the release plan"),
@@ -1195,7 +1204,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           Story.emit(Provider.turnCompleted(thread)),
           Story.when(Thread.switchProvider(thread, claudeModel)),
         ] as const;
-      return story(
+      return refusesFiles(
         ...switchedToClaude(t),
         Story.when(Thread.send(t, "/git/hello WORLD")),
         Story.call(codex.unloadThread, { threadId: t }),
@@ -1217,6 +1226,22 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           provider: claude,
         }),
         Story.emit(Provider.turnCompleted(path)),
+
+        // With a file, Claude here takes the command as an ordinary prompt. Codex still runs it.
+        ...switchedToClaude(refused),
+        Story.when(Thread.send(refused, "/git/hello WORLD", { attachments: [recording] })),
+        Story.call(codex.unloadThread, { threadId: refused }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(refused, /Ship the cache fix first\.[\s\S]*\/git\/hello WORLD$/, {
+          provider: claude,
+        }),
+        Story.emit(Provider.turnCompleted(refused)),
+        Story.when(Thread.switchProvider(refused, codexModel)),
+        Story.when(Thread.send(refused, "/git/hello AGAIN", { attachments: [recording] })),
+        Story.call(claude.unloadThread, { threadId: refused }),
+        Story.succeed(claude.unloadThread),
+        Story.turnStarts(refused, "/git/hello AGAIN", { provider: codex }),
+        Story.emit(Provider.turnCompleted(refused)),
       ).pipe(listsCommands(() => ["git/hello"]));
     },
   );

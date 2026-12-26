@@ -960,6 +960,8 @@ export interface ProviderAdapterSessionRuntime {
   readonly retireProcess?: Effect.Effect<void>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
   readonly closeSessionOnStop?: true;
+  /** A listed command sent with files runs as an ordinary prompt, so it still needs pending history. */
+  readonly commandsRefuseFiles?: true;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,
