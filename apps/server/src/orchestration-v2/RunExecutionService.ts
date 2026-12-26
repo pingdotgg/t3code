@@ -2375,7 +2375,16 @@ export const layer: Layer.Layer<
             // the attempt under it means Stop either saw the turn or already settled the run.
             const storeTurn = Effect.all([
               ingestDelivered(event, deliveredEvent),
-              shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
+              shouldStartProviderTurn().pipe(
+                Effect.retry({ times: 2 }),
+                // Unknown ownership must not leave a stopped turn running unattended.
+                Effect.catch((cause) =>
+                  Effect.logWarning(
+                    "orchestration V2 interrupts a provider turn whose run ownership cannot be read",
+                    { runId: input.run.id, cause },
+                  ).pipe(Effect.as(false)),
+                ),
+              ),
             ]);
             const [stored, owned] = yield* threadCommands.withLock(
               input.run.threadId,
