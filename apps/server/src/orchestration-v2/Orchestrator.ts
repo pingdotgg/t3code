@@ -120,6 +120,7 @@ import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -11321,6 +11322,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerSwitchCoveredRuns.length > 0
         ? latestHandoffRun?.providerInstanceId
         : activeProviderThread?.providerInstanceId;
+    // Resume sends the original request (including attachments) as the live prompt. Unstarted
+    // interrupted runs in the resumed chain have no provider work to replay alongside it.
+    const resumedSource =
+      providerSwitchCoveredRuns.length > 0
+        ? unsentManualContinuationSource(command, projection)
+        : undefined;
+    const skippedResumeRunIds = new Set<RunId>();
+    if (resumedSource !== undefined) {
+      const runsById = new Map(projection.runs.map((run) => [run.id, run]));
+      const steeringRestartedRunIds = new Set(
+        projection.attempts.flatMap((attempt) =>
+          attempt.reason === "steering_restart" ? [attempt.runId] : [],
+        ),
+      );
+      const visited = new Set<RunId>();
+      let cursor = command.manualContinuationOfRunId;
+      while (cursor !== undefined && !visited.has(cursor)) {
+        visited.add(cursor);
+        const candidate = runsById.get(cursor);
+        if (candidate === undefined) break;
+        if (
+          candidate.startedAt === null &&
+          candidate.status === "interrupted" &&
+          !steeringRestartedRunIds.has(candidate.id)
+        ) {
+          skippedResumeRunIds.add(candidate.id);
+        }
+        if (candidate.id === resumedSource.id) break;
+        cursor = candidate.manualContinuationOfRunId;
+      }
+    }
+    const replayRunIds = providerSwitchCoveredRuns.flatMap((run) =>
+      skippedResumeRunIds.has(run.id) ? [] : [run.id],
+    );
     const providerSwitchItems = !hasProviderSwitchHistory
       ? []
       : [
@@ -11328,15 +11363,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(latestCompletedRun !== undefined && providerSwitchNeedsFullContext
             ? legacyImportItems
             : []),
-          ...(providerSwitchCoveredRuns.length === 0
+          ...(replayRunIds.length === 0
             ? []
-            : yield* readProviderSwitchItems(
-                command.threadId,
-                providerSwitchCoveredRuns.map((run) => run.id),
-              )),
+            : yield* readProviderSwitchItems(command.threadId, replayRunIds)),
         ];
     const providerSwitchTransferId =
-      !hasProviderSwitchHistory || providerSwitchFromProviderInstanceId === undefined
+      providerSwitchItems.length === 0 || providerSwitchFromProviderInstanceId === undefined
         ? null
         : yield* mapDispatchError(command)(
             idAllocator.allocate.contextTransfer({
