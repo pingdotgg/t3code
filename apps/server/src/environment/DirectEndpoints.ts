@@ -41,8 +41,9 @@ import {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-// Stay below the 5s config discovery timeout together with the 2.5s HTTPS probe.
-const TAILSCALE_STATUS_TIMEOUT = Duration.seconds(2);
+// Allow Windows's 1.8-2.6s `tailscale status` plus an independent HTTPS probe under the 5s config deadline.
+const TAILSCALE_STATUS_TIMEOUT = Duration.seconds(3);
+const TAILSCALE_PROBE_TIMEOUT = Duration.millis(1_800);
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
@@ -303,11 +304,11 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => undefined),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
-      let nextServeState = emptyServeState;
       if (status !== undefined) {
         const tailnetIpv4Addresses: ReadonlySet<string> = new Set(
           status.running === false ? [] : status.tailnetIpv4Addresses,
         );
+        let nextServeState: typeof emptyServeState;
         if (status.magicDnsName === null) {
           nextServeState = {
             servedUrl: Option.none<string>(),
@@ -323,6 +324,7 @@ export const make = Effect.gen(function* () {
           const result = yield* probeTailscaleHttpsEndpoint({
             baseUrl: httpBaseUrl,
             environmentId,
+            timeout: TAILSCALE_PROBE_TIMEOUT,
           }).pipe(
             Effect.orElseSucceed(() => "unreachable" as const),
             Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -333,15 +335,10 @@ export const make = Effect.gen(function* () {
             tailnetIpv4Addresses,
           };
         }
+        yield* Ref.update(serveState, (current) =>
+          discoverySeq < current.seq ? current : { seq: discoverySeq, state: nextServeState },
+        );
       }
-      yield* Ref.update(serveState, (current) =>
-        discoverySeq < current.seq
-          ? current
-          : {
-              seq: discoverySeq,
-              state: status === undefined ? current.state : nextServeState,
-            },
-      );
     }
     return yield* resolveAvailable();
   });

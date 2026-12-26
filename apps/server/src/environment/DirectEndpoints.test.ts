@@ -534,8 +534,8 @@ describe("DirectEndpoints Tailscale Serve", () => {
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
         ]);
 
-        // Status lookup and HTTPS probe have separate deadlines: a 1s status check followed by a
-        // stalled 200 body still finishes within the probe's 2.5s budget as "other-https".
+        // Status lookup and HTTPS probe have separate deadlines: a 2.5s Windows-speed status check
+        // followed by a stalled 200 body still finishes within the probe's 1.8s budget as "other-https".
         const slowStatusStalledProbe = yield* DirectEndpoints.make.pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -547,7 +547,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
               Layer.succeed(
                 ChildProcessSpawner.ChildProcessSpawner,
                 ChildProcessSpawner.make(() =>
-                  Effect.sleep("1 second").pipe(
+                  Effect.sleep("2500 millis").pipe(
                     Effect.as(
                       ChildProcessSpawner.makeHandle({
                         pid: ChildProcessSpawner.ProcessId(1),
@@ -592,8 +592,8 @@ describe("DirectEndpoints Tailscale Serve", () => {
           ),
         );
         const stalledFiber = yield* Effect.forkScoped(slowStatusStalledProbe.resolve());
-        yield* TestClock.adjust("1 second");
         yield* TestClock.adjust("2500 millis");
+        yield* TestClock.adjust("1800 millis");
         expect(yield* Fiber.join(stalledFiber)).toEqual([
           { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
         ]);
