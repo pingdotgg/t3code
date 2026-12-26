@@ -16,6 +16,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { GitCommandError } from "@t3tools/contracts/git";
@@ -72,6 +73,8 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -2974,6 +2977,89 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
         }),
       ),
+  );
+
+  it.effect("refuses a new child before dispatch when its provider is waiting for quota", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const model = "claude-fable-5-2";
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+      const failed = {
+        id: TurnItemId.make("usage-limit"),
+        providerThreadId: ProviderThreadId.make("limited"),
+        startedAt: now,
+        updatedAt: now,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: null,
+          message: "Weekly limit reached",
+          resetAt,
+          retryable: true,
+        },
+      } as const;
+      yield* launches.observe(instanceId, failed);
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const error = yield* service
+          .delegateTask(scope, {
+            task: "Review the change.",
+            target: { providerInstanceId: instanceId, model },
+            mode: "wait",
+          })
+          .pipe(Effect.flip);
+        assert.equal(error.code, "provider_unavailable");
+        assert.include(error.message, resetAt);
+        assert.include(error.message, "account");
+        assert.include(error.message, model);
+
+        // A longer Fable-only cooldown must not keep other models waiting.
+        const modelReset = DateTime.formatIso(DateTime.add(now, { minutes: 2 }));
+        yield* launches.observe(instanceId, failed, {
+          timedRetries: new Map(),
+          modelCooldown: { model, windowId: "seven_day_fable", resetAt: modelReset },
+        });
+        yield* TestClock.adjust("1 minute");
+        assert.isUndefined(yield* launches.quotaBlock(instanceId, "claude-sonnet-4-6"));
+        assert.deepEqual(yield* launches.quotaBlock(instanceId, model), {
+          scope: "model",
+          resetAt: modelReset,
+        });
+        yield* TestClock.adjust("1 minute");
+        assert.isUndefined(yield* launches.quotaBlock(instanceId, model));
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+              providerSnapshot({
+                instanceId,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                model,
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId, instanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
+                dispatch: () => Effect.die("a quota-blocked child was queued"),
+              }),
+          }),
+        ),
+      );
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>
