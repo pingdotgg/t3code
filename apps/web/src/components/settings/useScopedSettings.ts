@@ -1,3 +1,4 @@
+import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -169,17 +170,38 @@ export function useUpdateScopedSettings() {
           msg`Model unavailable on ${{ environments: [...new Set(lacking.map(({ label }) => label))].join(", ") }}. Kept the existing selection there.`,
         ),
       });
-      if (lacking.length === targets.length) {
-        options?.onFailed?.();
-        return;
-      }
+    }
+    const mode = patch.defaultRuntimeMode;
+    const forbidden =
+      mode === undefined
+        ? []
+        : targets.flatMap((candidate) => {
+            const policy = environments.find(
+              ({ environmentId }) => environmentId === candidate.environmentId,
+            )?.serverConfig?.managedPolicy;
+            const reason = managedRuntimeModeDenial(policy, mode, m);
+            return reason === undefined ? [] : [{ target: candidate, reason }];
+          });
+    if (forbidden.length > 0) {
+      toastManager.add({
+        type: "warning",
+        title: m(
+          msg`Kept the existing permissions on ${{ environments: [...new Set(forbidden.map(({ target }) => target.label))].join(", ") }}.`,
+        ),
+        description: [...new Set(forbidden.map(({ reason }) => reason))].join("\n"),
+      });
+    }
+    const skipped = [...lacking, ...forbidden.map(({ target }) => target)];
+    if (skipped.length > 0 && targets.every((candidate) => skipped.includes(candidate))) {
+      options?.onFailed?.();
+      return;
     }
     const receivingScope =
-      lacking.length === 0
+      skipped.length === 0
         ? scope
         : narrowSettingsScope(
             scope,
-            targets.filter((candidate) => !lacking.includes(candidate)),
+            targets.filter((candidate) => !skipped.includes(candidate)),
           );
     run(
       environments,

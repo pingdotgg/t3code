@@ -128,6 +128,22 @@ export function managedRuntimeModeDenial(
     : undefined;
 }
 
+/**
+ * Why `mode` is unavailable to a control acting on several environments: one refusing policy
+ * refuses the whole action, so the first denial is the reason.
+ */
+export function firstManagedRuntimeModeDenial(
+  policies: ReadonlyArray<ManagedPolicySummary | undefined>,
+  mode: RuntimeMode,
+  resolve: M = mSource,
+): string | undefined {
+  for (const policy of policies) {
+    const denial = managedRuntimeModeDenial(policy, mode, resolve);
+    if (denial !== undefined) return denial;
+  }
+  return undefined;
+}
+
 /** Why a provider cannot run `mode` in the current folder, or undefined when it can. */
 export function providerRuntimeModeLimitMessage(
   limits: ReadonlyArray<ProviderRuntimeModeLimit> | undefined,
