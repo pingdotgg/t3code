@@ -247,6 +247,10 @@ export interface FakeThread {
   readonly woke?: true;
   /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
   readonly deleted?: true;
+  /** Makes the shell report the latest run as still going. */
+  readonly running?: true;
+  /** Makes the shell report this many subagents at work. */
+  readonly runningSubagentCount?: number;
   readonly id: ThreadId;
   readonly title: string;
   /** Defaults to GPT-5.4 on Codex. */
@@ -320,9 +324,12 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
     latestRunId: latest?.id ?? null,
-    activeRunId: null,
+    activeRunId: thread.running ? (latest?.id ?? null) : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest ? "completed" : "idle",
+    status: thread.running ? "running" : latest ? "completed" : "idle",
+    ...(thread.runningSubagentCount === undefined
+      ? {}
+      : { runningSubagentCount: thread.runningSubagentCount }),
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: AT,

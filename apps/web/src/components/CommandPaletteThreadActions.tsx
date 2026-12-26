@@ -74,10 +74,13 @@ const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> =
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
-}): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
+}): {
+  readonly items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
+  readonly isLoaded: boolean;
+} {
   const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
   const menu = readMenu();
-  if (!menu) return [];
+  if (!menu) return { items: [], isLoaded: false };
 
   const toPaletteItem = (
     item: ContextMenuItem<ThreadActionMenuId>,
@@ -122,5 +125,8 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  return {
+    items: menu.items.flatMap((item) => toPaletteItem(item) ?? []),
+    isLoaded: menu.isLoaded,
+  };
 }

@@ -2980,3 +2980,20 @@ export function projectSearchPathTerm(workspaceRoot: string): string {
   }
   return segments.slice(start).join("/");
 }
+
+/**
+ * Where a palette's highlight is: the first row until the user moves it, then the row they chose.
+ * -1 once that row is gone, so submitting does nothing until they choose again.
+ */
+export function paletteSelectedIndex(
+  items: ReadonlyArray<{ readonly key: string }>,
+  selection: string | null,
+): number {
+  return selection === null ? 0 : items.findIndex((item) => item.key === selection);
+}
+
+export function nextPaletteIndex(index: number, direction: -1 | 1, count: number): number {
+  if (count === 0) return 0;
+  if (index < 0) return direction === 1 ? 0 : count - 1;
+  return (index + direction + count) % count;
+}

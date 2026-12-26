@@ -19,6 +19,8 @@ import {
   splitSearchText,
   pickedQuery,
   threadRecentUse,
+  nextPaletteIndex,
+  paletteSelectedIndex,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
@@ -79,7 +81,6 @@ import { useStartTriage } from "../triage/useStartTriage";
 import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
 import {
   filterCommandPaletteItems,
-  nextPaletteIndex,
   type CommandPaletteItem,
   type CommandPaletteResult,
 } from "./commandPaletteItems";
@@ -699,10 +700,7 @@ export function CommandPalette(props: {
     }
     item.run();
   };
-  const selectedIndex = Math.max(
-    0,
-    results.findIndex((item) => item.key === selection),
-  );
+  const selectedIndex = paletteSelectedIndex(results, selection);
   const selectedKey = results[selectedIndex]?.key;
   // The native list follows the highlighted row. Key presses move it, but so do
   // live thread updates and late message matches that reorder or drop the

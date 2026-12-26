@@ -9,6 +9,8 @@ import {
   rankSearchItems,
   recordThreadOpen,
   messageMatcher,
+  nextPaletteIndex,
+  paletteSelectedIndex,
   scoreSearchTerms,
   splitSearchText,
   scoreThreadSearch,
@@ -947,4 +949,13 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("Upgrade pnpm 123 today", "pnpm 12")?.quality).toBe(1);
     expect(scoreMessageMatch("Rename the file to index.ts", ".ts")?.quality).toBe(1);
   });
+});
+
+it("a chosen row that disappears leaves nothing to submit until the user moves", () => {
+  const rows = [{ key: "new-thread" }, { key: "settings" }];
+  expect(paletteSelectedIndex(rows, null)).toBe(0);
+  const gone = paletteSelectedIndex(rows, "move-workspace");
+  expect(rows[gone]).toBeUndefined();
+  expect(nextPaletteIndex(gone, 1, rows.length)).toBe(0);
+  expect(nextPaletteIndex(gone, -1, rows.length)).toBe(1);
 });

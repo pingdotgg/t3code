@@ -159,6 +159,7 @@ import {
   useEnvironmentThreadRefs,
   useProjects,
   useServerConfigs,
+  useThreadDetailLoaded,
   useThreadHasSubagents,
   waitForProject,
 } from "../state/entities";
@@ -235,6 +236,8 @@ import {
   ITEM_ICON_CLASS,
   RECENT_THREAD_LIMIT,
   createCommandPaletteSearchState,
+  createThreadItemsHold,
+  currentPaletteAction,
   type CommandPaletteGroup,
   resolveAddProjectEntry,
   type AddProjectCloneFlow,
@@ -472,6 +475,7 @@ function OpenCommandPaletteDialog(props: {
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
   const deferredQuery = useDeferredValue(query);
   const isActionsOnly = deferredQuery.startsWith(">");
+  const [threadItemsHold] = useState(createThreadItemsHold);
   const [highlight] = useState(createPaletteHighlight);
   const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
@@ -597,6 +601,9 @@ function OpenCommandPaletteDialog(props: {
     : null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const activeThreadHasSubagents = useThreadHasSubagents(
+    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+  );
+  const activeThreadDetailLoaded = useThreadDetailLoaded(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
@@ -933,7 +940,7 @@ function OpenCommandPaletteDialog(props: {
     currentProjectId,
   );
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
-  const currentThreadActionItems = useCommandPaletteThreadActions({
+  const currentThreadActions = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
     projectCwd: currentProjectCwd,
   });
@@ -1637,8 +1644,13 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  // Everything the open thread's state can add, remove or disable, on both sides of the forwarded
+  // ports. Held below, so both lists are complete before they join the rest.
+  const threadFindItems: typeof actionItems = [];
+  const threadActionItems: typeof actionItems = [];
+
   if (activeThreadKey !== null && supportsThreadFind) {
-    actionItems.push({
+    threadFindItems.push({
       kind: "action",
       value: "find-current-thread",
       title: gt`Find in current thread`,
@@ -1652,7 +1664,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (activeThreadPreviewOpen && previewBridge) {
-    actionItems.push({
+    threadFindItems.push({
       kind: "action",
       value: "find-in-browser-page",
       title: gt`Find on page in browser`,
@@ -1665,8 +1677,6 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
-
-  if (portForwardItem) actionItems.push(portForwardItem);
 
   const promptLinkTarget = paletteRouteTarget
     ? paletteRouteTarget.kind === "server"
@@ -1691,7 +1701,7 @@ function OpenCommandPaletteDialog(props: {
     ? composerPromptLink({ ...promptLinkInput, providers: [], withContext: false })
     : null;
   if (promptLinkInput !== null && plainPromptLink !== null) {
-    actionItems.push({
+    threadActionItems.push({
       kind: "action",
       value: "action:copy-prompt-link",
       searchTerms: ["copy", "share", "prompt", "link"],
@@ -1700,7 +1710,7 @@ function OpenCommandPaletteDialog(props: {
       run: () => copyPromptLink(plainPromptLink),
     });
     if (promptLinkRepositoryOf(promptLinkInput.project) !== null) {
-      actionItems.push({
+      threadActionItems.push({
         kind: "action",
         value: "action:copy-prompt-link-with-context",
         searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
@@ -1723,7 +1733,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (activeThreadReferenceCopyTarget !== null) {
-    actionItems.push({
+    threadActionItems.push({
       kind: "action",
       value: "action:copy-thread-reference",
       searchTerms: [...activeThreadReferenceCopyTarget.paletteSearchTerms],
@@ -1740,7 +1750,7 @@ function OpenCommandPaletteDialog(props: {
     activeThreadLinkCopyTarget.value !== activeThreadReferenceCopyTarget?.value
   ) {
     const target = activeThreadLinkCopyTarget;
-    actionItems.push({
+    threadActionItems.push({
       kind: "action",
       value: "action:copy-thread-link",
       searchTerms: [...target.paletteSearchTerms],
@@ -1756,7 +1766,7 @@ function OpenCommandPaletteDialog(props: {
     threadPullRequestLinkMode(activeThreadServerConfig?.environment.capabilities) !== "unsupported"
   ) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    actionItems.push({
+    threadActionItems.push({
       kind: "action",
       value: "action:link-pull-request",
       searchTerms: ["link", "pull request", "pr", "merge request", "mr", "attach", "stack"],
@@ -1766,7 +1776,7 @@ function OpenCommandPaletteDialog(props: {
         openLinkPullRequestDialog(threadRef);
       },
     });
-    actionItems.push({
+    threadActionItems.push({
       kind: "action",
       value: "action:open-thread-pull-requests",
       searchTerms: ["pull requests", "merge requests", "issues", "linked", "stack", "prs", "mrs"],
@@ -1787,7 +1797,7 @@ function OpenCommandPaletteDialog(props: {
       activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
       (activeThread.runningSubagentCount ?? 0) > 0 ||
       activeThreadHasSubagents;
-    actionItems.push({
+    threadActionItems.push({
       kind: "action",
       value: "action:open-thread-subagents",
       searchTerms: ["subagents", "agents", "lineage", "delegated", "children", "panel"],
@@ -1802,7 +1812,7 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread !== null && canShareActiveThreadWithGuest) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    actionItems.push({
+    threadActionItems.push({
       kind: "action",
       value: "action:share-thread-with-guest",
       searchTerms: ["share", "guest", "invite", "link", "teammate"],
@@ -1816,7 +1826,7 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread !== null) {
     const thread = activeThread;
-    actionItems.push({
+    threadActionItems.push({
       kind: "action",
       value: "action:restart-agent-session",
       searchTerms: ["restart", "reset", "reload", "agent", "session", "skills", "plugins", "mcp"],
@@ -1851,7 +1861,20 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(...currentThreadActionItems);
+  threadActionItems.push(...currentThreadActions.items);
+
+  // The list highlights by position, so a row that a run, a first subagent or a first linked pull
+  // request adds or enables would put another action under the highlight. A new query clears the
+  // highlight, so the rows are read again.
+  const heldThreadItems = threadItemsHold.read(
+    activeThreadKey !== null && currentThreadActions.isLoaded && activeThreadDetailLoaded
+      ? `${activeThreadKey}:${viewStack.length}:${query}`
+      : null,
+    { find: threadFindItems, actions: threadActionItems },
+  );
+  actionItems.push(...heldThreadItems.find);
+  if (portForwardItem) actionItems.push(portForwardItem);
+  actionItems.push(...heldThreadItems.actions);
 
   actionItems.push({
     kind: "action",
@@ -3337,10 +3360,12 @@ function OpenCommandPaletteDialog(props: {
     }
   }
 
-  function executeItem(item: CommandPaletteActionItem | CommandPaletteSubmenuItem): void {
-    if (item.disabled) {
+  function executeItem(row: CommandPaletteActionItem | CommandPaletteSubmenuItem): void {
+    if (row.disabled) {
       return;
     }
+
+    const item = currentPaletteAction(row, [...threadFindItems, ...threadActionItems]);
 
     if (item.kind === "submenu") {
       pushPaletteView(item);

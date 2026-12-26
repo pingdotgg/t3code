@@ -380,6 +380,51 @@ export function findHighlightedCommandPaletteItem(
   return null;
 }
 
+interface PaletteThreadItems {
+  readonly find: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
+  readonly actions: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
+}
+
+/** Returns the rows first read for a key until the key changes; a null key holds nothing. */
+export function createThreadItemsHold() {
+  let held: { readonly key: string; readonly items: PaletteThreadItems } | null = null;
+  return {
+    read(key: string | null, items: PaletteThreadItems): PaletteThreadItems {
+      if (held === null || held.key !== key) held = key === null ? null : { key, items };
+      return held?.items ?? items;
+    },
+  };
+}
+
+/**
+ * What a held row does now: the live action that still reads the same, or else the row's own, so
+ * a row never does something its label does not say.
+ */
+export function currentPaletteAction(
+  row: CommandPaletteActionItem | CommandPaletteSubmenuItem,
+  liveItems: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>,
+): CommandPaletteActionItem | CommandPaletteSubmenuItem {
+  // A search lists a submenu's option as "Submenu: Option".
+  const nameOf = ({ title, titlePrefix = "" }: CommandPaletteItem) =>
+    typeof title === "string" && title.startsWith(titlePrefix)
+      ? title.slice(titlePrefix.length)
+      : title;
+  const find = (items: typeof liveItems): (typeof liveItems)[number] | undefined => {
+    for (const item of items) {
+      if (item.value === row.value && item.kind === row.kind) {
+        return nameOf(item) === nameOf(row) && item.description === row.description
+          ? item
+          : undefined;
+      }
+      const child =
+        item.kind === "submenu" ? find(item.groups.flatMap((group) => group.items)) : undefined;
+      if (child) return child;
+    }
+    return undefined;
+  };
+  return find(liveItems) ?? row;
+}
+
 export function enumerateCommandPaletteItems(
   items: ReadonlyArray<CommandPaletteActionItem>,
 ): CommandPaletteActionItem[] {

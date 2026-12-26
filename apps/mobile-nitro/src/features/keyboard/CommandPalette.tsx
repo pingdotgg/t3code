@@ -30,6 +30,8 @@ import {
   projectSearchPathTerm,
   rankMessageMatches,
   threadRecentUse,
+  nextPaletteIndex,
+  paletteSelectedIndex,
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
@@ -92,7 +94,6 @@ import {
   type CommandPaletteItem,
   type CommandPaletteResult,
   filterCommandPaletteItems,
-  nextPaletteIndex,
 } from "./commandPaletteItems.ts";
 import { type HardwareKeyboardCommand, threadJumpIndex } from "./hardwareKeyboardCommands.ts";
 
@@ -731,10 +732,7 @@ function OpenCommandPaletteContent() {
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
   }, [activeThread, contentMatchByKey, items, messageMatchKeys, leadKey, now, query, search.query]);
 
-  const selectedIndex = Math.max(
-    0,
-    results.findIndex((item) => item.key === selection),
-  );
+  const selectedIndex = paletteSelectedIndex(results, selection);
 
   const runResult = (item: CommandPaletteResult) => {
     const thread =

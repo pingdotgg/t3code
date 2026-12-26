@@ -12,6 +12,9 @@ import {
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
+  currentPaletteAction,
+  buildNestedSearchItems,
+  type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
@@ -414,4 +417,35 @@ describe("command palette search return", () => {
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
   });
+});
+
+it("a held row runs the live action, unless that action now reads differently", () => {
+  const copyMenu = (label: string): CommandPaletteSubmenuItem => ({
+    kind: "submenu",
+    value: "copy",
+    title: "Copy other",
+    searchTerms: [],
+    icon: null,
+    addonIcon: null,
+    groups: [
+      {
+        value: "copy",
+        label: "Copy other",
+        items: [
+          {
+            kind: "action",
+            value: "copy-path",
+            title: label,
+            searchTerms: [],
+            icon: null,
+            run: async () => {},
+          },
+        ],
+      },
+    ],
+  });
+  const held = buildNestedSearchItems([copyMenu("Path")], "path")[0]!;
+  const live = copyMenu("Path");
+  expect(currentPaletteAction(held, [live])).toBe(live.groups[0]!.items[0]);
+  expect(currentPaletteAction(held, [copyMenu("Branch")])).toBe(held);
 });

@@ -136,6 +136,8 @@ export function useThreadActionMenu(input: {
     if (!thread) return null;
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
+    const canOperate = readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+    const canTriage = threadTriagePermitted(threadRef.environmentId);
     const supports = {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
@@ -150,8 +152,8 @@ export function useThreadActionMenu(input: {
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
       {
-        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-        canTriage: threadTriagePermitted(threadRef.environmentId),
+        canOperate,
+        canTriage,
         canFind: onFind !== undefined,
         // With Labs off, an open window still offers its way back.
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
@@ -445,7 +447,8 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    return { items, run };
+    // Neither granted nor denied: the host has not yet said what this connection may do.
+    return { items, run, isLoaded: configLoaded && (canOperate || !canTriage) };
   };
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {

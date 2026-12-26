@@ -49,7 +49,7 @@ import { deriveTimelineWorking } from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentThreadDetails } from "~/state/threads";
+import { environmentThreadDetails, environmentThreadShells } from "~/state/threads";
 import {
   composerFileNeedsReattach,
   DraftId,
@@ -1280,6 +1280,43 @@ it("opening the right panel keeps the chat on screen", async () => {
     expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
   );
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+});
+
+it("a run or a subagent that starts does not move Enter in the command palette to Delete", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("palette-run", 1);
+  using _idle = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
+  // Listed above "Copy other" only until a run starts.
+  await expect.element(page.getByRole("option", { name: "Mark unread" })).toBeVisible();
+  await userEvent.hover(page.getByRole("option", { name: "Copy other" }));
+
+  using _running = installFakeEnvironment([{ ...thread, running: true }]);
+  const shell = environmentThreadShells.threadShellAtom(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  await vi.waitFor(() => expect(appAtomRegistry.get(shell)?.runtime?.status).toBe("running"));
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(page.getByRole("option", { name: "Thread ID" })).toBeVisible();
+
+  // Each new search reads again what the thread allows. A disabled row is not an option.
+  const archive = page.getByRole("option", { name: "Archive thread" });
+  await userEvent.keyboard("{Escape}Archive");
+  await expect.element(page.getByText("Archive thread", { exact: true })).toBeVisible();
+  await expect.element(archive).not.toBeInTheDocument();
+  using _finished = installFakeEnvironment([thread]);
+  await vi.waitFor(() => expect(appAtomRegistry.get(shell)?.runtime?.status).not.toBe("running"));
+  await userEvent.keyboard(" thread");
+  await expect.element(archive).toBeVisible();
+
+  // Listed right after "Delete"; a first subagent enables a row above both.
+  await userEvent.clear(page.getByRole("combobox"));
+  await userEvent.hover(page.getByRole("option", { name: /^Go to file/ }));
+  using _delegating = installFakeEnvironment([{ ...thread, runningSubagentCount: 1 }]);
+  await vi.waitFor(() => expect(appAtomRegistry.get(shell)?.source.runningSubagentCount).toBe(1));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("dialog", { name: "File picker" })).toBeVisible();
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
