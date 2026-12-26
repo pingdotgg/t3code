@@ -233,11 +233,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
   --inset-shadow-control-pressed: 0 1px rgb(0 0 0 / 8%);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  /* Spinners step instead of gliding: a linear rotation hands the compositor a
-     new frame every vsync for as long as a row is loading, which measured ~69%
-     GPU on a 60 Hz laptop (#66145); steps(12) measured ~26% with the same
-     spinner visibly turning. */
-  --animate-visible-spin: visible-spin 1s steps(12) infinite;
   /* The composer's elevation: a soft drop pulled in under the surface, shared
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
@@ -270,6 +265,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      compositor updates discrete frames instead of every vsync. */
   --animate-status-pulse: status-pulse 2s infinite;
   --animate-status-ping: status-ping 2s infinite;
+  /* Replaces Tailwind's linear spin, which draws a new frame every vsync for as long as a
+     spinner is visible. */
+  --animate-spin: spin 1s steps(12) infinite;
   /* Stash pulses hold a highlight for 1.2s; the row then eases back over 200ms, the count snaps.
      The row alternates two identical keyframes so each stash restarts it without a remount. */
   --animate-stash-pulse-row: stash-pulse-row 1400ms;
@@ -435,11 +433,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     100% {
       opacity: 0;
       scale: 2;
-    }
-  }
-  @keyframes visible-spin {
-    to {
-      transform: rotate(360deg);
     }
   }
 }
@@ -746,7 +739,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @utility visible-animate-spin {
-  animation: var(--animate-visible-spin);
+  animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 }
