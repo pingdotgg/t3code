@@ -71,7 +71,10 @@ export function applyPendingThreadUpdates(
   return {
     ...snapshot,
     threads: snapshot.threads.map((thread) =>
-      (byThread.get(thread.id) ?? []).reduce((current, update) => update.apply(current), thread),
+      (byThread.get(thread.id) ?? []).reduce(
+        (current, update) => ThreadShellUpdates.applyOnce(update, current, update.apply),
+        thread,
+      ),
     ),
   };
 }
