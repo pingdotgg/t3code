@@ -17,9 +17,11 @@ import { StartTruncatedPath } from "../StartTruncatedPath";
 import { Button } from "../ui/button";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { NewProjectRows } from "./NewProjectSettings";
+import { ProjectMachineNote } from "./ProjectMachineNote";
 import { ProjectMenuItems } from "./ProjectMenuItems";
 import { projectOverridesByPage } from "./projectOverrides";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
+import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsItem } from "./SettingsItem";
 import { SettingsEnvironmentPicker } from "./SettingsScopeSentence";
@@ -33,6 +35,7 @@ import {
 import {
   ALL_ENVIRONMENTS_VALUE,
   ALL_PROJECTS_VALUE,
+  projectScopeMenuGroups,
   selectEnvironmentAxis,
   selectProjectAxis,
   settingsScopeProjectMachines,
@@ -141,7 +144,9 @@ function NewProjectsSection() {
 function ProjectList({ query, setQuery }: { query: string; setQuery: (value: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const gt = useGT();
-  const { groups } = useSettingsScope();
+  const { groups: allGroups, search, environment, selectScope } = useSettingsScope();
+  // A picked machine narrows every row, so nothing done from here reaches the other ones.
+  const groups = projectScopeMenuGroups(allGroups, search);
   const term = foldSearchText(query.trim());
   const matches = term
     ? groups.filter(
@@ -159,6 +164,17 @@ function ProjectList({ query, setQuery }: { query: string; setQuery: (value: str
   ];
   return (
     <SettingsSection title={gt`Your projects`} hideTitle>
+      {search.machine !== undefined &&
+      allGroups.some((group) =>
+        group.memberProjects.some((member) => member.environmentId !== search.machine),
+      ) ? (
+        <ProjectMachineNote
+          className="mb-3"
+          machine={search.machine}
+          shows="list"
+          onShowAll={() => selectScope(selectEnvironmentAxis(search, ALL_ENVIRONMENTS_VALUE))}
+        />
+      ) : null}
       {groups.length > 3 || query ? (
         <div className="pb-3">
           <InputGroup>
@@ -211,7 +227,9 @@ function ProjectList({ query, setQuery }: { query: string; setQuery: (value: str
         </SettingsEmpty>
       ) : ordered.length === 0 ? (
         <SettingsEmpty>
-          <T>No projects yet. Add a folder or clone a repository to start.</T>
+          {allGroups.length > 0 && environment
+            ? gt`No projects on ${{ environment: environment.label }}.`
+            : gt`No projects yet. Add a folder or clone a repository to start.`}
         </SettingsEmpty>
       ) : (
         ordered.map((group) => (
@@ -228,7 +246,7 @@ function ProjectList({ query, setQuery }: { query: string; setQuery: (value: str
 }
 
 function ProjectListItem({
-  group,
+  group: project,
   query,
   defer,
 }: {
@@ -238,10 +256,13 @@ function ProjectListItem({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { selectScope } = useSettingsScope();
+  const { search, selectScope } = useSettingsScope();
   const { environments } = useEnvironments();
   const removeProjectMembers = useRemoveProjectMembers();
-  const members = group.memberProjects;
+  const members = project.memberProjects.filter(
+    (member) => search.machine === undefined || member.environmentId === search.machine,
+  );
+  const group = scopeProjectSettingsGroup(project, members);
   const settingsOf = (id: EnvironmentId): ServerSettings | undefined =>
     environments.find((entry) => entry.environmentId === id)?.serverConfig?.settings;
   const changed = projectOverridesByPage(members, settingsOf, m).flatMap((page) => page.changed);
@@ -283,13 +304,13 @@ function ProjectListItem({
         }
         onOpen={() => {
           rememberSettingsListRow("projects", group.projectKey, query);
-          selectScope({ project: group.projectKey });
+          selectScope(selectProjectAxis(search, group.projectKey));
         }}
         menu={
           <ProjectMenuItems
             group={group}
-            allMembers={members}
-            onRemove={() => void removeProjectMembers(members, group, members)}
+            allMembers={project.memberProjects}
+            onRemove={() => void removeProjectMembers(members, group, project.memberProjects)}
           />
         }
         actions={

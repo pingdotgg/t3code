@@ -10,6 +10,7 @@ import {
   settingsNavGroups,
 } from "./settingsSearch";
 import { SETTINGS_SECTION_ICONS } from "./settingsSectionIcons";
+import { focusSettingsPageTitle } from "./settingsPageTitle";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { useHasSecretProvidersEnvironment } from "./useAvailableSettingsSearchItems";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
@@ -49,6 +50,9 @@ export function SettingsOverview() {
                           <Link
                             to={to}
                             data-settings-section={to}
+                            onClick={(event) => {
+                              if (event.detail === 0) focusSettingsPageTitle(to);
+                            }}
                             onPointerEnter={() => preloadSection(to)}
                             onFocus={() => preloadSection(to)}
                             className="group/section flex items-start gap-3 rounded-lg px-2 py-2.5 outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"

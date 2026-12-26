@@ -1383,7 +1383,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       title={gt`Profiles`}
       description={
         environments.length > 1
-          ? gt`Each profile has its own cookies and logins, shared across all your machines. Incognito data is cleared when the app closes.`
+          ? gt`Each profile keeps separate cookies and logins on every machine. Clearing or removing one does so on all of them. Incognito data is cleared when the app closes.`
           : gt`Each profile has its own cookies and logins. Incognito data is cleared when the app closes.`
       }
       headerAction={

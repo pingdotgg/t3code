@@ -595,7 +595,7 @@ describe("project settings permissions", () => {
 });
 
 describe("project settings scope", () => {
-  it("lists every project whatever machine is picked, and opens one", async () => {
+  it("lists only the picked machine's projects, and opens and leaves one on that machine", async () => {
     setup();
     const [primaryProject, remoteProject] = state.projects;
     state.projects = [
@@ -608,11 +608,23 @@ describe("project settings scope", () => {
     ];
     await using screen = await mountSettings({ machine: primaryId });
 
-    await expect.element(page.getByRole("button", { name: "Open Remote only" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Open Shared repo" })).toBeVisible();
+    expect(page.getByRole("button", { name: "Open Remote only" }).query()).toBeNull();
     await userEvent.click(page.getByRole("button", { name: "Open Shared repo" }));
     await vi.waitFor(() =>
-      expect(screen.router.state.location.search).toEqual({ project: projectKey() }),
+      expect(screen.router.state.location.search).toEqual({
+        project: projectKey(),
+        machine: primaryId,
+      }),
     );
+    await vi.waitFor(() => expect(state.setDetail.mock.lastCall?.[0]).not.toBeNull());
+    await act(async () => state.setDetail.mock.lastCall![0]!.onBack());
+    await vi.waitFor(() =>
+      expect(screen.router.state.location.search).toEqual({ machine: primaryId }),
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Show all environments" }));
+    await expect.element(page.getByRole("button", { name: "Open Remote only" })).toBeVisible();
   });
 
   it("reaches each checkout on one environment and returns to all of them", async () => {

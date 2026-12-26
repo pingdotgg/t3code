@@ -38,6 +38,7 @@ import {
 } from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { projectOverridesByPage } from "./projectOverrides";
+import { ProjectMachineNote } from "./ProjectMachineNote";
 import { ProjectMenuItems } from "./ProjectMenuItems";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
@@ -51,7 +52,11 @@ import {
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { SaveMark, useSaveFeedback } from "./SaveFeedback";
 import { useSettingsDetail } from "./SettingsDetail";
-import { rememberSettingsListRow, settingsListRowRef } from "./settingsListReturn";
+import {
+  rememberedSettingsListQuery,
+  rememberSettingsListRow,
+  settingsListRowRef,
+} from "./settingsListReturn";
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsInset } from "./SettingsInset";
 import { SettingsItem } from "./SettingsItem";
@@ -246,7 +251,8 @@ export function ProjectSettingsPanel({
       key={`${selected.projectKey}:${environmentId ?? "all"}:${checkoutKey ?? "all"}`}
       group={scopedGroup}
       allMembers={selected.memberProjects}
-      hasOtherMembers={members.length < selected.memberProjects.length}
+      machine={environmentId}
+      checkoutKey={checkoutKey}
     />
   );
 }
@@ -254,12 +260,14 @@ export function ProjectSettingsPanel({
 function ProjectDetail({
   group,
   allMembers,
-  hasOtherMembers,
+  machine,
+  checkoutKey,
 }: {
   group: SidebarProjectSnapshot;
   /** Pin and archive belong to the whole project, even when one machine is picked. */
   allMembers: ReadonlyArray<SidebarProjectGroupMember>;
-  hasOtherMembers: boolean;
+  machine: EnvironmentId | null;
+  checkoutKey: string | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -347,25 +355,30 @@ function ProjectDetail({
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
   const openCheckout =
-    hasOtherMembers && group.memberProjects.length === 1 ? group.memberProjects[0]! : null;
+    checkoutKey !== null && group.memberProjects.length < allMembers.length
+      ? group.memberProjects[0]!
+      : null;
+  // A checkout goes back to the project as it was opened: for one machine, or for all of them.
+  const listedMachine =
+    openCheckout && rememberedSettingsListQuery("checkouts") !== machine ? null : machine;
   useSettingsDetail(
     openCheckout ? settingsScopeCheckoutLabel(openCheckout, allMembers) : group.displayName,
     () =>
       navigate({
         to: "/settings/projects",
         search: {
-          project: hasOtherMembers ? group.projectKey : undefined,
-          machine: undefined,
+          project: openCheckout ? group.projectKey : undefined,
+          machine: listedMachine ?? undefined,
           checkout: undefined,
         },
       }),
-    hasOtherMembers ? group.displayName : undefined,
+    openCheckout ? group.displayName : undefined,
   );
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
     if ((await removeProjectMembers(members, group, allMembers)) && isViewingGroup()) {
       void navigate({
         to: "/settings/projects",
-        search: { project: undefined, machine: undefined, checkout: undefined },
+        search: { project: undefined, machine: listedMachine ?? undefined, checkout: undefined },
         replace: true,
       });
     }
@@ -501,6 +514,18 @@ function ProjectDetail({
               </MenuPopup>
             </Menu>
           </header>
+          {machine !== null && !openCheckout && group.memberProjects.length < allMembers.length ? (
+            <ProjectMachineNote
+              machine={machine}
+              shows="project"
+              onShowAll={() =>
+                void navigate({
+                  to: "/settings/projects",
+                  search: { project: group.projectKey, machine: undefined, checkout: undefined },
+                })
+              }
+            />
+          ) : null}
           {!canEditGroup ? (
             <SettingsNote>
               {hasMultipleCheckouts
@@ -534,7 +559,7 @@ function ProjectDetail({
                   ref={settingsListRowRef("checkouts", member.physicalProjectKey)}
                   openLabel={gt`Open checkout ${{ path: member.workspaceRoot }}`}
                   onOpen={() => {
-                    rememberSettingsListRow("checkouts", member.physicalProjectKey);
+                    rememberSettingsListRow("checkouts", member.physicalProjectKey, machine ?? "");
                     void navigate({
                       to: "/settings/projects",
                       search: {

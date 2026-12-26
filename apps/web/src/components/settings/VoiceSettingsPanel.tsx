@@ -1709,7 +1709,11 @@ export function VoiceSettingsPanel() {
                     });
                 }}
               >
-                <SelectTrigger size="sm" aria-label={gt`Transcribe with`}>
+                <SelectTrigger
+                  size="sm"
+                  aria-label={gt`Transcribe with`}
+                  className="@min-[32rem]/settings-row:w-68!"
+                >
                   <SelectValue>
                     <span className="flex min-w-0 items-center gap-2">
                       {destination.device ? (

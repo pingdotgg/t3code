@@ -992,7 +992,7 @@ function RestoreDefaultsRow() {
         count === 0
           ? keptOn
             ? gt`This connection can only view settings on ${{ environments: keptOn }}.`
-            : gt`Everything is at its default.`
+            : gt`Every setting this covers is at its default.`
           : gt`${plural(
               { count },
               {
