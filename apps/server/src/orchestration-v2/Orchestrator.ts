@@ -1299,7 +1299,7 @@ function nextQueuedRun(
   );
 }
 
-// Delegated completions, monitor notifications and queued messages that name no model never choose a
+// Delegated completions, background wakes and queued messages that name no model never choose a
 // model, so a queued one runs on the thread's current pick rather than the one frozen at queue time.
 function followsCurrentConversation(
   message:
@@ -1315,11 +1315,10 @@ function followsCurrentConversation(
     | undefined,
 ): boolean {
   return (
-    message?.continuationProviderThreadId === undefined &&
-    (message?.delegatedCompletion !== undefined ||
-      message?.followsThreadSelection === true ||
-      (message?.notification?.source.kind === "monitor" &&
-        !isBufferedProviderNotification(message)))
+    message?.continuationProviderThreadId !== undefined ||
+    message?.delegatedCompletion !== undefined ||
+    message?.followsThreadSelection === true ||
+    (message?.notification?.source.kind === "monitor" && !isBufferedProviderNotification(message))
   );
 }
 
@@ -3308,7 +3307,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      // A turn delivered ahead of a wake can have changed its session's model since it queued.
       const wakeOwner =
         queuedMessage?.continuationProviderThreadId === undefined
           ? undefined
@@ -3316,8 +3314,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (candidate) => candidate.id === queuedMessage.continuationProviderThreadId,
             );
       const modelSelection =
-        (wakeOwner && lastRunOnProviderThread(projection, wakeOwner)?.modelSelection) ??
-        queuedRunModelSelection(projection, storedQueuedRun);
+        // A schedule's private session keeps its own model; the thread's pick is for its conversation.
+        wakeOwner !== undefined && startedByScheduledFreshRun(projection, wakeOwner)
+          ? (lastRunOnProviderThread(projection, wakeOwner) ?? storedQueuedRun).modelSelection
+          : queuedRunModelSelection(projection, storedQueuedRun);
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -9475,24 +9475,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       projection = applyToProjection(projection, event);
     }
-    let continuationModelSelection =
-      requestedContinuationProviderThread &&
-      lastRunOnProviderThread(projection, requestedContinuationProviderThread)?.modelSelection;
-    // The projection omits the owner's last run only when other sessions ran after it.
+    let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    // A schedule's private session keeps its own model; the thread's pick is for its conversation.
     if (
-      continuationModelSelection === undefined &&
       requestedContinuationProviderThread !== undefined &&
-      requestedContinuationProviderThread.lastRunOrdinal !== null
+      requestedContinuationProviderThread.lastRunOrdinal !== null &&
+      startedByScheduledFreshRun(projection, requestedContinuationProviderThread)
     ) {
-      const { runs } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs"], {
-          runOrdinal: requestedContinuationProviderThread.lastRunOrdinal,
-        })
-        .pipe(mapDispatchError(command));
-      continuationModelSelection = runs[0]?.modelSelection;
+      // The projection can omit the session's last run once other sessions ran after it.
+      const lastRun =
+        lastRunOnProviderThread(projection, requestedContinuationProviderThread) ??
+        (yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs"], {
+            runOrdinal: requestedContinuationProviderThread.lastRunOrdinal,
+          })
+          .pipe(mapDispatchError(command))).runs[0];
+      modelSelection = lastRun?.modelSelection ?? modelSelection;
     }
-    let modelSelection =
-      command.modelSelection ?? continuationModelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -10078,7 +10077,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A message that names no model runs on the thread's pick when it starts, not a copy from now.
     const followsThreadSelection =
       command.modelSelection === undefined &&
-      requestedContinuationProviderThread === undefined &&
       (command.scheduledTaskId !== undefined ||
         (shouldQueue &&
           !followsCurrentConversation(incomingMessage) &&
@@ -10089,7 +10087,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queueBehindRun !== steerFollowUpSource &&
       steerWhenReadyRunId === undefined &&
       command.modelSelection === undefined &&
-      requestedContinuationProviderThread === undefined &&
       queuedRunStop === undefined &&
       !followsCurrentConversation(incomingMessage) &&
       !isBufferedProviderNotification(incomingMessage)

@@ -729,75 +729,100 @@ describe("ProviderContinuationService", () => {
     return { cleared: Deferred.await(cleared) };
   });
 
-  it.effect("[#63693] a wake runs on the session that owns it, with that session's model", () =>
-    Effect.gen(function* () {
-      yield* createThread(threadId);
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const newerModel = { instanceId, model: "gpt-5.4-pro" };
-      const scheduleModel = { instanceId, model: "gpt-5.4-mini" };
+  const wakeAndRead = Effect.fnUntraced(function* (
+    providerThreadId: ProviderThreadId,
+    ordinal: number,
+  ) {
+    const started = yield* awaitRunStatus(ordinal, "starting");
+    yield* offerWake(providerThreadId, "message_text");
+    yield* Fiber.join(started);
+    return yield* completeRun(ordinal);
+  });
+  const threadModel = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    return (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection;
+  });
 
+  it.effect("[#63693] a wake runs on the session that owns it", () =>
+    Effect.gen(function* () {
+      const newerModel = { instanceId, model: "gpt-5.4-pro" };
+      yield* createThread(threadId);
       yield* send("main-1");
-      const main = yield* completeRun(1);
-      yield* send("main-2", { modelSelection: newerModel });
-      yield* completeRun(2);
-      yield* send("schedule-3", {
+      const main = (yield* completeRun(1)).providerThreadId!;
+      yield* send("schedule-2", {
         freshContext: true,
         scheduledTaskId: ScheduledTaskId.make("scheduled-task:fresh-loop"),
-        modelSelection: scheduleModel,
         creationSource: "server",
       });
-      const schedule = yield* completeRun(3);
-      assert.notEqual(schedule.providerThreadId, main.providerThreadId);
+      const schedule = (yield* completeRun(2)).providerThreadId!;
+      assert.notEqual(schedule, main);
+      assert.equal((yield* wakeAndRead(main, 3)).providerThreadId, main);
 
-      // The dispatch projection omits run 2 here, yet its model is the main session's latest.
-      const mainWake = yield* awaitRunStatus(4, "starting");
-      yield* offerWake(main.providerThreadId!);
-      yield* Fiber.join(mainWake);
-      const mainWakeRun = yield* completeRun(4);
-      assert.equal(mainWakeRun.providerThreadId, main.providerThreadId);
-      assert.deepEqual(mainWakeRun.modelSelection, newerModel);
-
-      // A wake that arrives during a turn on another session waits for it, then runs on its own.
-      yield* send("main-5", { modelSelection });
-      const queued = yield* awaitRunStatus(6, "queued");
-      yield* offerWake(schedule.providerThreadId!);
+      // Queued behind a turn on another session, whose newer model is not the schedule's.
+      yield* send("main-4", { modelSelection: newerModel });
+      const queued = yield* awaitRunStatus(5, "queued");
+      yield* offerWake(schedule);
       yield* Fiber.join(queued);
-      const started = yield* awaitRunStatus(6, "starting");
-      yield* completeRun(5);
+      const started = yield* awaitRunStatus(5, "starting");
+      yield* completeRun(4);
       yield* Fiber.join(started);
-      const scheduleWakeRun = yield* readRun(6);
-      assert.equal(scheduleWakeRun.providerThreadId, schedule.providerThreadId);
-      assert.deepEqual(scheduleWakeRun.modelSelection, scheduleModel);
-      assert.deepEqual(
-        (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
-        modelSelection,
-      );
-      yield* completeRun(6);
+      const queuedWake = yield* completeRun(5);
+      assert.equal(queuedWake.providerThreadId, schedule);
+      assert.deepEqual(queuedWake.modelSelection, modelSelection);
 
-      // A turn delivered ahead of a queued wake changes the model its session runs on.
-      yield* send("main-7");
-      yield* send("main-8", {
-        modelSelection: newerModel,
+      // The dispatch projection omits run 5 here, the schedule's last.
+      yield* send("main-6");
+      assert.equal((yield* completeRun(6)).providerThreadId, main);
+      const immediateWake = yield* wakeAndRead(schedule, 7);
+      assert.equal(immediateWake.providerThreadId, schedule);
+      assert.deepEqual(immediateWake.modelSelection, modelSelection);
+      assert.deepEqual(yield* threadModel, newerModel);
+    }).pipe(Effect.provide(harnessLayer("continuation-owning-session")), Effect.scoped),
+  );
+
+  it.effect("a wake in the thread's conversation runs on the model picked when it starts", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const pick = (model: string) =>
+        orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`pick:${model}`),
+          threadId,
+          modelSelection: { instanceId, model },
+        });
+      yield* createThread(threadId);
+      yield* send("main-1");
+      const queued = yield* awaitRunStatus(2, "queued");
+      yield* offerWake((yield* readRun(1)).providerThreadId!, "message_text");
+      yield* Fiber.join(queued);
+      yield* pick("gpt-5.4-pro");
+      const started = yield* awaitRunStatus(2, "starting");
+      const main = (yield* completeRun(1)).providerThreadId!;
+      yield* Fiber.join(started);
+      assert.equal((yield* completeRun(2)).modelSelection.model, "gpt-5.4-pro");
+
+      yield* pick("gpt-5.4-mini");
+      assert.equal((yield* wakeAndRead(main, 3)).modelSelection.model, "gpt-5.4-mini");
+
+      // A message queued ahead of the wake brings its own pick.
+      yield* send("main-4");
+      yield* send("main-5", {
+        modelSelection,
         dispatchMode: { type: "queue_after_active" },
       });
       yield* TestClock.adjust("1 second");
-      const textWakeQueued = yield* awaitRunStatus(9, "queued");
-      yield* offerWake(main.providerThreadId!, "message_text");
-      yield* Fiber.join(textWakeQueued);
-      const switched = yield* awaitRunStatus(8, "starting");
-      yield* completeRun(7);
-      yield* Fiber.join(switched);
-      const textWakeStarted = yield* awaitRunStatus(9, "starting");
-      yield* completeRun(8);
-      yield* Fiber.join(textWakeStarted);
-      const textWakeRun = yield* readRun(9);
-      assert.equal(textWakeRun.providerThreadId, main.providerThreadId);
-      assert.deepEqual(textWakeRun.modelSelection, newerModel);
-      assert.deepEqual(
-        (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
-        newerModel,
-      );
-    }).pipe(Effect.provide(harnessLayer("continuation-owning-session")), Effect.scoped),
+      const wakeQueued = yield* awaitRunStatus(6, "queued");
+      yield* offerWake(main, "message_text");
+      yield* Fiber.join(wakeQueued);
+      const messageStarted = yield* awaitRunStatus(5, "starting");
+      yield* completeRun(4);
+      yield* Fiber.join(messageStarted);
+      const wakeStarted = yield* awaitRunStatus(6, "starting");
+      yield* completeRun(5);
+      yield* Fiber.join(wakeStarted);
+      assert.deepEqual((yield* readRun(6)).modelSelection, modelSelection);
+      assert.deepEqual(yield* threadModel, modelSelection);
+    }).pipe(Effect.provide(harnessLayer("continuation-thread-pick")), Effect.scoped),
   );
 
   it.effect("discards a wake from before /clear and releases its latch", () =>
