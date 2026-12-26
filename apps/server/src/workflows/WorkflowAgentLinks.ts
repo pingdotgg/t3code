@@ -69,6 +69,7 @@ export const make = Effect.gen(function* () {
       tool,
       arguments: args,
       limits: LIMITS,
+      workflowStep: true,
       success,
     });
 
