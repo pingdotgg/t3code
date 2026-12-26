@@ -53,6 +53,31 @@ const layerConcurrentReadMissFileSystem = Layer.effect(
   }),
 ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
+// Hard links are denied by some filesystems, e.g. Windows containers and FAT volumes.
+const layerHardLinkDeniedFileSystem = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    return {
+      ...fileSystem,
+      link: (fromPath, toPath) =>
+        PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: "link",
+          pathOrDescriptor: `${fromPath} -> ${toPath}`,
+          description: "EPERM: operation not permitted, link",
+        }),
+    } satisfies FileSystem.FileSystem;
+  }),
+).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+const layerHardLinkDeniedSecretStore = () =>
+  ServerSecretStore.layer.pipe(
+    Layer.provide(layerServerConfig()),
+    Layer.provideMerge(layerHardLinkDeniedFileSystem),
+  );
+
 const layerConcurrentCreateSecretStore = () =>
   ServerSecretStore.layer.pipe(
     Layer.provide(layerServerConfig()),
@@ -119,5 +144,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       assert.deepEqual(Array.from(first), Array.from(persistedBytes));
       assert.deepEqual(Array.from(second), Array.from(persistedBytes));
     }).pipe(Effect.provide(layerConcurrentCreateSecretStore())),
+  );
+
+  it.effect("creates a secret without replacing it where hard links are denied", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const first = new TextEncoder().encode("first");
+
+      yield* secretStore.create("dpop-proof-marker", first);
+      const second = yield* secretStore
+        .create("dpop-proof-marker", new TextEncoder().encode("second"))
+        .pipe(Effect.flip);
+      const persisted = yield* secretStore.get("dpop-proof-marker");
+
+      assert.isTrue(ServerSecretStore.isSecretAlreadyExistsError(second));
+      assert.deepEqual(Array.from(Option.getOrThrow(persisted)), Array.from(first));
+    }).pipe(Effect.provide(layerHardLinkDeniedSecretStore())),
   );
 });
