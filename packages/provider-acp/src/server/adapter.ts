@@ -2211,6 +2211,24 @@ function acpRootSessionUpdateIngestsOutput(
   }
 }
 
+function acpSystemNoticeFields(notice: {
+  readonly severity: string;
+  readonly title: string;
+  readonly description?: string;
+}) {
+  // Severity is an open set; an unknown value gets the plain presentation.
+  const level: "info" | "warning" | "error" =
+    notice.severity === "warning" ? "warning" : notice.severity === "error" ? "error" : "info";
+  return {
+    type: "system_notice" as const,
+    status: "completed" as const,
+    level,
+    title: notice.title,
+    message:
+      notice.description === undefined ? notice.title : `${notice.title}\n\n${notice.description}`,
+  };
+}
+
 /** Monitor wakes arrive as their own chunk led by a tagged `<monitor-event task_id=…>`; bare mentions are content. */
 const acpIsMonitorChatter = (text: string) =>
   /^\s*(?:<monitor-event\s|Monitor\s+["']?[0-9a-f-]{8,}["']?\s+ended)/i.test(text);
@@ -4944,6 +4962,34 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* writeSubagentAssistant(subagent, nativeItemId, false);
         });
 
+        const emitSubagentNotice = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          notice: Parameters<typeof acpSystemNoticeFields>[0],
+        ) {
+          // Task ids repeat across root sessions; the child thread id does not.
+          const nativeItemId = `${subagent.childThreadId}:notice:${subagent.nextChildOrdinal}`;
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: providerTurnItemId(nativeItemId),
+              threadId: subagent.childThreadId,
+              runId: null,
+              nodeId: subagent.childRootNodeId,
+              providerThreadId: subagent.task.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
+              parentItemId: null,
+              ordinal: resolveSubagentChildOrdinal(subagent, nativeItemId),
+              ...acpSystemNoticeFields(notice),
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
+
         // Reads the pending set under the permit, so it also waits for a write in progress.
         const flushPendingSubagentAssistant = (subagent: ActiveAcpSubagent) =>
           Effect.suspend(() =>
@@ -5010,6 +5056,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           } else if (update.sessionUpdate === "tool_call_content_chunk") {
             yield* projectSubagentTool(subagent, notification.sessionId, update, undefined, owner);
+          } else if (update.sessionUpdate === "notice") {
+            for (const event of parseSessionUpdateEvent(notification).events) {
+              if (event._tag === "NoticeReceived") yield* emitSubagentNotice(subagent, event);
+            }
           } else if (update.sessionUpdate === "agent_message") {
             if (update.content === undefined) return;
             const text = (update.content ?? [])
@@ -7311,18 +7361,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
               parentItemId: null,
               ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-              type: "system_notice",
-              status: "completed",
-              // Severity is an open set; an unknown value gets the plain presentation.
-              level:
-                notice.severity === "warning" || notice.severity === "error"
-                  ? notice.severity
-                  : "info",
-              title: notice.title,
-              message:
-                notice.description === undefined
-                  ? notice.title
-                  : `${notice.title}\n\n${notice.description}`,
+              ...acpSystemNoticeFields(notice),
               startedAt: now,
               completedAt: now,
               updatedAt: now,
@@ -8417,11 +8456,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* projectSubagentSessionUpdate(subagent, notification, context);
               return;
             }
-            const isDisplayableAssistantUpdate =
+            const isDisplayableChildUpdate =
               (update.sessionUpdate === "agent_message_chunk" &&
                 acpContentBlockDisplayText(update.content) !== undefined) ||
-              (update.sessionUpdate === "agent_message" && update.content !== undefined);
-            if (!isDisplayableAssistantUpdate) {
+              (update.sessionUpdate === "agent_message" && update.content !== undefined) ||
+              update.sessionUpdate === "notice";
+            if (!isDisplayableChildUpdate) {
               return;
             }
             const buffered = context.pendingSubagentNotifications.get(notification.sessionId) ?? [];

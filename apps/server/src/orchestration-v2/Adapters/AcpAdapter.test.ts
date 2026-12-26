@@ -4923,6 +4923,64 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("shows a child session's notice in the subagent thread", () =>
+    Effect.gen(function* () {
+      const childSessionId = "mock-child-session-notice";
+      let phase: "spawn" | "complete" = "spawn";
+      const acp = yield* openAcpHarness({
+        flavor: { extractSubagentUpdate: makeBgSubagentExtractor(() => phase, childSessionId) },
+        runtime: {
+          onPrompt: Effect.fn("childNotice.onPrompt")(function* (_p, _o, ctrl) {
+            const notice = (title: string) =>
+              ({
+                sessionUpdate: "notice",
+                severity: "info",
+                title,
+              }) as EffectAcpSchema.SessionUpdate;
+            // Arrives before the spawn maps the child session, so it waits in the child buffer.
+            yield* ctrl.emitSessionUpdate(notice("Early notice"), childSessionId);
+            yield* ctrl.emitSessionUpdate(
+              u.tc("tool-call-generic-1", "spawn_subagent", "other", "in_progress", {
+                rawInput: { description: "background subagent", prompt: "background subagent" },
+              }),
+            );
+            yield* ctrl.emitSessionUpdate(u.msg("Child reply."), childSessionId);
+            yield* ctrl.emitSessionUpdate(
+              {
+                sessionUpdate: "notice",
+                severity: "info",
+                title: "Child notice",
+                description: "Details.",
+              } as EffectAcpSchema.SessionUpdate,
+              childSessionId,
+            );
+            phase = "complete";
+            yield* ctrl.emitSessionUpdate(
+              u.done("tool-call-generic-1", { rawOutput: { content: "SUB_DONE" } }),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("delegate");
+      const childThreadId = acp.eventsOf("subagent.updated").at(-1)?.subagent.childThreadId;
+      if (childThreadId == null) return assert.fail("subagent thread was not created");
+      assert.deepEqual(
+        acp
+          .items()
+          .flatMap((i) =>
+            i.type === "system_notice"
+              ? [{ threadId: i.threadId, level: i.level, message: i.message }]
+              : [],
+          ),
+        [
+          { threadId: childThreadId, level: "info", message: "Early notice" },
+          { threadId: childThreadId, level: "info", message: "Child notice\n\nDetails." },
+        ],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     {
       label:

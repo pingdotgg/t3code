@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
+import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -60,6 +61,7 @@ import {
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   isAntigravityForwardedChildToolUpdate,
+  makeAntigravityLeakedSystemMessages,
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
@@ -153,6 +155,10 @@ export interface AntigravityAdapterOptions {
  * Native subagent tools report no child session ids, so children stay read-only.
  * Only permission prompts carry the launch; NativeChildWorkQuery matches their ids by this text.
  */
+type AcpUpdateHandler = Parameters<
+  AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
+>[0];
+
 const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSubagentUpdate"]> = (
   toolCall,
 ) => {
@@ -209,6 +215,22 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const leaks = makeAntigravityLeakedSystemMessages();
+      // Served reads are reported from the read handler, so they take turns with agent updates.
+      const updates = yield* Semaphore.make(1);
+      let deliverUpdate: AcpUpdateHandler | undefined;
+      const deliverLeaks = (released: () => ReadonlyArray<EffectAcpSchema.SessionNotification>) =>
+        Effect.suspend(() => {
+          const deliver = deliverUpdate;
+          return deliver === undefined
+            ? Effect.void
+            : updates
+                .withPermit(
+                  Effect.suspend(() => Effect.forEach(released(), deliver, { discard: true })),
+                )
+                .pipe(Effect.ignore);
+        });
+      const flushLeaks = deliverLeaks(leaks.flushAll);
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
@@ -218,6 +240,8 @@ export function makeAntigravityAcpAdapterFlavor(
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
             eagerMcpServers: ["t3-code"],
+            // agy exiting ends every session, so their held text and open spans go out first.
+            onTermination: (error) => flushLeaks.pipe(Effect.andThen(input.onTermination(error))),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -233,14 +257,28 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
-      // Served reads are reported from the read handler, so they take turns with agent updates.
-      const updates = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
       let startupActivity: Deferred.Deferred<void> | undefined;
       let startupDone = false;
       let cancels = 0;
-      let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
-      return {
+      let projectUpdate: AcpUpdateHandler | undefined;
+      let rootSessionId: string | undefined;
+      let promptsInFlight = 0;
+      const flushRootLeaks = Effect.suspend(() => {
+        const root = rootSessionId;
+        return root === undefined ? Effect.void : deliverLeaks(() => leaks.flush(root));
+      });
+      // A reply that ends without a closing update still releases its held text or open span;
+      // background children may keep streaming after the root prompt ends, so only root flushes.
+      const releaseLeaks = Effect.suspend(() => {
+        promptsInFlight -= 1;
+        return promptsInFlight > 0 ? Effect.void : flushRootLeaks;
+      });
+      const adoptRoot = (started: { readonly sessionId: string }) =>
+        Effect.sync(() => {
+          rootSessionId = started.sessionId;
+        });
+      const flavored = {
         ...runtime,
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
@@ -336,7 +374,10 @@ export function makeAntigravityAcpAdapterFlavor(
             : Deferred.succeed(stopProfileMcpWait, undefined);
         }).pipe(Effect.andThen(runtime.cancel)),
         handleSessionUpdate: (handler) => {
-          projectUpdate = handler;
+          const project = (notification: Parameters<typeof handler>[0]) =>
+            Effect.suspend(() => Effect.forEach(leaks(notification), handler, { discard: true }));
+          projectUpdate = project;
+          deliverUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
             const started =
               startupActivity !== undefined &&
@@ -349,7 +390,7 @@ export function makeAntigravityAcpAdapterFlavor(
             const update = plans(repaired);
             return started.pipe(
               Effect.andThen(
-                update === undefined ? Effect.void : updates.withPermit(handler(update)),
+                update === undefined ? Effect.void : updates.withPermit(project(update)),
               ),
             );
           });
@@ -378,6 +419,8 @@ export function makeAntigravityAcpAdapterFlavor(
             }
             return yield* runtime.start();
           },
+          Effect.tap(adoptRoot),
+          Effect.ensuring(flushLeaks),
           Effect.tap(
             (started) =>
               options.onSessionStarted?.(started, input.cwd, {
@@ -387,6 +430,31 @@ export function makeAntigravityAcpAdapterFlavor(
               }) ?? Effect.void,
           ),
         ),
+      } satisfies typeof runtime;
+      return {
+        ...flavored,
+        prompt: (payload, promptOptions) =>
+          Effect.suspend(() => {
+            const flushBefore = promptsInFlight === 0 ? flushRootLeaks : Effect.void;
+            promptsInFlight += 1;
+            return flushBefore.pipe(Effect.andThen(flavored.prompt(payload, promptOptions)));
+          }).pipe(
+            // The transport fails the prompt before it reports termination, so a dead agy
+            // releases every session here, before the core finalizes the turn.
+            Effect.tapError((error) =>
+              error._tag === "AcpRequestError" ? Effect.void : flushLeaks,
+            ),
+            Effect.ensuring(releaseLeaks),
+          ),
+        // Session rollback and resume adopt a new root session on the same runtime.
+        newSession: (...args) =>
+          flavored.newSession(...args).pipe(Effect.tap(adoptRoot), Effect.ensuring(flushLeaks)),
+        loadSession: (...args) =>
+          flavored.loadSession(...args).pipe(Effect.tap(adoptRoot), Effect.ensuring(flushLeaks)),
+        resumeSession: (...args) =>
+          flavored.resumeSession(...args).pipe(Effect.tap(adoptRoot), Effect.ensuring(flushLeaks)),
+        forkSession: (...args) =>
+          flavored.forkSession(...args).pipe(Effect.tap(adoptRoot), Effect.ensuring(flushLeaks)),
       } satisfies typeof runtime;
     },
     Effect.mapError((cause): EffectAcpErrors.AcpError =>

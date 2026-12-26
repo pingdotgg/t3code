@@ -4142,3 +4142,160 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapter leaked system messages", () => {
+  it.effect("turns a span left open when the prompt ends into a notice", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness({
+        runtime: {
+          onPrompt: Effect.fn("leakAtEnd.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(
+              u.msg(
+                "Done.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\n[Message] sender=session-1/task-7 content=Cut short",
+              ),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      assert.equal((yield* agy.thread.turn("hello")).terminal.status, "completed");
+      const items = agy.harness
+        .events()
+        .flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
+      assert.deepEqual(
+        items.flatMap((i) => (i.type === "system_notice" ? [i.message] : [])),
+        ["Antigravity system message from task-7\n\nCut short"],
+      );
+      assert.deepEqual(
+        items.flatMap((i) =>
+          i.type === "assistant_message" && i.status === "completed" ? [i.text] : [],
+        ),
+        ["Done."],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // Live transports fail the prompt before reporting termination; the fake reports it first.
+  it.effect.each([{ order: "prompt failure first" }, { order: "termination first" }] as const)(
+    "turns a child span left open when agy exits into a notice ($order)",
+    ({ order }) =>
+      Effect.gen(function* () {
+        const agy = yield* openAgyHarness({
+          runtime: {
+            onPrompt: Effect.fn("leakOnExit.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(
+                u.tc(
+                  "call_swarm_author",
+                  "Run swarm",
+                  "other",
+                  "in_progress",
+                  { action: "add", name: "author", brief: "Fix bug 1" },
+                  { conversation_id: "worker-1", name: "author" },
+                ),
+              );
+              yield* ctrl.emitSessionUpdate(
+                u.msg(
+                  "Working.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\n[Message] sender=session-1/task-9 content=Cut by exit",
+                ),
+                "worker-1",
+              );
+              if (order === "prompt failure first") {
+                return yield* acpTransportError("agent exited");
+              }
+              yield* ctrl.terminate(acpTransportError("agent exited"));
+              return END_TURN;
+            }),
+          },
+        });
+        yield* agy.thread.turn("delegate");
+        const childThreadId = agy.harness.eventsOf("app_thread.created")[0]?.appThread.id;
+        assert.isDefined(childThreadId);
+        assert.deepEqual(
+          agy.harness
+            .events()
+            .flatMap((event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+                ? [[event.turnItem.threadId, event.turnItem.message]]
+                : [],
+            ),
+          [[childThreadId, "Antigravity system message from task-9\n\nCut by exit"]],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    {
+      label: "split opener",
+      beforePromptEnd: "Working.\nuser\nThe following is a ",
+      afterPromptEnd:
+        "<SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\n[Message] sender=session-1/task-9 content=Child split\n</SYSTEM_MESSAGE>\nDone.",
+      expectedNotice: "Antigravity system message from task-9\n\nChild split",
+    },
+    {
+      label: "open span",
+      beforePromptEnd:
+        "Working.\nuser\nThe following is a <SYSTEM_MESSAGE> note\n<SYSTEM_MESSAGE>\n[Message] sender=session-1/task-9 content=Part 1",
+      afterPromptEnd: " and Part 2\n</SYSTEM_MESSAGE>\nDone.",
+      expectedNotice: "Antigravity system message from task-9\n\nPart 1 and Part 2",
+    },
+  ] as const)(
+    "preserves a still-streaming child filter across root prompt end ($label)",
+    ({ beforePromptEnd, afterPromptEnd, expectedNotice }) =>
+      Effect.gen(function* () {
+        const agy = yield* openAgyHarness({
+          runtime: {
+            onPrompt: Effect.fn("leakLiveChild.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(
+                u.tc("call_bg", "node work.mjs", "execute", "in_progress", {
+                  CommandLine: "node work.mjs",
+                }),
+              );
+              yield* ctrl.emitSessionUpdate(
+                u.tc(
+                  "call_swarm_author",
+                  "Run swarm",
+                  "other",
+                  "in_progress",
+                  { action: "add", name: "author", brief: "Fix bug 1" },
+                  { conversation_id: "worker-1", name: "author" },
+                ),
+              );
+              yield* ctrl.emitSessionUpdate(u.msg(beforePromptEnd), "worker-1");
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* agy.thread.startTurn("delegate");
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        yield* agy.controller().emitSessionUpdate(u.msg(afterPromptEnd), "worker-1");
+        yield* agy.controller().emitSessionUpdate(AGY_USAGE, "worker-1");
+        yield* agy.send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call_bg",
+          status: "completed",
+        });
+        yield* agy.send(u.msg("Root done."));
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("5 seconds");
+        yield* turn.awaitTerminal();
+        const childThreadId = agy.harness.eventsOf("app_thread.created")[0]?.appThread.id;
+        assert.isDefined(childThreadId);
+        const childItems = agy.harness
+          .events()
+          .flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.threadId === childThreadId
+              ? [event.turnItem]
+              : [],
+          );
+        assert.deepEqual(
+          childItems.flatMap((i) => (i.type === "system_notice" ? [i.message] : [])),
+          [expectedNotice],
+        );
+        const childMessage = childItems.filter((i) => i.type === "assistant_message").at(-1);
+        assert.equal(
+          childMessage?.type === "assistant_message" ? childMessage.text : undefined,
+          "Working.\nDone.",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
