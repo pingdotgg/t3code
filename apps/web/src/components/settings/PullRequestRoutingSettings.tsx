@@ -5,7 +5,7 @@ import {
   pullRequestRoutingPermissionFor,
   type PullRequestRoutingPermission,
 } from "@t3tools/client-runtime/connection";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -24,9 +24,22 @@ const options: ReadonlyArray<{ value: PullRequestRoutingPermission; label: strin
   { value: "read-write", label: msg("Read and act") },
 ];
 
+type SummaryInput = { readonly machines: string; readonly count: number };
+
 const summaryLabels = {
-  "read-write": ({ machines }: { machines: string }) => msg`${{ machines }} read and act`,
-  read: ({ machines }: { machines: string }) => msg`${{ machines }} read PRs`,
+  "read-write": ({ machines, count }: SummaryInput) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": part`${{ machines }} reads and acts`,
+        other: part`${{ machines }} read and act`,
+      },
+    )}`,
+  read: ({ machines, count }: SummaryInput) =>
+    msg`${plural(
+      { count },
+      { "=1": part`${{ machines }} reads PRs`, other: part`${{ machines }} read PRs` },
+    )}`,
 } as const;
 
 function summarizePullRequestRouting(
@@ -44,6 +57,7 @@ function summarizePullRequestRouting(
           resolve(
             summaryLabels[permission]({
               machines: labels.map((entry) => entry.label).join(", "),
+              count: labels.length,
             }),
           ),
         ];
