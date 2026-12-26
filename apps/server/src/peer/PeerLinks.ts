@@ -701,12 +701,14 @@ const make = Effect.gen(function* () {
             const previous = yield* readRow(peer.environmentId);
             // Another link can land during the sign-in. It serves whoever only needed one, and
             // plain http must not replace it unchecked.
-            const landed = keepLinked || sendsInClear(primary)
-              ? Option.filter(
-                  previous,
-                  ({ secret_name }) => Option.isNone(row) || secret_name !== row.value.secret_name,
-                )
-              : Option.none();
+            const landed =
+              keepLinked || sendsInClear(primary)
+                ? Option.filter(
+                    previous,
+                    ({ secret_name }) =>
+                      Option.isNone(row) || secret_name !== row.value.secret_name,
+                  )
+                : Option.none();
             if (Option.isNone(landed)) {
               yield* sql`
                 INSERT INTO peer_environment_links (

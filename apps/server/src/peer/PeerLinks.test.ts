@@ -890,6 +890,8 @@ it.effect(
         expect(one?.access).toBe(two?.access);
         expect(yield* linkedSessions(b)).toHaveLength(1);
         expect((yield* a.links.resolve(box.environmentId)).link.access).toBe(one?.access);
+        // The session that stays is the one the kept link signs in with.
+        expect((yield* probe(a)).caller).toBe("T3 Code · Laptop");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -308,15 +308,19 @@ export function renderThreadRowToken(
       );
     case "environment": {
       if (content.environmentLabel === null) return null;
-      const iconName = content.environmentMachine
-        ? MACHINE_SYMBOLS[content.environmentMachine]
-        : "desktopcomputer";
-      if (token.form === "compact") {
-        return <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />;
-      }
+      const icon = content.environmentMachine ? (
+        <Icon
+          name={MACHINE_SYMBOLS[content.environmentMachine]}
+          size={13}
+          color={tertiary}
+          opacity={opacity}
+        />
+      ) : null;
+      // Icon only needs an icon: without one, such as where a thread moves to, the name shows.
+      if (token.form === "compact" && icon !== null) return icon;
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />
+          {icon}
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}
