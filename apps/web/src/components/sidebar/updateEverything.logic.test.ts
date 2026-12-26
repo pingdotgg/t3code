@@ -65,6 +65,22 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
   };
 }
 
+function refusing(
+  base: UpdateEverythingMachine,
+  ...targetVersions: string[]
+): UpdateEverythingMachine {
+  return {
+    ...base,
+    serverConfig: {
+      ...base.serverConfig!,
+      refusedUpdates: targetVersions.map((targetVersion) => ({
+        targetVersion,
+        reason: "old launcher",
+      })),
+    },
+  };
+}
+
 describe("resolveFleetTargetVersion", () => {
   it("moves servers to a newer release on this app's track only", () => {
     const offered = "0.1.14-nightly.20261201.5550";
@@ -100,6 +116,8 @@ describe("collectServerUpdateTargets", () => {
         machine("current-offline", "0.0.50", "boot-service", { connected: false }),
         machine("manual", "0.0.40", undefined),
         withoutDesktopControl(machine("wsl-backend", "0.0.40", "desktop-managed")),
+        refusing(machine("refused", "0.0.40", "boot-service"), "0.0.50", "0.0.51"),
+        refusing(machine("refused-other-release", "0.0.40", "boot-service"), "0.0.49"),
       ],
       "0.0.50",
     );
@@ -107,6 +125,7 @@ describe("collectServerUpdateTargets", () => {
     expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
       ["service", "0.0.50"],
       ["other-desktop", "0.0.50"],
+      ["refused-other-release", "0.0.50"],
     ]);
     expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
       ["nightly-service", "on the nightly channel"],
@@ -116,6 +135,7 @@ describe("collectServerUpdateTargets", () => {
       ["busy", "already updating"],
       ["manual", "needs a manual update"],
       ["wsl-backend", "update T3 Code on that machine"],
+      ["refused", "old launcher"],
     ]);
   });
 });
