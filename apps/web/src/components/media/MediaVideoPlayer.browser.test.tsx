@@ -1,8 +1,8 @@
 import { StrictMode } from "react";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp } from "vite-plus/test/browser";
 
-import { act, render, stubGlobal, type Screen } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
 
 // The observer never reports the video as visible, so it keeps preload="none" and never
@@ -82,5 +82,29 @@ describe("MediaVideoPlayer", () => {
       <MediaVideoPlayer src="/asset/changed-renewed/clip.mp4" label="clip" revision="file-2" />,
     );
     await expectVideoSrc(screen, "/asset/changed/clip.mp4");
+  });
+
+  it("pauses a picture-in-picture video only once nothing shows it", async () => {
+    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
+    await using screen = await render(<MediaVideoPlayer src="/clip.mp4" label="clip" />);
+    const video = screen.getByLabelText("clip").element() as HTMLVideoElement;
+    using _timers = fakeTimers();
+    using pause = vi.spyOn(video, "pause");
+    using hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    using shown = vi.spyOn(document, "pictureInPictureElement", "get").mockReturnValue(video);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(pause).not.toHaveBeenCalled();
+
+    // "Back to tab": Chromium sends the leave event while the tab still counts as hidden.
+    shown.mockReturnValue(null);
+    video.dispatchEvent(new Event("leavepictureinpicture"));
+    hidden.mockReturnValue(false);
+    vi.runAllTimers();
+    expect(pause).not.toHaveBeenCalled();
+
+    hidden.mockReturnValue(true);
+    video.dispatchEvent(new Event("leavepictureinpicture"));
+    vi.runAllTimers();
+    expect(pause).toHaveBeenCalledOnce();
   });
 });
