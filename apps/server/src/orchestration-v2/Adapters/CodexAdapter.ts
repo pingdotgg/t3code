@@ -6832,7 +6832,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const waitingForCapacity =
               code === "serverOverloaded" ||
               (code === "responseStreamDisconnected" &&
-                additionalDetails?.startsWith("Selected model is at capacity.") === true);
+                additionalDetails?.startsWith("Selected model is at capacity") === true);
             const state: ActiveCodexProviderRetry = {
               id: previous === undefined ? codexFailureItemId(context) : previous.id,
               ...(previous?.context === undefined ? {} : { context: previous.context }),

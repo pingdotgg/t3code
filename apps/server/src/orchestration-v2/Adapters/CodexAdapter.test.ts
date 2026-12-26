@@ -4412,19 +4412,22 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
-              for (let attempt = 1; attempt <= 4; attempt++) {
-                const capacity = attempt < 4;
+              const notices = [
+                capacityError.message,
+                "Selected model is at capacity",
+                "Selected model is at capacity",
+                "The response stream disconnected.",
+              ];
+              for (const [index, additionalDetails] of notices.entries()) {
                 yield* controller.emitError({
                   threadId,
                   turnId,
                   willRetry: true,
-                  message: `Reconnecting... ${attempt}/5`,
-                  additionalDetails: capacity
-                    ? capacityError.message
-                    : "The response stream disconnected.",
+                  message: `Reconnecting... ${index + 1}/5`,
+                  additionalDetails,
                   codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
                 });
-                yield* Effect.sleep(capacity ? "6 minutes" : "1 minute");
+                yield* Effect.sleep(index < 3 ? "6 minutes" : "1 minute");
               }
               yield* controller.completeTurn({ threadId, turnId, status: "completed" });
             }),
