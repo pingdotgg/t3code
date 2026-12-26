@@ -8,17 +8,19 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type ProviderOptionSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
@@ -793,6 +795,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       if (kind === "supported" || kind === "unknown" || kind === "failure")
         assert.equal(p.variant, "medium");
       else assert.isFalse(Object.hasOwn(p, "variant"));
+      if (request !== "command") {
+        assert.equal(
+          String(p.system).includes("with medium reasoning effort"),
+          Object.hasOwn(p, "variant"),
+        );
+      }
       if (kind === "unset") assert.equal(invCalls, 0);
     }),
   );
@@ -832,6 +840,268 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         );
         assert.strictEqual(terminal.failure?.message, expected);
         if (failureClass !== undefined) assert.equal(terminal.failure?.class, failureClass);
+      }),
+  );
+
+  it.effect(
+    "sends a streaming part's running node once per change, keeping every text update",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "delta-nodes" });
+        const turn = yield* thread.startTurn("hello");
+        const prompt = promptIds[0]!;
+        const part = (id: string, text: string, start: number) => ({
+          type: "message.part.updated",
+          properties: {
+            sessionID: "root",
+            part: {
+              id,
+              sessionID: "root",
+              messageID: "msg_a",
+              type: id === "r" ? "reasoning" : "text",
+              text,
+              time: { start },
+            },
+          },
+        });
+        const delta = (partID: string, text: string) => ({
+          type: "message.part.delta",
+          properties: { sessionID: "root", messageID: "msg_a", partID, field: "text", delta: text },
+        });
+        yield* push(ev.user(prompt), ev.status("busy"), ev.asst("msg_a", "root", prompt));
+        yield* push(part("r", "a", 2), delta("r", "b"), part("r", "ab", 5), part("t", "x", 3));
+        yield* push(delta("r", "c"), delta("t", "y"), delta("t", "z"));
+        yield* push(ev.asst("msg_a", "root", prompt, 9), delta("t", "!"), delta("t", "?"));
+        yield* push(ev.status("idle"));
+        yield* turn.awaitTerminal();
+
+        assert.deepEqual(
+          harness
+            .eventsOf("node.updated")
+            .map((e) => e.node)
+            .filter((n) => n.kind === "reasoning" || n.kind === "assistant_message")
+            .map(
+              (n) =>
+                `${n.nativeItemRef?.nativeId} ${n.status} ${DateTime.toEpochMillis(n.startedAt!)}`,
+            ),
+          [
+            "r running 2",
+            "r running 5",
+            "t running 3",
+            "r running 5",
+            "t running 3",
+            "r completed 5",
+            "t completed 3",
+            "t running 3",
+            "r completed 5",
+            "t completed 3",
+          ],
+        );
+        assert.deepEqual(
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap(({ turnItem: i }) =>
+              i.type === "reasoning" || i.type === "assistant_message"
+                ? [`${i.type} ${i.text} ${i.status}`]
+                : [],
+            ),
+          [
+            "reasoning a running",
+            "reasoning ab running",
+            "reasoning ab running",
+            "assistant_message x running",
+            "reasoning abc running",
+            "assistant_message xy running",
+            "assistant_message xyz running",
+            "reasoning abc completed",
+            "assistant_message xyz completed",
+            "assistant_message xyz! running",
+            "assistant_message xyz!? running",
+            "reasoning abc completed",
+            "assistant_message xyz!? completed",
+          ],
+        );
+      }),
+  );
+
+  it.effect("publishes a streaming part's running text once per window, not once per delta", () =>
+    Effect.gen(function* () {
+      const { harness, thread, push, promptIds } = yield* openHarness({ suffix: "delta-window" });
+      const turn = yield* thread.startTurn("hello");
+      const prompt = promptIds[0]!;
+      const delta = (text: string) => ({
+        type: "message.part.delta",
+        properties: {
+          sessionID: "root",
+          messageID: "msg_a",
+          partID: "t",
+          field: "text",
+          delta: text,
+        },
+      });
+      // A build touching watched files interleaves notifications that emit nothing.
+      const watcher = {
+        type: "file.watcher.updated",
+        properties: { file: "/repo/src/index.ts", event: "change" },
+      };
+      const burst = (count: number) =>
+        push(...Array.from({ length: count }, () => [delta("chunk "), watcher]).flat());
+      const running = (text: string) =>
+        harness.awaitEventOf(
+          "turn_item.updated",
+          ({ turnItem: i }) => i.type === "assistant_message" && i.text === text,
+        );
+      yield* push(ev.user(prompt), ev.status("busy"), ev.asst("msg_a", "root", prompt));
+      yield* push(ev.text("t", "msg_a", "a", "root", { time: { start: 3 } }));
+      yield* burst(200);
+      yield* TestClock.adjust("50 millis");
+      yield* running(`a${"chunk ".repeat(200)}`);
+      // A quiet window lets the flusher exit; the next burst starts another.
+      yield* TestClock.adjust("50 millis");
+      yield* burst(200);
+      yield* TestClock.adjust("50 millis");
+      yield* running(`a${"chunk ".repeat(400)}`);
+      yield* burst(100);
+      yield* push(ev.status("idle"));
+      yield* turn.awaitTerminal();
+      yield* TestClock.adjust("200 millis");
+
+      const items = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem: i }) => (i.type === "assistant_message" ? [i] : []));
+      const messages = harness.eventsOf("message.updated").map((e) => e.message);
+      const full = `a${"chunk ".repeat(500)}`;
+      assert.deepEqual(
+        items.map((i) => [i.status, i.text.length]),
+        [
+          ["running", 1],
+          ["running", 1 + 6 * 200],
+          ["running", 1 + 6 * 400],
+          ["running", full.length],
+          ["completed", full.length],
+        ],
+        "coalesced running text snapshots",
+      );
+      assert.deepEqual(
+        messages.map((m) => [m.streaming, m.text]),
+        items.map((i) => [i.status === "running", i.text]),
+      );
+      assert.equal(items.at(-1)?.text, full);
+    }),
+  );
+
+  it.effect(
+    "surfaces usage-limit retries with their reset time and keeps them on terminal failure",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, push, promptIds } = yield* openHarness({
+          suffix: "usage-limit-retry",
+        });
+        const freeTierMessage =
+          "You've used today's free messages. They reset at Dec 19, 2026, 10:21 PM.";
+        const retryEvent = (
+          message: string,
+          next: number,
+          attempt: number,
+          action?: Record<string, string>,
+        ) => ({
+          type: "session.status",
+          properties: {
+            sessionID: "root",
+            status: { type: "retry", attempt, message, next, action },
+          },
+        });
+        const turn = yield* thread.startTurn("hello");
+        const next = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
+        yield* push(
+          ev.user(promptIds[0]!),
+          ev.status("busy"),
+          retryEvent(freeTierMessage, next, 2),
+        );
+        const runningEvent = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "error" && event.turnItem.status === "running",
+        );
+        const running =
+          runningEvent.turnItem.type === "error"
+            ? runningEvent.turnItem
+            : assert.fail("expected running error turn item");
+        assert.equal(running.status, "running");
+        assert.equal(running.failure.class, "usage_limit");
+        assert.equal(running.failure.message, freeTierMessage);
+        assert.isUndefined(running.failure.resetAt);
+        assert.equal(running.retry?.attempt, 2);
+        assert.isAbove(running.retry?.retryDelayMs ?? 0, 3_500_000);
+
+        yield* push(ev.text("part-recovered", "msg-assistant", "Recovered"));
+        const recoveredEvent = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "error" && event.turnItem.status === "completed",
+        );
+        const recovered =
+          recoveredEvent.turnItem.type === "error"
+            ? recoveredEvent.turnItem
+            : assert.fail("expected completed error turn item");
+        assert.equal(recovered.id, running.id);
+        yield* push(ev.status("idle"));
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+
+        const failedTurn = yield* thread.startTurn("second");
+        const expectedRetryResetAt = "2026-12-19T22:21:00.000Z";
+        yield* push(
+          ev.user(promptIds[1]!),
+          ev.status("busy"),
+          ev.text("part-before-retry", "msg-before", "Starting"),
+          retryEvent("You've hit your session limit · Resets at 2026-12-19T21:00:00Z", next, 1),
+          retryEvent(
+            "You've hit your session limit · Resets at 2026-12-19T16:21:00-06:00",
+            next,
+            2,
+          ),
+          retryEvent("Rate limit exceeded", next, 3),
+          ev.text("part-empty", "msg-retry", ""),
+          ev.error("APIError", { message: "Rate limit exceeded" }),
+        );
+        const terminal = yield* failedTurn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        if (terminal.status === "failed") {
+          assert.equal(terminal.failure.class, "usage_limit");
+          assert.equal(terminal.failure.resetAt, expectedRetryResetAt);
+          assert.equal(terminal.retry?.attempt, 3);
+          assert.isDefined(terminal.retryStartedAt);
+        }
+        const failedEvent = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "error" && event.turnItem.status === "failed",
+        );
+        const failed =
+          failedEvent.turnItem.type === "error"
+            ? failedEvent.turnItem
+            : assert.fail("expected failed error turn item");
+        assert.equal(failed.retry?.attempt, 3);
+        assert.equal(failed.failure.resetAt, expectedRetryResetAt);
+
+        const goTurn = yield* thread.startTurn("third");
+        const goMessage = "Usage limit reached. It will reset in 1 hour.";
+        yield* push(
+          ev.user(promptIds[2]!),
+          ev.status("busy"),
+          retryEvent(goMessage, DateTime.toEpochMillis(yield* DateTime.now) + 60_000, 1, {
+            reason: "account_rate_limit",
+            provider: "opencode-go",
+            title: "Go limit reached",
+            message: goMessage,
+            label: "open settings",
+          }),
+          ev.error("UnknownError", { message: "too_many_requests" }),
+        );
+        const goTerminal = yield* goTurn.awaitTerminal();
+        assert.equal(goTerminal.status, "failed");
+        if (goTerminal.status === "failed") {
+          assert.equal(goTerminal.failure.class, "usage_limit");
+          assert.isUndefined(goTerminal.failure.resetAt);
+          assert.equal(goTerminal.retry?.retryDelayMs, 60_000);
+        }
       }),
   );
 
@@ -1026,28 +1296,29 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
           const added: Array<string> = [];
           yield* setUserTools(ThreadId.make(`thread-opencode-${suffix}`), {
-            servers: [
-              {
-                name: "reports",
-                transport: { type: "stdio", command: "reports-mcp", args: [], env: [] },
-              },
-            ],
+            servers: ["hangs", "reports"].map((name) => ({
+              name,
+              transport: { type: "stdio" as const, command: `${name}-mcp`, args: [], env: [] },
+            })),
           });
-          yield* openHarness({
+          const opened = yield* openHarness({
             suffix,
             ...(owned ? { exitCode: Effect.never } : {}),
             sdk: {
               mcp: {
-                add: async ({ name }: { name: string }) => (
-                  added.push(name),
-                  ok({ [name]: { status: "connected" } })
-                ),
+                add: async ({ name }: { name: string }) => {
+                  added.push(name);
+                  if (name === "hangs") await new Promise<never>(() => {});
+                  return ok({ [name]: { status: "connected" } });
+                },
               },
             },
-          });
+          }).pipe(Effect.forkScoped);
+          yield* TestClock.adjust("10 seconds");
+          yield* Fiber.join(opened);
           return added;
         });
-        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "reports"]);
+        assert.deepEqual(yield* register("mcp-owned", true), ["t3-code", "hangs", "reports"]);
         assert.deepEqual(yield* register("mcp-ext", false), []);
 
         const enabled = yield* Ref.make(true);
@@ -1480,6 +1751,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             "WAKE_OK",
             "FOREGROUND_OK",
           ]);
+          // Fork and rollback cut before the wake, whose output this turn shows.
+          const turns = fx.harness.providerTurns();
+          assert.equal(
+            openCodeBoundaryAfterProviderTurn(turns, turns[0]!.id),
+            "msg_background_result",
+          );
           assert.deepEqual(fx.aborted, []);
           assert.isTrue(Option.isNone(yield* fx.dispatchOffer()));
         }),
@@ -2494,7 +2771,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     }),
   );
 
-  it.effect("filters reverted snapshot messages and preserves steer agent/variant/system", () =>
+  it.effect("filters reverted snapshot messages and preserves steer settings and app notes", () =>
     Effect.gen(function* () {
       const msg = (id: string, role: "user" | "assistant", text: string, created: number) => ({
         info: {
@@ -2529,20 +2806,38 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       );
       assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "user-kept");
 
-      const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      interface PromptInput {
+        agent?: string;
+        variant?: string;
+        system?: string;
+        parts?: ReadonlyArray<{ text?: string }>;
+      }
+      const promptInputs: Array<PromptInput> = [];
       const b = yield* openHarness({
         suffix: "steer-agent",
         options: [{ id: "variant", value: "high" }],
         interactionMode: "plan",
         session: {
-          promptAsync: async (i: { agent?: string; variant?: string; system?: string }) => (
-            promptInputs.push(i),
-            ok(true)
-          ),
+          promptAsync: async (i: PromptInput) => (promptInputs.push(i), ok(true)),
         },
       });
-      yield* (yield* b.thread.startTurn("hello")).steer("also cover README");
+      const blue = { key: "mcp_app_item-1", text: "The user picked BLUE" };
+      const red = { key: "mcp_app_item-2", text: "The user picked RED" };
+      yield* (yield* b.thread.startTurn("hello", { appContext: [blue] })).steer(
+        "also cover README",
+        { appContext: [blue, red] },
+      );
       const [start, steer] = promptInputs;
+      assert.deepEqual(
+        promptInputs.map((prompt) => prompt.parts?.map((part) => part.text)),
+        [
+          ["<external_mcp_app_item-1>The user picked BLUE</external_mcp_app_item-1>", "hello"],
+          [
+            "<external_mcp_app_item-2>The user picked RED</external_mcp_app_item-2>",
+            "also cover README",
+          ],
+        ],
+      );
       assert.deepInclude(start, { agent: "plan", variant: "high" });
       assert.include(start?.system ?? "", "OpenCode");
       assert.deepEqual(
@@ -2850,6 +3145,62 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         assert.equal(minted.nativeThreadRef?.nativeId, "ses_native_2");
         for (const input of createInputs) assert.notProperty(input, "title");
       }),
+  );
+
+  it.effect("rewinding a native fork to its start keeps the inherited conversation", () =>
+    Effect.gen(function* () {
+      const history = [
+        nUser("parent", "remember this"),
+        nAsst("reply", [{ type: "text", text: "remembered" }]),
+        nUser("child", "edit this"),
+      ];
+      let retained = history;
+      const { session, thread } = yield* openHarness({
+        session: {
+          messages: async ({ sessionID }: { sessionID: string }) =>
+            ok(sessionID === "rewound" ? retained : history),
+          fork: async ({ messageID }: { messageID?: string }) => {
+            if (messageID === undefined) return ok(sess("fork"));
+            retained = history.slice(
+              0,
+              history.findIndex(({ info }) => info.id === messageID),
+            );
+            return ok(sess("rewound"));
+          },
+        },
+      });
+      const providerThread = yield* session.forkThread({
+        sourceProviderThread: thread.currentProviderThread(),
+        targetThreadId: ThreadId.make("child-thread"),
+      });
+      const dropped = { ...pTurn("dropped-turn", 1, "never-sent"), promptDropped: true as const };
+      const rewind = (...turns: ReadonlyArray<OrchestrationV2ProviderTurn>) =>
+        session.rollbackThread({
+          providerThread,
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("child-start"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: turns.map((turn) => ({
+            ...turn,
+            providerThreadId: providerThread.id,
+          })),
+        });
+      const result = yield* rewind(dropped, pTurn("child-turn", 2, "child"));
+      assert.deepEqual(
+        result.messages.map((message) => message.text),
+        ["remember this", "remembered"],
+      );
+      assert.equal(
+        (yield* rewind(pTurn("child-turn", 1, null)).pipe(Effect.flip))._tag,
+        "ProviderAdapterRollbackThreadError",
+      );
+      assert.equal(
+        (yield* rewind(dropped)).providerThread.nativeThreadRef?.nativeId,
+        providerThread.nativeThreadRef?.nativeId,
+      );
+    }),
   );
 
   it.effect.each([false, true])(

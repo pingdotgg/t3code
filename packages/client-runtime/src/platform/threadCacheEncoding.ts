@@ -2,7 +2,7 @@ import {
   OrchestrationV2ProjectedTurnItemJson,
   OrchestrationV2ThreadProjectionJson,
   OrchestrationV2TurnItemJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   omitLocalVisibleTurnItems,
   restoreLocalVisibleTurnItems,
@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { yieldToHostTimer } from "./hostYield.ts";
+import { makeJsonRowReader } from "./jsonRowReader.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
@@ -49,11 +50,109 @@ class InvalidThreadCache extends Schema.TaggedError<InvalidThreadCache>()(
   {},
 ) {}
 
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeCompatible = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
-  ),
+  Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
 );
+
+const hasReadableRows = Schema.is(
+  Schema.Struct({
+    schemaVersion: Schema.Literals([
+      ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+      COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+    ]),
+    snapshot: Schema.Struct({
+      projection: Schema.Struct({
+        turnItems: Schema.Array(Schema.Unknown),
+        visibleTurnItems: Schema.Array(Schema.Unknown),
+        attempts: Schema.Unknown,
+        nodes: Schema.Unknown,
+        providerTurns: Schema.Unknown,
+        messages: Schema.Unknown,
+        checkpoints: Schema.Unknown,
+      }),
+    }),
+  }),
+);
+const readTurnItem = makeJsonRowReader(OrchestrationV2TurnItemJson);
+const readVisibleRow = makeJsonRowReader(OrchestrationV2ProjectedTurnItemJson);
+const decodeTurnItems = Schema.decodeUnknownOption(
+  OrchestrationV2ThreadProjectionJson.fields.turnItems,
+);
+const decodeVisibleRows = Schema.decodeUnknownOption(
+  OrchestrationV2ThreadProjectionJson.fields.visibleTurnItems,
+);
+// The other tables that grow with a thread's turns. A run's model selection needs the codec.
+const { attempts, nodes, providerTurns, messages, checkpoints } =
+  OrchestrationV2ThreadProjectionJson.fields;
+const readTurnTables = makeJsonRowReader(
+  Schema.Struct({ attempts, nodes, providerTurns, messages, checkpoints }),
+);
+const NO_TURN_TABLES = {
+  attempts: [],
+  nodes: [],
+  providerTurns: [],
+  messages: [],
+  checkpoints: [],
+};
+
+function decodeRows<Row>(
+  rows: ReadonlyArray<unknown>,
+  read: (row: unknown) => Row | undefined,
+  decode: (rows: ReadonlyArray<unknown>) => Option.Option<ReadonlyArray<Row>>,
+) {
+  const decoded: Array<Row> = [];
+  for (const row of rows) {
+    const known = read(row);
+    if (known !== undefined) {
+      decoded.push(known);
+      continue;
+    }
+    const compatible = decode([row]);
+    if (Option.isNone(compatible)) return undefined;
+    decoded.push(...compatible.value);
+  }
+  return decoded;
+}
+
+// Rows are most of a record, and the codec visits every field of each. Rows this app encoded
+// skip it; the rest of the record, and any row not in that form, still go through it.
+const decodeRecord = Effect.fnUntraced(function* (record: unknown) {
+  if (!hasReadableRows(record)) return yield* decodeCompatible(record);
+  const { snapshot } = record;
+  const { projection } = snapshot;
+  const turnItems = decodeRows(projection.turnItems, readTurnItem, decodeTurnItems);
+  const visibleTurnItems = decodeRows(
+    projection.visibleTurnItems,
+    readVisibleRow,
+    decodeVisibleRows,
+  );
+  // The codec reports what is wrong with the record.
+  if (turnItems === undefined || visibleTurnItems === undefined) {
+    return yield* decodeCompatible(record);
+  }
+  const { attempts, nodes, providerTurns, messages, checkpoints } = projection;
+  const tables = readTurnTables({ attempts, nodes, providerTurns, messages, checkpoints });
+  const stored = yield* decodeCompatible({
+    ...record,
+    snapshot: {
+      ...snapshot,
+      projection: {
+        ...projection,
+        ...(tables && NO_TURN_TABLES),
+        turnItems: [],
+        visibleTurnItems: [],
+      },
+    },
+  });
+  return {
+    ...stored,
+    snapshot: {
+      ...stored.snapshot,
+      projection: { ...stored.snapshot.projection, ...tables, turnItems, visibleTurnItems },
+    },
+  };
+});
 
 const EncodedRows = Schema.Array(Schema.Unknown);
 const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
@@ -110,6 +209,29 @@ type Projection = StoredThread["snapshot"]["projection"];
 interface EncodedRow {
   readonly encoded: unknown;
   readonly length: number;
+}
+
+/**
+ * Reads the cursor from the record's head without decoding it; quotes inside ids are escaped, so
+ * the first match is that field. A record with no readable sequence is left for a reader to
+ * discard. A restored backup reuses sequences, so those of two `eventLogId`s do not compare.
+ */
+export function storedThreadIsOlderThan(
+  raw: unknown,
+  snapshot: Pick<StoredThread["snapshot"], "snapshotSequence" | "eventLogId">,
+): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw !== "string") return false;
+  const stored = /"snapshot":\{"snapshotSequence":(\d+)(?:,"eventLogId":"([^"\\]*)")?[,}]/.exec(
+    raw,
+  );
+  if (stored === null) return false;
+  const [, sequence, eventLogId] = stored;
+  const sameLog =
+    eventLogId === undefined ||
+    snapshot.eventLogId === undefined ||
+    eventLogId === snapshot.eventLogId;
+  return !sameLog || Number(sequence) < snapshot.snapshotSequence;
 }
 
 /**
@@ -310,7 +432,7 @@ export function makeStoredThreadSnapshotEncoder(options: {
 }
 
 export const decodeStoredThreadSnapshot = Effect.fn("ThreadCache.decode")(function* (raw: string) {
-  const stored = yield* decodeCompatible(raw);
+  const stored = yield* decodeRecord(yield* decodeJson(raw));
   if (!("turnItemsOmitLocalVisible" in stored.snapshot)) return stored;
   const { turnItemsOmitLocalVisible, turnItemCount, visibleTurnItemCount, ...snapshot } =
     stored.snapshot;

@@ -3,7 +3,10 @@ import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import {
+  isProviderSkillUserInvocable,
+  providerSkillHasFile,
+} from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
   Extension,
@@ -41,9 +44,9 @@ import {
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type AssistantCitation,
-  type ComposerContextClipboardFragment,
-  type ServerProviderSkill,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
@@ -201,7 +204,8 @@ export interface ComposerPromptEditorHandle {
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
-  waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
+  /** Skips the wait when `draftKey` is given and the editor shows another draft. */
+  waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {
@@ -564,7 +568,9 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
         label={skillLabel}
         description={skill ? skillPopoverDescription(skill) : skillDescription}
         onViewInstructions={
-          skill?.path && actions.environmentId ? () => actions.openMention(skill.path) : undefined
+          skill?.path && providerSkillHasFile(skill) && actions.environmentId
+            ? () => actions.openMention(skill.path)
+            : undefined
         }
       />
     </NodeViewWrapper>
@@ -1419,17 +1425,19 @@ function ComposerPromptEditorTiptapInner(
   );
 
   const initialExpandedCursor = Math.max(0, Math.min(value.length, props.initialExpandedCursor));
+  // Lazy: an inline read would reparse the whole draft on every render.
+  const [initialContextIds] = useState(() => (literalText ? [] : collectInlineContextIds(value)));
   const snapshotRef = useRef({
     value,
     cursor,
     expandedCursor: initialExpandedCursor,
-    contextIds: literalText ? [] : collectInlineContextIds(value),
+    contextIds: initialContextIds,
   });
   const selectionRangeRef = useRef({ start: initialExpandedCursor, end: initialExpandedCursor });
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
   const requestedRangeRef = useRef<{ value: string; start: number; end: number } | null>(null);
-  const finishCompositionWait = useRef<(() => void) | null>(null);
+  const compositionWaits = useRef(new Set<() => void>());
   const citationRequestRef = useRef<ComposerCitationCommentRequest | null>(null);
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
@@ -1509,7 +1517,12 @@ function ComposerPromptEditorTiptapInner(
       return;
     }
     // Tiptap fires both onUpdate and onSelectionUpdate for one edit; collapse after deduping.
-    const nextCursor = collapseExpandedComposerCursor(nextValue, nextExpandedCursor, literalText);
+    const nextCursor = collapseExpandedComposerCursor(
+      nextValue,
+      nextExpandedCursor,
+      literalText,
+      map.contextReferences,
+    );
     snapshotRef.current = {
       value: nextValue,
       cursor: nextCursor,
@@ -1738,6 +1751,11 @@ function ComposerPromptEditorTiptapInner(
             };
             // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
             if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
+              // Some browsers drop isComposing mid-composition; keep that Escape from app commands.
+              if (view.composing) {
+                event.stopPropagation();
+                return true;
+              }
               if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {
                 event.preventDefault();
               }
@@ -2196,7 +2214,12 @@ function ComposerPromptEditorTiptapInner(
     const expandedCursor = Math.max(0, Math.min(map.value.length, flatToMarkdown(map, fromFlat)));
     const next: typeof snapshot = {
       value: map.value,
-      cursor: collapseExpandedComposerCursor(map.value, expandedCursor, literalText),
+      cursor: collapseExpandedComposerCursor(
+        map.value,
+        expandedCursor,
+        literalText,
+        map.contextReferences,
+      ),
       expandedCursor,
       contextIds: literalText ? [] : [...map.contextIds],
     };
@@ -2259,7 +2282,7 @@ function ComposerPromptEditorTiptapInner(
     // when returning to a thread.
     const previousDraftKey = appliedDraftKeyRef.current;
     const draftChanged = previousDraftKey !== draftKey;
-    if (draftChanged) finishCompositionWait.current?.();
+    if (draftChanged) for (const finish of compositionWaits.current) finish();
     appliedDraftKeyRef.current = draftKey;
     const initialSelection = !hasAppliedControlledSelectionRef.current || draftChanged;
     hasAppliedControlledSelectionRef.current = true;
@@ -2500,7 +2523,7 @@ function ComposerPromptEditorTiptapInner(
     return () => {
       // Capture focus before the keyed editor's DOM is removed.
       restoreFocusRef.current = editor.view.hasFocus();
-      finishCompositionWait.current?.();
+      for (const finish of compositionWaits.current) finish();
     };
   }, [editor, restoreFocusRef]);
 
@@ -2581,17 +2604,18 @@ function ComposerPromptEditorTiptapInner(
         editor
           ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
           : undefined,
-      waitForComposition: (signal) => {
+      waitForComposition: (signal, forDraftKey) => {
+        if (forDraftKey !== undefined && forDraftKey !== props.draftKey) return;
         if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;
         const { dom } = editor.view;
         return new Promise<void>((resolve) => {
           const finish = () => {
             dom.removeEventListener("compositionend", finish);
             signal.removeEventListener("abort", finish);
-            finishCompositionWait.current = null;
+            compositionWaits.current.delete(finish);
             resolve();
           };
-          finishCompositionWait.current = finish;
+          compositionWaits.current.add(finish);
           // ProseMirror queues its final DOM flush before this listener resumes the draft read.
           dom.addEventListener("compositionend", finish);
           signal.addEventListener("abort", finish);
@@ -2657,7 +2681,7 @@ function ComposerPromptEditorTiptapInner(
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
     }),
-    [editor, focusAt, literalText, readSnapshot],
+    [editor, focusAt, literalText, props.draftKey, readSnapshot],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {
@@ -2721,7 +2745,7 @@ function ComposerPromptEditorTiptapInner(
               <div
                 dir="auto"
                 className={cn(
-                  "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed wrap-break-word text-placeholder",
+                  "pointer-events-none relative col-start-1 row-start-1 select-none text-start leading-relaxed wrap-break-word text-placeholder",
                   placeholderClassName,
                 )}
               >

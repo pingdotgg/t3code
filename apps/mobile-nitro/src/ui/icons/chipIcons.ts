@@ -9,6 +9,7 @@ import chip_git_pull_request_arrow from "../../../../mobile/assets/context-chip-
 import chip_git_pull_request_closed from "../../../../mobile/assets/context-chip-icons/git-pull-request-closed.png";
 import chip_git_pull_request_draft from "../../../../mobile/assets/context-chip-icons/git-pull-request-draft.png";
 import chip_image from "../../../../mobile/assets/context-chip-icons/image.png";
+import chip_lock from "../../../../mobile/assets/context-chip-icons/lock.png";
 import chip_message_circle from "../../../../mobile/assets/context-chip-icons/message-circle.png";
 import chip_messages_square from "../../../../mobile/assets/context-chip-icons/messages-square.png";
 import chip_mouse_pointer_click from "../../../../mobile/assets/context-chip-icons/mouse-pointer-click.png";
@@ -16,6 +17,7 @@ import chip_provider_claudeAgent from "../../../../mobile/assets/context-chip-ic
 import chip_provider_codex from "../../../../mobile/assets/context-chip-icons/provider-codex.png";
 import chip_provider_cursor from "../../../../mobile/assets/context-chip-icons/provider-cursor.png";
 import chip_provider_fx from "../../../../mobile/assets/context-chip-icons/provider-fx.png";
+import chip_provider_githubCopilot from "../../../../mobile/assets/context-chip-icons/provider-githubCopilot.png";
 import chip_provider_kiro from "../../../../mobile/assets/context-chip-icons/provider-kiro.png";
 import chip_provider_muse from "../../../../mobile/assets/context-chip-icons/provider-muse.png";
 import chip_provider_opencode from "../../../../mobile/assets/context-chip-icons/provider-opencode.png";
@@ -58,6 +60,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
     image: chip_image,
     asset: "nitro_image_b4db4e1804f8cc72b7045f9851beee0e3bb07926ac3ce81dc53d1769f672bc05",
   },
+  lock: {
+    image: chip_lock,
+    asset: "nitro_image_15951a51f30d0c869ce1f312a1c12579fcd9e89ecb2191f55e0f6910cce38d4b",
+  },
   "message-circle": {
     image: chip_message_circle,
     asset: "nitro_image_9d55bfae9d54b77f167e3c1e757ec2faf119ec749ef5799dfaceefbbd3499b2e",
@@ -85,6 +91,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
   "provider-fx": {
     image: chip_provider_fx,
     asset: "nitro_image_9481dbc75aed62565f917ac807a0a9a8e7d98d4126b4a9b63c25b3441dde1202",
+  },
+  "provider-githubCopilot": {
+    image: chip_provider_githubCopilot,
+    asset: "nitro_image_7cd27d6386a398386191197dca5ab433218c8db1b63c1eb4fd2634d4c7f738a8",
   },
   "provider-kiro": {
     image: chip_provider_kiro,
