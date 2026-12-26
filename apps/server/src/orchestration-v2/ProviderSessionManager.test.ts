@@ -1,6 +1,7 @@
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t3tools/contracts/agentTools";
 import {
@@ -2683,6 +2684,49 @@ it.effect(
           }),
         ),
       );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 fills an MCP server's args from a variable it sets in its own env",
+  () =>
+    Effect.gen(function* () {
+      const captured = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        mcpServers: {
+          exa: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "${HOME}/.local/bin/exa-mcp",
+              args: ["--key=${EXA_API_KEY}"],
+              env: [
+                { name: "EXA_API_KEY", value: "exa-123", sensitive: true },
+                { name: "HOME", value: "/tmp/exa-profile", sensitive: false },
+              ],
+            },
+          },
+        },
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, { HOME: "/home/example" }),
+        // No login shell to read on Windows, so only the environment counts.
+        Effect.provideService(HostProcess.Platform, "win32"),
+      );
+      assert.deepEqual(captured?.tools?.servers, [
+        {
+          name: "exa",
+          transport: {
+            type: "stdio",
+            command: "/home/example/.local/bin/exa-mcp",
+            args: ["--key=exa-123"],
+            env: [
+              { name: "EXA_API_KEY", value: "exa-123", sensitive: true },
+              { name: "HOME", value: "/tmp/exa-profile", sensitive: false },
+            ],
+          },
+        },
+      ]);
     }),
 );
 
