@@ -9875,14 +9875,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const getReviewDiffFileContents = Effect.fn("getReviewDiffFileContents")(function* (
     input: ReviewDiffFileContentsInput,
   ) {
-    const repositoryRoot = yield* runGitStdout(
-      "GitVcsDriver.getReviewDiffFileContents.repositoryRoot",
-      input.cwd,
-      ["rev-parse", "--show-toplevel"],
-    ).pipe(Effect.map((value) => value.replace(/\n$/, "")));
-    if (repositoryRoot.length === 0) {
-      return yield* reviewDiffFileError(input, "Could not resolve the Git repository root.");
-    }
     if (input.sourceKind === "commit") {
       if (!input.headRef) {
         return yield* reviewDiffFileError(input, "Selected commit is no longer available.");
@@ -9907,21 +9899,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return { oldContents, newContents };
     }
-    const oldRevision =
-      input.sourceKind === "working-tree"
-        ? (input.baseRef ?? "HEAD")
-        : (yield* resolveReviewMergeBase(input.cwd, null, input.baseRef ?? undefined)).mergeBase;
-    const [oldContents, newContents] = yield* Effect.all(
-      [
-        input.changeType === "new"
-          ? Effect.succeed("")
-          : readReviewFileAtRevision(input, oldRevision, input.oldPath),
-        input.changeType === "deleted"
-          ? Effect.succeed("")
-          : readWorkingTreeReviewFile(input, repositoryRoot),
-      ],
-      { concurrency: 2 },
-    );
+    const readOldContents =
+      input.changeType === "new"
+        ? Effect.succeed("")
+        : Effect.gen(function* () {
+            const oldRevision =
+              input.sourceKind === "working-tree"
+                ? (input.baseRef ?? "HEAD")
+                : (yield* resolveReviewMergeBase(input.cwd, null, input.baseRef ?? undefined))
+                    .mergeBase;
+            return yield* readReviewFileAtRevision(input, oldRevision, input.oldPath);
+          });
+    const readNewContents =
+      input.changeType === "deleted"
+        ? Effect.succeed("")
+        : Effect.gen(function* () {
+            const repositoryRoot = yield* runGitStdout(
+              "GitVcsDriver.getReviewDiffFileContents.repositoryRoot",
+              input.cwd,
+              ["rev-parse", "--show-toplevel"],
+            ).pipe(Effect.map((value) => value.replace(/\n$/, "")));
+            if (repositoryRoot.length === 0) {
+              return yield* reviewDiffFileError(
+                input,
+                "Could not resolve the Git repository root.",
+              );
+            }
+            return yield* readWorkingTreeReviewFile(input, repositoryRoot);
+          });
+    const [oldContents, newContents] = yield* Effect.all([readOldContents, readNewContents], {
+      concurrency: 2,
+    });
     return { oldContents, newContents };
   });
 
