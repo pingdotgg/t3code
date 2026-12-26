@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -5,12 +6,15 @@ import {
   clampHtmlRenderFitHeight,
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_KEYS_PARAM,
   HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_SELECTION_PARAM,
   htmlRenderFileName,
   htmlRenderFitHeight,
+  htmlRenderReportsKeys,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
@@ -25,13 +29,15 @@ import { toastManager } from "../ui/toast";
 import { readRenderHeights, rememberRenderHeight, renderHeightKey } from "./htmlRenderHeights";
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { observeResize } from "~/lib/observeResize";
+import { serverEnvironment } from "~/state/server";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
 
-function previewSrc(url: string, fullscreen: boolean) {
+function previewSrc(url: string, fullscreen: boolean, reportKeys: boolean) {
   const src = new URL(url, window.location.href);
   src.searchParams.set(HTML_RENDER_SELECTION_PARAM, "");
+  if (reportKeys) src.searchParams.set(HTML_RENDER_KEYS_PARAM, "");
   if (fullscreen) src.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
   return src.href;
 }
@@ -48,7 +54,7 @@ function ExpandedHtmlRender(
   const [page, setPage] = useState({ src: props.src, reconnects });
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
-    setPage({ src: previewSrc(assetUrl.url, true), reconnects });
+    setPage({ src: previewSrc(assetUrl.url, true, htmlRenderReportsKeys(page.src)), reconnects });
   }
   return (
     <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
@@ -92,6 +98,13 @@ export function HtmlRenderFrame(props: {
     setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
   }
   const src = loaded?.src ?? null;
+  // Older servers ignore the parameter, and a page could then pose as the key reporter.
+  const reportKeys =
+    useAtomValue(
+      serverEnvironment.configValueAtom(props.environmentId),
+      (config) => config?.environment.capabilities.htmlRenderKeys === true,
+    ) && isMacPlatform(navigator.platform);
+  const frameSrc = src === null ? null : previewSrc(src, false, reportKeys);
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
@@ -108,10 +121,11 @@ export function HtmlRenderFrame(props: {
 
   return (
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
-      {src !== null ? (
+      {frameSrc !== null ? (
         <>
           <HtmlRenderDocument
-            src={previewSrc(src, false)}
+            src={frameSrc}
+            reportsKeys={htmlRenderReportsKeys(frameSrc)}
             title={title}
             threadRef={props.threadRef}
             onAskInSideChat={props.onAskInSideChat}
@@ -144,7 +158,7 @@ export function HtmlRenderFrame(props: {
                         ? src
                         : await refresh().catch(() => null);
                     if (url !== null) {
-                      setExpandedSrc(previewSrc(url, true));
+                      setExpandedSrc(previewSrc(url, true, reportKeys));
                     } else
                       toastManager.add({
                         type: "error",

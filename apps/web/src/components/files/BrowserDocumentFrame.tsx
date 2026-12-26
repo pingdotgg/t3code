@@ -7,7 +7,6 @@ import {
 } from "~/lib/selectionActions";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { DesktopCommandKey } from "@t3tools/contracts/ipc";
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
@@ -27,6 +26,7 @@ import {
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
   htmlRenderResult,
+  isHtmlRenderKeyPort,
   readHtmlRenderContentSize,
   readHtmlRenderImageRequest,
   readHtmlRenderSelection,
@@ -373,6 +373,8 @@ export function HtmlRenderDocument(props: {
   readonly onSelectionHandled?: () => void;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
+  /** The server put its key reporter ahead of the page's scripts, so the first key port is genuine. */
+  readonly reportsKeys?: boolean;
   readonly src: string;
   readonly title: string;
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
@@ -401,19 +403,9 @@ export function HtmlRenderDocument(props: {
     chord: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>;
     held: KeybindingShortcut;
   } | null>(null);
-  const commandKey = useRef<DesktopCommandKey | null>(null);
-  const hasSelection = selection !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows Command chords from the desktop shell while a selection can be cited
-  useEffect(() => {
-    if (!hasSelection) return;
-    const unsubscribe = window.desktopBridge?.onCommandKeyDown?.((key) => {
-      commandKey.current = key;
-    });
-    return () => {
-      unsubscribe?.();
-      commandKey.current = null;
-    };
-  }, [hasSelection]);
+  const [reportsKeys] = useState(props.reportsKeys === true);
+  const keyPort = useRef<MessagePort | null>(null);
+  const commandKey = useRef<ReturnType<typeof readHtmlRenderKeyDown>>(undefined);
   const selectionAction = (action: ((text: string) => boolean) | undefined) =>
     action &&
     (() => {
@@ -533,6 +525,16 @@ export function HtmlRenderDocument(props: {
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
+    if (isHtmlRenderKeyPort(event.data)) {
+      const port = event.ports[0];
+      // Only the first is the server's; a page can send its own later.
+      if (!reportsKeys || !port || keyPort.current) return;
+      keyPort.current = port;
+      port.onmessage = ({ data }) => {
+        commandKey.current = readHtmlRenderKeyDown(data);
+      };
+      return;
+    }
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");
@@ -546,6 +548,7 @@ export function HtmlRenderDocument(props: {
     if (props.onCite || props.onAskInSideChat) {
       const selected = readHtmlRenderSelection(event.data);
       if (selected !== undefined) {
+        if (selected !== null) commandKey.current = undefined;
         if (active === frame || (selected === null && !menuRef.current?.contains(active))) {
           setSelection(selected);
         }
@@ -662,8 +665,8 @@ export function HtmlRenderDocument(props: {
             // Both physical keys can release the same modifier before the trigger key.
             const modifier = normalizeModifierKey(event.key);
             if (modifier && pending.chord[modifier]) {
-              // macOS sends no key-up for a letter released while Command is held, so the desktop
-              // app's record of the last Command chord confirms the page's report instead.
+              // macOS sends no key-up for a letter released while Command is held. The page could have
+              // made up its report, so cite only if the server's script saw the same shortcut.
               const pressed = commandKey.current;
               if (
                 modifier === "metaKey" &&
@@ -672,6 +675,7 @@ export function HtmlRenderDocument(props: {
                 resolveShortcutCommand(pressed, keybindings) === "chat.citeSelection"
               ) {
                 pendingCite.current = null;
+                commandKey.current = undefined;
                 citeButtonRef.current?.click();
                 return;
               }

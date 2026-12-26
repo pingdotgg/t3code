@@ -11,6 +11,7 @@ import {
   SIZE_CHANGED_METHOD,
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
+  KEY_PORT_METHOD,
   OPEN_IMAGE_METHOD,
   SELECTION_METHOD,
   THEME_FRAGMENT_KEY,
@@ -24,6 +25,7 @@ import {
   base as baseCss,
   bootstrap,
   escape,
+  keys,
   nativeOpenImage,
   selection,
   filePreviewScroll,
@@ -503,6 +505,33 @@ export function readHtmlRenderKeyDown(data: unknown):
     altKey: altKey === true,
     repeat: repeat === true,
   };
+}
+
+/** Asks for `HTML_RENDER_KEYS_SCRIPT`; trust its port only from a server with `htmlRenderKeys`. */
+export const HTML_RENDER_KEYS_PARAM = "t3-keys";
+export const htmlRenderReportsKeys = (src: string) =>
+  new URL(src).searchParams.has(HTML_RENDER_KEYS_PARAM);
+export const HTML_RENDER_KEYS_SCRIPT = `<script>${keys}</script>`;
+
+/** Puts `script` ahead of everything but a leading doctype, which keeps the page's layout mode. */
+export function prependHtmlRenderScript(start: Uint8Array, script: string): Uint8Array {
+  // One character per byte, so the match length is a byte offset.
+  const doctype = /^(?:\xEF\xBB\xBF)?\s*<!doctype[^>]*>/i.exec(
+    new TextDecoder("latin1").decode(start),
+  );
+  const at = doctype?.[0].length ?? 0;
+  const inserted = new TextEncoder().encode(script);
+  const page = new Uint8Array(start.byteLength + inserted.byteLength);
+  page.set(start.subarray(0, at));
+  page.set(inserted, at);
+  page.set(start.subarray(at), at + inserted.byteLength);
+  return page;
+}
+
+export function isHtmlRenderKeyPort(data: unknown): boolean {
+  if (typeof data !== "object" || data === null) return false;
+  const { jsonrpc, method } = data as Record<string, unknown>;
+  return jsonrpc === "2.0" && method === KEY_PORT_METHOD;
 }
 
 export interface HtmlRenderShortcut {

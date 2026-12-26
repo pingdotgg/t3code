@@ -151,12 +151,17 @@ describe("workspace page preview responses", () => {
       const rendered = HttpServerResponse.toWeb(yield* assetFileResponse(render));
       const ifNoneMatch = rendered.headers.get("etag")!;
       expect(yield* Effect.promise(() => rendered.text())).toBe(html + render.htmlRenderScript);
+      const withFirst = { ...render, htmlRenderFirstScript: "<script>0</script>" };
+      expect(yield* read(withFirst)).toBe(
+        `<!doctype html><script>0</script><html><body>☃</body></html><script>1</script>`,
+      );
       const revalidate = (asset: Parameters<typeof assetFileResponse>[0]) =>
         assetFileResponse(asset, undefined, undefined, "GET", false, { ifNoneMatch });
       expect((yield* revalidate(render)).status).toBe(304);
       expect(
         (yield* revalidate({ ...render, htmlRenderScript: "<script>2</script>" })).status,
       ).toBe(200);
+      expect((yield* revalidate(withFirst)).status).toBe(200);
     }).pipe(Effect.provide(layerFileResponse)),
   );
 });

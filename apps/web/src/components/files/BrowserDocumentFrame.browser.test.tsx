@@ -1,12 +1,12 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  HTML_RENDER_KEYS_SCRIPT,
   HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopCommandKey } from "@t3tools/contracts/ipc";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -14,7 +14,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
-import { render, stubGlobal } from "../../../test/render";
+import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
@@ -137,25 +137,27 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
   });
 
-  it("cites on a Mac when Command is released only if the desktop app saw the letter", async () => {
+  it("cites on a Mac when Command is released only if the letter was really pressed", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-    let reportKey = (_key: DesktopCommandKey) => {};
-    using _bridge = stubGlobal("desktopBridge", {
-      onCommandKeyDown: (listener: typeof reportKey) => {
-        reportKey = listener;
-        return () => {};
-      },
-    });
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>Revenue<script>
       addEventListener("message", ({ data }) => {
         const shortcuts = data.params?.shortcuts;
         if (shortcuts?.some(({ key }) => key === "e")) parent.postMessage("canCite", "*");
       });
-      addEventListener("keydown", () => parent.postMessage({
+      const forged = {
         jsonrpc: "2.0",
         method: "t3/notifications/keydown",
         params: { key: "e", code: "KeyE", metaKey: true },
-      }, "*"), { once: true });
+      };
+      const { port1, port2 } = new MessageChannel();
+      parent.postMessage({ jsonrpc: "2.0", method: "t3/notifications/key-port" }, "*", [port2]);
+      const { get } = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, "key");
+      Object.defineProperty(KeyboardEvent.prototype, "key", { configurable: true, get: () => "e" });
+      addEventListener("keydown", () => {
+        Object.defineProperty(KeyboardEvent.prototype, "key", { get });
+        port1.postMessage(forged);
+        parent.postMessage(forged, "*");
+      }, { once: true });
     </script></body></html>`);
     const canCite = vi.fn();
     const listener = new AbortController();
@@ -164,12 +166,20 @@ describe("HtmlRenderDocument", () => {
       signal: listener.signal,
     });
     const src = URL.createObjectURL(
-      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+      new Blob([HTML_RENDER_KEYS_SCRIPT, html, HTML_RENDER_SELECTION_SCRIPT], {
+        type: "text/html",
+      }),
     );
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
     const onCite = vi.fn(() => true);
     await using screen = await render(
-      <HtmlRenderDocument src={src} title="Chart" className="block size-full" onCite={onCite} />,
+      <HtmlRenderDocument
+        src={src}
+        reportsKeys
+        title="Chart"
+        className="block size-full"
+        onCite={onCite}
+      />,
     );
     const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
     const toolbar = screen.getByRole("toolbar", { name: "Selection actions" });
@@ -179,11 +189,9 @@ describe("HtmlRenderDocument", () => {
     // macOS sends the app no key-up for a letter released while Command is held.
     const command = { key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 };
     const letter = { key: "e", code: "KeyE", windowsVirtualKeyCode: 69 };
-    const held = { metaKey: true, ctrlKey: false, shiftKey: false, altKey: false };
 
     // The page reports Command+E although only Command was pressed.
     await cdp().send("Input.dispatchKeyEvent", { ...command, type: "rawKeyDown", modifiers: 4 });
-    reportKey({ key: "Meta", code: "MetaLeft", ...held });
     await expect.element(toolbar).toHaveFocus();
     await cdp().send("Input.dispatchKeyEvent", { ...command, type: "keyUp", modifiers: 0 });
     expect(onCite).not.toHaveBeenCalled();
@@ -194,9 +202,7 @@ describe("HtmlRenderDocument", () => {
     await revenue.dblClick();
     await vi.waitFor(() => expect(canCite).toHaveBeenCalled());
     await cdp().send("Input.dispatchKeyEvent", { ...command, type: "rawKeyDown", modifiers: 4 });
-    reportKey({ key: "Meta", code: "MetaLeft", ...held });
     await cdp().send("Input.dispatchKeyEvent", { ...letter, type: "rawKeyDown", modifiers: 4 });
-    reportKey({ key: "e", code: "KeyE", ...held });
     await expect.element(toolbar).toHaveFocus();
     await cdp().send("Input.dispatchKeyEvent", { ...command, type: "keyUp", modifiers: 0 });
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledExactlyOnceWith("Revenue"));

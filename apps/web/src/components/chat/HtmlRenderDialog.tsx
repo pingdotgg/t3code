@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   htmlRenderFitHeight,
+  htmlRenderReportsKeys,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react";
@@ -70,6 +71,7 @@ export function HtmlRenderDialog(props: {
                   key={props.src}
                   frameRef={previewRef}
                   src={props.src}
+                  reportsKeys={htmlRenderReportsKeys(props.src)}
                   title={title}
                   threadRef={props.threadRef}
                   className="block size-full outline-none"
