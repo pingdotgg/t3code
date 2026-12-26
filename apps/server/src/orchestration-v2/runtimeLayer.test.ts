@@ -4077,6 +4077,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       yield* eventSink.write({
         events: [
+          turnItemUpdatedEvent(
+            "archive-stop-request",
+            makeTurnItem(threadId, TurnItemId.make("archive-stop-request"), now, {
+              type: "run_interrupt_request",
+              runId: run.id,
+              message: "Stopped by user",
+            }),
+          ),
           turnItemUpdatedEvent("archive-stop", {
             ...item,
             status: "interrupted",

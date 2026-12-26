@@ -1969,6 +1969,9 @@ const make = Effect.gen(function* () {
           }),
         );
     });
+    // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
+    // Stop drops those, so only after it does an ended item leave nothing to wait for.
+    let stopRequested = false;
     yield* Stream.fromEffect(tryAction).pipe(
       Stream.concat(
         Stream.mergeAll(
@@ -1985,11 +1988,11 @@ const make = Effect.gen(function* () {
           ),
           { concurrency: "unbounded" },
         ).pipe(
-          Stream.filter(
-            ({ event }) =>
-              event.type !== "turn-item.updated" ||
-              turnItemUpdateCanEndBackgroundWork(event.payload),
-          ),
+          Stream.filter(({ event }) => {
+            if (event.type !== "turn-item.updated") return true;
+            if (event.payload.type === "run_interrupt_request") stopRequested = true;
+            return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
+          }),
           Stream.mapEffect(() => tryAction),
         ),
       ),
