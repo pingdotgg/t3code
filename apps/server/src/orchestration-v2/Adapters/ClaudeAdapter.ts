@@ -18613,30 +18613,52 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               );
             }
             const source = yield* readTranscript(sourceNativeThreadId, { live: true });
-            const cutPoint =
-              source === undefined ? undefined : claudeCompactionCutPoint(source.entries);
+            if (source === undefined) return null;
+            const cutPoint = claudeCompactionCutPoint(source.entries);
             if (cutPoint === undefined) return null;
-            const prepared = yield* Effect.acquireRelease(
-              queryRunner
-                .forkSession({
-                  sessionId: sourceNativeThreadId,
-                  options: { upToMessageId: cutPoint, title: CLAUDE_COMPACTION_TITLE },
-                  environment: adapterOptions.environment,
-                  threadId,
-                  providerSessionId: input.providerSessionId,
-                })
-                .pipe(
-                  Effect.map((forked) => ({
-                    nativeThreadId: forked.sessionId,
-                    sourceNativeThreadId,
-                    cutPoint,
-                  })),
+            const projectDir = path.dirname(source.path);
+            const scope = yield* Effect.scope;
+            const prepared = yield* Effect.gen(function* () {
+              // The SDK reports a copy's id only once it is written, too late for a worker that is
+              // stopped. In a Claude home of its own, whatever the worker wrote can be found.
+              // Windows refuses makeTempDirectory in a long project folder.
+              const home = path.join(projectDir, `t3-copy-${yield* random.uuidV4()}`);
+              yield* Effect.acquireRelease(fileSystem.makeDirectory(home, { mode: 0o700 }), () =>
+                fileSystem.remove(home, { recursive: true, force: true }).pipe(
+                  // Windows refuses while another program holds a file.
+                  Effect.retry({ times: 1, schedule: Schedule.spaced("1 second") }),
+                  Effect.ignore({ log: "Warn" }),
                 ),
-              (copy, exit) =>
-                Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
-            );
-            if (prepared.nativeThreadId === sourceNativeThreadId) return null;
-            if (source?.backgroundTasks) {
+              );
+              const copyDir = path.join(home, "projects", "c");
+              yield* fileSystem.makeDirectory(copyDir, { recursive: true });
+              const linkedSource = path.join(copyDir, path.basename(source.path));
+              // Windows allows symbolic links only to some users.
+              yield* fileSystem
+                .symlink(source.path, linkedSource)
+                .pipe(Effect.catch(() => fileSystem.link(source.path, linkedSource)));
+              const { sessionId } = yield* queryRunner.forkSession({
+                sessionId: sourceNativeThreadId,
+                options: {
+                  upToMessageId: cutPoint,
+                  title: CLAUDE_COMPACTION_TITLE,
+                  readHead: false,
+                },
+                environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: home },
+                threadId,
+                providerSessionId: input.providerSessionId,
+              });
+              const copyName = `${sessionId}.jsonl`;
+              // Unlike a rename, a link never replaces a file that is already there.
+              return yield* Effect.acquireRelease(
+                fileSystem
+                  .link(path.join(copyDir, copyName), path.join(projectDir, copyName))
+                  .pipe(Effect.as({ nativeThreadId: sessionId, sourceNativeThreadId, cutPoint })),
+                (copy, exit) =>
+                  Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
+              ).pipe(Scope.provide(scope));
+            }).pipe(Effect.scoped);
+            if (source.backgroundTasks) {
               const copy = yield* readTranscript(prepared.nativeThreadId);
               if (!copy || !isUnusedClaudeCompaction(copy.entries)) {
                 return yield* backgroundCompactionError(
