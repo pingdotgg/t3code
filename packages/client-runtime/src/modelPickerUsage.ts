@@ -41,6 +41,7 @@ export function modelPickerUsage(
     const reset = formatResetsIn(window, now, resolve);
     const timeLeft = paceRemainingPercent(window, now);
     readings.push({
+      id: window.id,
       pace: timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
       refill: formatResetsIn(window, now, resolve, "refill"),
       hatch: reset ? 100 - remaining : 0,

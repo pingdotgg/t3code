@@ -64,12 +64,15 @@ function UsageBar({ reading }: { reading: ModelPickerUsage[number] }) {
   );
 }
 
-export function PickerUsage({ usage, color }: { usage: ModelPickerUsage; color: string }) {
-  return usage.map((reading) => (
-    <span
-      key={reading.label}
-      className="relative flex h-5 min-w-0 flex-1 items-center gap-1 overflow-hidden rounded-sm bg-muted px-1 text-2xs leading-none tabular-nums"
-    >
+export function PickerUsage({
+  reading,
+  color,
+}: {
+  reading: ModelPickerUsage[number];
+  color: string;
+}) {
+  return (
+    <span className="relative flex h-5 min-w-0 flex-1 items-center gap-0.5 overflow-hidden rounded-sm bg-muted px-1 text-2xs leading-none tabular-nums">
       <span
         aria-hidden
         className="absolute inset-y-0 left-0 rounded-sm opacity-35"
@@ -105,7 +108,7 @@ export function PickerUsage({ usage, color }: { usage: ModelPickerUsage; color: 
         </span>
       )}
     </span>
-  ));
+  );
 }
 
 function PickerUsageDetails({ usage }: { usage: ModelPickerUsage }) {
