@@ -33,6 +33,7 @@ describe("classifyChangedFile", () => {
     ["clang/unittests/Format/FormatTestComments.cpp", "tests"],
     ["exercises/practice/bob/BobTests.vb", "tests"],
     ["src/Latest.vb", "code"],
+    ["exercises/practice/bob/BobTests.fs", "tests"],
     ["unittests/README.md", "docs"],
     ["docs/python_unittest.md", "docs"],
     ["test/fixtures/pr.json", "mocks"],
