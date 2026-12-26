@@ -158,6 +158,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
         return directory.toLowerCase();
       });
       expect(yield* home("North")).not.toBe(yield* home("north"));
+      const generated = "gateway-2c128334-3907-4512-ba6f-15fe2bb02320";
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const original = yield* home(generated);
+      expect(original).toBe(path.join(stateDir, "codex-gateways", generated).toLowerCase());
+      expect(yield* home(generated.toUpperCase())).not.toBe(original);
     }).pipe(Effect.scoped),
   );
   it.effect("a gateway lists models with its own key and keeps the last catalog on failure", () =>
@@ -219,13 +224,21 @@ it.layer(layerTest)("CodexDriver", (it) => {
               if (request.method === "POST") {
                 expect(request.url).toBe("https://gateway.test/api/v1/responses");
                 testRequests++;
+                const stream = new ReadableStream<Uint8Array>({
+                  start(controller) {
+                    const encoder = new TextEncoder();
+                    controller.enqueue(encoder.encode(precedingEvent));
+                    controller.enqueue(
+                      encoder.encode(
+                        'data: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+                      ),
+                    );
+                    controller.close();
+                  },
+                });
                 return HttpClientResponse.fromWeb(
                   request,
-                  new Response(
-                    precedingEvent +
-                      'data: {"type":"response.completed","response":{"status":"completed"}}\n\n',
-                    { headers: { "Content-Type": "text/event-stream" } },
-                  ),
+                  new Response(stream, { headers: { "Content-Type": "text/event-stream" } }),
                 );
               }
               expect(request.url).toBe("https://gateway.test/api/v1/models");
@@ -264,10 +277,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect((yield* testModel("shared")).status).toBe("failed");
       precedingEvent = 'event: error\ndata: {"message":"failed"}\n\n';
       expect((yield* testModel("shared")).status).toBe("failed");
-      precedingEvent = 'data: {"type":"response.created"}\n\n';
+      precedingEvent = 'retry: 1000\n\ndata: {"type":"response.created"}\n\n';
       expect((yield* testModel("manual")).status).toBe("ok");
       expect(launches).toHaveLength(0);
-      yield* instance.orchestrationAdapter
+      const open = instance.orchestrationAdapter
         .openSession({
           threadId: ThreadId.make("gateway-thread"),
           providerSessionId: ProviderSessionId.make("gateway-session"),
@@ -279,6 +292,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           }),
         })
         .pipe(Effect.scoped, Effect.exit);
+      yield* open;
       expect(launches).toHaveLength(1);
       const launch = launches[0]!;
       expect(launch.settings.launchArgs).toContain("https://gateway.test/api/v1");
@@ -300,10 +314,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(stalled.auth.status).toBe("unauthenticated");
       expect(stalled.models).toEqual(updated.models);
       expect((yield* testModel("manual")).status).toBe("unavailable");
+      yield* open;
+      expect(launches).toHaveLength(1);
       expect(testRequests).toBe(4);
       status = 200;
       expect((yield* instance.snapshot.refresh).gatewayStatus).toBe("listed");
       expect((yield* testModel("manual")).status).toBe("ok");
+      yield* open;
+      expect(launches).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>

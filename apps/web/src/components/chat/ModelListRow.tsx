@@ -93,7 +93,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
             <SharedTooltipTrigger
               label={props.providerDisplayName}
               render={
-                <span className="min-w-0 max-w-1/2 truncate text-xs text-muted-foreground">
+                <span
+                  dir="auto"
+                  className="min-w-0 max-w-1/2 truncate text-xs text-muted-foreground"
+                >
                   {props.providerDisplayName}
                 </span>
               }

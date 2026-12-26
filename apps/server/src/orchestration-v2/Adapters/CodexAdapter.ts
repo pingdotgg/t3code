@@ -863,6 +863,7 @@ const decodeTurnReasoningEffort = Schema.decodeUnknownEffect(
 type CodexTurnStartParams = typeof CodexClient.V2TurnStartParams.Type;
 const decodeCodexTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
 const isProviderMcpSignInError = Schema.is(ProviderMcpSignInError);
+const isProviderSetupError = Schema.is(ProviderSetupError);
 const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
 );
@@ -2539,6 +2540,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     | "onUsageLimits"
     | "usageLogin"
     | "resolveRuntime"
+    | "checkModelAccess"
     | "compatibility"
     | "models"
     | "skillNamesByCwd"
@@ -2613,6 +2615,8 @@ export interface CodexAdapterOptions {
   /** Enabled skills per workspace, shared with the driver's scan for the composer. */
   readonly skillNamesByCwd?: Map<string, ReadonlySet<string>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
+  /** A running app-server can outlive the credentials it started with. */
+  readonly checkModelAccess?: Effect.Effect<void, ProviderSetupError>;
   readonly compatibility?: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
@@ -2649,6 +2653,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       );
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const subscriptionSharing = adapterOptions.settings.setupMode === "managed";
+  const checkModelAccess = adapterOptions.checkModelAccess ?? Effect.void;
   const continuationRequests = adapterOptions.continuationRequests;
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
   // Lets promotion find a loaded thread's skills without I/O.
@@ -3355,6 +3360,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (!canSuggestPrompt(source) || !(yield* promptSuggestionsEnabled)) {
               return;
             }
+            yield* checkModelAccess;
             const response = yield* client.raw.request("thread/sample", {
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
@@ -9614,6 +9620,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             let restartObjective: string | undefined;
             let offered = false;
             while (true) {
+              // Recheck after any waits, including onPromptOffer, and on automatic retries.
+              yield* checkModelAccess;
               if (continuation !== undefined) {
                 if (retryRemainingMs(continuation.retry, yield* DateTime.now) === 0)
                   return yield* retryExpired();
@@ -9883,6 +9891,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           return true;
         });
 
+        const turnStartError =
+          (turnInput: ProviderAdapter.ProviderAdapterTurnInput) => (cause: unknown) =>
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: CODEX_PROVIDER,
+              threadId: turnInput.threadId,
+              providerThreadId: turnInput.providerThread.id,
+              runId: turnInput.runId,
+              ...(isProviderSetupError(cause) ? { refusedBeforePrompt: true } : {}),
+              cause,
+            });
+
         /**
          * Setting or resuming a goal starts the first goal turn with this run's
          * turn configuration (approvals, sandbox, model, plan mode), since a
@@ -9894,6 +9913,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             command: OrchestrationV2GoalCommand,
           ) {
             yield* rejectIfRetired;
+            if (command.type === "set" || command.type === "resume") yield* checkModelAccess;
             if (command.type === "set") yield* validateCodexGoalObjective(command.objective);
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             rootProviderThreads.set(threadId, turnInput.providerThread);
@@ -9967,16 +9987,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     : releaseGoalUpdates(threadId);
                 }),
               ),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: CODEX_PROVIDER,
-                    threadId: turnInput.threadId,
-                    providerThreadId: turnInput.providerThread.id,
-                    runId: turnInput.runId,
-                    cause,
-                  }),
-              ),
+              Effect.mapError(turnStartError(turnInput)),
             ),
         );
 
@@ -10394,6 +10405,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ),
           compactThread: Effect.fn("CodexAdapter.compactThread")(
             function* (turnInput) {
+              yield* checkModelAccess;
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
               yield* Ref.update(pendingRootTurns, (current) =>
                 new Map(current).set(threadId, { turnInput }),
@@ -10409,19 +10421,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               );
             },
-            (effect, turnInput) =>
-              effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterTurnStartError({
-                      driver: CODEX_PROVIDER,
-                      threadId: turnInput.threadId,
-                      providerThreadId: turnInput.providerThread.id,
-                      runId: turnInput.runId,
-                      cause,
-                    }),
-                ),
-              ),
+            (effect, turnInput) => effect.pipe(Effect.mapError(turnStartError(turnInput))),
           ),
           injectHistory: Effect.fn("CodexAdapter.injectHistory")(
             function* (input) {
@@ -10477,6 +10477,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {
               yield* rejectIfRetired;
+              yield* checkModelAccess;
               const continuesRestartGoal =
                 nativeThreadId != null && (yield* continuesRestartLoad(turnInput, nativeThreadId));
               const projectedGoal = turnInput.providerThread.goal;
@@ -10526,16 +10527,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   if (nativeThreadId != null) restartLoads.delete(nativeThreadId);
                 }),
               ),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: CODEX_PROVIDER,
-                    threadId: turnInput.threadId,
-                    providerThreadId: turnInput.providerThread.id,
-                    runId: turnInput.runId,
-                    cause,
-                  }),
-              ),
+              Effect.mapError(turnStartError(turnInput)),
             );
           },
           steerTurn: Effect.fn("CodexAdapter.steerTurn")(
@@ -10579,6 +10571,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 });
               }
 
+              yield* checkModelAccess;
               yield* applyServiceTier(threadId, turnInput.modelSelection);
               const codexInput = yield* toCodexInput(
                 turnInput.message,
@@ -10591,6 +10584,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const unsentNotes = (turnInput.appContext ?? []).filter(
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
+              yield* checkModelAccess;
               // Register before sending: Codex can record the steer before it answers the request.
               const clientUserMessageId = turnInput.message.messageId;
               const pendingSteers = (activeTurn.pendingSteers ??= new Map());

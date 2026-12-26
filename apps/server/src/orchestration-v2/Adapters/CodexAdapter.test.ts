@@ -705,6 +705,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
     readonly resolvedSettings?: CodexSettings;
+    readonly checkModelAccess?: CodexAdapter.CodexAdapterOptions["checkModelAccess"];
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
@@ -749,6 +750,9 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
         ),
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
+    ...(options.checkModelAccess === undefined
+      ? {}
+      : { checkModelAccess: options.checkModelAccess }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
     digest: yield* Digest.Digest,
@@ -1488,6 +1492,67 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         start?.params as { readonly input?: ReadonlyArray<{ readonly text?: string }> }
       )?.input;
       assert.isTrue(input?.some((item) => item.text?.includes(prompt)) ?? false);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("an open gateway refuses new model requests while its key is rejected", () =>
+    Effect.gen(function* () {
+      const rejected = yield* Ref.make(false);
+      const release = yield* Deferred.make<void>();
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "gateway-rejection",
+        resolvedSettings: { ...DEFAULT_CODEX_SETTINGS, setupMode: "gateway" },
+        checkModelAccess: Effect.gen(function* () {
+          if (yield* Ref.get(rejected))
+            return yield* new ProviderSetupError({
+              instanceId: CODEX_DEFAULT_INSTANCE_ID,
+              operation: "runtime",
+              detail: "The gateway rejected the API key.",
+            });
+        }),
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+        },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      yield* Ref.set(rejected, true);
+      assert.equal(
+        (yield* turn.steer("More work.").pipe(Effect.flip))._tag,
+        "ProviderAdapterSteerRunError",
+      );
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const failure = yield* thread.startTurn("New turn.").pipe(Effect.flip);
+      assert.instanceOf(failure, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.instanceOf(failure.cause, ProviderSetupError);
+      assert.isTrue(failure.refusedBeforePrompt);
+      assert.equal(
+        (yield* thread.compact().pipe(Effect.flip))._tag,
+        "ProviderAdapterTurnStartError",
+      );
+      yield* Ref.set(rejected, false);
+      const interrupted = yield* thread
+        .startTurn("Send after a wait.", {
+          onPromptOffer: Ref.set(rejected, true),
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(interrupted, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.isTrue(interrupted.refusedBeforePrompt);
+      assert.deepEqual(
+        controller
+          .requests()
+          .map((r) => r.method)
+          .filter((method) =>
+            ["turn/start", "turn/steer", "thread/compact/start"].includes(method),
+          ),
+        ["turn/start"],
+      );
+      yield* Ref.set(rejected, false);
+      assert.equal((yield* thread.turn("Try again.")).terminal.status, "completed");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

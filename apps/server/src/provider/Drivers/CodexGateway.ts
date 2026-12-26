@@ -25,7 +25,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
@@ -85,6 +84,7 @@ const terminalResponse = Schema.decodeUnknownResult(
   ),
 );
 const failedTest: ApiGatewayTestResult = { status: "failed" };
+const maxTestEventSize = 10 * 1024 * 1024;
 
 export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
   input: ProviderDriverCreateInput<CodexSettings>,
@@ -255,19 +255,30 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
               httpStatus: response.status,
             });
           }
+          // This is a one-shot POST. Ignore reconnect hints and stop at the first terminal event.
+          let outcome: ApiGatewayTestResult | undefined;
+          const parser = Sse.makeParser(
+            (frame) => {
+              if (frame._tag === "Retry" || outcome) return;
+              // The parser only limits pending data. A chunk can also finish an oversized event.
+              if (frame.data.length > maxTestEventSize || isFailureType(frame.event)) {
+                outcome = failedTest;
+                return;
+              }
+              const event = terminalResponse(frame.data);
+              if (Result.isSuccess(event)) {
+                outcome =
+                  event.success.type === "response.completed" ? { status: "ok" } : failedTest;
+              }
+            },
+            { dispatchEmptyNamedEvents: true, maxEventSize: maxTestEventSize },
+          );
           return response.stream.pipe(
             Stream.decodeText(),
-            Stream.pipeThroughChannel(Sse.decode({ dispatchEmptyNamedEvents: true })),
-            // A gateway may append a completion after an upstream failure. The first terminal event wins.
-            Stream.filterMap(({ event, data }) =>
-              isFailureType(event) ? Result.succeed({ type: event }) : terminalResponse(data),
+            Stream.runForEachWhile((chunk) =>
+              Effect.sync(() => !parser.feed(chunk) && outcome === undefined),
             ),
-            Stream.runHead,
-            Effect.map((complete): ApiGatewayTestResult =>
-              Option.exists(complete, (event) => event.type === "response.completed")
-                ? { status: "ok" }
-                : failedTest,
-            ),
+            Effect.map(() => outcome ?? failedTest),
           );
         }),
         Effect.scoped,
@@ -275,13 +286,16 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
         Effect.orElseSucceed(() => failedTest),
       );
   });
-  const resolveRuntime = Effect.gen(function* () {
+  const checkModelAccess = Effect.gen(function* () {
     if ((yield* snapshot.getSnapshot).gatewayStatus === "rejected")
       return yield* new ProviderSetupError({
         instanceId,
         operation: "runtime",
         detail: "The gateway rejected the API key.",
       });
+  });
+  const resolveRuntime = Effect.gen(function* () {
+    yield* checkModelAccess;
     if (!apiKey || !baseUrl)
       return yield* new ProviderSetupError({
         instanceId,
@@ -332,6 +346,7 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
         {
           models: snapshot.getSnapshot.pipe(Effect.map((value) => value.models)),
           resolveRuntime,
+          checkModelAccess,
         },
       ),
   });
