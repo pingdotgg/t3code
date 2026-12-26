@@ -1,6 +1,6 @@
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 
-import { clamp } from "@t3tools/client-runtime/state/wrapped-stage";
+import { clamp } from "./wrappedStage.ts";
 
 const TURN = Math.PI * 2;
 /** The hole in the middle, as a part of the radius. The words in it need the same room always. */

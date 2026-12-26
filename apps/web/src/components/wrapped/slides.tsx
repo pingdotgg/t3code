@@ -37,9 +37,16 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 
 import { Logo } from "./families";
-import { CITY_DONE, type City, layCity, paintCity, RECORD_AT, towerAt } from "./city";
+import {
+  CITY_DONE,
+  type City,
+  layCity,
+  paintCity,
+  RECORD_AT,
+  towerAt,
+} from "@t3tools/client-runtime/state/wrapped-city";
 import { MachineArt, machineAspect } from "./machineArt";
-import { layLaps, middleOf, paintLaps, partAt } from "./laps";
+import { layLaps, middleOf, paintLaps, partAt } from "@t3tools/client-runtime/state/wrapped-laps";
 import {
   clamp,
   prefersReducedMotion,
@@ -49,7 +56,12 @@ import {
 } from "@t3tools/client-runtime/state/wrapped-stage";
 import { d } from "./stage";
 import * as format from "./format";
-import { blockAt, layThread, paintThread, type Thread } from "./thread";
+import {
+  blockAt,
+  layThread,
+  paintThread,
+  type Thread,
+} from "@t3tools/client-runtime/state/wrapped-thread";
 import { useWrappedTitle } from "./titles";
 
 export interface SlideProps {
