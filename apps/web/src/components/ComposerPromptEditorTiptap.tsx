@@ -204,7 +204,8 @@ export interface ComposerPromptEditorHandle {
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
-  waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
+  /** Skips the wait when `draftKey` is given and the editor shows another draft. */
+  waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {
@@ -1436,7 +1437,7 @@ function ComposerPromptEditorTiptapInner(
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
   const requestedRangeRef = useRef<{ value: string; start: number; end: number } | null>(null);
-  const finishCompositionWait = useRef<(() => void) | null>(null);
+  const compositionWaits = useRef(new Set<() => void>());
   const citationRequestRef = useRef<ComposerCitationCommentRequest | null>(null);
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
@@ -2281,7 +2282,7 @@ function ComposerPromptEditorTiptapInner(
     // when returning to a thread.
     const previousDraftKey = appliedDraftKeyRef.current;
     const draftChanged = previousDraftKey !== draftKey;
-    if (draftChanged) finishCompositionWait.current?.();
+    if (draftChanged) for (const finish of compositionWaits.current) finish();
     appliedDraftKeyRef.current = draftKey;
     const initialSelection = !hasAppliedControlledSelectionRef.current || draftChanged;
     hasAppliedControlledSelectionRef.current = true;
@@ -2522,7 +2523,7 @@ function ComposerPromptEditorTiptapInner(
     return () => {
       // Capture focus before the keyed editor's DOM is removed.
       restoreFocusRef.current = editor.view.hasFocus();
-      finishCompositionWait.current?.();
+      for (const finish of compositionWaits.current) finish();
     };
   }, [editor, restoreFocusRef]);
 
@@ -2603,17 +2604,18 @@ function ComposerPromptEditorTiptapInner(
         editor
           ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
           : undefined,
-      waitForComposition: (signal) => {
+      waitForComposition: (signal, forDraftKey) => {
+        if (forDraftKey !== undefined && forDraftKey !== props.draftKey) return;
         if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;
         const { dom } = editor.view;
         return new Promise<void>((resolve) => {
           const finish = () => {
             dom.removeEventListener("compositionend", finish);
             signal.removeEventListener("abort", finish);
-            finishCompositionWait.current = null;
+            compositionWaits.current.delete(finish);
             resolve();
           };
-          finishCompositionWait.current = finish;
+          compositionWaits.current.add(finish);
           // ProseMirror queues its final DOM flush before this listener resumes the draft read.
           dom.addEventListener("compositionend", finish);
           signal.addEventListener("abort", finish);
@@ -2679,7 +2681,7 @@ function ComposerPromptEditorTiptapInner(
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
     }),
-    [editor, focusAt, literalText, readSnapshot],
+    [editor, focusAt, literalText, props.draftKey, readSnapshot],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {
