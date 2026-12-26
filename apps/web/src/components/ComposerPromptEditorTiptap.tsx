@@ -2941,7 +2941,7 @@ function keepsBulletItemType(child: ProseMirrorNode, marker: string): boolean {
   if (marker === "+") return true;
   const text = paragraph.textContent;
   const indent = typeof child.attrs.indent === "string" ? child.attrs.indent : "";
-  const maybeTask = marker === "-" && text.startsWith("[");
+  const maybeTask = marker === "-" && /^[ \t]*\[/.test(text);
   const maybeRule = !indent && (marker === "-" || marker === "*") && text.includes(marker);
   if (!maybeTask && !maybeRule) return true;
   const { schema } = child.type;
