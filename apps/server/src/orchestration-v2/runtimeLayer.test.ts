@@ -20,6 +20,7 @@ import { agentMessageId, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import { AccountFallback } from "./CommandPolicy.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -1763,6 +1764,69 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         }
       }
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("keeps a queued fallback send following the latest thread selection", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-fallback-queued");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-fallback-queued-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-fallback-queued-project"),
+        title: "Queued fallback",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-fallback-queued-first"),
+        threadId,
+        messageId: MessageId.make("runtime-fallback-queued-first"),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      // Whether or not the thread's pick moved since preflight, a send that named none follows it.
+      for (const threadSelection of [
+        { ...modelSelection, model: "previous-pick" },
+        modelSelection,
+      ]) {
+        const queuedId = CommandId.make(`runtime-fallback-queued-send:${threadSelection.model}`);
+        yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: queuedId,
+            threadId,
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(queuedId),
+            text: "Follow my latest selection when this starts.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+          })
+          .pipe(
+            Effect.provideService(AccountFallback, {
+              commandId: queuedId,
+              threadSelection,
+              requestedSelection: undefined,
+            }),
+          );
+        const queued = yield* orchestrator.getThreadProjection(threadId);
+        assert.isTrue(
+          queued.messages.find((m) => m.id === MessageId.make(queuedId))?.followsThreadSelection,
+        );
+      }
+    }),
   );
 
   it.effect("starts an idle thread's queued run while another thread's lock is busy", () =>
@@ -6493,6 +6557,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
+    "settled",
+    "replacement",
+    "account-switch",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6719,11 +6786,49 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
         });
       }
+      if (scenario === "settled") {
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make(`recovery:settle:${scenario}`),
+          threadId,
+        });
+      }
+      if (["stop", "settled", "archive", "replacement", "account-switch"].includes(scenario)) {
+        const switchId = CommandId.make(`account-switch:${scenario}`);
+        const result = yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: switchId,
+            threadId,
+            messageId: MessageId.make(switchId),
+            manualContinuationOfRunId: run.id,
+            text: "Continue where you left off.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "agent",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.provideService(AccountFallback, {
+              commandId: switchId,
+              // The thread's pick moved after the worker read it.
+              threadSelection:
+                scenario === "replacement"
+                  ? { ...modelSelection, model: "previous-pick" }
+                  : modelSelection,
+              requestedSelection: undefined,
+            }),
+            Effect.exit,
+          );
+        const switched = scenario === "account-switch";
+        assert.equal(result._tag, switched ? "Success" : "Failure");
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, switched ? 2 : 1);
+      }
       const before = yield* orchestrator.getThreadProjection(threadId);
       yield* orchestrator.dispatch(resume!);
       yield* orchestrator.dispatch(resume!);
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const resumes = scenario === "resume" || scenario === "auto-settle";
+      const resumes = ["resume", "auto-settle", "replacement"].includes(scenario);
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");

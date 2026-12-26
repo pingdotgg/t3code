@@ -67,6 +67,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
+- **Continue on another account**. Turn on **Switch to an account with usage left** in **Settings → Threads** (off by default). New thread defaults try your **Fallback model** first. Sends and launches can switch even an explicit choice, preferring the same model and options, then the provider’s default, then another provider’s default. The account with the most usage left in each group wins. Agent sends and sends to agent-created threads keep the provider and model. Steering stays on the active run. Scheduled and webhook tasks, including **Run now**, keep their saved selection. Interrupted runs look for the same provider and model on another account for up to ten minutes or until the limit resets, whichever comes first. Normal recovery then resumes.
 
 ## Connect a CLIProxyAPI hub
 

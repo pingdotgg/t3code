@@ -255,6 +255,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
   | "id"
   | "providerInstanceId"
+  | "projectId"
+  | "modelSelection"
   | "status"
   | "lastErrorClass"
   | "latestRunId"
@@ -272,7 +274,9 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly refusedContinuationOfRunId?: RunId;
 };
 
-type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
+export type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
+  readonly latestRunModel: string;
+};
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
@@ -1090,6 +1094,8 @@ export interface ProjectionStoreV2Shape {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
+    /** Also returns limits hit since then whose window has not reset, to move to another account. */
+    readonly switchAccountsSince?: DateTime.Utc;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
@@ -7615,6 +7621,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+        const nowIso = DateTime.formatIso(options.now);
+        const notAbandonedSubagent = sql`NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads parent
+          WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+            AND (
+              json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+              OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+              OR parent.deleted_at IS NOT NULL
+            )
+        )`;
         const rows = yield* sql<{
           readonly thread_id: string;
           readonly payload_json: string;
@@ -7632,7 +7649,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
-            CASE WHEN ${refusedContinuation}
+            -- A chain that gave up (c3) is no retry, even when it still moves accounts.
+            CASE WHEN ${refusedContinuation} AND c3.run_id IS NULL
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
@@ -7691,60 +7709,65 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
             AND ${
               options.activeLimitsOnly
-                ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${nowIso})
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
-                      AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
-                : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
-            AND t.archived_at IS NULL
+                      AND julianday(r.completed_at) > julianday(${nowIso}, '-7 days')))`
+                : sql`t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
             AND (
+              -- A fresh limit moves to another account even without a (future) reset.
               (
-                json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+                ${booleanInt(options.switchAccountsSince !== undefined)}
+                AND julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt'))) >= julianday(${DateTime.formatIso(options.switchAccountsSince ?? options.now)})
                 AND (
-                  json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
-                  OR NOT ${laterReset}
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+                  OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${nowIso})
                 )
-                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND (
-                  ${booleanInt(options.includePendingResumes === true)}
-                  OR (
-                    julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
-                    AND (
-                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
-                    )
-                  )
-                )
+                AND ${notAbandonedSubagent}
               )
               OR (
-                (
-                  json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
-                  OR (
-                    json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
-                    AND ${laterReset}
-                  )
-                )
+                (${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
                 AND (
-                  ${booleanInt(options.autoResume)}
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
-                  -- A per-thread resume of the run a refused continuation retries carries over.
-                  OR (
-                    ${refusedContinuation}
-                    AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
-                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                  )
-                )
-                -- A subagent of a settled, archived or deleted parent is abandoned work.
-                AND NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                  (
+                    json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                     AND (
-                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
-                      OR parent.deleted_at IS NOT NULL
+                      json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+                      OR NOT ${laterReset}
                     )
+                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                    AND (
+                      ${booleanInt(options.includePendingResumes === true)}
+                      OR (
+                        julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${nowIso})
+                        AND (
+                          json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                          OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${nowIso})
+                        )
+                      )
+                    )
+                  )
+                  OR (
+                    (
+                      json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
+                      OR (
+                        json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
+                        AND ${laterReset}
+                      )
+                    )
+                    AND (
+                      ${booleanInt(options.autoResume)}
+                      OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${nowIso}))
+                      -- A per-thread resume of the run a refused continuation retries carries over.
+                      OR (
+                        ${refusedContinuation}
+                        AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+                        AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                      )
+                    )
+                    -- A subagent of a settled, archived or deleted parent is abandoned work.
+                    AND ${notAbandonedSubagent}
+                  )
                 )
               )
             )
@@ -7782,6 +7805,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
+            projectId: thread.projectId,
+            modelSelection: thread.modelSelection,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
             usageLimitResetAt:

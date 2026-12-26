@@ -56,6 +56,7 @@ describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
   const limited = provider({
+    auth: { status: "authenticated", email: "quota@example.com", workspaceId: "workspace_a" },
     usageLimits: {
       checkedAt: "2026-09-03T11:00:00.000Z",
       windows: [{ ...window, usedPercent: 100 }],
@@ -154,6 +155,125 @@ describe("new thread model fallback", () => {
       ),
     ).toBeUndefined();
   });
+  describe("without a usable configured fallback", () => {
+    const model = (slug: string, isDefault = false) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      isDefault,
+      capabilities: null,
+    });
+    const codexAccount = (id: string, usedPercent: number) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        models: [model("gpt-6.1-luna", true), model(selection.model)],
+        usageLimits: { checkedAt: limited.checkedAt, windows: [{ ...window, usedPercent }] },
+      });
+    const cursor = (id: string, api: number, auto: number) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        driver: ProviderDriverKind.make("cursor"),
+        models: [model("gpt-5.5", true)],
+        usageLimits: {
+          checkedAt: limited.checkedAt,
+          windows: [
+            { ...window, id: "apiPercentUsed", usedPercent: api },
+            { ...window, id: "autoPercentUsed", usedPercent: auto },
+          ],
+        },
+      });
+    const claude = {
+      ...available,
+      models: [model("claude-sonnet-5-5"), model("claude-opus-5-5", true)],
+      usageLimits: { checkedAt: limited.checkedAt, windows: [{ ...window, usedPercent: 0 }] },
+    };
+    const resolve = (providers: ServerProvider[], fallbackToAvailableAccounts = true) =>
+      resolveNewThreadModelSelection({
+        defaultSelection: { ...selection, options: [{ id: "reasoningEffort", value: "high" }] },
+        fallbackSelection: null,
+        providers: [limited, ...providers],
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          fallbackToAvailableAccounts,
+          providerInstances: Object.fromEntries(
+            providers.map((entry) => [
+              entry.instanceId,
+              { driver: entry.driver, enabled: true, config: {} },
+            ]),
+          ),
+        },
+        now,
+      }).selection;
+
+    it.each([
+      [
+        "another account of the same provider with the most headroom, keeping model and options",
+        [claude, codexAccount("codex_a", 90), codexAccount("codex_b", 20)],
+        {
+          instanceId: ProviderInstanceId.make("codex_b"),
+          model: selection.model,
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      ],
+      [
+        "a distinct login instead of another instance sharing the exhausted account",
+        [
+          {
+            ...codexAccount("codex_duplicate", 0),
+            auth: {
+              status: "authenticated",
+              email: "QUOTA@example.com",
+              workspaceId: "workspace_a",
+            },
+          },
+          codexAccount("codex_other", 20),
+        ],
+        { instanceId: ProviderInstanceId.make("codex_other"), model: selection.model },
+      ],
+      [
+        "the requested model before a same-provider default with more headroom",
+        [
+          { ...codexAccount("codex_other", 0), models: [model("gpt-6.1-luna", true)] },
+          codexAccount("codex_same", 80),
+        ],
+        {
+          instanceId: ProviderInstanceId.make("codex_same"),
+          model: selection.model,
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      ],
+      [
+        "another provider's default model when every same-provider account is spent",
+        [codexAccount("codex_a", 100), claude],
+        { instanceId: claude.instanceId, model: "claude-opus-5-5" },
+      ],
+      [
+        "an account's default when only its requested model is spent there",
+        [
+          claude,
+          {
+            ...codexAccount("codex_split", 0),
+            usageLimits: {
+              checkedAt: limited.checkedAt,
+              windows: [
+                { ...window, usedPercent: 100, modelIds: [selection.model] },
+                { ...window, id: "seven_day", usedPercent: 10 },
+              ],
+            },
+          },
+        ],
+        { instanceId: ProviderInstanceId.make("codex_split"), model: "gpt-6.1-luna" },
+      ],
+      [
+        "the most API headroom for a third-party Cursor model regardless of Auto usage",
+        [cursor("cursor_a", 10, 100), cursor("cursor_b", 85, 10)],
+        { instanceId: ProviderInstanceId.make("cursor_a"), model: "gpt-5.5" },
+      ],
+      ["nothing while the setting is off", [codexAccount("codex_a", 0), claude], selection, false],
+    ] as const)("switches to %s", (_name, providers, expected, enabled: boolean = true) => {
+      expect(resolve([...providers], enabled)).toMatchObject(expected);
+    });
+  });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(
@@ -171,6 +291,8 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
+    ["cursor", ["totalPercentUsed"], "auto", true, undefined, undefined],
+    ["cursor", ["apiPercentUsed"], "claude-opus-5-5", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
