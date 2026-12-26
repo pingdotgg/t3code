@@ -64,6 +64,7 @@ import {
   projectedRowEncodedBytes,
   selectHistoryPageFromCursor,
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
@@ -4610,6 +4611,96 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
         json_object('createdBy', 'agent', 'inputIntent', 'turn_start') FROM n;
     `);
     assert.isBelow(promptSteps(), before + 500);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a finished run too large to fold opens on its newest rows", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:oversized-run");
+    const runId = RunId.make("run:oversized-run");
+    const lastOrdinal = THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS + 1;
+    yield* store.apply(threadCreatedEvent("event:oversized-run", makeThread(threadId, now)));
+    yield* store.apply(
+      runEvent("event:oversized-run:run", "run.created", makeRun(threadId, runId, now)),
+    );
+    // The opening window looks for runs to fold only in a thread with a user prompt.
+    yield* store.apply(
+      turnItemUpdatedEvent(
+        "event:oversized-run:prompt",
+        makeTurnItem(threadId, TurnItemId.make("item:oversized-run:1"), now, {
+          type: "user_message",
+          runId,
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("message:oversized-run"),
+          inputIntent: "turn_start",
+          text: "Start",
+          attachments: [],
+        }),
+      ),
+    );
+    yield* store.apply(
+      turnItemUpdatedEvent(
+        "event:oversized-run:item",
+        makeDynamicToolItem(threadId, TurnItemId.make("item:oversized-run:2"), now, {
+          runId,
+          ordinal: 2,
+        }),
+      ),
+    );
+    yield* sql`
+      WITH RECURSIVE copies(ordinal) AS (
+        SELECT 3 UNION ALL SELECT ordinal + 1 FROM copies WHERE ordinal < ${lastOrdinal}
+      )
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+      )
+      SELECT 'item:oversized-run:' || copies.ordinal, thread_id, run_id, copies.ordinal, type,
+        status, updated_at, json_set(payload_json, '$.id',
+          'item:oversized-run:' || copies.ordinal, '$.ordinal', copies.ordinal)
+      FROM copies CROSS JOIN orchestration_v2_projection_turn_items AS item
+      WHERE item.turn_item_id = 'item:oversized-run:2'
+    `;
+    const { projection } = yield* store.getThreadSnapshotWindow(threadId, {
+      rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      userTurnLimit: 10,
+      deferWork: "turn",
+    });
+    const oldest = projection.turnItems[0]!;
+    assert.isTrue(projection.turnItems.every((item) => item.deferredWork === undefined));
+    assert.equal(oldest.ordinal, lastOrdinal - THREAD_HISTORY_SNAPSHOT_ROW_LIMIT + 1);
+    // An older page must not fold the run either, or it would read the run whole.
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const page = yield* store
+      .getThreadHistoryPage(
+        threadId,
+        encodeThreadHistoryCursor({
+          snapshotSequence: 0,
+          sourceThreadId: threadId,
+          sourceItemId: oldest.id,
+          position: 0,
+          ordinal: oldest.ordinal,
+        }),
+        undefined,
+        undefined,
+        "deferred-turns",
+      )
+      .pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+    assert.equal(page.items.at(-1)?.item.ordinal, oldest.ordinal - 1);
+    assert.isTrue(page.items.every(({ item }) => item.deferredWork === undefined));
+    assert.isTrue(page.hasMoreHistory);
+    assert.isNotEmpty(statements);
+    for (const [query, params] of statements) {
+      assert.isBelow((yield* sql.unsafe(query, params)).length, lastOrdinal / 2);
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
