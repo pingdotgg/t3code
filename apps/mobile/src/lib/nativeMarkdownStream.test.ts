@@ -98,3 +98,41 @@ describe("nativeMarkdown", () => {
     expect(labelled).toBe(1);
   });
 });
+
+describe("the native parser", () => {
+  const blockTypes = async (reply: string) => {
+    const parserUrl = new URL(
+      "src/web/wasm/md4c.js",
+      import.meta.resolve("react-native-enriched-markdown/package.json"),
+    );
+    const { default: createParser } = await import(/* @vite-ignore */ parserUrl.href);
+    const parser = await createParser();
+    const { markdown } = wholeNativeMarkdown(reply, { fileLink, math: true, fileEmbedLabel });
+    const flags = { underline: 0, latexMath: 1, superscript: 0, subscript: 0, highlight: 0 };
+    const document = JSON.parse(
+      parser.ccall(
+        "parseMarkdown",
+        "string",
+        ["string", ...Object.keys(flags).map(() => "number")],
+        [markdown, ...Object.values(flags)],
+      ),
+    );
+    return document.children.map((block: { type: string }) => block.type);
+  };
+
+  it.each([
+    ["$$ with a lone =", "$$\nx_a\n=\ny_b + z_c\n$$"],
+    ["$$ with a lone -", "$$\nx_a\n-\ny_b + z_c\n$$"],
+    ["\\[ with a lone =", "\\[ x_a\n=\ny_b + z_c \\]"],
+  ])("keeps a math block whole: %s", async (_name, reply) => {
+    expect(await blockTypes(reply)).toEqual(["LatexMathDisplay"]);
+  });
+
+  it.each([
+    "The meaning of $$\n=================\nIn Bash, $$ expands to the shell PID.",
+    "The meaning of $$\n=\nIn Bash, $$ expands to the shell PID.",
+    "**Cheap** $$\n---\nTacos and ramen.\n**Fancy** $$\nSushi.",
+  ])("keeps a heading between literal dollars: %j", async (reply) => {
+    expect(await blockTypes(reply)).toEqual(["Heading", "Paragraph"]);
+  });
+});
