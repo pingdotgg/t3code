@@ -461,6 +461,30 @@ describe("LinearIssueTracker", () => {
       }),
     );
 
+    it.effect("fails with Linear's error when a later page fails", () =>
+      Effect.gen(function* () {
+        const { tracker, requests } = fakeLinear({
+          T3Viewer: viewer,
+          T3Issue: () => ({
+            issue: {
+              ...bareDetail("ENG-7"),
+              history: {
+                nodes: renames(0, 100),
+                pageInfo: { hasNextPage: true, endCursor: "h_100" },
+              },
+            },
+          }),
+          T3IssueHistory: ({ after }) => {
+            expect(after).toBe("h_100");
+            return new Response(null, { status: 429 });
+          },
+        });
+        const error = yield* Effect.flip((yield* tracker).getIssue({ ...target, key: "ENG-7" }));
+        expect(error.reason).toBe("rate-limited");
+        expect(requests.map((request) => request.operation)).toContain("T3IssueHistory");
+      }),
+    );
+
     it.effect.each([
       { name: "a single page", pageInfo: LAST_PAGE, reads: 0 },
       {
