@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { WORKSPACE_PREPARATION_INPUT } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
@@ -366,8 +367,6 @@ function isWithdrawnAssistantItem(item: HistoryRow["item"]): boolean {
     !itemHasAttachments(item)
   );
 }
-
-const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
 function isWorkspacePreparationItem(item: HistoryRow["item"]): boolean {
   return (

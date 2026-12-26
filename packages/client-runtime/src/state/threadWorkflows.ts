@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { stoppingTurnEndsBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -45,7 +46,7 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** After Stop the server still moves a queued command first, but rejects a steer. */
   readonly stopBlocksPromotion: boolean;
-  /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
+  /** A fresh session or a requested result can't steer. False during a compaction, where none steers. */
   readonly startsOwnTurn: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
@@ -58,6 +59,8 @@ export interface ThreadQueueWorkflowState {
   readonly canPromoteToSteer: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
+  /** The active run is a compaction and stopping it would end background work, so the message runs after it. */
+  readonly promoteWaitsForCompaction: boolean;
   readonly canSendNow: boolean;
 }
 
@@ -258,15 +261,22 @@ export function deriveThreadQueueWorkflowState(
     activeRun === null
       ? undefined
       : projection.messages.find((message) => message.id === activeRun.userMessageId);
-  const promoteSkipsCompaction =
-    activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+  const compacting = activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+  const stopReached = runStopRequested(projection, activeRun?.id);
+  // The server's rule: it stops a live compaction unless that would end background work too.
+  const promoteWaitsForCompaction =
+    activeRun !== null &&
+    activeRun.status !== "waiting" &&
+    compacting &&
+    !stopReached &&
+    stoppingTurnEndsBackgroundWork({ ...projection, providerThreadId: activeRun.providerThreadId });
   const hasSteerableProviderTurn =
     activeRun?.status === "running" &&
     activeRun.activeAttemptId !== null &&
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
-  const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const stopRequested = stopReached && !compacting;
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -281,7 +291,7 @@ export function deriveThreadQueueWorkflowState(
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      startsOwnTurn: !compacting && (run.freshContext === true || run.outputSchema !== undefined),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -296,11 +306,12 @@ export function deriveThreadQueueWorkflowState(
       projection.thread.archivedAt == null &&
       projection.thread.deletedAt == null,
     canPromoteToSteer:
-      promoteSkipsCompaction ||
+      compacting ||
       ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
         (capabilities === undefined || canSteer)) ||
       (hasSteerableProviderTurn && canSteer),
-    promoteSkipsCompaction,
+    promoteSkipsCompaction: compacting && !promoteWaitsForCompaction,
+    promoteWaitsForCompaction,
   };
 }
 
