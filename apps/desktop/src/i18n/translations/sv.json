@@ -58,6 +58,8 @@
   "98f22d2462790e6b": "Stänga av den lokala miljön?",
   "d477df43f982cd14": "Bakgrundstjänsten körs redan, så T3 Code kan inte starta sin egen server. Tjänsten fortsätter köras och du kan ansluta till den under Inställningar → Miljöer.",
   "ef38662af2745542": "Stäng av och öppna",
+  "7d5184d3268a4d08": "Den lokala T3 Code-servern svarade inte. Kontrollera om en VPN-anslutning eller en brandvägg blockerar lokala anslutningar.",
+  "c481250cbed2a912": "Den lokala T3 Code-servern svarade inte.",
   "8d0e24a49eef1cd1": "Kontrollera utvecklingsservern och försök igen.",
   "84da4a267b180590": "Bygg webbappen till den här mappen. Fönstret laddas om när index.html dyker upp.",
   "248cca9d2ff58753": "Eget gränssnitt är inte tillgängligt",

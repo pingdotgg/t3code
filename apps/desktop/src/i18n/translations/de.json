@@ -58,6 +58,8 @@
   "98f22d2462790e6b": "Lokale Umgebung ausschalten?",
   "d477df43f982cd14": "Der Hintergrunddienst läuft bereits, daher kann T3 Code keinen eigenen Server starten. Der Dienst läuft weiter, und du kannst dich unter Einstellungen → Umgebungen mit ihm verbinden.",
   "ef38662af2745542": "Ausschalten und öffnen",
+  "7d5184d3268a4d08": "Der lokale Server von T3 Code hat nicht geantwortet. Prüfe, ob ein VPN oder eine Firewall lokale Verbindungen blockiert.",
+  "c481250cbed2a912": "Der lokale Server von T3 Code hat nicht geantwortet.",
   "8d0e24a49eef1cd1": "Prüfe den Entwicklungsserver und versuche es erneut.",
   "84da4a267b180590": "Baue die Web-App in diesen Ordner. Das Fenster lädt neu, sobald index.html erscheint.",
   "248cca9d2ff58753": "Eigenes Frontend nicht verfügbar",

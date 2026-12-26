@@ -2,6 +2,7 @@ import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorizat
 import type { RemoteEnvironmentRequestError } from "@t3tools/client-runtime/rpc";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
+import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -14,7 +15,9 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
+import { msg } from "gt-i18n";
 
+import { m } from "../i18n/messages.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 
 // Each /oauth/token attempt may take 10 s, so a backend busy after ready needs several attempts.
@@ -46,9 +49,20 @@ export class DesktopLocalEnvironmentAuthBackendNotConfiguredError extends Schema
 
 export class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.TaggedError<DesktopLocalEnvironmentAuthSessionBootstrapError>()(
   "DesktopLocalEnvironmentAuthSessionBootstrapError",
-  { cause: Schema.Defect() },
+  {
+    cause: Schema.Defect(),
+    unansweredOn: Schema.optionalKey(Schema.Literals(["wildcard", "specific"])),
+  },
 ) {
   override get message(): string {
+    if (this.unansweredOn === "wildcard") {
+      return m(
+        msg(
+          "The local T3 Code server didn't respond. Check whether a VPN or firewall is blocking local connections.",
+        ),
+      );
+    }
+    if (this.unansweredOn === "specific") return m(msg("The local T3 Code server didn't respond."));
     return "Failed to create the local desktop bearer session.";
   }
 }
@@ -107,11 +121,21 @@ export const make = Effect.gen(function* () {
         if (!credential) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         }
+        // The outer deadline hides the last attempt. Once headers arrive the server
+        // has answered, even if reading the token body later times out.
+        let unanswered = false;
+        const authClient = HttpClient.tap(httpClient, () =>
+          Effect.sync(() => {
+            unanswered = false;
+          }),
+        );
         const exchange = Effect.gen(function* () {
+          unanswered = false;
           // Each attempt goes only to a backend that is currently ready.
           if (!(yield* primary.waitForReady(Duration.infinity))) {
             return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
           }
+          unanswered = true;
           return yield* bootstrapRemoteBearerSession({
             httpBaseUrl: config.httpBaseUrl.href,
             credential,
@@ -119,7 +143,7 @@ export const make = Effect.gen(function* () {
               label: "T3 Code Desktop",
               deviceType: "desktop",
             },
-          }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+          }).pipe(Effect.provideService(HttpClient.HttpClient, authClient));
         });
         const session = yield* exchange.pipe(
           Effect.retry({
@@ -132,7 +156,16 @@ export const make = Effect.gen(function* () {
           Effect.mapError((cause) =>
             cause._tag === "DesktopLocalEnvironmentAuthBackendNotConfiguredError"
               ? cause
-              : new DesktopLocalEnvironmentAuthSessionBootstrapError({ cause }),
+              : new DesktopLocalEnvironmentAuthSessionBootstrapError({
+                  cause,
+                  ...(cause._tag === "TimeoutError" && unanswered
+                    ? {
+                        unansweredOn: isWildcardHost(config.bootstrap.host)
+                          ? "wildcard"
+                          : "specific",
+                      }
+                    : {}),
+                }),
           ),
         );
         const refreshAtMs =
