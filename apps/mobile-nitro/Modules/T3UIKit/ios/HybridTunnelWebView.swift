@@ -218,8 +218,15 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
   // After a failed load the webview may show no page or the previous one, so retry what failed.
   func reload() {
     guard let environmentId else { return reloadPage() }
-    T3EnvironmentProxy.forEnvironment(environmentId).ensureListening { [weak self] _ in
-      self?.reloadPage()
+    T3EnvironmentProxy.forEnvironment(environmentId).ensureListening { [weak self] port in
+      guard let self else { return }
+      // A failed listener start may have given up the initial attachment callback.
+      if self.webView == nil {
+        self.proxyPort = port
+        self.attachWebView()
+      } else {
+        self.reloadPage()
+      }
     }
   }
 
@@ -413,8 +420,7 @@ private final class T3EnvironmentProxy {
         // Startup failed before it was ready: try again shortly, then give the waiters up so
         // a later reload starts over instead of queueing behind a listener that never came.
         guard attempt < 4 else {
-          listener.stop()
-          self.listener = nil
+          // The listener still owns connections accepted before the rebind.
           self.waiting = []
           return
         }

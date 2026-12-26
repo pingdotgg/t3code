@@ -81,14 +81,6 @@ final class T3SocksListener {
     }
     listener.start(queue: queue)
   }
-
-  func stop() {
-    queue.async { [self] in
-      listener?.cancel()
-      for socks in connections.values { socks.close() }
-      connections.removeAll()
-    }
-  }
 }
 
 enum T3TunnelFailure: String {
