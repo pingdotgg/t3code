@@ -53,7 +53,6 @@ it("lays a right-to-left diff comment draft with inline code out right to left",
       rangeLabel="3"
       text={RTL_COMMENT_WITH_CODE}
       focusOnMount={false}
-      onTextChange={() => {}}
       onCancel={() => {}}
       onComment={() => {}}
     />,

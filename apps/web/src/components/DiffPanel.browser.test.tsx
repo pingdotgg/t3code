@@ -129,22 +129,8 @@ vi.mock("~/editorPreferences", () => ({
 vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
 vi.mock("./diffs/DiffCommentAnnotation", () => ({
-  DiffCommentAnnotation: ({
-    kind,
-    text,
-    onTextChange,
-  }: {
-    kind: "draft" | "comment";
-    text: string;
-    onTextChange?: (text: string) => void;
-  }) =>
-    kind === "draft" ? (
-      <textarea
-        aria-label="Draft review comment"
-        value={text}
-        onChange={(event) => onTextChange?.(event.target.value)}
-      />
-    ) : null,
+  DiffCommentAnnotation: ({ kind }: { kind: "draft" | "comment" }) =>
+    kind === "draft" ? <textarea aria-label="Draft review comment" /> : null,
 }));
 vi.mock(import("~/assets/assetUrls"), async (original) => ({
   ...(await original()),

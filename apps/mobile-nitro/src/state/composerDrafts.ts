@@ -19,6 +19,7 @@ import {
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
+import { clearUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -353,6 +354,7 @@ export function moveComposerDraft(from: string, to: string): void {
 
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
+  clearUnsentLineComments(`${environmentId}:`);
   await load();
   for (const message of unsentMessages) {
     if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);

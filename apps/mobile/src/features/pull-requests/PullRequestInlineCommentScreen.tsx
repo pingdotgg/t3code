@@ -1,4 +1,9 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import {
+  pullRequestLineCommentScope,
+  readUnsentLineComment,
+  saveUnsentLineComment,
+} from "@t3tools/client-runtime/unsent-line-comments";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -36,7 +41,16 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   const saved = store.draft.comments.find((draft) => draft.id === params.draftId);
   // A retry after a failed write must replace the comment the first try added.
   const [commentId] = useState(() => params.draftId ?? uuidv4());
-  const [editedBody, setBody] = useState<string | null>(null);
+  const [unsentScope] = useState(() => pullRequestLineCommentScope(params));
+  const [editedBody, setEditedBody] = useState(
+    () => readUnsentLineComment(unsentScope)?.text ?? null,
+  );
+  // Stays set once the sheet closes for good: the keyboard can still send a late correction.
+  const pending = useRef(false);
+  const setBody = (text: string) => {
+    setEditedBody(text);
+    if (!pending.current) saveUnsentLineComment(unsentScope, text);
+  };
   const body = editedBody ?? saved?.body ?? "";
   const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(params)));
   const { refresh: refreshDetail } = detail;
@@ -50,7 +64,6 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   useFocusEffect(refreshDetail);
   const permissions = usePullRequestPermissions(params, detail.data);
   const stale = detail.data && detail.data.headSha !== params.headSha;
-  const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const save = async () => {
     if (
@@ -80,16 +93,21 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         },
       ],
     }));
+    saveUnsentLineComment(unsentScope, "");
     // flush resolves false when the write fails; the draft store's error field says why.
     const result = await settlePromise(() => store.flush());
-    pending.current = false;
     setBusy(false);
     if (AsyncResult.isSuccess(result) && result.value && navigation.isFocused())
       navigation.goBack();
+    else pending.current = false;
   };
   return (
     <PullRequestSheetContent
       busy={busy}
+      onCancel={() => {
+        pending.current = true;
+        saveUnsentLineComment(unsentScope, "");
+      }}
       title={saved ? gt`Edit review comment` : gt`Review comment`}
       subtitle={`#${params.number} · ${reviewPositionLabel(params.position, m)}`}
       footer={
@@ -158,6 +176,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
                     ...draft,
                     comments: draft.comments.filter((comment) => comment.id !== saved.id),
                   }));
+                  saveUnsentLineComment(unsentScope, "");
                   navigation.goBack();
                 },
               },

@@ -1,11 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  readUnsentLineComment,
+  saveUnsentLineComment,
+  threadLineCommentScope,
+} from "@t3tools/client-runtime/unsent-line-comments";
+import {
   getReviewUnifiedLineNumber,
   getSelectedReviewCommentLines,
   isFileReviewSectionId,
 } from "@t3tools/shared/reviewCommentFormat";
 import { msg, plural, part } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -40,7 +45,15 @@ export function ReviewCommentScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
   const target = useAtomValue(reviewCommentSelectionAtom).target;
-  const [comment, setComment] = useState("");
+  const [unsentScope] = useState(() =>
+    target === null ? null : threadLineCommentScope(params, target),
+  );
+  const [savedText] = useState(
+    () => (unsentScope === null ? undefined : readUnsentLineComment(unsentScope)?.text) ?? "",
+  );
+  const [comment, setComment] = useState(savedText);
+  // The keyboard can still send a late correction while the sheet closes.
+  const sent = useRef(false);
   const diffTheme = createNativeReviewDiffTheme(theme, dark);
 
   if (target === null) {
@@ -82,6 +95,8 @@ export function ReviewCommentScreen() {
       );
       return;
     }
+    sent.current = true;
+    if (unsentScope !== null) saveUnsentLineComment(unsentScope, "");
     appAtomRegistry.set(reviewCommentSelectionAtom, EMPTY_REVIEW_COMMENT_SELECTION);
     navigation.goBack();
   };
@@ -175,9 +190,13 @@ export function ReviewCommentScreen() {
         >
           <TextInput
             multiline
-            defaultValue=""
+            defaultValue={savedText}
             placeholder={m(msg("Leave a comment..."))}
-            onTextChanged={(change) => setComment(change.text)}
+            onTextChanged={(change) => {
+              setComment(change.text);
+              if (unsentScope !== null && !sent.current)
+                saveUnsentLineComment(unsentScope, change.text);
+            }}
             layout={{ height: undefined, minHeight: 132, maxHeight: 320 }}
           />
         </View>

@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => {
     button: null as ButtonProps | null,
     saving: Promise.resolve() as Promise<unknown>,
     changeText: (_text: string) => {},
+    text: "",
+    cancel: () => {},
     uuid: () => `comment-${++ids}`,
     loaded,
     markLoaded,
@@ -55,8 +57,9 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: (props: { onChangeText: (text: string) => void }) => {
+  AppTextInput: (props: { value: string; onChangeText: (text: string) => void }) => {
     mocks.changeText = props.onChangeText;
+    mocks.text = props.value;
     return null;
   },
 }));
@@ -66,9 +69,16 @@ vi.mock("../../components/ui/Button", () => ({
     return null;
   },
 }));
-vi.mock("./PullRequestSheetContent", () => ({
-  PullRequestSheetContent: (props: { children: ReactNode; footer: ReactNode }) => (
+vi.mock("../../components/ui/SheetHeader", () => ({
+  SheetHeader: (props: { onCancel: () => void }) => {
+    mocks.cancel = props.onCancel;
+    return null;
+  },
+}));
+vi.mock("../../components/ui/FitSheet", () => ({
+  FitSheet: (props: { header: ReactNode; children: ReactNode; footer: ReactNode }) => (
     <>
+      {props.header}
       {props.children}
       {props.footer}
     </>
@@ -95,7 +105,7 @@ vi.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () =>
 import { appAtomRegistry } from "../../state/atom-registry";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
 
-function renderScreen() {
+function renderScreen(draftId?: string) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -108,6 +118,7 @@ function renderScreen() {
     position: { kind: "added" as const, newLine: 3 },
     headSha: "head",
     code: "const a = 1;",
+    draftId,
   };
   act(() =>
     root.render(
@@ -147,4 +158,25 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
   expect(
     Object.values(written.drafts).flatMap((draft) => (draft as { comments: unknown[] }).comments),
   ).toEqual([expect.objectContaining({ id: "comment-1", body: "Rename this" })]);
+});
+
+it("ignores late keyboard changes after Save and after a cancelled edit", async () => {
+  mocks.write.mockResolvedValue(undefined);
+  {
+    using _new = renderScreen("saved");
+    await act(() => mocks.loaded);
+    act(() => mocks.changeText("v1"));
+    act(() => mocks.button?.onPress());
+    await act(() => mocks.saving);
+    act(() => mocks.changeText("v1 corrected"));
+  }
+  {
+    using _edit = renderScreen("saved");
+    expect(mocks.text).toBe("v1");
+    act(() => mocks.changeText("v2"));
+    act(() => mocks.cancel());
+    act(() => mocks.changeText("v2 corrected"));
+  }
+  using _reopened = renderScreen("saved");
+  expect(mocks.text).toBe("v1");
 });

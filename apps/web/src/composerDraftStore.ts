@@ -83,6 +83,7 @@ import {
   insertInAddedOrder,
 } from "@t3tools/client-runtime/state/attachments";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
+import { clearUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { readThreadPreviewState } from "./previewStateStore";
 import {
@@ -1775,7 +1776,7 @@ function draftKeyBelongsToEnvironment(draftKey: string, environmentId: Environme
   );
 }
 
-function resolveComposerThreadId(
+export function resolveComposerThreadId(
   state: ComposerThreadLookupState,
   target: ComposerThreadTarget,
 ): ThreadId | null {
@@ -3488,6 +3489,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           clearPendingKeysWhere((key) => key === threadKey || key === composerTargetKey(threadRef));
           clearComposerDraftHistory(threadKey);
           clearComposerDraftHistory(composerTargetKey(threadRef));
+          const session = get().draftThreadsByThreadKey[threadKey];
+          clearUnsentLineComments(`${session ? scopedThreadKey(session) : threadKey}:`);
           set((state) => {
             const hasDraftThread = state.draftThreadsByThreadKey[threadKey] !== undefined;
             const hasLogicalProjectMapping = Object.values(
@@ -5166,6 +5169,7 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
     removedThreadKeys.has(draftKey) || draftKeyBelongsToEnvironment(draftKey, environmentId);
   clearComposerDraftHistoryWhere(removed);
   clearPendingKeysWhere(removed);
+  clearUnsentLineComments(`${environmentId}:`);
   composerDebouncedStorage.flush();
 }
 

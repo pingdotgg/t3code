@@ -6,6 +6,11 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { TextInputWrapper } from "expo-paste-input";
+import {
+  readUnsentLineComment,
+  saveUnsentLineComment,
+  threadLineCommentScope,
+} from "@t3tools/client-runtime/unsent-line-comments";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -58,7 +63,18 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
   const target = useReviewCommentTarget();
   const { codeSurface } = useAppearanceCodeSurface();
   const { environmentId, threadId } = props.route.params;
-  const [commentText, setCommentText] = useState("");
+  const [unsentScope] = useState(() =>
+    target ? threadLineCommentScope({ environmentId, threadId }, target) : null,
+  );
+  const [commentText, setCommentText] = useState(
+    () => (unsentScope && readUnsentLineComment(unsentScope)?.text) ?? "",
+  );
+  // The keyboard can still send a late correction while the sheet closes.
+  const sent = useRef(false);
+  const handleCommentTextChange = (text: string) => {
+    setCommentText(text);
+    if (unsentScope && !sent.current) saveUnsentLineComment(unsentScope, text);
+  };
   const [pickingImages, setPickingImages] = useState(false);
   const [attachments, setAttachments] = useState<ReadonlyArray<DraftComposerImageAttachment>>([]);
   const attachmentsRef = useRef(attachments);
@@ -194,6 +210,8 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     }
     scheduleUnusedComposerAttachmentCleanup(attachmentsRef.current);
     replaceAttachments([]);
+    sent.current = true;
+    if (unsentScope) saveUnsentLineComment(unsentScope, "");
     dismissComposer();
   };
 
@@ -330,7 +348,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
                       placeholder={gt`Leave a comment...`}
                       textAlignVertical="top"
                       value={commentText}
-                      onChangeText={setCommentText}
+                      onChangeText={handleCommentTextChange}
                       className="h-full min-h-0 flex-1 border-0 bg-transparent px-0 py-0 font-sans text-base"
                     />
                   </TextInputWrapper>

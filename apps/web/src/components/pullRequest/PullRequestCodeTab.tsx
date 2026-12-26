@@ -62,7 +62,6 @@ import {
   useEffectEvent,
   useRef,
   useState,
-  type ComponentProps,
   type ReactNode,
 } from "react";
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
@@ -127,6 +126,7 @@ import { useCodeViewScrollRestore } from "../diffs/useCodeViewScrollRestore";
 import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import { diffFileTreeEntries } from "../diffs/diffFileTree.logic";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
+import { useUnsentLineComment } from "../diffs/unsentLineComments";
 import { Button, InlineButton } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -173,7 +173,7 @@ import { TooltipPath } from "../ui/tooltip";
 interface ReviewAnnotationGroup {
   readonly threads: ReadonlyArray<PullRequestReviewThread>;
   readonly pending: ReadonlyArray<PendingReviewComment>;
-  readonly draft: DraftAnchor | null;
+  readonly draft: UnsentDraft | null;
   readonly image?: { readonly url: string; readonly path: string };
   readonly withheld?: { readonly path: string; readonly status: WithheldFileStatus };
 }
@@ -424,7 +424,7 @@ interface MutableAnnotationGroup {
   readonly line: number;
   readonly threads: PullRequestReviewThread[];
   readonly pending: PendingReviewComment[];
-  draft: DraftAnchor | null;
+  draft: UnsentDraft | null;
 }
 
 interface DraftAnchor {
@@ -438,27 +438,8 @@ interface DraftAnchor {
   readonly range: SelectedLineRange;
 }
 
-// The viewer remounts a file's annotations when a refresh re-keys it, so draft text lives outside.
-const draftCommentTexts = new WeakMap<DraftAnchor, string>();
-
-function PullRequestDraftCommentAnnotation({
-  draft,
-  ...props
-}: Omit<ComponentProps<typeof DiffCommentAnnotation>, "text" | "onTextChange"> & {
-  readonly draft: DraftAnchor;
-}) {
-  const [text, setText] = useState(() => draftCommentTexts.get(draft) ?? "");
-  return (
-    <DiffCommentAnnotation
-      {...props}
-      text={text}
-      onTextChange={(next) => {
-        setText(next);
-        draftCommentTexts.set(draft, next);
-      }}
-    />
-  );
-}
+/** The open comment and its text. A file's annotation carries it, so other files' stay as they are. */
+type UnsentDraft = ReturnType<typeof useUnsentLineComment<DraftAnchor>>["unsent"];
 
 export interface PullRequestAgentSelectionInput {
   readonly comment: ReviewCommentContext;
@@ -556,7 +537,6 @@ function PullRequestCodeTab({
     id: string;
     range: SelectedLineRange;
   } | null>(null);
-  const [draft, setDraft] = useState<DraftAnchor | null>(null);
   const [threadPending, setThreadPending] = useState(false);
   const [orphansOpen, setOrphansOpen] = useState(false);
   // Scope slices before reset to prevent using a previous pull request's data or cursor.
@@ -572,6 +552,9 @@ function PullRequestCodeTab({
   const selectedCommit = detail.commits.find((entry) => entry.oid === selectedCommitOid);
   const commit = selectedCommit?.oid ?? null;
   const scopeKey = JSON.stringify([environmentId, referenceKey, commit]);
+  const { unsent, draft, setDraft, moveDraft } = useUnsentLineComment<DraftAnchor>(
+    `${environmentId}:${scopeKey}`,
+  );
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
   // survive the switch and attach its comment to whichever one is on screen when it is sent.
   const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
@@ -597,7 +580,6 @@ function PullRequestCodeTab({
   if (stateScopeKey !== scopeKey) {
     setStateScopeKey(scopeKey);
     setLastViewedFileKey(null);
-    setDraft(null);
     setSelectedLines(null);
     setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
@@ -877,10 +859,12 @@ function PullRequestCodeTab({
     draftFile !== undefined && buildFileDiffContentVersion(draftFile) === draft?.fileVersion
       ? buildFileDiffRenderKey(draftFile)
       : null;
-  if (draft !== null && draftFileKey === null) {
+  // A comment the user returned to stays hidden while its file waits for "Load diff".
+  const isDraftUnloaded = unsent.box.isSaved && draftFile?.hunks.length === 0;
+  if (draft !== null && draftFileKey === null && !isDraftUnloaded) {
     // Never attach the draft to lines of a changed file; one missing mid-refresh may come back.
     if (draftFile !== undefined || (loadedSlices.length > 0 && nextCursor === null)) {
-      setDraft(null);
+      moveDraft(null);
       setSelectedLines(null);
     }
   }
@@ -965,7 +949,7 @@ function PullRequestCodeTab({
     }
     if (draft !== null && draftFileKey === fileKey) {
       const anchor = getReviewPositionAnchor(draft.position);
-      groupAt(anchor.side, anchor.line).draft = draft;
+      groupAt(anchor.side, anchor.line).draft = unsent;
     }
 
     const annotations: ReviewAnnotation[] = [...groups.values()].map((group) => ({
@@ -1100,6 +1084,11 @@ function PullRequestCodeTab({
     items.filter((item) => item.collapsed === true).map((item) => item.id),
   );
   const allFilesCollapsed = areAllDiffFilesCollapsed(fileKeys, collapsedFileKeys);
+  // A comment the user returned to can be out of sight, and must not keep other lines from one.
+  const canBeginComment =
+    draft === null ||
+    (unsent.box.isSaved &&
+      !items.some((item) => item.id === draftFileKey && item.collapsed !== true));
 
   // Do not re-arm the visible sentinel after failure; it would retry indefinitely.
   const canLoadNextSlice =
@@ -1312,8 +1301,8 @@ function PullRequestCodeTab({
           )
         : loadDiffFiles(fileDiff),
     ),
-    enableGutterUtility: canSelectLines && draft === null && !withheldRefetching,
-    enableLineSelection: canSelectLines && draft === null && !withheldRefetching,
+    enableGutterUtility: canSelectLines && canBeginComment && !withheldRefetching,
+    enableLineSelection: canSelectLines && canBeginComment && !withheldRefetching,
     onGutterUtilityClick: useStableCallback(beginComment),
     // A gutter click also ends a selection, so only the selection explains a missing anchor.
     onLineSelectionEnd: useStableCallback(
@@ -1435,7 +1424,8 @@ function PullRequestCodeTab({
   // caching this renderer, and a new one redraws every file's conversations.
   const reviewKey = pullRequestReviewKey(reference);
   const renderAnnotation = (...[annotation]: CodeViewAnnotationArgs<ReviewAnnotationGroup>) => {
-    const { draft } = annotation.metadata;
+    const { draft: unsent } = annotation.metadata;
+    const draft = unsent?.comment;
     return (
       // Folded resolved conversations alone add no row, so the code reads straight through.
       <div className="relative font-sans text-foreground has-[>:not([data-resolved-threads])]:py-1">
@@ -1470,13 +1460,14 @@ function PullRequestCodeTab({
             onRemove={() => removeComment(reviewKey, comment.id)}
           />
         ))}
-        {draft && canSelectLines ? (
-          <PullRequestDraftCommentAnnotation
-            draft={draft}
+        {unsent && draft && canSelectLines ? (
+          <DiffCommentAnnotation
+            unsent={unsent}
             environmentId={environmentId}
             projectId={reference.projectId}
             ownerKey={JSON.stringify([environmentId, reviewKey, draft])}
             kind="draft"
+            text=""
             rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
             completionScope={canCommentOnLines ? completionScope : null}
             submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
@@ -2199,7 +2190,10 @@ function PullRequestCodeTab({
             viewerRef={attachCodeView}
             onScroll={codeViewScroll.onScroll}
             items={items}
-            selectedLines={selectedLines}
+            selectedLines={
+              selectedLines ??
+              (draft && draftFileKey ? { id: draftFileKey, range: draft.range } : null)
+            }
             onSelectedLinesChange={setSelectedLines}
             options={diffViewOptions}
             renderCodeViewFooter={renderCodeViewFooter}

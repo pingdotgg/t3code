@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  pullRequestLineCommentScope,
+  readUnsentLineComment,
+  saveUnsentLineComment,
+} from "@t3tools/client-runtime/unsent-line-comments";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -29,12 +34,22 @@ export function PullRequestInlineCommentScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const params = useRoute().params as DetailRoutes["PullRequestInlineComment"];
+  const route = useRoute();
+  const params = route.params as DetailRoutes["PullRequestInlineComment"];
   const store = usePullRequestReviewDraft(params);
   const saved = store.draft.comments.find((draft) => draft.id === params.draftId);
   // A retry after a failed write must replace the comment the first try added.
   const [commentId] = useState(() => params.draftId ?? randomUUID());
-  const [editedBody, setBody] = useState<string | null>(null);
+  const [unsentScope] = useState(() => pullRequestLineCommentScope(params));
+  const [editedBody, setEditedBody] = useState(
+    () => readUnsentLineComment(unsentScope)?.text ?? null,
+  );
+  // Stays set once the sheet closes for good: the keyboard can still send a late correction.
+  const pending = useRef(false);
+  const setBody = (text: string) => {
+    setEditedBody(text);
+    if (!pending.current) saveUnsentLineComment(unsentScope, text);
+  };
   const body = editedBody ?? saved?.body ?? "";
   const detailResult = useAtomValue(pullRequests.detail(pullRequestTarget(params)));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
@@ -48,7 +63,6 @@ export function PullRequestInlineCommentScreen() {
     onChangeText: setBody,
   });
   const stale = pr !== null && pr.headSha !== params.headSha;
-  const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const canSave =
     store.ready &&
@@ -78,11 +92,14 @@ export function PullRequestInlineCommentScreen() {
         },
       ],
     }));
+    saveUnsentLineComment(unsentScope, "");
     // false when the write failed; the store's error says why.
     const written = await store.flush();
-    pending.current = false;
     setBusy(false);
-    if (written) navigation.goBack();
+    // goBack() closes whichever page is on top. isFocused() is false while another tab is shown.
+    const isOnTop = navigation.getState().routes.at(-1)?.key === route.key;
+    if (written && isOnTop) navigation.goBack();
+    else pending.current = false;
   };
 
   const remove = async () => {
@@ -98,6 +115,7 @@ export function PullRequestInlineCommentScreen() {
       ...draft,
       comments: draft.comments.filter((comment) => comment.id !== saved.id),
     }));
+    saveUnsentLineComment(unsentScope, "");
     navigation.goBack();
   };
 

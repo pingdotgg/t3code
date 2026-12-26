@@ -8,6 +8,8 @@ export function PullRequestSheetContent(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly busy?: boolean;
+  /** Runs before Cancel closes the sheet; swiping it away does not call this. */
+  readonly onCancel?: () => void;
   readonly children: ReactNode;
   readonly footer?: ReactNode;
 }) {
@@ -19,7 +21,10 @@ export function PullRequestSheetContent(props: {
         <SheetHeader
           title={props.title}
           subtitle={props.subtitle}
-          onCancel={() => navigation.goBack()}
+          onCancel={() => {
+            props.onCancel?.();
+            navigation.goBack();
+          }}
           dismissDisabled={props.busy}
         />
       }

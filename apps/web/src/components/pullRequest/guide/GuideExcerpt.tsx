@@ -9,10 +9,10 @@ import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
 import { ArrowUpRightIcon } from "lucide-react";
 import { type M, useMessages, T, useGT, Var, plural, part } from "gt-react";
-import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import {
+  buildFileDiffContentVersion,
   getRenderablePatch,
   useDiffThemeName,
   resolveFileDiffPreviousPath,
@@ -27,6 +27,7 @@ import {
 
 import { DiffCommentAnnotation } from "../../diffs/DiffCommentAnnotation";
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
+import { type UnsentLineComment, useUnsentLineComment } from "../../diffs/unsentLineComments";
 import { Button } from "../../ui/button";
 import {
   explainUnanchoredReviewSelection,
@@ -76,6 +77,18 @@ export interface CommentDraft {
   readonly range: SelectedLineRange;
   readonly position: PullRequestReviewPosition;
   readonly startPosition?: PullRequestReviewPosition;
+  readonly fileVersion: number;
+}
+
+/** A comment the user returned to stays hidden when its file has changed since. */
+export function useGuideCommentDraft(scope: string, file: FileDiffMetadata | null) {
+  const { unsent, draft, setDraft } = useUnsentLineComment<CommentDraft>(scope);
+  const isOutdated =
+    unsent.box.isSaved &&
+    draft !== null &&
+    file !== null &&
+    buildFileDiffContentVersion(file) !== draft.fileVersion;
+  return { unsent, draft: isOutdated ? null : draft, setDraft };
 }
 
 type ExcerptSlice = NonNullable<ReturnType<typeof excerptSlice>>;
@@ -101,6 +114,7 @@ function excerptSlice(file: FileDiffMetadata | null, excerpt: PullRequestReviewG
 }
 
 export function GuideExcerpt({
+  draftScope,
   excerpt,
   file,
   loading,
@@ -109,6 +123,8 @@ export function GuideExcerpt({
   loadDiffFiles,
   onOpenFile,
 }: {
+  /** Names the pull request's guide that an unsent comment is saved under. */
+  draftScope: string;
   excerpt: PullRequestReviewGuideExcerpt;
   file: FileDiffMetadata | null;
   loading: boolean;
@@ -119,7 +135,10 @@ export function GuideExcerpt({
 }) {
   const m = useMessages();
   // Keep selections outside ExcerptDiff to survive head reloads.
-  const [draft, setDraft] = useState<CommentDraft | null>(null);
+  const { unsent, draft, setDraft } = useGuideCommentDraft(
+    `${draftScope}:${JSON.stringify([excerpt.path, excerpt.side, excerpt.start, excerpt.end])}`,
+    file,
+  );
   const slice = excerptSlice(file, excerpt, m);
 
   return (
@@ -134,6 +153,7 @@ export function GuideExcerpt({
           excerpt={excerpt}
           file={file}
           slice={slice}
+          unsent={unsent}
           draft={draft}
           setDraft={setDraft}
           loadDiffFiles={loadDiffFiles}
@@ -170,6 +190,7 @@ function ExcerptDiff({
   excerpt,
   file,
   slice,
+  unsent,
   draft,
   setDraft,
   loadDiffFiles,
@@ -180,6 +201,7 @@ function ExcerptDiff({
   excerpt: PullRequestReviewGuideExcerpt;
   file: FileDiffMetadata;
   slice: ExcerptSlice;
+  unsent: UnsentLineComment;
   draft: CommentDraft | null;
   setDraft: (draft: CommentDraft | null) => void;
   loadDiffFiles: FileDiffContentsLoader;
@@ -293,6 +315,7 @@ function ExcerptDiff({
               <GuideCommentDraft
                 path={excerpt.path}
                 file={file}
+                unsent={unsent}
                 draft={draft}
                 commenting={commenting}
                 onClose={() => setDraft(null)}
@@ -346,18 +369,22 @@ export function commentDraftFor(
 ): CommentDraft | null {
   if (range === null || commenting === null) return null;
   const anchor = resolveDiffReviewAnchor(file, range, commenting.rangeComments);
-  return anchor === null ? null : { range, ...anchor };
+  return anchor === null
+    ? null
+    : { range, ...anchor, fileVersion: buildFileDiffContentVersion(file) };
 }
 
 export function GuideCommentDraft({
   path,
   file,
+  unsent,
   draft,
   commenting,
   onClose,
 }: {
   path: string;
   file: FileDiffMetadata;
+  unsent: UnsentLineComment;
   draft: CommentDraft;
   commenting: ExcerptCommenting;
   onClose: () => void;
@@ -381,6 +408,7 @@ export function GuideCommentDraft({
   };
   return (
     <DiffCommentAnnotation
+      unsent={unsent}
       kind="draft"
       rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}
       text=""
