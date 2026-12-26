@@ -913,7 +913,7 @@ describe("CopilotAdapter", () => {
         Effect.gen(function* () {
           const providers = new Set<string>();
           const models = new Set<string>();
-          let current = "auto";
+          let current: unknown = "auto";
           // The runtime's own rules: it knows no saved model by itself and takes a provider once.
           const session = {
             sessionId: "saved-session",
@@ -937,9 +937,13 @@ describe("CopilotAdapter", () => {
                 },
               },
               model: {
-                switchTo: async ({ modelId }: { readonly modelId: string }) => {
+                switchTo: async (input: {
+                  readonly modelId: string;
+                  readonly reasoningEffort: string | null;
+                }) => {
+                  const { modelId, reasoningEffort } = input;
                   if (!models.has(modelId)) throw new Error(`"${modelId}" is not registered`);
-                  current = modelId;
+                  current = [modelId, reasoningEffort];
                   return { status: "applied" };
                 },
               },
@@ -957,7 +961,12 @@ describe("CopilotAdapter", () => {
                   id: "team/large",
                   capabilities: { supports: { reasoning_effort: ["none", "low", "high"] } },
                 },
-                { provider: "gateway", id: "small" },
+                // Clients drop the whole provider over a blank level.
+                {
+                  provider: "gateway",
+                  id: "small",
+                  capabilities: { supports: { reasoning_effort: [""] } },
+                },
               ],
             }),
           );
@@ -1004,9 +1013,10 @@ describe("CopilotAdapter", () => {
           const opened = yield* Effect.promise(() =>
             copilot.createSession({ sessionId: "saved-session", model: "gateway/team/large" }),
           );
-          assert.equal(current, "gateway/team/large");
+          // Clients show the default without sending it.
+          assert.deepEqual(current, ["gateway/team/large", "low"]);
           yield* Effect.promise(() => opened.switchModel("gateway/small", {}));
-          assert.equal(current, "gateway/small");
+          assert.deepEqual(current, ["gateway/small", null]);
         }),
       ),
     );
