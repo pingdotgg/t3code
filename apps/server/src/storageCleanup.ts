@@ -1233,6 +1233,9 @@ const make = Effect.gen(function* () {
     );
     if (hidden !== null) return hidden;
     if (rules.worktreeKeepWhen !== "any-local-files") return null;
+    const colocatedJj = yield* fs
+      .exists(path.join(cwd, ".jj", "repo"))
+      .pipe(Effect.orElseSucceed(() => false));
     const file = yield* Effect.scoped(
       Effect.gen(function* () {
         const found = yield* Deferred.make<string | null, GitCommandError>();
@@ -1255,7 +1258,9 @@ const make = Effect.gen(function* () {
             progress: {
               onStdoutLine: (line) => {
                 const entry = line.startsWith('"') ? unquoteGitPatchPath(line) : line;
-                return entry === "" || /(^|\/)node_modules\/$/.test(entry)
+                return entry === "" ||
+                  /(^|\/)node_modules\/$/.test(entry) ||
+                  (colocatedJj && (entry === ".jj/" || entry.startsWith(".jj/")))
                   ? Effect.void
                   : Deferred.succeed(found, entry).pipe(Effect.asVoid);
               },

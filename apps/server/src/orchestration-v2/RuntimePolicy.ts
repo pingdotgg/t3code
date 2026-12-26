@@ -216,7 +216,10 @@ export const layerFromProjectStore: Layer.Layer<
         });
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
-          ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(workspace === undefined ||
+          (workspace.folders.length === 0 && workspace.extraRoots.length === 0)
+            ? {}
+            : { workspace }),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });
       }),
