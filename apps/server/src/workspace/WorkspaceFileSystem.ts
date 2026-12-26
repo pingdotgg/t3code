@@ -268,6 +268,28 @@ async function replaceContents(
   }
 }
 
+/** Writes a file that is not there yet. False when one is, which stays as it is. */
+async function createContents(filePath: string, contents: string | Uint8Array): Promise<boolean> {
+  let handle: NodeFSP.FileHandle;
+  try {
+    handle = await NodeFSP.open(filePath, "wx");
+  } catch (error) {
+    const exists = (error as NodeJS.ErrnoException).code === "EEXIST";
+    if (exists && (await NodeFSP.lstat(filePath)).isFile()) return false;
+    throw error;
+  }
+  try {
+    await NodeFSP.writeFile(handle, contents);
+  } catch (error) {
+    // A retry would keep the partial file as if it were the user's own.
+    await NodeFSP.rm(filePath, { force: true }).catch(() => {});
+    throw error;
+  } finally {
+    await handle.close();
+  }
+  return true;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -798,12 +820,14 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
-    yield* Effect.tryPromise({
-      try: () =>
-        base64
-          ? // `compared` holds base64 text here, not what is in the file.
-            replaceContents(realTargetPath, decodeBase64(input.contents), null)
-          : replaceContents(realTargetPath, contents, compared),
+    const written = yield* Effect.tryPromise({
+      try: async () => {
+        const bytes = base64 ? decodeBase64(input.contents) : contents;
+        if (input.overwrite === false) return createContents(realTargetPath, bytes);
+        // `compared` holds base64 text for base64 contents, not what is in the file.
+        await replaceContents(realTargetPath, bytes, base64 ? null : compared);
+        return true;
+      },
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -818,7 +842,7 @@ export const make = Effect.gen(function* () {
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.
-    if (!replacesFile) {
+    if (written && !replacesFile) {
       yield* workspaceEntries.refresh(input.cwd);
     }
     return { relativePath: target.relativePath };

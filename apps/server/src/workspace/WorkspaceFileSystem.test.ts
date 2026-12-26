@@ -546,6 +546,56 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("leaves an existing file alone when asked not to overwrite", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, ".env", "TOKEN=target\n");
+
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: ".env",
+          contents: "TOKEN=source\n",
+          overwrite: false,
+        });
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "apps/web/.env",
+          contents: "TOKEN=source\n",
+          overwrite: false,
+        });
+
+        expect(yield* fileSystem.readFileString(path.join(cwd, ".env"))).toBe("TOKEN=target\n");
+        expect(yield* fileSystem.readFileString(path.join(cwd, "apps/web/.env"))).toBe(
+          "TOKEN=source\n",
+        );
+
+        for (const contents of ["AP8=", "AQID"]) {
+          yield* workspaceFileSystem.writeFile({
+            cwd,
+            relativePath: "cert.p12",
+            contents,
+            encoding: "base64",
+            overwrite: false,
+          });
+        }
+        expect([...(yield* fileSystem.readFile(path.join(cwd, "cert.p12")))]).toEqual([0, 255]);
+
+        yield* fileSystem.makeDirectory(path.join(cwd, "folder/.env"), { recursive: true });
+        const blocked = yield* Effect.flip(
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath: "folder/.env",
+            contents: "TOKEN=source\n",
+            overwrite: false,
+          }),
+        );
+        expect(blocked._tag).toBe("WorkspaceFileSystemOperationError");
+      }),
+    );
+
     it.effect("replaces only the text that a save was made from", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

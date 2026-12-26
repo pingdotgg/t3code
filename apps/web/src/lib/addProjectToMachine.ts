@@ -180,6 +180,7 @@ export async function addProjectToMachine(
         remoteUrl: input.remoteUrl,
         destinationPath: input.destinationPath,
         ...(input.subdirectory ? { subdirectory: input.subdirectory } : {}),
+        adoptExistingCheckout: true,
       },
     },
     { label: "Add project to machine", reportFailure: false },
@@ -188,7 +189,7 @@ export async function addProjectToMachine(
     setFileCopy(requestedKey, null);
     throw new Error(failureMessage(started, await getMessages()));
   }
-  // The server clones for the existing project when one already owns the empty destination.
+  // The answer names the existing project when one already owns the destination.
   const { projectId } = started.value;
   const earlierStart = earlierClones.find((clone) => clone.projectId === projectId)?.startedAt;
   const targetRef = { environmentId: input.target.environmentId, projectId };
@@ -228,7 +229,14 @@ export async function addProjectToMachine(
           projectEnvironment.writeFile,
           {
             environmentId: input.target.environmentId,
-            input: { cwd, relativePath, contents, ...encoding },
+            input: {
+              cwd,
+              relativePath,
+              contents,
+              ...encoding,
+              // An existing checkout the server opened instead of cloning keeps its own copies.
+              overwrite: false,
+            },
           },
           { label: "Copy file to machine", reportFailure: false },
         );

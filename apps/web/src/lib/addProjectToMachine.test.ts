@@ -11,7 +11,11 @@ const { clonesAtom, startReply, startHandled, target } = vi.hoisted(() => ({
   clonesAtom: { current: null as Atom.Writable<ReadonlyArray<ProjectCloneSnapshot>> | null },
   startReply: { projectId: "" },
   startHandled: { resolve: () => {} },
-  target: { projectRoot: "/work/repo", files: new Map<string, string>() },
+  target: {
+    projectRoot: "/work/repo",
+    files: new Map<string, string>(),
+    adoptExistingCheckout: false,
+  },
 }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", async () => {
@@ -24,14 +28,18 @@ vi.mock("@t3tools/client-runtime/state/runtime", async () => {
     squashAtomCommandFailure: (result: AsyncResult.Failure<unknown, unknown>) =>
       Cause.squash(result.cause),
     runAtomCommand: vi.fn(async (_registry: unknown, command: unknown, { input }) => {
-      if (command !== "writeFile")
+      if (command !== "writeFile") {
+        target.adoptExistingCheckout = input.adoptExistingCheckout === true;
         return AsyncResult.success({ projectId: startReply.projectId, cwd: "/work/repo" });
+      }
       // The server only writes below a registered project's folder.
       if (input.cwd !== target.projectRoot && !input.cwd.startsWith(`${target.projectRoot}/`))
         return AsyncResult.failure(
           Cause.fail(new Error(`'${input.cwd}' is not a registered project`)),
         );
-      target.files.set(`${input.cwd}/${input.relativePath}`, input.contents);
+      const file = `${input.cwd}/${input.relativePath}`;
+      if (input.overwrite !== false || !target.files.has(file))
+        target.files.set(file, input.contents);
       return AsyncResult.success({ relativePath: input.relativePath });
     }),
   };
@@ -108,10 +116,11 @@ describe("addProjectToMachine", () => {
     await expect(added).resolves.toBe(reusedId);
   });
 
-  it("copies ignored files into a nested project's own folder", async () => {
+  it("copies ignored files into a nested project's own folder, keeping those already there", async () => {
     const projectId = ProjectId.make("project-nested");
     startReply.projectId = projectId;
     target.projectRoot = "/work/repo/apps/web";
+    target.files.set("/work/repo/apps/web/.env", "KEY=target\n");
     const handled = new Promise<void>((resolve) => {
       startHandled.resolve = resolve;
     });
@@ -125,7 +134,7 @@ describe("addProjectToMachine", () => {
         title: "web",
         remoteUrl: "https://github.com/acme/repo.git",
         destinationPath: "/work/repo",
-        files: [".env"],
+        files: [".env", ".env.local"],
         base64: false,
       },
       { waitUntilReady: true },
@@ -149,6 +158,10 @@ describe("addProjectToMachine", () => {
     ]);
 
     await expect(added).resolves.toBe(projectId);
-    expect([...target.files]).toEqual([["/work/repo/apps/web/.env", "KEY=value\n"]]);
+    expect(target.adoptExistingCheckout).toBe(true);
+    expect([...target.files]).toEqual([
+      ["/work/repo/apps/web/.env", "KEY=target\n"],
+      ["/work/repo/apps/web/.env.local", "KEY=value\n"],
+    ]);
   });
 });
