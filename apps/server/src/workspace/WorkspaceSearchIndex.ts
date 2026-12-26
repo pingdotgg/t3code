@@ -1005,6 +1005,7 @@ function decideByIgnoreFiles(
 }
 
 const GLOB_WORD = /[*?]|\{[^}]*,/;
+const QUESTION_MARK_GLOB = "**/*[?]*";
 const EXTENSION_GLOB = /^\*\.([^*?{}/]+)$/;
 
 // fff matches plain words smart-case but globs case-sensitively, so only plain words fold.
@@ -1026,6 +1027,10 @@ function parseGlobQuery(query: string) {
     if (word.startsWith("!") && word.length > 3) {
       const excluded = exclusionMatcher(word.slice(1));
       filters.push((path) => !excluded(path));
+      continue;
+    }
+    if (word === QUESTION_MARK_GLOB) {
+      filters.push((path) => path.includes("?"));
       continue;
     }
     const extension = EXTENSION_GLOB.exec(word)?.[1];
@@ -2733,9 +2738,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       // fff reads a word with "?" as a glob for the whole path. A "?" also ends a question
       // ("@src/main.ts?"), so only paths that hold one count.
       const fuzzyQuery = lowercasePlainWords(query.replaceAll("?", ""));
-      const { entries, truncated } = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
-      const named = entries.filter((entry) => entry.path.includes("?"));
-      mapped = { entries: named, truncated: truncated && named.length > 0 };
+      // Filter before paging so ordinary names cannot crowd out the literal match.
+      mapped = yield* searchNames(`${fuzzyQuery} ${QUESTION_MARK_GLOB}`, limit, kind, imageOnly);
     }
     return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
   });
