@@ -914,6 +914,20 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+/**
+ * Codex accepts only an exact match from a managed `allowed_approval_policies`. Picks one that
+ * still lets browser and app prompts through, which `never` does not.
+ */
+function codexManagedFullAccessApprovalPolicy(
+  response: CodexSchema.V2ConfigRequirementsReadResponse,
+) {
+  const allowed = response.requirements?.allowedApprovalPolicies;
+  return (
+    allowed?.find((policy) => typeof policy === "object" && policy.granular.mcp_elicitations) ??
+    allowed?.find((policy) => policy === "on-request")
+  );
+}
+
 const codexTurnPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ) {
@@ -9591,7 +9605,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           (effect, threadId) => withRetryDeadline(effect, threadId),
         );
 
-        const startNativeTurn = Effect.fn("CodexAdapter.startNativeTurn")(
+        const requestNativeTurn = Effect.fn("CodexAdapter.requestNativeTurn")(
           function* (
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2UserInput>,
@@ -9707,6 +9721,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
             ),
         );
+
+        const startNativeTurn = (...args: Parameters<typeof requestNativeTurn>) => {
+          const [turnInput, ...rest] = args;
+          const { runtimePolicy } = turnInput;
+          return requestNativeTurn(...args).pipe(
+            Effect.catchTags({
+              CodexAppServerRequestError: (cause) =>
+                runtimePolicy.runtimeMode === "full-access" &&
+                runtimePolicy.approvalPolicy === undefined &&
+                cause.errorMessage.includes("invalid value for `approval_policy`")
+                  ? client.request("configRequirements/read", undefined).pipe(
+                      withAppServerDeadline("configRequirements/read"),
+                      Effect.map(codexManagedFullAccessApprovalPolicy),
+                      Effect.orElseSucceed(() => undefined),
+                      Effect.flatMap((approvalPolicy) =>
+                        approvalPolicy === undefined
+                          ? Effect.fail(cause)
+                          : // As an explicit policy, it also keeps Full access from accepting
+                            // command asks, which can now come from an admin's `prompt` rule.
+                            requestNativeTurn(
+                              { ...turnInput, runtimePolicy: { ...runtimePolicy, approvalPolicy } },
+                              ...rest,
+                            ),
+                      ),
+                    )
+                  : Effect.fail(cause),
+            }),
+          );
+        };
 
         /** Starts a turn and then activates its paused goal; Stop cancels activation. */
         const activateGoal = Effect.fnUntraced(function* (

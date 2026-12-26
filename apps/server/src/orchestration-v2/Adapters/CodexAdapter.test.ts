@@ -41,6 +41,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -1359,6 +1360,94 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.equal(request.kind, "command");
       yield* turn.respond({ requestId: request.id, decision: "accept" });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  const granularPolicy = (other: boolean, mcpElicitations = true) => ({
+    granular: {
+      mcp_elicitations: mcpElicitations,
+      request_permissions: other,
+      rules: other,
+      sandbox_approval: other,
+      skill_approval: other,
+    },
+  });
+  it.effect.each([
+    {
+      name: "the allowed granular policy over never",
+      allowed: ["never", "on-request", granularPolicy(false, false), granularPolicy(true)],
+      retriesWith: granularPolicy(true),
+    },
+    {
+      name: "on-request without a usable granular policy",
+      allowed: ["untrusted", "never", "on-request"],
+      retriesWith: "on-request",
+    },
+    {
+      name: "no policy that drops browser prompts",
+      allowed: ["untrusted", "never"],
+      retriesWith: undefined,
+    },
+  ])("managed full access runs with $name and shows command asks", ({ allowed, retriesWith }) =>
+    Effect.gen(function* () {
+      const rejection =
+        "invalid thread settings override: invalid value for `approval_policy`: `Granular(GranularApprovalConfig { sandbox_approval: false, rules: false, skill_approval: false, request_permissions: false, mcp_elicitations: true })` is not in the allowed set [Never]";
+      const { controller, thread } = yield* openCodexHarness({
+        scenario: "managed-full-access",
+        client: {
+          onRequest: (method, params, controller, defaultHandle) => {
+            if (method === "configRequirements/read") {
+              return Effect.gen(function* () {
+                // A goal turn that runs meanwhile must not become the user's turn.
+                const goalTurn = { threadId: "fake-codex-thread-1", turnId: "goal-turn" };
+                yield* controller.emitGoalUpdated({ ...goalTurn, status: "active" });
+                yield* controller.emitTurnStarted(goalTurn);
+                yield* controller.completeTurn({ ...goalTurn, status: "interrupted" });
+                yield* controller.emitGoalUpdated({ ...goalTurn, status: "paused" });
+                return { requirements: { allowedApprovalPolicies: allowed } };
+              });
+            }
+            const sent = (params as { readonly approvalPolicy?: unknown } | undefined)
+              ?.approvalPolicy;
+            return method === "turn/start" && !allowed.some((policy) => Equal.equals(policy, sent))
+              ? Effect.fail(
+                  new CodexError.CodexAppServerRequestError({
+                    code: -32600,
+                    errorMessage: rejection,
+                  }),
+                )
+              : defaultHandle();
+          },
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                threadId,
+                turnId,
+                itemId: "exec-prompt-rule",
+                command: "example-deploy --production",
+                startedAtMs: 0,
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const start = thread.startTurn("Deploy.", { runtimePolicy: { runtimeMode: "full-access" } });
+      const sentPolicies = () =>
+        controller
+          .requests()
+          .filter((request) => request.method === "turn/start")
+          .map((request) => (request.params as { approvalPolicy: unknown }).approvalPolicy);
+      if (retriesWith === undefined) {
+        assert.nestedPropertyVal(yield* Effect.flip(start), "cause.errorMessage", rejection);
+        assert.deepEqual(sentPolicies(), [granularPolicy(false)]);
+        return;
+      }
+      const turn = yield* start;
+      const request = yield* turn.awaitRequest();
+      assert.equal(request.kind, "command");
+      yield* turn.respond({ requestId: request.id, decision: "accept" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(sentPolicies(), [granularPolicy(false), retriesWith]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
