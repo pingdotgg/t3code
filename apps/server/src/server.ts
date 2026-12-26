@@ -1170,6 +1170,10 @@ export const layerApplication = Layer.unwrap(
     const runtimeStateParked = yield* Deferred.make<void>();
     const tailscaleParked = yield* Deferred.make<void>();
     const tailscaleServePublished = yield* Deferred.make<boolean>();
+    const layerTailscaleServePublished = Layer.succeed(
+      DirectEndpoints.TailscaleServePublished,
+      Deferred.await(tailscaleServePublished),
+    );
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
@@ -1187,6 +1191,18 @@ export const layerApplication = Layer.unwrap(
         const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
         yield* startup.awaitCommandReady.pipe(
           Effect.andThen(receiver.announceServerReady),
+          Effect.ignore,
+          Effect.forkScoped,
+        );
+      }),
+    );
+    const layerDesktopServeFailureSignal = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+        yield* Deferred.await(tailscaleServePublished).pipe(
+          Effect.flatMap((published) =>
+            published ? Effect.void : receiver.announceTailscaleServeFailed,
+          ),
           Effect.ignore,
           Effect.forkScoped,
         );
@@ -1508,6 +1524,7 @@ export const layerApplication = Layer.unwrap(
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,
+      layerDesktopServeFailureSignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,
@@ -1528,7 +1545,7 @@ export const layerApplication = Layer.unwrap(
       Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
-      Layer.provide(layerActivation),
+      Layer.provide(Layer.merge(layerActivation, layerTailscaleServePublished)),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(
           Layer.provide(ManagedPolicy.layer),

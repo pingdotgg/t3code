@@ -582,6 +582,13 @@ export const DesktopTelemetryServerReady = Schema.Struct({
 });
 export type DesktopTelemetryServerReady = typeof DesktopTelemetryServerReady.Type;
 
+/** Startup could not publish Tailscale Serve, so its port may still answer plain HTTP. */
+export const DesktopTelemetryTailscaleServeFailed = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("tailscaleServeFailed"),
+});
+export type DesktopTelemetryTailscaleServeFailed = typeof DesktopTelemetryTailscaleServeFailed.Type;
+
 /** Selects the file in the running Explorer; `explorer.exe /select` leaves a process behind per reveal. */
 export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
   version: Schema.Literal(1),
@@ -591,6 +598,7 @@ export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
 
 export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryServerReady,
+  DesktopTelemetryTailscaleServeFailed,
   DesktopTelemetryRevealItemInFolder,
   DesktopTelemetrySetDiagnosticsDemand,
   DesktopTelemetrySetHostPowerIntervals,

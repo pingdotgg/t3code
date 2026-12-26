@@ -186,27 +186,30 @@ const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
 });
 
-const layerTailscaleUp = Layer.succeed(
-  ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() =>
-    Effect.succeed(
-      ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-      }),
+const layerTailscale = (stdout: () => string) =>
+  Layer.succeed(
+    ChildProcessSpawner.ChildProcessSpawner,
+    ChildProcessSpawner.make(() =>
+      Effect.sync(() =>
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.make(new TextEncoder().encode(stdout())),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      ),
     ),
-  ),
-);
+  );
+
+const layerTailscaleUp = layerTailscale(() => TAILSCALE_STATUS_JSON);
 
 const T3_DESCRIPTOR_BODY = JSON.stringify({
   environmentId: "serve-test",
@@ -297,6 +300,60 @@ describe("DirectEndpoints Tailscale Serve", () => {
           "http://192.168.1.10:3773/",
           ...tailnet,
         ]);
+      }),
+  );
+
+  effectIt.effect(
+    "restores the tailnet HTTP address, listener included, once Serve setup failed and left the port free",
+    () =>
+      Effect.gen(function* () {
+        const published = yield* Deferred.make<boolean>();
+        const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
+        let serveRoutes = {};
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provideService(DirectEndpoints.TailscaleServePublished, Deferred.await(published)),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.effect(
+                ServerConfig.ServerConfig,
+                Effect.map(ServerConfig.ServerConfig, (config) => ({
+                  ...config,
+                  loopbackByDefault: true,
+                })),
+              ).pipe(Layer.provideMerge(layerServeConfig("127.0.0.1", 3773))),
+              layerConnect(Stream.make(true), (addresses) =>
+                Queue.offer(listened, addresses).pipe(Effect.as(new Set(addresses))),
+              ),
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => ({
+                tailscale0: virtualInterface("100.101.102.103"),
+              })),
+              NodeFileSystem.layer,
+              // One document answers both `status` and `serve status`.
+              layerTailscale(() =>
+                JSON.stringify({ ...JSON.parse(TAILSCALE_STATUS_JSON), ...serveRoutes }),
+              ),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 502))),
+              ),
+            ),
+          ),
+        );
+        expect(yield* Queue.take(listened)).toEqual([]);
+        expect(yield* service.resolveAvailable()).toEqual([]);
+        expect(yield* Queue.take(listened)).toEqual([]);
+
+        // No client asks: the end of setup alone reopens the listener.
+        yield* Deferred.succeed(published, false);
+        expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
+        expect(yield* service.resolve()).toEqual([
+          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+        ]);
+
+        // A later repair, or another app, takes the port.
+        serveRoutes = { TCP: { "3773": { HTTPS: true } } };
+        expect(yield* service.resolve()).toEqual([]);
       }),
   );
 

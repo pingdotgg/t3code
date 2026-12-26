@@ -385,6 +385,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       case "revealItemInFolder":
         return shell.showItemInFolder(message.path);
       case "serverReady":
+      case "tailscaleServeFailed":
         return Effect.void;
     }
   };

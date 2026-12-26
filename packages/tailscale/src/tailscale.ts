@@ -691,6 +691,27 @@ export const readTailscaleServeRoutesTo = (target: {
     }),
   );
 
+/**
+ * Whether Serve listens on `servePort` of this machine's own tailnet address, for any app and in
+ * any mode. A Tailscale Service has an address of its own, so its ports do not count.
+ */
+export const readTailscaleServeHoldsPort = (servePort: number) =>
+  readTailscaleOutput("serve", ["serve", "status", "--json"]).pipe(
+    Effect.flatMap((raw) => {
+      const status = decodeTailscaleServeStatusJson(raw);
+      if (Option.isNone(status)) {
+        return Effect.fail(new TailscaleStatusParseError({ cause: "unreadable serve status" }));
+      }
+      return Effect.succeed(
+        [status.value, ...Object.values(status.value?.Foreground ?? {})].some(
+          (config) =>
+            config?.TCP?.[String(servePort)] !== undefined ||
+            Object.keys(config?.Web ?? {}).some((hostPort) => hostPort.endsWith(`:${servePort}`)),
+        ),
+      );
+    }),
+  );
+
 /** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
 export type TailscaleServeRootHolder =
   | { readonly ours: true }

@@ -9,6 +9,7 @@ import {
   isTailscaleIpv4Address,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
+  readTailscaleServeHoldsPort,
   readTailscaleStatus,
   type TailscaleStatus,
 } from "@t3tools/tailscale";
@@ -52,8 +53,8 @@ function isTailscaleInterface(
 
 function resolveTailscaleIpAdvertisedEndpoints(input: {
   readonly port: number;
-  readonly serveEnabled?: boolean;
-  readonly servePort?: number;
+  /** Serve terminates TLS for the whole port on the tailnet address, so plain HTTP fails there. */
+  readonly serveHoldsPort: boolean;
   readonly networkInterfaces: NetworkInterfaces;
   readonly status: TailscaleStatus | null;
 }): readonly AdvertisedEndpoint[] {
@@ -72,9 +73,6 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
       ([name, addresses]) => addresses !== undefined && isTailscaleInterface(name, addresses),
     );
 
-  // Serve terminates TLS for the whole port on the tailnet address, so plain HTTP fails there.
-  const serveHoldsPort = input.serveEnabled === true && input.servePort === input.port;
-
   for (const [interfaceName, interfaceAddresses] of interfaces) {
     if (!interfaceAddresses) continue;
     const onTailscaleInterface = isTailscaleInterface(interfaceName, interfaceAddresses);
@@ -86,7 +84,7 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
       if (seen.has(address.address)) continue;
       const isTailscaleAddress =
         onTailscaleInterface || tailnetIpv4Addresses.includes(address.address);
-      if (isTailscaleAddress ? serveHoldsPort : hostRunsTailscale) continue;
+      if (isTailscaleAddress ? input.serveHoldsPort : hostRunsTailscale) continue;
       seen.add(address.address);
 
       const httpBaseUrl = `http://${address.address}:${input.port}`;
@@ -168,6 +166,8 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     readonly port: number;
     readonly serveEnabled?: boolean;
     readonly servePort?: number;
+    /** Setup has ended without publishing Serve. */
+    readonly serveFailed?: boolean;
     readonly networkInterfaces: NetworkInterfaces;
     readonly statusJson?: string | null;
     readonly readStatus?: Effect.Effect<
@@ -189,7 +189,13 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
         : input.statusJson
           ? yield* parseTailscaleStatus(input.statusJson).pipe(Effect.orElseSucceed(() => null))
           : null;
-    const ipEndpoints = resolveTailscaleIpAdvertisedEndpoints({ ...input, status });
+    // Assumed until setup has failed and Serve's own routes show the port free.
+    const serveHoldsPort =
+      input.serveEnabled === true &&
+      input.servePort === input.port &&
+      (input.serveFailed !== true ||
+        (yield* readTailscaleServeHoldsPort(input.port).pipe(Effect.orElseSucceed(() => true))));
+    const ipEndpoints = resolveTailscaleIpAdvertisedEndpoints({ ...input, serveHoldsPort, status });
     const magicDnsEndpoint = yield* resolveTailscaleMagicDnsAdvertisedEndpoint({
       dnsName: status?.magicDnsName ?? null,
       localHttpUrl: `http://127.0.0.1:${input.port}`,

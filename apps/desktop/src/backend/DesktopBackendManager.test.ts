@@ -564,6 +564,41 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
+  it.effect("reports a failed Tailscale Serve setup for the run that announced it", () =>
+    Effect.gen(function* () {
+      const failures = yield* Queue.unbounded<boolean>();
+      const line = encodeDesktopTelemetryControl({ version: 1, type: "tailscaleServeFailed" });
+      yield* DesktopBackendManager.runBackendProcess({
+        ...baseConfig,
+        desktopTelemetryStream: Stream.empty,
+        setTailscaleServeFailed: (failed) => Queue.offer(failures, failed).pipe(Effect.asVoid),
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make(() =>
+                Effect.succeed(
+                  makeProcess({
+                    exitCode: Effect.never,
+                    getOutputFd: (fd) =>
+                      fd === 5 ? Stream.encodeText(Stream.make(`${line}\n`)) : Stream.empty,
+                  }),
+                ),
+              ),
+            ),
+            Layer.mock(NetService.NetService, {}),
+            layerHealthyHttpClient,
+          ),
+        ),
+        Effect.forkScoped,
+      );
+      assert.isFalse(yield* Queue.take(failures));
+      assert.isTrue(yield* Queue.take(failures));
+    }),
+  );
+
   it.effect("a backend with a control channel is ready only once it says so there", () =>
     Effect.gen(function* () {
       const announce = yield* Deferred.make<void>();

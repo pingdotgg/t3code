@@ -418,6 +418,49 @@ describe("DesktopServerExposure", () => {
   );
 
   it.effect(
+    "offers the Tailscale IP on Serve's port only after setup failed and left it free",
+    () => {
+      // One document answers both `status` and `serve status`.
+      let tailscaleJson = "{}";
+      return withHarness(
+        tailnetNetworkInterfaces,
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          yield* serverExposure.configureFromSettings({ port: 4173 });
+          yield* serverExposure.setMode("network-accessible");
+          yield* serverExposure.setTailscaleServeEnabled({ enabled: true, port: 4173 });
+          const offersTailscaleIp = serverExposure.getAdvertisedEndpoints.pipe(
+            Effect.map((endpoints) =>
+              endpoints.some((endpoint) => endpoint.httpBaseUrl === "http://100.90.1.2:4173/"),
+            ),
+          );
+
+          assert.isFalse(yield* offersTailscaleIp);
+          yield* serverExposure.setTailscaleServeFailed(true);
+          assert.isTrue(yield* offersTailscaleIp);
+
+          for (const held of [
+            '{"TCP":{"4173":{"HTTPS":true}}}',
+            '{"Web":{"desktop.tail.ts.net:4173":{}}}',
+            '{"Foreground":{"session":{"TCP":{"4173":{"HTTPS":true}}}}}',
+            "unreadable",
+          ]) {
+            tailscaleJson = held;
+            assert.isFalse(yield* offersTailscaleIp, held);
+          }
+          tailscaleJson = '{"TCP":{"443":{"HTTPS":true}},"Services":{"svc:a":{"TCP":{"4173":{}}}}}';
+          assert.isTrue(yield* offersTailscaleIp);
+
+          yield* serverExposure.setTailscaleServeFailed(false);
+          assert.isFalse(yield* offersTailscaleIp);
+        }),
+        {},
+        layerMockSpawner(() => tailscaleJson),
+      );
+    },
+  );
+
+  it.effect(
     "refreshes Tailscale status when addresses change and caches unchanged addresses",
     () => {
       const networkInterfaces: Record<

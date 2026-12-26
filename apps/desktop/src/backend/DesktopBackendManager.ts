@@ -110,6 +110,8 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
   };
+  /** False when a run starts, true once that run failed to publish Tailscale Serve. */
+  readonly setTailscaleServeFailed?: (failed: boolean) => Effect.Effect<void>;
   readonly runningDistro?: string;
   readonly wslRuntimeId?: string;
   readonly wslT3Home?: string | null;
@@ -596,6 +598,8 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   const outputFibers: Array<Fiber.Fiber<void, never>> = [];
   const serverReady = yield* Deferred.make<void>();
 
+  const setTailscaleServeFailed = options.setTailscaleServeFailed ?? (() => Effect.void);
+  yield* setTailscaleServeFailed(false);
   yield* options.onStarted?.(handle.pid) ?? Effect.void;
   if (options.bootstrap.desktopTelemetryControlFd !== undefined) {
     const controlFd = options.bootstrap.desktopTelemetryControlFd;
@@ -609,7 +613,9 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
           Effect.flatMap((message) =>
             message.type === "serverReady"
               ? Deferred.succeed(serverReady, undefined)
-              : handleControl(message),
+              : message.type === "tailscaleServeFailed"
+                ? setTailscaleServeFailed(true)
+                : handleControl(message),
           ),
           Effect.catchCause((cause) =>
             logBackendProcessWarning("ignored invalid desktop telemetry control message", {
@@ -751,10 +757,11 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
                 ).pipe(Effect.andThen(loopbackReady.pipe(Effect.retry({ while: () => true })))),
             }),
           );
-          yield* manageTailscaleServe({
+          const published = yield* manageTailscaleServe({
             localPort: options.bootstrap.port,
             servePort: hostServe.tailscaleServePort,
           }).pipe(Scope.provide(hostServeScope));
+          if (!published) yield* setTailscaleServeFailed(true);
         });
 
   const readinessFiber = yield* probeReadiness().pipe(

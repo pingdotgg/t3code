@@ -292,6 +292,8 @@ export class DesktopServerExposure extends Context.Service<
       readonly enabled: boolean;
       readonly port?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
+    /** Whether the running backend failed to publish Tailscale Serve at startup. */
+    readonly setTailscaleServeFailed: (failed: boolean) => Effect.Effect<void>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
 >()("@t3tools/desktop/backend/DesktopServerExposure") {}
@@ -464,6 +466,7 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const stateRef = yield* Ref.make(initialRuntimeState());
+  const tailscaleServeFailed = yield* Ref.make(false);
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
   const changePermit = yield* Semaphore.make(1);
 
@@ -620,6 +623,7 @@ export const make = Effect.gen(function* () {
       port: state.port,
       serveEnabled: state.tailscaleServeEnabled,
       servePort: state.tailscaleServePort,
+      serveFailed: yield* Ref.get(tailscaleServeFailed),
       networkInterfaces: currentNetworkInterfaces,
       readStatus: Cache.get(
         tailscaleStatusCache,
@@ -638,6 +642,9 @@ export const make = Effect.gen(function* () {
     configureFromSettings,
     setMode,
     setTailscaleServeEnabled,
+    setTailscaleServeFailed: Effect.fn("desktop.serverExposure.setTailscaleServeFailed")((failed) =>
+      Ref.set(tailscaleServeFailed, failed),
+    ),
     getAdvertisedEndpoints,
   });
 });

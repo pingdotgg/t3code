@@ -594,6 +594,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       bootstrap,
       bootstrapDelivery: "fd3",
       httpBaseUrl: backendExposure.httpBaseUrl,
+      setTailscaleServeFailed: serverExposure.setTailscaleServeFailed,
       captureOutput: true,
       preflightFailure: Option.none(),
     } satisfies DesktopBackendManager.DesktopBackendStartConfig;
@@ -611,6 +612,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     readonly distro: string | null;
     readonly readiness: LaunchReadiness;
     readonly hostTailscaleServe?: DesktopBackendManager.DesktopBackendStartConfig["hostTailscaleServe"];
+    readonly setTailscaleServeFailed?: DesktopBackendManager.DesktopBackendStartConfig["setTailscaleServeFailed"];
   },
 ): Effect.fn.Return<
   DesktopBackendManager.DesktopBackendStartConfig,
@@ -741,6 +743,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     ...(input.hostTailscaleServe === undefined
       ? {}
       : { hostTailscaleServe: input.hostTailscaleServe }),
+    ...(input.setTailscaleServeFailed === undefined
+      ? {}
+      : { setTailscaleServeFailed: input.setTailscaleServeFailed }),
     captureOutput: true,
     ...(runningDistro !== null ? { runningDistro } : {}),
   };
@@ -886,6 +891,7 @@ export const make = Effect.gen(function* () {
         tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
         tailscaleServePort: backendExposure.tailscaleServePort,
       },
+      setTailscaleServeFailed: serverExposure.setTailscaleServeFailed,
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
