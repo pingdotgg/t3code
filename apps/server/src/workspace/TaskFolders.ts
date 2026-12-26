@@ -2241,7 +2241,8 @@ const make = Effect.gen(function* () {
         projectId === undefined
           ? Option.none()
           : yield* projects.get(projectId).pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isNone(project)) return { taskFolder };
+      // A folder laid out for a plain project already stands in for the project's folder.
+      if (Option.isNone(project) || taskFolder?.projectIsWorktree === false) return { taskFolder };
       const workingDirectory = yield* worktreeWorkingDirectory({
         projectRoot: project.value.workspaceRoot,
         worktreePath,

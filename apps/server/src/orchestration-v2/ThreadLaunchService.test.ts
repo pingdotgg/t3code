@@ -1212,3 +1212,64 @@ it.live(
       }),
     ),
 );
+
+it.live(
+  "a plain project inside a repository works in its laid-out folder, not a namesake in it",
+  () =>
+    withGitRepo("launch-mirror-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const shop = path.join(repo, "shop");
+        for (const name of ["shop", "api"]) {
+          const cwd = path.join(shop, name);
+          yield* fs.makeDirectory(cwd, { recursive: true });
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "launch@example.test"],
+            ["config", "user.name", "Launch"],
+            ["commit", "--allow-empty", "-m", "initial"],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd, args });
+          }
+        }
+        yield* fs.writeFileString(path.join(shop, "README.md"), "shop");
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(shop, { prefix: "t3-launch-mirror-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          const fixture = makeLaunchFixture({
+            workspaceRoot: shop,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const { threadId } = yield* launches.launch(
+              launchInput({
+                command: "launch:mirror",
+                thread: "thread:mirror",
+                message: "Start",
+                workspace: { type: "worktree", baseRef: "HEAD" },
+              }),
+            );
+            const { thread } = yield* preparationSettled(threadId);
+            const worktreePath = thread.worktreePath!;
+            assert.isTrue(yield* fs.exists(path.join(worktreePath, "README.md")));
+            assert.isTrue(yield* fs.exists(path.join(worktreePath, "shop", ".git")));
+            assert.isUndefined(thread.workingDirectory);
+            const draft = yield* taskFolders.forWorktree({ worktreePath, projectId });
+            assert.isUndefined(draft.workingDirectory);
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(
+          Effect.provide(
+            layerTaskFoldersWithGit({ workspaceRoot: shop, trackedFolders: [], thread: null }).pipe(
+              Layer.provide(layerGit),
+              Layer.orDie,
+            ),
+          ),
+        );
+      }),
+    ),
+);

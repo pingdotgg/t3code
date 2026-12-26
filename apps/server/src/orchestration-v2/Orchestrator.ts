@@ -174,7 +174,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
-import { worktreeWorkingDirectory } from "../workspace/worktreeWorkingDirectory.ts";
+import { existingWorktreeWorkingDirectory } from "../workspace/worktreeWorkingDirectory.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import {
   isCheckpointRestoreIsolated,
@@ -20607,12 +20607,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const project = yield* projects.get(projectId).pipe(mapDispatchError(command));
       if (Option.isNone(project)) return command;
-      const workingDirectory = yield* worktreeWorkingDirectory({
+      const workingDirectory = yield* existingWorktreeWorkingDirectory({
         projectRoot: project.value.workspaceRoot,
         worktreePath: command.worktreePath,
-      });
+      }).pipe(mapDispatchError(command));
       return { ...command, workingDirectory: workingDirectory ?? null };
     },
+    Effect.provideService(TaskFolderStore.TaskFolderStore, taskFolderStore),
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
   );

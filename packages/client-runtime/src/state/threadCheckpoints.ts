@@ -9,7 +9,11 @@ import type {
   OrchestrationV2CheckpointFileTotals,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
-import { resolveWorkspaceFilePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import {
+  isAbsolutePath,
+  resolveWorkspaceFilePath,
+  workspaceRelativeFilePath,
+} from "@t3tools/shared/path";
 import * as DateTime from "effect/DateTime";
 
 import type { ThreadFolders } from "../threadWorkingDirectory.ts";
@@ -202,7 +206,7 @@ export function findLatestTurnChangingFile<
     if (counted === null) return null;
     folder = `${workspaceRelativeFilePath(workingDirectory, worktreePath)}/`;
     linkPath = counted;
-  }
+  } else if (isAbsolutePath(written)) return null;
   for (let index = summaries.length - 1; index >= 0; index--) {
     const summary = summaries[index]!;
     const { paths, truncated } = changedPathsOf(summary);

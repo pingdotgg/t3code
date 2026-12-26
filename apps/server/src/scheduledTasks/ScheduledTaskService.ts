@@ -88,9 +88,10 @@ import {
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { MAX_OVERDUE_ARM_MS } from "../orchestration-v2/usageLimitRecovery.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
+  existingWorktreeWorkingDirectory,
   threadWorktreeDirectory,
-  worktreeWorkingDirectory,
 } from "../workspace/worktreeWorkingDirectory.ts";
 import {
   currentFixedTimeSlot,
@@ -600,7 +601,9 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
-    const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+    const files = yield* Effect.context<
+      FileSystem.FileSystem | Path.Path | TaskFolderStore.TaskFolderStore
+    >();
     // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
     // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -1488,8 +1491,9 @@ export const layer = Layer.effect(
           ? yield* threadWorktreeDirectory(thread).pipe(Effect.provide(files))
           : worktreePath === null || root === undefined
             ? undefined
-            : yield* worktreeWorkingDirectory({ projectRoot: root, worktreePath }).pipe(
+            : yield* existingWorktreeWorkingDirectory({ projectRoot: root, worktreePath }).pipe(
                 Effect.provide(files),
+                Effect.orElseSucceed(() => undefined),
               );
       const cwd = workingDirectory ?? worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";

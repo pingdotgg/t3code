@@ -1085,12 +1085,13 @@ const make = Effect.gen(function* () {
               : stage,
           ),
         }));
-        const subfolder = yield* Fiber.join(findingSubfolder);
+        // The worktree of a plain project folder already stands in for that folder.
+        const subfolder = projectIsRepository ? yield* Fiber.join(findingSubfolder) : undefined;
         workingDirectory =
           (yield* subfolderInWorktree(subfolder, worktreePath).pipe(Effect.provide(files))) ?? null;
         const checkoutWarning = [
           ...(leftOutDetail === undefined ? [] : [leftOutDetail]),
-          ...(projectIsRepository && subfolder !== undefined && workingDirectory === null
+          ...(subfolder !== undefined && workingDirectory === null
             ? [`No ${subfolder} on this branch: using the main folder`]
             : []),
         ].join(" ");

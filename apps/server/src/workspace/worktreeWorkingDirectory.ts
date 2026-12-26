@@ -3,6 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { isWithinRoot } from "./KnownWorkspaces.ts";
+import * as TaskFolderStore from "./TaskFolderStore.ts";
 
 // Only a missing `.git` says to look further up: one that cannot be read may be the repository's.
 const findRepository = Effect.fnUntraced(
@@ -70,6 +71,20 @@ export const worktreeWorkingDirectory = Effect.fn("worktreeWorkingDirectory")(fu
 }) {
   return yield* subfolderInWorktree(yield* projectSubfolder(input.projectRoot), input.worktreePath);
 });
+
+/**
+ * The same for a worktree that may belong to a task folder. One laid out for a project that is not
+ * a repository stands in for the project's folder itself, next to checkouts of other repositories.
+ */
+export const existingWorktreeWorkingDirectory = Effect.fn("existingWorktreeWorkingDirectory")(
+  function* (input: { readonly projectRoot: string; readonly worktreePath: string }) {
+    const folder = yield* worktreeWorkingDirectory(input);
+    if (folder === undefined) return undefined;
+    const store = yield* TaskFolderStore.TaskFolderStore;
+    const taskFolder = yield* store.findContaining(input.worktreePath);
+    return taskFolder?.projectIsWorktree === false ? undefined : folder;
+  },
+);
 
 export interface ThreadFolders {
   readonly worktreePath: string | null;
