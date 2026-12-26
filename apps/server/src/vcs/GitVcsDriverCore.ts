@@ -5269,7 +5269,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readNumstat(ref, env, config).pipe(
         Effect.filterOrElse(
           (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
-          () => Effect.flatMap(readEmptyTreeHash(cwd), (empty) => readNumstat(empty, env)),
+          () => readAgainstEmptyTree(cwd, (empty) => readNumstat(empty, env)),
         ),
         Effect.flatMap((result) => {
           if (result.exitCode === 0) {
@@ -6595,7 +6595,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       // --only commits from the hook's temporary index. Keep excluded entries that already
       // differed from the parent in the real index, even if the hook committed another version.
-      const base = parent ?? (yield* readEmptyTreeHash(cwd));
+      const base = parent ?? (yield* readEmptyTreeHash(cwd, commitSha));
       const names = ["--name-only", "--no-renames", "-z"];
       const output = {
         maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
@@ -7772,14 +7772,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { env, omitted, refresh };
   });
 
-  const readEmptyTreeHash = Effect.fn("readEmptyTreeHash")(function* (cwd: string) {
-    const stdout = yield* runGitStdout("GitVcsDriver.review.emptyTree", cwd, [
-      "hash-object",
-      "-t",
-      "tree",
-      (yield* HostProcess.Platform) === "win32" ? "NUL" : "/dev/null",
-    ]);
-    return stdout.trim();
+  const emptyTreeHashCache = yield* Cache.makeWith(
+    (cwd: string) =>
+      Effect.gen(function* () {
+        const stdout = yield* runGitStdout("GitVcsDriver.review.emptyTree", cwd, [
+          "hash-object",
+          "-t",
+          "tree",
+          (yield* HostProcess.Platform) === "win32" ? "NUL" : "/dev/null",
+        ]);
+        return stdout.trim();
+      }),
+    {
+      capacity: REPOSITORY_PATHS_CACHE_CAPACITY,
+      timeToLive: Exit.match({
+        onSuccess: () => REPOSITORY_PATHS_CACHE_TTL,
+        onFailure: () => Duration.zero,
+      }),
+    },
+  );
+
+  // A repository created again at the same path can use another object format, so a hash whose
+  // length differs from a known object id, or that Git rejects, is read again.
+  const refreshEmptyTreeHash = (cwd: string) =>
+    Cache.invalidate(emptyTreeHashCache, cwd).pipe(
+      Effect.andThen(Cache.get(emptyTreeHashCache, cwd)),
+    );
+  const readEmptyTreeHash = Effect.fn("readEmptyTreeHash")(function* (cwd: string, oid: string) {
+    const cached = yield* Cache.get(emptyTreeHashCache, cwd);
+    return cached.length === oid.length ? cached : yield* refreshEmptyTreeHash(cwd);
+  });
+  const readAgainstEmptyTree = Effect.fn("readAgainstEmptyTree")(function* <
+    A extends { readonly exitCode: number },
+    E,
+  >(cwd: string, read: (emptyTree: string) => Effect.Effect<A, E>) {
+    const cached = yield* Cache.get(emptyTreeHashCache, cwd);
+    const result = yield* read(cached);
+    if (result.exitCode === 0) return result;
+    const current = yield* refreshEmptyTreeHash(cwd);
+    return current === cached ? result : yield* read(current);
   });
 
   const listUntrackedReviewPaths = (
@@ -8091,7 +8122,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     branchTotalsDiffFailures.delete(cwd);
     if (result.exitCode !== 0 && mergeBase === "HEAD" && isUnbornHeadStderr(result.stderr)) {
-      result = yield* readNumstat(yield* readEmptyTreeHash(cwd));
+      result = yield* readAgainstEmptyTree(cwd, readNumstat);
     }
     if (result.exitCode !== 0) {
       return yield* new GitCommandError({
@@ -8150,7 +8181,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return yield* reviewCommitError(cwd, "Selected commit's parent is not available locally.");
       }
     }
-    return { sha: sha.toLowerCase(), parent: firstParent ?? (yield* readEmptyTreeHash(cwd)) };
+    return { sha: sha.toLowerCase(), parent: firstParent ?? (yield* readEmptyTreeHash(cwd, sha)) };
   });
 
   const readReviewCommitMessage = Effect.fn("GitVcsDriver.readReviewCommitMessage")(function* (
@@ -9384,21 +9415,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         };
       }
       if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
-        const emptyTree = yield* readEmptyTreeHash(cwd);
-        const stdout = yield* runGitStdoutWithOptions(
-          "GitVcsDriver.getReviewDiffPreview.unbornStat",
-          cwd,
-          [...args, emptyTree, "--", ...pathArgs],
-          { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+        const unborn = yield* readAgainstEmptyTree(cwd, (empty) =>
+          executeGit(
+            "GitVcsDriver.getReviewDiffPreview.unbornStat",
+            cwd,
+            [...args, empty, "--", ...pathArgs],
+            { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+          ).pipe(Effect.map((stat) => ({ ...stat, ref: empty }))),
         );
-        return {
-          ref: emptyTree,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout), {
-            comparesWorktree: true,
-            probeEol,
-            env,
-          }),
-        };
+        if (unborn.exitCode === 0) {
+          return {
+            ref: unborn.ref,
+            files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(unborn.stdout), {
+              comparesWorktree: true,
+              probeEol,
+              env,
+            }),
+          };
+        }
       }
       return yield* new GitCommandError({
         operation: "GitVcsDriver.getReviewDiffPreview.stat",
@@ -9450,7 +9484,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (mode === "partial") {
         let patch = yield* readPatch(ref, env, true);
         if (patch.exitCode !== 0 && ref === "HEAD" && isUnbornHeadStderr(patch.stderr)) {
-          patch = yield* readPatch(yield* readEmptyTreeHash(cwd), env, true);
+          patch = yield* readAgainstEmptyTree(cwd, (empty) => readPatch(empty, env, true));
         }
         if (patch.exitCode !== 0) {
           return yield* new GitCommandError({
