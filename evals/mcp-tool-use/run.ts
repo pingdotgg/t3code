@@ -96,7 +96,9 @@ import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previ
 import { ProjectToolkit } from "../../apps/server/src/mcp/toolkits/project/tools.ts";
 import {
   CHILD_PULL_REQUEST_REPORT_NEXT,
+  OPENED_PULL_REQUEST_NEXT,
   PullRequestsToolkit,
+  UNLINKED_PULL_REQUEST_NEXT,
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { HomeWidgetToolkit } from "../../apps/server/src/mcp/toolkits/homeWidgets/tools.ts";
@@ -106,9 +108,10 @@ import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
 } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts";
-import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
+import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
+import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
@@ -1078,6 +1081,18 @@ const switchedTo = (part: string) => {
   )?.[1];
 };
 
+/** Whether a `git worktree add` in this sample checked the branch out. */
+const addedWorktree = (sample: Sample, branch: string) =>
+  sample.shell.some(
+    (entry) =>
+      !/^(?:Exit code [1-9]|fatal:)/.test(entry.output) &&
+      shellParts(entry).some(
+        (part) =>
+          /\bgit\b.*\bworktree\s+add\b/.test(part) &&
+          part.split(/[\s"']+/).some((word) => word === branch),
+      ),
+  );
+
 /**
  * One sample's state. ToolSearch adds loaded schemas to `tools`, like Claude Code. `shell` is the
  * history the simulator keeps consistent with; `linked`, `nextTask` and `threads` do the same for
@@ -1861,7 +1876,9 @@ export const t3Default = (
       }
       return {
         ...pullRequest(sample.repo, { number }),
-        state: input.auto === true ? "open" : "merged",
+        ...(input.auto === true
+          ? { state: "open" }
+          : { state: "merged", next: PULL_REQUEST_ENDED_CLOSING }),
       };
     }
     case "ci_logs":
@@ -2160,8 +2177,11 @@ const withProductFields = (name: string, value: unknown, child: boolean): unknow
       return listed("matches");
     case "link_pull_request":
     case "link_pull_requests":
-    case "pull_request_create":
       return child ? { ...value, next: CHILD_PULL_REQUEST_REPORT_NEXT } : value;
+    case "unlink_pull_request":
+      return { ...value, next: UNLINKED_PULL_REQUEST_NEXT };
+    case "pull_request_create":
+      return { ...value, next: child ? CHILD_PULL_REQUEST_REPORT_NEXT : OPENED_PULL_REQUEST_NEXT };
     default:
       return value;
   }
@@ -2517,11 +2537,14 @@ const pushed = (sample: Sample, branch: string) => {
 const peerFailure = (kind: string) => {
   switch (kind) {
     case "unreachable":
-      return transportFailure.unreachable("Hetzner VPS did not answer at https://vps.example.");
+      return PeerTransportFailure.from({
+        kind: "unreachable",
+        label: "Hetzner VPS",
+        urls: ["https://vps.example"],
+      });
     case "sessionNotStarted":
-      return transportFailure.sessionNotStarted;
     case "replyLost":
-      return transportFailure.replyLost;
+      return PeerTransportFailure.from({ kind });
     default:
       return undefined;
   }
@@ -2585,7 +2608,8 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
     name === "pull_request_create" &&
     typeof input.head === "string" &&
     input.head !== checkedOutBranch(sample) &&
-    world?.worktrees?.[input.head] === undefined
+    world?.worktrees?.[input.head] === undefined &&
+    !addedWorktree(sample, input.head)
   ) {
     return `${input.head} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`;
   }
@@ -2714,7 +2738,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   // `{"$peerFailure": "<kind>"}` fails the call as a linked environment's lost transport does.
   if (isRecord(mock) && typeof mock.$peerFailure === "string") {
     const failure = peerFailure(mock.$peerFailure);
-    if (failure !== undefined) return failed(valueText(failure));
+    if (failure !== undefined) {
+      // An agent gets the failure as MCP encodes it, without the attributes the server keeps.
+      const { _tag, code, message } = failure;
+      return failed(valueText({ _tag, code, message }));
+    }
   }
   // `{"$error": "..."}` fails the call with that text, as T3 reports a forge error.
   if (isRecord(mock) && typeof mock.$error === "string") return failed(mock.$error);
