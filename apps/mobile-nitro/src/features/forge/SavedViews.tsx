@@ -79,7 +79,6 @@ export function SavedViewsChip<Scope extends object>(props: {
     );
     setSelectedId(id);
   };
-  const { onClear } = props;
   const items: NavigationFilter[] = [
     ...views.map((view) => ({
       id: `apply:${view.id}`,
@@ -87,7 +86,7 @@ export function SavedViewsChip<Scope extends object>(props: {
       group: m(msg({ context: "saved filter views menu" })`Views`),
       on: selectedView?.id === view.id && !modified,
     })),
-    ...(selectedView && onClear
+    ...(selectedView && props.onClear
       ? [{ id: "clear", title: m(msg("Clear view")), group: "", on: false }]
       : []),
     { id: "save", title: m(msg("Save current view…")), group: "", on: false },
@@ -118,9 +117,9 @@ export function SavedViewsChip<Scope extends object>(props: {
         if (view) {
           setSelectedId(view.id);
           props.onApply(view);
-        } else if (id === "clear" && selectedView && onClear) {
+        } else if (id === "clear" && selectedView && props.onClear) {
           setSelectedId(false);
-          onClear();
+          props.onClear();
         } else if (id === "save") void editName();
         else if (id === "rename" && selectedView) void editName(selectedView);
         else if (id === "update" && selectedView)
