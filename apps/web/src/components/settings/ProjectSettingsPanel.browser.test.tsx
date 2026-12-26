@@ -45,7 +45,7 @@ const state = vi.hoisted(() => ({
       (request: {
         environmentId: EnvironmentId;
         input: DeleteProjectInput;
-      }) => Promise<AsyncResult.Success<void>>
+      }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
     >(),
   confirm: vi.fn<() => Promise<boolean>>(),
   releaseUploads: vi.fn(),
@@ -494,6 +494,35 @@ describe("project settings permissions", () => {
       });
       expect(useComposerDraftStore.getState().getComposerDraft(id)?.prompt).toBe(prompt);
     }
+  });
+
+  it("keeps a removed checkout's draft when removing the rest of the project fails", async () => {
+    setup();
+    const draftId = DraftId.make("draft-partial-removal");
+    const [primaryProject, remoteProject] = state.projects;
+    const drafts = useComposerDraftStore.getState();
+    drafts.setLogicalProjectDraftThreadId(
+      "github.com/example/shared-repo",
+      scopeProjectRef(primaryId, primaryProject!.id),
+      draftId,
+    );
+    drafts.setPrompt(draftId, "keep this prompt");
+    state.delete.mockImplementation(async ({ environmentId }) =>
+      environmentId === primaryId
+        ? AsyncResult.success(undefined)
+        : AsyncResult.failure(Cause.fail(new Error("Disconnected"))),
+    );
+    await using screen = await mountPanel();
+
+    await userEvent.click(removeAll(screen));
+    await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
+
+    expect(state.delete).toHaveBeenCalledTimes(2);
+    expect(drafts.getDraftSession(draftId)).toMatchObject({
+      environmentId: remoteId,
+      projectId: remoteProject!.id,
+    });
+    expect(drafts.getComposerDraft(draftId)?.prompt).toBe("keep this prompt");
   });
 
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {

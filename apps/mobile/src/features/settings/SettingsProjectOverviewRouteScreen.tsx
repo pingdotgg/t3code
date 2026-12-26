@@ -272,58 +272,62 @@ function ProjectOverviewContent(props: {
         void (async () => {
           setIsRemoving(true);
           if (!checkRemovalAccess(members)) return;
-          for (const member of members) {
-            if (!checkRemovalAccess([member])) return;
-            const result = await deleteProject({
-              environmentId: member.environmentId,
-              input: {
-                projectId: member.id,
-                force: true,
-                ...plan.confirmedThreads(member),
-              },
-            });
-            if (result._tag === "Failure") {
-              if (!isAtomCommandInterrupted(result)) {
-                const error = squashAtomCommandFailure(result);
-                Dialog.alert(
-                  gt`Failed to remove "${{ project: member.title }}"`,
-                  error instanceof Error
-                    ? (errorDisplayMessage(error, m) ?? error.message)
-                    : gt`An error occurred.`,
-                );
+          const removed: EnvironmentProject[] = [];
+          const deleteMembers = async () => {
+            for (const member of members) {
+              if (!checkRemovalAccess([member])) return false;
+              const result = await deleteProject({
+                environmentId: member.environmentId,
+                input: {
+                  projectId: member.id,
+                  force: true,
+                  ...plan.confirmedThreads(member),
+                },
+              });
+              if (result._tag === "Failure") {
+                if (!isAtomCommandInterrupted(result)) {
+                  const error = squashAtomCommandFailure(result);
+                  Dialog.alert(
+                    gt`Failed to remove "${{ project: member.title }}"`,
+                    error instanceof Error
+                      ? (errorDisplayMessage(error, m) ?? error.message)
+                      : gt`An error occurred.`,
+                  );
+                }
+                return false;
               }
-              return;
+              removed.push(member);
             }
-            const next = plan.nextCheckout(member);
-            await waitForComposerDraftsLoaded()
-              .then(() => {
+            return true;
+          };
+          const allRemoved = await deleteMembers();
+          await waitForComposerDraftsLoaded()
+            .then(() => {
+              for (const { from, to } of plan.draftMoves(removed)) {
                 for (const draftKey of findNewTaskDraftKeys(
                   appAtomRegistry.get(composerDraftsAtom),
-                  {
-                    environmentId: member.environmentId,
-                    projectId: member.id,
-                  },
+                  { environmentId: from.environmentId, projectId: from.id },
                 )) {
-                  if (next === undefined) clearComposerDraft(draftKey);
+                  if (to === undefined) clearComposerDraft(draftKey);
                   else
                     retargetNewTaskDraft(
                       draftKey,
-                      { environmentId: next.environmentId, projectId: next.id },
+                      { environmentId: to.environmentId, projectId: to.id },
                       {
                         // Checkouts are grouped by repository, so the pull request still applies.
                         keepPullRequestWorkspace: true,
                         // Another machine may lack the branch.
-                        keepWorktreeBase: next.environmentId === member.environmentId,
+                        keepWorktreeBase: to.environmentId === from.environmentId,
                       },
                     );
                 }
-              })
-              .catch((error) => {
-                console.warn("[project-removal] could not clear composer drafts", error);
-              });
-          }
+              }
+            })
+            .catch((error) => {
+              console.warn("[project-removal] could not move or clear composer drafts", error);
+            });
           // Nothing is left to show once the whole project is gone.
-          if (plan.targetKind === "project") props.onProjectRemoved(projectKey);
+          if (allRemoved && plan.targetKind === "project") props.onProjectRemoved(projectKey);
         })().finally(finishRemoval);
       },
     });

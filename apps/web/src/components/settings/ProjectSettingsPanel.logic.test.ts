@@ -152,22 +152,24 @@ describe("project removal", () => {
     );
   });
 
-  it("moves unsent work only to a checkout the removal keeps, on its own machine first", () => {
+  it("moves unsent work only to a checkout that is still there, on its own machine first", () => {
     const clone = { ...remote, id: ProjectId.make("clone") };
     const checkouts = [local, remote, clone];
-    const plan = (members: typeof checkouts) =>
-      planProjectRemoval({
-        members,
-        groupMemberCount: 3,
-        hasOtherMembers: false,
-        checkouts,
-        displayName: "Repo",
-        threads: [],
-      });
-    expect(plan([remote]).nextCheckout(remote)).toBe(clone);
-    expect(plan([remote, clone]).nextCheckout(remote)).toBe(local);
-    // A move to a checkout that goes next would upload the files to its machine.
-    const wholeProject = plan(checkouts);
-    expect(checkouts.map(wholeProject.nextCheckout)).toEqual([undefined, undefined, undefined]);
+    const { draftMoves } = planProjectRemoval({
+      members: checkouts,
+      groupMemberCount: 3,
+      hasOtherMembers: false,
+      checkouts,
+      displayName: "Repo",
+      threads: [],
+    });
+    expect(draftMoves([remote])).toEqual([{ from: remote, to: clone }]);
+    // Removing the project stopped at its last checkout, which then takes the work of the others.
+    expect(draftMoves([remote, clone])).toEqual([
+      { from: remote, to: local },
+      { from: clone, to: local },
+    ]);
+    // With all gone nothing moves, so no files upload to a machine that lost the project.
+    expect(draftMoves(checkouts).map(({ to }) => to)).toEqual([undefined, undefined, undefined]);
   });
 });

@@ -42,7 +42,7 @@ export function useRemoveProjectMembers() {
 
     const hasOtherMembers = group.memberProjects.length < allMembers.length;
     const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads, nextCheckout } =
+    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads, draftMoves } =
       planProjectRemoval(
         {
           members,
@@ -67,33 +67,38 @@ export function useRemoveProjectMembers() {
     if (checkProjectConnection(members, gt`Failed to remove project`, resolveMessage)) return false;
 
     const draftStore = useComposerDraftStore.getState();
-    for (const member of members) {
-      if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage)) return false;
-      const memberThreads = projectThreads.filter(
-        (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
-      );
-      const result = mapAtomCommandResult(
-        await deleteProject({
-          environmentId: member.environmentId,
-          input: {
-            projectId: member.id,
-            force: true,
-            ...confirmedThreads(member),
-          },
-        }),
-        () => undefined,
-      );
-      if (result._tag === "Failure") {
-        reportProjectFailure(
-          gt`Failed to remove "${{ title: member.title }}"`,
-          result,
-          resolveMessage,
+    const removed: Array<SidebarProjectGroupMember> = [];
+    const deleteMembers = async () => {
+      for (const member of members) {
+        if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage))
+          return false;
+        const result = mapAtomCommandResult(
+          await deleteProject({
+            environmentId: member.environmentId,
+            input: {
+              projectId: member.id,
+              force: true,
+              ...confirmedThreads(member),
+            },
+          }),
+          () => undefined,
         );
-        return false;
+        if (result._tag === "Failure") {
+          reportProjectFailure(
+            gt`Failed to remove "${{ title: member.title }}"`,
+            result,
+            resolveMessage,
+          );
+          return false;
+        }
+        removed.push(member);
+        await waitForProjectRemoval(scopeProjectRef(member.environmentId, member.id));
       }
+      return true;
+    };
+    const allRemoved = await deleteMembers();
+    for (const { from: member, to: remainingMember } of draftMoves(removed)) {
       const projectRef = scopeProjectRef(member.environmentId, member.id);
-      await waitForProjectRemoval(projectRef);
-      const remainingMember = nextCheckout(member);
       // A checkout holds its ordinary draft plus one draft per thread group; move them all.
       if (remainingMember) {
         const drafts = Object.entries(useComposerDraftStore.getState().draftThreadsByThreadKey);
@@ -112,11 +117,15 @@ export function useRemoveProjectMembers() {
       // After the move, so only drafts that go with the checkout lose their files.
       releaseProjectDraftUploads(
         projectRef,
-        memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
+        projectThreads.flatMap((thread) =>
+          thread.environmentId === member.environmentId && thread.projectId === member.id
+            ? [scopeThreadRef(thread.environmentId, thread.id)]
+            : [],
+        ),
       );
       draftStore.clearProjectDraftThreadId(projectRef);
     }
 
-    return isWholeGroup && !hasOtherMembers;
+    return allRemoved && isWholeGroup && !hasOtherMembers;
   };
 }

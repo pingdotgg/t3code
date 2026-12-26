@@ -16,7 +16,7 @@ export function planProjectRemoval<
     >;
     readonly groupMemberCount: number;
     readonly hasOtherMembers: boolean;
-    /** Every checkout of the project, `members` included; only `nextCheckout` reads it. */
+    /** Every checkout of the project, `members` included; only `draftMoves` reads it. */
     readonly checkouts: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId">>;
     readonly displayName: string;
     readonly threads: ReadonlyArray<Thread>;
@@ -113,14 +113,26 @@ export function planProjectRemoval<
         };
   };
 
-  // Never a member: a draft moved to one would upload its files to a machine about to lose it.
-  const kept = options.checkouts.filter(
-    (checkout) => !memberKeys.has(`${checkout.environmentId}:${checkout.id}`),
-  );
-  /** The checkout a removed member's unsent work moves to, if this removal leaves one. */
-  const nextCheckout = (removed: Pick<EnvironmentProject, "id" | "environmentId">) =>
-    // Uploads stay usable only on their own machine, so prefer another checkout there.
-    kept.find((checkout) => checkout.environmentId === removed.environmentId) ?? kept[0];
+  /**
+   * Where each removed checkout's unsent work goes, `to` being undefined when none is left. Call
+   * once every delete has settled: a draft moved to a checkout that goes next would upload its
+   * files there, and one dropped before a later delete fails would be lost for nothing.
+   */
+  const draftMoves = <Checkout extends Pick<EnvironmentProject, "id" | "environmentId">>(
+    removed: ReadonlyArray<Checkout>,
+  ) => {
+    const left = options.checkouts.filter(
+      (checkout) =>
+        !removed.some(
+          (gone) => gone.environmentId === checkout.environmentId && gone.id === checkout.id,
+        ),
+    );
+    return removed.map((from) => ({
+      from,
+      // Uploads stay usable only on their own machine, so prefer another checkout there.
+      to: left.find((checkout) => checkout.environmentId === from.environmentId) ?? left[0],
+    }));
+  };
 
   return {
     projectThreads,
@@ -128,6 +140,6 @@ export function planProjectRemoval<
     targetKind,
     confirmationMessage,
     confirmedThreads,
-    nextCheckout,
+    draftMoves,
   };
 }
