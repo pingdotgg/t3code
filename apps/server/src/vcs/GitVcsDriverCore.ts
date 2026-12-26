@@ -229,6 +229,11 @@ const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
 const STATUS_UPSTREAM_REFRESH_FAILURE_BASE_COOLDOWN = Duration.seconds(30);
 const STATUS_UPSTREAM_REFRESH_FAILURE_MAX_COOLDOWN = Duration.minutes(15);
 const STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY = 2_048;
+// Keeps each fetch command line well under Windows' 32 KiB limit.
+const STATUS_FETCH_REFSPEC_BATCH = 100;
+// Skips repeated missing-ref round trips when a checked-out branch's remote ref was deleted.
+const STATUS_FETCH_MISSING_REF_TTL = Duration.minutes(5);
+const STATUS_FETCH_MISSING_REF_REPO_LIMIT = 512;
 const REPOSITORY_PATHS_CACHE_CAPACITY = 2_048;
 const REPOSITORY_PATHS_CACHE_TTL = Duration.minutes(10);
 const REPOSITORY_PATHS_REFRESH_COALESCE_TTL = Duration.seconds(5);
@@ -957,6 +962,289 @@ function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string):
   return refName.length > 0 && refName !== "HEAD" ? refName : null;
 }
 
+const STATUS_FETCH_REF_FORMAT =
+  "%(refname)%00%(symref)%00%(worktreepath)%00%(upstream:remotename)%00%(upstream:remoteref)";
+const STATUS_FETCH_CONFIG_PATTERN = String.raw`^(branch\..+\.(t3-merge-base-ref|t3-merge-base|gh-merge-base)|remote\..+\.(url|fetch))$`;
+
+// Rejects malformed branch base config values that would fail `git fetch` as invalid refspecs
+// or act as glob patterns in `git ls-remote`.
+function isValidStatusFetchBranchName(name: string): boolean {
+  if (
+    name.length === 0 ||
+    name === "@" ||
+    name === "HEAD" ||
+    name.startsWith("-") ||
+    name.endsWith(".") ||
+    name.includes("..") ||
+    name.includes("@{") ||
+    /[~^:?*[\\]/.test(name)
+  ) {
+    return false;
+  }
+  for (let index = 0; index < name.length; index++) {
+    const code = name.charCodeAt(index);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  return !name
+    .split("/")
+    .some(
+      (segment) => segment.length === 0 || segment.startsWith(".") || segment.endsWith(".lock"),
+    );
+}
+
+function matchRefspecPattern(pattern: string, ref: string): string | null {
+  const star = pattern.indexOf("*");
+  if (star < 0) return pattern === ref ? "" : null;
+  if (pattern.indexOf("*", star + 1) >= 0) return null;
+  const prefix = pattern.slice(0, star);
+  const suffix = pattern.slice(star + 1);
+  if (ref.length < prefix.length + suffix.length) return null;
+  if (!ref.startsWith(prefix) || !ref.endsWith(suffix)) return null;
+  return ref.slice(prefix.length, ref.length - suffix.length);
+}
+
+function parsePositiveFetchRefspec(raw: string): {
+  readonly src: string;
+  readonly dst: string;
+  readonly srcStar: number;
+  readonly dstStar: number;
+} | null {
+  if (raw.startsWith("^")) return null;
+  const spec = raw.startsWith("+") ? raw.slice(1) : raw;
+  const colon = spec.indexOf(":");
+  if (colon <= 0) return null;
+  const src = spec.slice(0, colon);
+  const dst = spec.slice(colon + 1);
+  const srcStar = src.indexOf("*");
+  const dstStar = dst.indexOf("*");
+  if (srcStar >= 0 !== dstStar >= 0) return null;
+  if (srcStar >= 0 && (src.indexOf("*", srcStar + 1) >= 0 || dst.indexOf("*", dstStar + 1) >= 0)) {
+    return null;
+  }
+  return { src, dst, srcStar, dstStar };
+}
+
+function substituteRefspecWildcard(template: string, starIndex: number, matched: string): string {
+  return starIndex >= 0
+    ? `${template.slice(0, starIndex)}${matched}${template.slice(starIndex + 1)}`
+    : template;
+}
+
+function resolveRemoteTrackingRefs(
+  sourceRef: string,
+  fetchRefspecs: ReadonlyArray<string>,
+): string[] {
+  for (const raw of fetchRefspecs) {
+    if (!raw.startsWith("^")) continue;
+    if (matchRefspecPattern(raw.slice(1), sourceRef) !== null) return [];
+  }
+  const targets = new Set<string>();
+  for (const raw of fetchRefspecs) {
+    const parsed = parsePositiveFetchRefspec(raw);
+    if (parsed === null) continue;
+    const matched = matchRefspecPattern(parsed.src, sourceRef);
+    if (matched === null) continue;
+    const target = substituteRefspecWildcard(parsed.dst, parsed.dstStar, matched);
+    if (target.startsWith("refs/remotes/")) targets.add(target);
+  }
+  return [...targets];
+}
+
+function resolveRemoteSourceRef(
+  trackingRef: string,
+  fetchRefspecs: ReadonlyArray<string>,
+): string | null {
+  for (const raw of fetchRefspecs) {
+    const parsed = parsePositiveFetchRefspec(raw);
+    if (parsed === null) continue;
+    const matched = matchRefspecPattern(parsed.dst, trackingRef);
+    if (matched === null) continue;
+    const source = substituteRefspecWildcard(parsed.src, parsed.srcStar, matched);
+    if (source.startsWith("refs/heads/")) return source;
+  }
+  return null;
+}
+
+function conflictingRemoteRefQueries(trackingRefs: ReadonlyArray<string>): string[] {
+  const queries = new Set<string>();
+  for (const trackingRef of trackingRefs) {
+    if (!trackingRef.startsWith("refs/remotes/")) continue;
+    const parts = trackingRef.split("/");
+    // parts = ["refs", "remotes", "<namespace>", ...branchSegments]
+    for (let length = 4; length < parts.length; length++) {
+      queries.add(parts.slice(0, length).join("/"));
+    }
+    queries.add(`${trackingRef}/`);
+  }
+  return [...queries];
+}
+
+// Source-only refspecs make `git fetch --dry-run` print `From ...` and `* branch ... -> FETCH_HEAD`
+// even when no tracking ref would move. Treat any other non-empty line conservatively as a move.
+function dryRunWouldMoveRefs(stderr: string): boolean {
+  const plain = stderr.replace(/\u001b\[[0-9;]*m/g, "");
+  for (const rawLine of plain.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.length === 0) continue;
+    if (line.startsWith("From ")) continue;
+    if (/^\*\s+branch\s+.+\s+->\s+FETCH_HEAD$/.test(line)) continue;
+    return true;
+  }
+  return false;
+}
+
+// Matches Git's stale-branch directory/file conflict diagnostic when fetching an explicit refspec.
+function isRefConflictFetchFailure(stderr: string): boolean {
+  return (
+    classifyGitFailure(stderr) === "ref_name_conflict" ||
+    /try running\s+'git remote prune\b|unable to update local ref\)/i.test(stderr)
+  );
+}
+
+// Status reads only the remote's default branch plus the upstreams and recorded bases of
+// checked-out branches. Fetching every branch takes tens of seconds on large remotes.
+function statusFetchRefs(
+  forEachRefStdout: string,
+  configStdout: string,
+  remoteName: string,
+  pendingDefaultBranch: string | null = null,
+): { readonly refs: string[]; readonly fetchRefspecs: string[] } {
+  const trackingPrefix = `refs/remotes/${remoteName}/`;
+  const checkedOut = new Set<string>();
+  const localBranches = new Set<string>();
+  const localUpstreams = new Map<string, string>();
+  const existingDefaultCandidates = new Set<string>();
+  const wanted = new Set<string>();
+  let defaultBranch: string | null = null;
+
+  for (const line of forEachRefStdout.split(/\r?\n/)) {
+    if (line.length === 0) continue;
+    const [refName = "", symref = "", worktreePath = "", upstreamRemote = "", upstreamRef = ""] =
+      line.split("\0");
+    if (refName === `${trackingPrefix}HEAD`) {
+      defaultBranch = parseDefaultBranchFromRemoteHeadRef(symref, remoteName);
+    } else if (refName.startsWith("refs/heads/")) {
+      const localBranch = refName.slice("refs/heads/".length);
+      localBranches.add(localBranch);
+      const remoteBranch =
+        upstreamRemote === remoteName && upstreamRef.startsWith("refs/heads/")
+          ? upstreamRef.slice("refs/heads/".length)
+          : null;
+      if (remoteBranch !== null) {
+        localUpstreams.set(localBranch, remoteBranch);
+      }
+      if (worktreePath.length > 0) {
+        checkedOut.add(localBranch);
+        if (remoteBranch !== null) wanted.add(remoteBranch);
+      }
+    } else {
+      for (const candidate of DEFAULT_BASE_BRANCH_CANDIDATES) {
+        if (refName === `${trackingPrefix}${candidate}`) {
+          existingDefaultCandidates.add(candidate);
+        }
+      }
+    }
+  }
+
+  if (pendingDefaultBranch !== null) {
+    wanted.add(pendingDefaultBranch);
+  }
+  if (defaultBranch !== null) {
+    wanted.add(defaultBranch);
+  } else if (pendingDefaultBranch === null) {
+    if (existingDefaultCandidates.size > 0) {
+      for (const candidate of existingDefaultCandidates) wanted.add(candidate);
+    } else {
+      for (const candidate of DEFAULT_BASE_BRANCH_CANDIDATES) wanted.add(candidate);
+    }
+  }
+
+  const remoteNames = new Set<string>([remoteName]);
+  const fetchRefspecs: Array<string> = [];
+  const recordedBases: Array<string> = [];
+  const remoteFetchKey = `remote.${remoteName}.fetch`;
+  // `git config --null --get-regexp` prints `<key>\n<value>\0`.
+  for (const entry of configStdout.split("\0")) {
+    const separator = entry.indexOf("\n");
+    if (separator < 0) continue;
+    const key = entry.slice(0, separator);
+    if (key.startsWith("remote.") && key.endsWith(".url")) {
+      const name = key.slice("remote.".length, -".url".length);
+      if (name.length > 0) remoteNames.add(name);
+      continue;
+    }
+    if (key === remoteFetchKey) {
+      const spec = entry.slice(separator + 1).trim();
+      if (spec.length > 0) fetchRefspecs.push(spec);
+      continue;
+    }
+    if (!key.startsWith("branch.")) continue;
+    const branch = key.slice("branch.".length, key.lastIndexOf("."));
+    if (!checkedOut.has(branch)) continue;
+    const base = entry.slice(separator + 1).trim();
+    if (base.length > 0) recordedBases.push(base);
+  }
+
+  // Sort longest first so a remote named `foo/bar` beats a shorter `foo` prefix.
+  const allRemoteNames = [...remoteNames].toSorted((left, right) => right.length - left.length);
+  for (const base of recordedBases) {
+    if (base.startsWith("refs/remotes/")) {
+      const parsed = parseRemoteRefWithRemoteNames(
+        base.slice("refs/remotes/".length),
+        allRemoteNames,
+      );
+      if (parsed?.remoteName === remoteName) wanted.add(parsed.branchName);
+    } else if (base.startsWith("refs/heads/")) {
+      const tracked = localUpstreams.get(base.slice("refs/heads/".length));
+      if (tracked !== undefined) wanted.add(tracked);
+    } else if (base.startsWith("refs/")) {
+      continue;
+    } else {
+      const tracked = localUpstreams.get(base);
+      if (tracked !== undefined) {
+        wanted.add(tracked);
+        continue;
+      }
+      const parsed = parseRemoteRefWithRemoteNames(base, allRemoteNames);
+      if (parsed !== null) {
+        if (parsed.remoteName === remoteName) wanted.add(parsed.branchName);
+        continue;
+      }
+      // `findBaseBranchForNoUpstream` checks `<primaryRemote>/<base>` for bare names without a slash.
+      if (!localBranches.has(base) || !base.includes("/")) {
+        wanted.add(base);
+      }
+    }
+  }
+
+  const refs = [...wanted]
+    .filter(isValidStatusFetchBranchName)
+    .toSorted()
+    .map((branch) => `refs/heads/${branch}`)
+    .filter(
+      (sourceRef) =>
+        fetchRefspecs.length === 0 ||
+        resolveRemoteTrackingRefs(sourceRef, fetchRefspecs).length > 0,
+    );
+  return { refs, fetchRefspecs };
+}
+
+// Git exits 128 before writing any ref when an explicit refspec is absent on the remote.
+function isMissingRemoteRefFailure(stderr: string): boolean {
+  return stderr
+    .split(/\r?\n/)
+    .some((line) => /^fatal: couldn't find remote ref /i.test(line.trim()));
+}
+
+function parseAdvertisedRemoteHeads(stdout: string): Set<string> {
+  const advertised = new Set<string>();
+  for (const line of stdout.split(/\r?\n/)) {
+    const refName = line.split("\t")[1]?.trim() ?? "";
+    if (refName.startsWith("refs/heads/")) advertised.add(refName);
+  }
+  return advertised;
+}
+
 function isMissingGitCwdError(error: GitCommandError): boolean {
   if (!(error.cause instanceof PlatformError.PlatformError)) {
     return false;
@@ -1677,6 +1965,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
+  const statusFetchMissingRefs = new Map<string, Map<string, number>>();
+  const pendingRemoteDefaultBranches = new Map<string, string>();
   const remoteHeadRefreshedAt = new Map<string, number>();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
@@ -2851,7 +3141,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...gitDirArgs, "config", "--get", `remote.${remoteName}.followRemoteHEAD`],
         true,
       ).pipe(Effect.map(trimAsciiWhitespace));
-      if (follow === "never" || follow === "warn" || follow.startsWith("warn-if-not-")) return;
+      if (follow === "never" || follow === "warn" || follow.startsWith("warn-if-not-")) {
+        pendingRemoteDefaultBranches.delete(key);
+        return;
+      }
       const before = yield* resolveDefaultBranchName(fetchCwd, remoteName, gitDirArgs);
       // `set-head --auto` rewrites `<remote>/HEAD` and appends to its reflog even when the
       // default is unchanged, so every poll would dirty the repository. Ask first.
@@ -2867,15 +3160,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (remoteHead.exitCode !== 0) return;
       const remoteDefault = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(remoteHead.stdout)?.[1];
-      if (remoteDefault === before) return;
+      if (remoteDefault === before) {
+        pendingRemoteDefaultBranches.delete(key);
+        return;
+      }
       if (remoteDefault !== undefined) {
         // Fails without writing when the remote's new default has not been fetched yet.
-        yield* executeGit(
+        const setHead = yield* executeGit(
           "GitVcsDriver.refreshRemoteHead",
           fetchCwd,
           [...gitDirArgs, "remote", "set-head", "--", remoteName, remoteDefault],
           { allowNonZeroExit: true },
         );
+        if (setHead.exitCode === 0) {
+          pendingRemoteDefaultBranches.delete(key);
+        } else if (pendingRemoteDefaultBranches.get(key) !== remoteDefault) {
+          // Fetch this default on the next scoped poll, then run `set-head` right after it.
+          pendingRemoteDefaultBranches.delete(key);
+          pendingRemoteDefaultBranches.set(key, remoteDefault);
+          if (pendingRemoteDefaultBranches.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+            const oldestKey = pendingRemoteDefaultBranches.keys().next().value;
+            if (oldestKey !== undefined) pendingRemoteDefaultBranches.delete(oldestKey);
+          }
+          statusFetchMissingRefs.get(key)?.delete(`refs/heads/${remoteDefault}`);
+          remoteHeadRefreshedAt.delete(key);
+        } else if (backgroundSshEnv !== undefined) {
+          // Retry fetch still did not populate `<remote>/<remoteDefault>` (e.g. custom mapping);
+          // drop the pending entry so polls do not keep requesting an unmapped default.
+          pendingRemoteDefaultBranches.delete(key);
+        }
       } else {
         // Without a symref, `set-head --auto` guesses the default from object IDs. Skip it
         // while the current default still points where the remote's HEAD does.
@@ -2912,11 +3225,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     gitCommonDir: string,
     remoteName: string,
   ) {
+    const key = `${gitCommonDir}\0${remoteName}`;
     const fetchCwd =
       path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
-    const fetchArgs = (mode: "--dry-run" | "--quiet") => [
-      "--git-dir",
-      gitCommonDir,
+    const gitDirArgs = ["--git-dir", gitCommonDir];
+    // Source-only refspecs let Git apply the remote's configured fetch mapping.
+    const fetchArgs = (mode: "--dry-run" | "--quiet", refs: readonly string[]) => [
+      ...gitDirArgs,
       "fetch",
       mode,
       "--no-tags",
@@ -2924,12 +3239,188 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "--no-write-fetch-head",
       "--",
       remoteName,
+      ...refs,
     ];
     const objectsPath = path.join(gitCommonDir, "objects");
     const fetchOptions = {
       fallbackErrorDetail: "Background Git fetch exited with a non-zero status.",
       timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
     };
+    const filterCachedMissingRefs = (refs: readonly string[], now: number) => {
+      const missing = statusFetchMissingRefs.get(key);
+      if (missing === undefined) return refs;
+      for (const [ref, expiresAt] of missing) {
+        if (expiresAt <= now) missing.delete(ref);
+      }
+      if (missing.size === 0) {
+        statusFetchMissingRefs.delete(key);
+        return refs;
+      }
+      return refs.filter((ref) => !missing.has(ref));
+    };
+    const recordMissingRefs = (refs: readonly string[], now: number) => {
+      if (refs.length === 0) return;
+      const missing = statusFetchMissingRefs.get(key) ?? new Map<string, number>();
+      statusFetchMissingRefs.delete(key);
+      statusFetchMissingRefs.set(key, missing);
+      if (statusFetchMissingRefs.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+        const oldestKey = statusFetchMissingRefs.keys().next().value;
+        if (oldestKey !== undefined) statusFetchMissingRefs.delete(oldestKey);
+      }
+      const expiresAt = now + Duration.toMillis(STATUS_FETCH_MISSING_REF_TTL);
+      for (const ref of refs) {
+        missing.delete(ref);
+        missing.set(ref, expiresAt);
+      }
+      while (missing.size > STATUS_FETCH_MISSING_REF_REPO_LIMIT) {
+        const oldestRef = missing.keys().next().value;
+        if (oldestRef === undefined) break;
+        missing.delete(oldestRef);
+      }
+    };
+    // Only `git config` honors GIT_CONFIG; `git fetch` reads the normal config stack.
+    const clearGitConfigEnv = Effect.map(HostProcess.Environment, (hostEnv): NodeJS.ProcessEnv => {
+      if (hostPlatform !== "win32") return { GIT_CONFIG: undefined };
+      const cleared: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
+      for (const envKey of Object.keys(hostEnv)) {
+        if (envKey.toUpperCase() === "GIT_CONFIG") cleared[envKey] = undefined;
+      }
+      return cleared;
+    });
+    // Untraced helpers below: each Git call opens its own client span inside fetchRemoteForStatus.
+    const readStatusFetchRefs = Effect.fnUntraced(function* () {
+      const configEnv = yield* clearGitConfigEnv;
+      const forEachRefArgs = [
+        ...gitDirArgs,
+        "for-each-ref",
+        `--format=${STATUS_FETCH_REF_FORMAT}`,
+        "refs/heads/",
+        `refs/remotes/${remoteName}/HEAD`,
+        ...DEFAULT_BASE_BRANCH_CANDIDATES.map((name) => `refs/remotes/${remoteName}/${name}`),
+      ];
+      const configArgs = [
+        ...gitDirArgs,
+        "config",
+        "--null",
+        "--get-regexp",
+        STATUS_FETCH_CONFIG_PATTERN,
+      ];
+      const [localRefs, config] = yield* Effect.all(
+        [
+          executeGit("GitVcsDriver.fetchRemoteForStatus.refs", fetchCwd, forEachRefArgs, {
+            fallbackErrorDetail: "Git could not list local branches for background fetch.",
+            maxOutputBytes: 16 * 1024 * 1024,
+          }),
+          // Exits 1 when no branch records a base and no remote URL matches.
+          executeGit("GitVcsDriver.fetchRemoteForStatus.config", fetchCwd, configArgs, {
+            allowNonZeroExit: true,
+            env: configEnv,
+            fallbackErrorDetail: "Git could not read branch bases for background fetch.",
+            maxOutputBytes: 16 * 1024 * 1024,
+          }),
+        ],
+        { concurrency: 2 },
+      );
+      if (localRefs.stdoutTruncated) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.fetchRemoteForStatus.refs",
+            cwd: fetchCwd,
+            args: forEachRefArgs,
+          }),
+          detail: "Git returned too many local branches for background fetch.",
+        });
+      }
+      const configStdout =
+        config.exitCode === 1 && config.stdout === ""
+          ? ""
+          : config.exitCode === 0 && !config.stdoutTruncated
+            ? config.stdout
+            : null;
+      if (configStdout === null) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.fetchRemoteForStatus.config",
+            cwd: fetchCwd,
+            args: configArgs,
+          }),
+          detail: "Git could not read branch bases for background fetch.",
+          ...(config.exitCode === null ? {} : { exitCode: config.exitCode }),
+        });
+      }
+      return statusFetchRefs(
+        localRefs.stdout,
+        configStdout,
+        remoteName,
+        pendingRemoteDefaultBranches.get(key) ?? null,
+      );
+    });
+    const isStatusFetchPruneEnabled = Effect.fnUntraced(function* () {
+      const configEnv = yield* clearGitConfigEnv;
+      const remotePrune = yield* executeGit(
+        "GitVcsDriver.fetchRemoteForStatus.pruneConfig",
+        fetchCwd,
+        [...gitDirArgs, "config", "--bool", "--get", `remote.${remoteName}.prune`],
+        { allowNonZeroExit: true, env: configEnv },
+      );
+      if (remotePrune.exitCode === 0) return trimAsciiWhitespace(remotePrune.stdout) === "true";
+      const fetchPrune = yield* executeGit(
+        "GitVcsDriver.fetchRemoteForStatus.pruneConfig",
+        fetchCwd,
+        [...gitDirArgs, "config", "--bool", "--get", "fetch.prune"],
+        { allowNonZeroExit: true, env: configEnv },
+      );
+      return fetchPrune.exitCode === 0 && trimAsciiWhitespace(fetchPrune.stdout) === "true";
+    });
+    const deleteDirectTrackingRef = Effect.fnUntraced(function* (trackingRef: string) {
+      // Never dereference symbolic refs (such as `<remote>/HEAD` or a user symref).
+      const inspected = yield* executeGit(
+        "GitVcsDriver.fetchRemoteForStatus.pruneCheck",
+        fetchCwd,
+        [
+          ...gitDirArgs,
+          "for-each-ref",
+          "--format=%(refname)%00%(symref)%00%(objectname)",
+          "--",
+          trackingRef,
+        ],
+        { allowNonZeroExit: true },
+      );
+      if (inspected.exitCode !== 0) return false;
+      for (const line of inspected.stdout.split(/\r?\n/)) {
+        if (line.length === 0) continue;
+        const [refName = "", symref = "", oid = ""] = line.split("\0");
+        if (refName !== trackingRef) continue;
+        if (symref.length > 0 || oid.length === 0) return false;
+        const deleted = yield* executeGit(
+          "GitVcsDriver.fetchRemoteForStatus.pruneDelete",
+          fetchCwd,
+          [...gitDirArgs, "update-ref", "--no-deref", "-d", trackingRef, oid],
+          { allowNonZeroExit: true },
+        );
+        return deleted.exitCode === 0;
+      }
+      return false;
+    });
+    const pruneMissingRemoteRefs = Effect.fnUntraced(function* (
+      missing: readonly string[],
+      fetchRefspecs: readonly string[],
+    ) {
+      if (
+        missing.length === 0 ||
+        fetchRefspecs.length === 0 ||
+        !(yield* isStatusFetchPruneEnabled())
+      ) {
+        return false;
+      }
+      let pruned = false;
+      for (const ref of missing) {
+        for (const trackingRef of resolveRemoteTrackingRefs(ref, fetchRefspecs)) {
+          if (yield* deleteDirectTrackingRef(trackingRef)) pruned = true;
+        }
+      }
+      return pruned;
+    });
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
     // named like Git's own quarantine so `git gc` prunes one a crash left. Refs must not point at
@@ -2938,6 +3429,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
         const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir);
+        const { refs: wanted, fetchRefspecs } = yield* readStatusFetchRefs();
+        const refs = filterCachedMissingRefs(wanted, yield* Clock.currentTimeMillis);
+        if (refs.length === 0) return sshEnv;
+        const batches: Array<readonly string[]> = [];
+        for (let start = 0; start < refs.length; start += STATUS_FETCH_REFSPEC_BATCH) {
+          batches.push(refs.slice(start, start + STATUS_FETCH_REFSPEC_BATCH));
+        }
         const refreshEnv = yield* upstreamRefreshEnvironment;
         // We clear inherited GIT_ALTERNATE_OBJECT_DIRECTORIES. Only this file can start
         // an alternates chain, and Git must resolve it again if a nested alternate changes.
@@ -2946,8 +3444,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           .pipe(Effect.orElseSucceed(() => true));
         const objectDirectories = hasAlternates
           ? yield* runGitStdout("GitVcsDriver.fetchRemoteForStatus.alternates", fetchCwd, [
-              "--git-dir",
-              gitCommonDir,
+              ...gitDirArgs,
               "count-objects",
               "-v",
             ])
@@ -2959,6 +3456,160 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...sshEnv,
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
+        });
+        const gitResultError = (
+          operation: string,
+          args: readonly string[],
+          result: GitVcsDriver.ExecuteGitResult,
+          detail = fetchOptions.fallbackErrorDetail,
+        ) => {
+          const reason = classifyGitFailure(result.stderr);
+          return new GitCommandError({
+            ...gitCommandContext({ operation, cwd: fetchCwd, args }),
+            ...(reason === null ? {} : { reason }),
+            detail,
+            ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+            stdoutLength: result.stdout.length,
+            stderrLength: result.stderr.length,
+          });
+        };
+        let prunedAny = false;
+        const listRemoteHeads = Effect.fnUntraced(function* (patterns: readonly string[]) {
+          const args = [...gitDirArgs, "ls-remote", "--heads", "--", remoteName, ...patterns];
+          const listed = yield* executeGitWithStableDiagnostics(
+            "GitVcsDriver.fetchRemoteForStatus.lsRemote",
+            fetchCwd,
+            args,
+            {
+              ...fetchOptions,
+              allowNonZeroExit: true,
+              env: { ...refreshEnv, ...sshEnv },
+              maxOutputBytes: 16 * 1024 * 1024,
+            },
+          );
+          if (listed.exitCode !== 0 || listed.stdoutTruncated) {
+            return yield* gitResultError(
+              "GitVcsDriver.fetchRemoteForStatus.lsRemote",
+              args,
+              listed,
+              listed.stdoutTruncated && listed.exitCode === 0
+                ? "Background Git ls-remote output exceeded the limit."
+                : fetchOptions.fallbackErrorDetail,
+            );
+          }
+          return parseAdvertisedRemoteHeads(listed.stdout);
+        });
+        // A deleted remote branch fails the whole batch; ask the remote only on that error so
+        // healthy polls avoid an extra round trip.
+        const filterAdvertisedBatch = Effect.fnUntraced(function* (batch: readonly string[]) {
+          const advertised = yield* listRemoteHeads(batch);
+          const present = batch.filter((ref) => advertised.has(ref));
+          const missing = batch.filter((ref) => !advertised.has(ref));
+          const cachedMissing = statusFetchMissingRefs.get(key);
+          if (cachedMissing !== undefined) {
+            for (const ref of present) cachedMissing.delete(ref);
+            if (cachedMissing.size === 0) statusFetchMissingRefs.delete(key);
+          }
+          recordMissingRefs(missing, yield* Clock.currentTimeMillis);
+          if (yield* pruneMissingRemoteRefs(missing, fetchRefspecs)) prunedAny = true;
+          return present;
+        });
+        // When pruning is enabled, a stale parent or child tracking ref (e.g. `origin/topic`
+        // blocking `origin/topic/sub`) fails an explicit refspec fetch until pruned.
+        const pruneConflictingTrackingRefs = Effect.fnUntraced(function* (
+          batch: readonly string[],
+        ) {
+          if (fetchRefspecs.length === 0 || !(yield* isStatusFetchPruneEnabled())) return false;
+          const trackingRefs = batch.flatMap((ref) =>
+            resolveRemoteTrackingRefs(ref, fetchRefspecs),
+          );
+          const queries = conflictingRemoteRefQueries(trackingRefs);
+          if (queries.length === 0) return false;
+          const existing = yield* executeGit(
+            "GitVcsDriver.fetchRemoteForStatus.conflictCheck",
+            fetchCwd,
+            [
+              ...gitDirArgs,
+              "for-each-ref",
+              "--format=%(refname)%00%(symref)%00%(objectname)",
+              "--",
+              ...queries,
+            ],
+            { allowNonZeroExit: true, maxOutputBytes: 16 * 1024 * 1024 },
+          );
+          if (existing.exitCode !== 0 || existing.stdoutTruncated) return false;
+          const candidates: Array<{
+            readonly trackingRef: string;
+            readonly oid: string;
+            readonly sourceRef: string;
+          }> = [];
+          for (const line of existing.stdout.split(/\r?\n/)) {
+            if (line.length === 0) continue;
+            const [refName = "", symref = "", oid = ""] = line.split("\0");
+            if (symref.length > 0 || oid.length === 0) continue;
+            const sourceRef = resolveRemoteSourceRef(refName, fetchRefspecs);
+            if (sourceRef !== null) candidates.push({ trackingRef: refName, oid, sourceRef });
+          }
+          if (candidates.length === 0) return false;
+          const advertised = yield* listRemoteHeads(candidates.map((item) => item.sourceRef));
+          let pruned = false;
+          for (const candidate of candidates) {
+            if (advertised.has(candidate.sourceRef)) continue;
+            const deleted = yield* executeGit(
+              "GitVcsDriver.fetchRemoteForStatus.pruneDelete",
+              fetchCwd,
+              [
+                ...gitDirArgs,
+                "update-ref",
+                "--no-deref",
+                "-d",
+                candidate.trackingRef,
+                candidate.oid,
+              ],
+              { allowNonZeroExit: true },
+            );
+            if (deleted.exitCode === 0) pruned = true;
+          }
+          if (pruned) prunedAny = true;
+          return pruned;
+        });
+        const runFetchBatch = Effect.fnUntraced(function* (
+          operation: string,
+          buildArgs: (batchRefs: readonly string[]) => readonly string[],
+          writableObjects: string,
+          batch: readonly string[],
+        ) {
+          let currentRefs: readonly string[] = batch;
+          let args = buildArgs(currentRefs);
+          let result = yield* executeGitWithStableDiagnostics(operation, fetchCwd, args, {
+            ...options(writableObjects),
+            allowNonZeroExit: true,
+          });
+          if (result.exitCode !== 0 && isMissingRemoteRefFailure(result.stderr)) {
+            const present = yield* filterAdvertisedBatch(currentRefs);
+            if (present.length === 0) return { refs: present, result: null };
+            currentRefs = present;
+            args = buildArgs(currentRefs);
+            result = yield* executeGitWithStableDiagnostics(operation, fetchCwd, args, {
+              ...options(writableObjects),
+              allowNonZeroExit: true,
+            });
+          }
+          if (
+            result.exitCode !== 0 &&
+            isRefConflictFetchFailure(result.stderr) &&
+            (yield* pruneConflictingTrackingRefs(currentRefs))
+          ) {
+            args = buildArgs(currentRefs);
+            result = yield* executeGitWithStableDiagnostics(operation, fetchCwd, args, {
+              ...options(writableObjects),
+              allowNonZeroExit: true,
+            });
+          }
+          if (result.exitCode !== 0) {
+            return yield* gitResultError(operation, args, result);
+          }
+          return { refs: currentRefs, result };
         });
         // A repository nobody has listed refs for has no snapshot to replace, so it takes no
         // snapshot cache slot.
@@ -3033,11 +3684,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           return yield* hookStarts;
         });
         if (yield* hookReady) {
-          yield* executeGit(
-            "GitVcsDriver.fetchRemoteForStatus",
-            fetchCwd,
-            ["-c", `core.hooksPath=${hooks}`, ...fetchArgs("--quiet")],
-            options(privateObjects),
+          yield* Effect.forEach(
+            batches,
+            (batch) =>
+              runFetchBatch(
+                "GitVcsDriver.fetchRemoteForStatus",
+                (batchRefs) => [
+                  "-c",
+                  `core.hooksPath=${hooks}`,
+                  ...fetchArgs("--quiet", batchRefs),
+                ],
+                privateObjects,
+                batch,
+              ),
+            { discard: true },
           ).pipe(
             // Keeps what a failed fetch finished downloading, so the next poll need not again.
             Effect.ensuring(
@@ -3049,7 +3709,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
             // A fetch may have moved some refs before returning an error.
             Effect.onExit((exit) =>
-              Exit.isFailure(exit)
+              Exit.isFailure(exit) || prunedAny
                 ? invalidateRefs
                 : fileSystem.exists(refsMoved).pipe(
                     Effect.orElseSucceed(() => true),
@@ -3059,28 +3719,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           );
           return sshEnv;
         }
-        const { stderr } = yield* executeGit(
-          "GitVcsDriver.fetchRemoteForStatus.download",
-          fetchCwd,
-          fetchArgs("--dry-run"),
-          options(privateObjects),
-        );
-        yield* adoptPrivateObjects(privateObjects, objectsPath);
-        // A dry run names each ref it would move on stderr and is silent when none would.
-        if (stderr.trim() === "") return sshEnv;
-        // This fetch may only move refs to objects the repository now holds. If the remote moved
-        // on since the dry run it would download, so it gets an object directory where `pack` is
-        // a file and every transfer is a pack: it then fails, moves nothing, and the next poll
-        // downloads. Git reports the unreadable `pack` on stderr and carries on.
-        const sealedObjects = path.join(privateObjects, "sealed");
-        yield* fileSystem.makeDirectory(sealedObjects);
-        yield* fileSystem.writeFileString(path.join(sealedObjects, "pack"), "");
-        yield* executeGit(
-          "GitVcsDriver.fetchRemoteForStatus",
-          fetchCwd,
-          ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
-          options(sealedObjects),
-        ).pipe(Effect.ensuring(invalidateRefs));
+        let sealedObjects: string | null = null;
+        let invalidated = false;
+        yield* Effect.forEach(
+          batches,
+          (batch) =>
+            Effect.gen(function* () {
+              const downloaded = yield* runFetchBatch(
+                "GitVcsDriver.fetchRemoteForStatus.download",
+                (batchRefs) => fetchArgs("--dry-run", batchRefs),
+                privateObjects,
+                batch,
+              );
+              yield* adoptPrivateObjects(privateObjects, objectsPath);
+              if (downloaded.result === null || !dryRunWouldMoveRefs(downloaded.result.stderr)) {
+                return;
+              }
+              // This fetch may only move refs to objects the repository now holds. If the remote moved
+              // on since the dry run it would download, so it gets an object directory where `pack` is
+              // a file and every transfer is a pack: it then fails, moves nothing, and the next poll
+              // downloads. Git reports the unreadable `pack` on stderr and carries on.
+              if (sealedObjects === null) {
+                sealedObjects = path.join(privateObjects, "sealed");
+                yield* fileSystem.makeDirectory(sealedObjects);
+                yield* fileSystem.writeFileString(path.join(sealedObjects, "pack"), "");
+              }
+              invalidated = true;
+              yield* executeGit(
+                "GitVcsDriver.fetchRemoteForStatus",
+                fetchCwd,
+                ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet", downloaded.refs)],
+                options(sealedObjects),
+              ).pipe(Effect.ensuring(invalidateRefs));
+            }),
+          { discard: true },
+        ).pipe(Effect.onExit(() => (prunedAny && !invalidated ? invalidateRefs : Effect.void)));
         return sshEnv;
       }),
       (privateObjects) =>
@@ -3109,7 +3782,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             }),
       ),
     );
-    const key = `${gitCommonDir}\0${remoteName}`;
     const failure = statusRemoteRefreshFailures.get(key);
     if (failure && (yield* Clock.currentTimeMillis) < failure.retryAt) return;
     const fiber = yield* Effect.uninterruptible(

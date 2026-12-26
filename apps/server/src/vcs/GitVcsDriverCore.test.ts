@@ -1622,9 +1622,10 @@ describe("pullCurrentBranch", () => {
     (failure) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { cwd, updater, remoteHead } = yield* cloneBehindRemote;
+          const { cwd, updater, initialBranch, remoteHead } = yield* cloneBehindRemote;
           if (failure === "upstream-only") {
             yield* git(updater, ["push", "origin", "HEAD:refs/heads/other"]);
+            yield* git(cwd, ["config", `branch.${initialBranch}.t3-merge-base`, "origin/other"]);
             yield* writeTextFile(cwd, ".git/refs/remotes/origin/other.lock", "");
           }
           if (failure === "diverged") {
@@ -2914,6 +2915,406 @@ it.effect("does not fetch for status when the automatic fetch interval is zero",
       assert.deepStrictEqual(fetches, []);
     }),
   ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "scopes background status fetches to checked-out upstreams, recorded bases, and the default branch",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fetches: Array<ReadonlyArray<string>> = [];
+        const lsRemotes: Array<ReadonlyArray<string>> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) {
+            const args = command.args.map(String);
+            const fetchIndex = args.indexOf("fetch");
+            if (fetchIndex >= 0 && args.includes("--no-write-fetch-head")) {
+              fetches.push(args.slice(fetchIndex));
+            }
+            const lsRemoteIndex = args.indexOf("ls-remote");
+            if (lsRemoteIndex >= 0 && args.includes("--heads")) {
+              lsRemotes.push(args.slice(lsRemoteIndex));
+            }
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const updater = yield* makeTmpDir("git-vcs-driver-updater-");
+        const upstreamRemote = yield* makeTmpDir("git-vcs-driver-upstream-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(upstreamRemote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["remote", "add", "upstream", upstreamRemote]);
+        const branches = ["main", "feature", "parent", "idle-base", "idle", "unrelated"];
+        yield* git(cwd, ["push", "origin", ...branches.map((name) => `HEAD:refs/heads/${name}`)]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature", "--track", "origin/feature"]);
+        yield* git(cwd, ["branch", "--track", "idle", "origin/idle"]);
+        yield* git(cwd, ["config", "branch.feature.t3-merge-base", "origin/parent"]);
+        yield* git(cwd, ["config", "branch.feature.gh-merge-base", "upstream/other-base"]);
+        yield* git(cwd, [
+          "config",
+          "branch.feature.t3-merge-base-ref",
+          "refs/remotes/origin/bad[ref",
+        ]);
+        yield* git(cwd, ["config", "branch.idle.t3-merge-base", "origin/idle-base"]);
+        // Advance the remote from a separate checkout so local remote-tracking refs stay behind.
+        yield* git(updater, ["clone", remote, "."]);
+        yield* git(updater, ["config", "user.email", "test@test.com"]);
+        yield* git(updater, ["config", "user.name", "Test"]);
+        const moved = yield* git(updater, [
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "moved",
+        ]);
+        yield* git(updater, [
+          "push",
+          "origin",
+          ...branches.map((name) => `${moved}:refs/heads/${name}`),
+        ]);
+        const beforeMain = yield* git(cwd, ["rev-parse", "origin/main"]);
+        const beforeUnrelated = yield* git(cwd, ["rev-parse", "origin/unrelated"]);
+        const beforeIdle = yield* git(cwd, ["rev-parse", "origin/idle"]);
+        assert.notEqual(beforeMain, moved);
+        assert.notEqual(beforeUnrelated, moved);
+        assert.notEqual(beforeIdle, moved);
+
+        const status = yield* driver.statusDetailsRemote(cwd);
+
+        const refspecsPerFetch = fetches.map((args) => args.slice(args.indexOf("--") + 1));
+        assert.isNotEmpty(refspecsPerFetch);
+        for (const refspecs of refspecsPerFetch) {
+          assert.deepStrictEqual(refspecs, [
+            "origin",
+            "refs/heads/feature",
+            "refs/heads/main",
+            "refs/heads/parent",
+          ]);
+        }
+        assert.deepStrictEqual(lsRemotes, []);
+        assert.equal(status.behindCount, 1);
+        assert.equal(yield* git(cwd, ["rev-parse", "origin/main"]), moved);
+        assert.equal(yield* git(cwd, ["rev-parse", "origin/parent"]), moved);
+        assert.equal(yield* git(cwd, ["rev-parse", "origin/unrelated"]), beforeUnrelated);
+        assert.equal(yield* git(cwd, ["rev-parse", "origin/idle"]), beforeIdle);
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "recovers when a checked-out worktree's remote branch was deleted and skips it until expiry",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fetches: Array<ReadonlyArray<string>> = [];
+        const lsRemotes: Array<ReadonlyArray<string>> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) {
+            const args = command.args.map(String);
+            const fetchIndex = args.indexOf("fetch");
+            if (fetchIndex >= 0 && args.includes("--no-write-fetch-head")) {
+              fetches.push(args.slice(fetchIndex));
+            }
+            const lsRemoteIndex = args.indexOf("ls-remote");
+            if (lsRemoteIndex >= 0 && args.includes("--heads")) {
+              lsRemotes.push(args.slice(lsRemoteIndex));
+            }
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const updater = yield* makeTmpDir("git-vcs-driver-updater-");
+        const worktree = yield* makeTmpDir("git-vcs-driver-wt-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, [
+          "push",
+          "origin",
+          "HEAD:refs/heads/main",
+          "HEAD:refs/heads/feature",
+          "HEAD:refs/heads/gone",
+        ]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature", "--track", "origin/feature"]);
+        yield* git(cwd, ["worktree", "add", "-b", "stale", "--track", worktree, "origin/gone"]);
+        yield* git(remote, ["--git-dir=.", "update-ref", "-d", "refs/heads/gone"]);
+        yield* git(updater, ["clone", remote, "."]);
+        yield* git(updater, ["config", "user.email", "test@test.com"]);
+        yield* git(updater, ["config", "user.name", "Test"]);
+        const moved = yield* git(updater, [
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "moved",
+        ]);
+        yield* git(updater, [
+          "push",
+          "origin",
+          `${moved}:refs/heads/main`,
+          `${moved}:refs/heads/feature`,
+        ]);
+        assert.notEqual(yield* git(cwd, ["rev-parse", "origin/main"]), moved);
+
+        const first = yield* driver.statusDetailsRemote(cwd);
+        assert.equal(first.behindCount, 1);
+        assert.equal(yield* git(cwd, ["rev-parse", "origin/main"]), moved);
+        assert.deepStrictEqual(lsRemotes, [
+          [
+            "ls-remote",
+            "--heads",
+            "--",
+            "origin",
+            "refs/heads/feature",
+            "refs/heads/gone",
+            "refs/heads/main",
+          ],
+        ]);
+        const firstRefspecs = fetches.map((args) => args.slice(args.indexOf("--") + 1));
+        assert.deepStrictEqual(firstRefspecs[0], [
+          "origin",
+          "refs/heads/feature",
+          "refs/heads/gone",
+          "refs/heads/main",
+        ]);
+        assert.deepStrictEqual(firstRefspecs[1], [
+          "origin",
+          "refs/heads/feature",
+          "refs/heads/main",
+        ]);
+
+        // Subsequent polls skip the cached missing ref without another ls-remote round trip.
+        fetches.length = 0;
+        lsRemotes.length = 0;
+        yield* TestClock.adjust("1 minute");
+        yield* driver.statusDetailsRemote(cwd);
+        assert.deepStrictEqual(lsRemotes, []);
+        assert.deepStrictEqual(
+          fetches.map((args) => args.slice(args.indexOf("--") + 1)),
+          [["origin", "refs/heads/feature", "refs/heads/main"]],
+        );
+
+        // Once the 5-minute TTL expires, the missing ref is checked again.
+        fetches.length = 0;
+        lsRemotes.length = 0;
+        yield* TestClock.adjust("5 minutes");
+        yield* driver.statusDetailsRemote(cwd);
+        assert.lengthOf(lsRemotes, 1);
+        assert.deepStrictEqual(fetches[0]?.slice(fetches[0].indexOf("--") + 1), [
+          "origin",
+          "refs/heads/feature",
+          "refs/heads/gone",
+          "refs/heads/main",
+        ]);
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "follows a renamed or initially unset remote default branch across scoped background polls",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const driver = yield* makeGitVcsDriverCore();
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, [
+          "push",
+          "origin",
+          "HEAD:refs/heads/main",
+          "HEAD:refs/heads/feature",
+          "HEAD:refs/heads/trunk",
+        ]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature", "--track", "origin/feature"]);
+        yield* git(cwd, ["update-ref", "-d", "refs/remotes/origin/trunk"]);
+        // Remote renames its default from `main` to `trunk` and deletes `main`.
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/trunk"]);
+        yield* git(remote, ["--git-dir=.", "update-ref", "-d", "refs/heads/main"]);
+
+        yield* driver.statusDetailsRemote(cwd);
+        yield* TestClock.adjust("16 seconds");
+        yield* driver.statusDetailsRemote(cwd);
+
+        assert.equal(
+          yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD"]),
+          "refs/remotes/origin/trunk",
+        );
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "prunes deleted upstreams and conflicting parent refs when fetch.prune is enabled without dereferencing symrefs",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const driver = yield* makeGitVcsDriverCore();
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const updater = yield* makeTmpDir("git-vcs-driver-updater-");
+        const worktree = yield* makeTmpDir("git-vcs-driver-wt-");
+        const nestedWorktree = yield* makeTmpDir("git-vcs-driver-nested-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["config", "fetch.prune", "true"]);
+        yield* git(cwd, [
+          "push",
+          "origin",
+          "HEAD:refs/heads/main",
+          "HEAD:refs/heads/feature",
+          "HEAD:refs/heads/gone",
+          "HEAD:refs/heads/topic",
+        ]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature", "--track", "origin/feature"]);
+        yield* git(cwd, ["config", "branch.feature.gh-merge-base", "origin/HEAD"]);
+        yield* git(cwd, ["worktree", "add", "-b", "stale", "--track", worktree, "origin/gone"]);
+        yield* git(cwd, ["worktree", "add", "-b", "nested", nestedWorktree]);
+        yield* git(cwd, ["config", "branch.nested.remote", "origin"]);
+        yield* git(cwd, ["config", "branch.nested.merge", "refs/heads/topic/sub"]);
+        yield* git(updater, ["clone", remote, "."]);
+        yield* git(updater, ["config", "user.email", "test@test.com"]);
+        yield* git(updater, ["config", "user.name", "Test"]);
+        const moved = yield* git(updater, [
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "moved",
+        ]);
+        yield* git(updater, [
+          "push",
+          "origin",
+          ":gone",
+          ":topic",
+          `${moved}:refs/heads/main`,
+          `${moved}:refs/heads/feature`,
+          `${moved}:refs/heads/topic/sub`,
+        ]);
+        assert.notEqual(yield* git(cwd, ["rev-parse", "origin/main"]), moved);
+
+        const status = yield* driver.statusDetailsRemote(cwd);
+        const staleStatus = yield* driver.statusDetailsLocal(worktree);
+
+        assert.equal(status.behindCount, 1);
+        assert.equal(yield* git(cwd, ["rev-parse", "origin/main"]), moved);
+        assert.equal(yield* git(cwd, ["rev-parse", "origin/topic/sub"]), moved);
+        assert.equal(
+          yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD"]),
+          "refs/remotes/origin/main",
+        );
+        assert.equal(
+          yield* driver.remoteBranchExists({ cwd, remoteName: "origin", refName: "gone" }),
+          false,
+        );
+        assert.equal(
+          yield* driver.remoteBranchExists({ cwd, remoteName: "origin", refName: "topic" }),
+          false,
+        );
+        assert.equal(staleStatus.hasUpstream, false);
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not fetch branches outside a single-branch remote fetch refspec", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fetches: Array<ReadonlyArray<string>> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) {
+          const args = command.args.map(String);
+          const fetchIndex = args.indexOf("fetch");
+          if (fetchIndex >= 0 && args.includes("--no-write-fetch-head")) {
+            fetches.push(args.slice(args.indexOf("--") + 1));
+          }
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const seed = yield* makeTmpDir();
+      const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+      const cwd = yield* makeTmpDir("git-vcs-driver-single-");
+      yield* initRepoWithCommit(seed);
+      yield* git(remote, ["init", "--bare"]);
+      yield* git(seed, ["remote", "add", "origin", remote]);
+      yield* git(seed, ["push", "origin", "HEAD:refs/heads/main", "HEAD:refs/heads/release"]);
+      yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
+      yield* git(cwd, ["clone", "--single-branch", "--branch", "release", remote, "."]);
+
+      yield* driver.statusDetailsRemote(cwd);
+
+      assert.deepStrictEqual(fetches, [["origin", "refs/heads/release"]]);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "does not run a second sealed fetch when the noexec dry-run fallback sees no moved refs",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fetches: Array<ReadonlyArray<string>> = [];
+        const noexec = (hook: string) => {
+          if (NodeFS.existsSync(hook)) NodeFS.chmodSync(hook, 0o644);
+        };
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (ChildProcess.isStandardCommand(command)) {
+              if (command.command.endsWith("reference-transaction")) noexec(command.command);
+              for (const arg of command.args.map(String)) {
+                if (arg.startsWith("core.hooksPath=") && arg !== "core.hooksPath=/dev/null") {
+                  noexec(`${arg.slice("core.hooksPath=".length)}/reference-transaction`);
+                }
+              }
+              if (command.args.includes("--no-write-fetch-head")) {
+                fetches.push(command.args.map(String));
+              }
+            }
+            return yield* delegate.spawn(command);
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.statusDetailsRemote(cwd);
+
+        assert.lengthOf(fetches, 1);
+        assert.include(fetches[0]!, "--dry-run");
+      }),
+    ).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("lets a worktree checkout that is still working run past five minutes", () =>
@@ -7472,6 +7873,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         ]);
         const linked = yield* makeTmpDir();
         yield* git(cwd, ["worktree", "add", "-b", "feature", linked]);
+        yield* git(cwd, ["config", "branch.feature.t3-merge-base", "origin/review-target"]);
         const observed = yield* driver.readStatusPoll(linked, "feature", false);
         if (observed === null) return assert.fail("Expected poll inputs for the linked worktree");
         assert.equal(yield* observed.inputStampAfterLookup, observed.inputStamp);
@@ -8219,41 +8621,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 ["tmp_pack_other"],
               );
             }),
-        );
-
-        it.effect("prunes a branch that a nested branch of the same name replaces", () =>
-          Effect.gen(function* () {
-            const cwd = yield* makeTmpDir();
-            const remote = yield* makeTmpDir("git-vcs-driver-remote-");
-            const updater = yield* makeTmpDir("git-vcs-driver-updater-");
-            const { initialBranch } = yield* initRepoWithCommit(cwd);
-            yield* git(remote, ["init", "--bare"]);
-            yield* git(cwd, ["remote", "add", "origin", remote]);
-            yield* git(cwd, ["push", "-u", "origin", initialBranch, `${initialBranch}:topic`]);
-            yield* git(cwd, ["config", "fetch.prune", "true"]);
-
-            yield* git(updater, ["clone", remote, "."]);
-            yield* git(updater, ["config", "user.email", "test@test.com"]);
-            yield* git(updater, ["config", "user.name", "Test"]);
-            yield* writeTextFile(updater, "remote.txt", "remote\n");
-            yield* git(updater, ["add", "remote.txt"]);
-            yield* git(updater, ["commit", "-m", "remote commit"]);
-            yield* git(updater, ["push", "origin", initialBranch, ":topic"]);
-            yield* git(updater, ["push", "origin", "HEAD:refs/heads/topic/sub"]);
-            const remoteTip = yield* git(updater, ["rev-parse", "HEAD"]);
-
-            yield* (yield* GitVcsDriver.GitVcsDriver).statusDetailsRemote(cwd);
-
-            assert.equal(
-              yield* git(cwd, [
-                "for-each-ref",
-                "--format=%(objectname) %(refname)",
-                `refs/remotes/origin/${initialBranch}`,
-                "refs/remotes/origin/topic",
-              ]),
-              `${remoteTip} refs/remotes/origin/${initialBranch}\n${remoteTip} refs/remotes/origin/topic/sub`,
-            );
-          }),
         );
 
         it.effect("catches up with a remote whose other branches move on every connection", () =>
