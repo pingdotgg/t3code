@@ -1,16 +1,16 @@
 import type * as React from "react";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { comparePullRequestSummaries } from "@t3tools/client-runtime/state/pull-requests";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
   PullRequestCheck,
   PullRequestChecksState,
   PullRequestDetail,
   PullRequestListEntry,
   PullRequestRef,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

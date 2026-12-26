@@ -1,11 +1,10 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderSession,
-  ProviderDriverKind,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   sideThreadOpenIntentOf,
@@ -190,6 +189,7 @@ export function goalNowItem(
 export function runStopNowItem(input: {
   readonly resolve: MessageResolver;
   readonly locale: string | undefined;
+  readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly stop: RunStopPresentation;
   readonly canForceStop: boolean;
@@ -216,7 +216,7 @@ export function runStopNowItem(input: {
     actions: (
       <>
         <span
-          ref={tickLiveDuration(requestedAtMs, input.resolve, input.locale)}
+          ref={tickLiveDuration(input.environmentId, requestedAtMs, input.resolve, input.locale)}
           className="tabular-nums"
         />
         {unresponsive && input.canForceStop ? (
@@ -362,7 +362,7 @@ function backgroundWorkNowItem(
       <>
         {startedAtMs === null ? null : (
           <span
-            ref={tickLiveDuration(startedAtMs, resolve, input.locale)}
+            ref={tickLiveDuration(input.environmentId, startedAtMs, resolve, input.locale)}
             className="tabular-nums"
           />
         )}

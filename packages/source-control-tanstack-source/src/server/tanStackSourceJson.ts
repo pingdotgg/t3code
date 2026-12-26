@@ -1,12 +1,12 @@
-import {
-  type PullRequestActor,
-  type PullRequestCheck,
-  type PullRequestChecksState,
-  type PullRequestComment,
-  type PullRequestReviewCommentDraft,
-  type PullRequestReviewThread,
-  type PullRequestState,
-} from "@t3tools/contracts";
+import type {
+  PullRequestActor,
+  PullRequestCheck,
+  PullRequestChecksState,
+  PullRequestComment,
+  PullRequestReviewCommentDraft,
+  PullRequestReviewThread,
+  PullRequestState,
+} from "@t3tools/contracts/pullRequest";
 import { sortChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 import type {
   ProviderChangeRequest,

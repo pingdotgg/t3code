@@ -52,6 +52,8 @@ export interface AppBarMenu {
 
 export interface AppBarConfirm {
   readonly label: string;
+  /** Goes on to another page. iOS then draws an arrow, as a checkmark says it is done. */
+  readonly forward?: boolean;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly loading?: boolean;
@@ -95,7 +97,8 @@ export interface AppBarProps {
    */
   readonly refresh?: Pick<AppBarAction, "accessibilityLabel" | "disabled" | "onPress">;
   readonly menus?: ReadonlyArray<AppBarMenu>;
-  readonly search?: AppBarSearch;
+  /** Null takes away the search the same screen showed before: header options merge. */
+  readonly search?: AppBarSearch | null;
   readonly hideBarWithBottomSearch?: boolean;
   readonly onBack?: () => void;
   /** Back runs `onBack` and swipe-back is off, so a `usePreventRemove` guard sees it first. */

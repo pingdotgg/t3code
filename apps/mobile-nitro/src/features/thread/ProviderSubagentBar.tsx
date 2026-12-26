@@ -1,8 +1,10 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   formatProviderSubagentStatus,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { isOrchestrationV2WorkActive, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { MaskedView, Text, View } from "nitro-ui-renderer";
@@ -23,6 +25,7 @@ export function ProviderSubagentBar(props: {
   readonly provider: { readonly driver: string; readonly iconUrl?: string | undefined } | null;
   readonly modelLabel: string;
   readonly effortLabel: string | null;
+  readonly environmentId: EnvironmentId;
   readonly status: ProviderSubagentStatus | null;
   readonly onOpenParent: (() => void) | null;
   /** Set for providers whose children T3 reads on demand instead of streaming. */
@@ -33,7 +36,7 @@ export function ProviderSubagentBar(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { status } = props;
   const live = status !== null && isOrchestrationV2WorkActive(status.status);
-  const nowMs = useSecondClock(live);
+  const nowMs = toServerClock(props.environmentId, useSecondClock(live));
   const visibleStatus = formatProviderSubagentStatus(status, nowMs, m);
   const statusLabel = live
     ? formatProviderSubagentStatus({ ...status, startedAt: null }, 0, m)

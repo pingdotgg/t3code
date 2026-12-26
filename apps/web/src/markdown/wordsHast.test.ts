@@ -5,16 +5,17 @@ import {
   escapeAsterisksOutsideMath,
   markdownMathRanges,
   markdownReferenceDefinitions,
+  wordsBlocks,
   wordsHast,
   type WordsHastOptions,
 } from "./wordsHast";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
   breaks: false,
   escapeHtml: false,
   insights: false,
+  questions: true,
   extensions: {},
 };
 
@@ -662,6 +663,22 @@ describe("wordsHast", () => {
     ).not.toContain("/etc/passwd");
   });
 
+  it("renders a Codex question block without its delimiters", () => {
+    const html = wordsHtml(
+      ":::question_for_user{recommend=1}\n\n### How often?\n\n1. **Weekly**\n   _Every Friday._\n\n2. **Monthly**\n   _At the end of each month._\n\n:::",
+    );
+    expect(html).toContain("How often?</h3>");
+    expect(html).toContain("<strong>Weekly</strong>");
+    expect(html).not.toContain(":::");
+  });
+
+  it("keeps a Codex question block as written outside an agent's reply", () => {
+    const comment = ":::question_for_user{recommend=1}\n\nHow often?\n\n:::";
+    const { questions: _, ...options } = ASSISTANT;
+    expect(toHtml(wordsHast(comment, options))).toContain(":::question_for_user{recommend=1}");
+    expect(wordsHtml(comment, { questions: false })).toContain(":::question_for_user");
+  });
+
   it("loosens a list for the wide items after a directive becomes a paragraph", () => {
     expect(wordsHtml("-      one\n-      two\n- ::artifact-template{}\n-      three")).toBe(
       '<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n<li>\n<p>::artifact-template{}</p>\n</li>\n<li>\n<p>three</p>\n</li>\n</ul>',
@@ -685,25 +702,38 @@ describe("wordsHast", () => {
     expect(html).not.toMatch(/onload|javascript|position|<a |<script/);
     expect(html).toContain('aria-label="y"');
   });
-});
 
-// The chunked file preview collects footnote references itself; they must match what Words links.
-describe("chunked footnote references", () => {
-  it.each([
-    ["a newline-opened $$ whose closer carries text", "$$\nx [^hidden]\n$$ text [^note]"],
-    ["multiline $$ math whose closer carries text", "$$x [^hidden]\ny$$ text [^note]"],
-  ])("match the rendered document: %s", (_name, body) => {
-    const text = `${body}\n\n${"filler paragraph text.\n\n".repeat(200)}See[^note].\n\n[^hidden]: hidden\n[^note]: note\n`;
-    const html = wordsHtml(text, { math: true });
-    const labels = new Map(
-      Array.from(html.matchAll(/id="user-content-user-content-fn-(\d+)">\s*<p>(\w+)/g), (m) => [
-        m[1],
-        m[2],
-      ]),
+  it("gives a file's blocks one at a time, last first, as it gives the whole file", () => {
+    const markdown = [
+      "# Setup\n\nSee [docs][d], a note[^n] and é $x_1$.",
+      '# Setup\n\n<a id="setup-2">x</a>',
+      // One id reads like a footnote's, and one has no space before it.
+      '# fn-1\n\n# Topic\n\n<a id="fn-1">x</a> <a href="#x"id="topic">y</a>',
+      // An HTML parser closes `<p>` at `<h2>`, and drops table parts outside a table.
+      '<p align="center">\n<h2>Setup</h2>\ntext\n</p>',
+      "text\n<td>\n\nArray<string> and `<p>`",
+      "<ul>\n<li>a\n<li>b\n</ul>\n\n<a>bare</a> <svg><b>b</svg>",
+      "> [!NOTE]\n> one\n\n> \\[!NOTE]\n> two",
+      "- [ ] task\n\n| a |\n|--|\n| $a|b$ |",
+      "<b>\n\nunclosed\n\n# Setup",
+      "[d]: https://example.com\n[^n]: Note",
+    ].join("\n\n");
+    const options = { ...ASSISTANT, questions: false, math: true, mathSearch: true };
+    const blocksHtml = (text: string) => {
+      const { blocks, hast } = wordsBlocks(text, true);
+      const html = blocks.map(() => "");
+      for (let index = blocks.length - 1; index >= 0; index--) {
+        html[index] = toHtml(hast(index, index + 1, true)).trim();
+      }
+      return html;
+    };
+    const blocks = blocksHtml(markdown);
+    expect(blocks.length).toBeGreaterThan(10);
+    expect(blocks.join("\n").replace(/\n+/g, "\n")).toBe(
+      toHtml(wordsHast(markdown, options)).replace(/\n+/g, "\n"),
     );
-    const rendered = Array.from(html.matchAll(/href="#user-content-fn-(\d+)"/g), (m) =>
-      labels.get(m[1]),
-    );
-    expect(splitMarkdown(text).footnotes?.chunkRefs.flat()).toEqual(rendered);
+    // A copied position is told from Words' own by the whole file.
+    const copied = `${markdown}\n\n<p data-sourcepos="0-5">x</p>`;
+    expect(blocksHtml(copied)).toEqual([toHtml(wordsHast(copied, options)).trim()]);
   });
 });

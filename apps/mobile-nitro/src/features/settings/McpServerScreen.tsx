@@ -2,22 +2,34 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   draftProblemCopy,
   draftProblemSection,
+  EVERY_AGENT_NOTE,
   keepsSavedValue,
   newVariableDraft,
+  PROJECT_AGENTS_NOTE,
+  STARTUP_HINT,
+  STARTUP_LABEL,
+  transportHasStoredSecrets,
   VARIABLE_REFERENCE_HINT,
   type McpServerDraft,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
+import {
+  environmentFormFixedNote,
+  environmentFormProblem,
+  settleFormSave,
+  startFormSave,
+  toggleFormEnvironment,
+} from "@t3tools/client-runtime/environment-form";
+import { sameServerDraft } from "@t3tools/client-runtime/tools-matrix";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
-import { formatQueryError } from "../../state/forge.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -26,27 +38,25 @@ import { ActionRow, ChoiceRow, FieldRow, SettingsPage, ToggleRow } from "./contr
 import {
   closeMcpServerEditor,
   dropBlankVariable,
-  editorProblem,
+  editorTargets,
   mcpServerEditorAtom,
   patchMcpServerEditor,
   saveMcpServerEditor,
   updateMcpServerDraft,
 } from "./mcpServerEditor.ts";
+import { ArgumentsSection } from "./ArgumentsSection.tsx";
+import { useAllToolsEnvironments } from "./tools.ts";
 
 type Editor = NonNullable<ReturnType<typeof useMcpServerEditor>>;
-type FormSection = ReturnType<typeof draftProblemSection>;
+type FormSection = ReturnType<typeof draftProblemSection> | "environments";
 
 const useMcpServerEditor = () => useAtomValue(mcpServerEditorAtom);
 
-const useServerNames = (editor: Editor) =>
-  Object.keys(
-    useAtomValue(serverEnvironment.settingsValueAtom(editor.environmentId))?.mcpServers ?? {},
-  );
-
-// UIKit can't present the sign-in sheet while this one slides away.
+// Lets this sheet slide away before a server's page is pushed under it. A sign-in sheet waits for
+// the end of that by itself.
 const SHEET_CLOSE_MS = 600;
 
-/** apps/mobile's McpServerSheet: adds, edits or imports one of an environment's MCP servers. */
+/** apps/mobile's McpServerSheet: adds, edits or imports an MCP server on the chosen environments. */
 export function McpServerScreen() {
   const editor = useMcpServerEditor();
   return editor === null ? <SettingsPage>{null}</SettingsPage> : <McpServerForm editor={editor} />;
@@ -56,45 +66,72 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { id, mode, draft, saving } = editor;
-  const names = useServerNames(editor);
-  const [failure, setFailure] = useState<string | null>(null);
+  const { id, mode, draft, choice } = editor;
+  const saving = choice.saving.size > 0;
+  const targets = editorTargets(editor, useAllToolsEnvironments());
+  const { listed, chosen, waiting, canSetStartup, fixed } = targets;
+  const fixedNote = environmentFormFixedNote(targets);
+  const several = listed.length > 1;
+  const environmentProblem = environmentFormProblem(targets, editor.attempted && !saving, m);
   const [scrollTo, setScrollTo] = useState<{ readonly key: FormSection } | null>(null);
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
   const [removed, setRemoved] = useState(false);
-  if (!removed && mode.kind === "edit" && !names.includes(mode.name)) setRemoved(true);
-  const problem = editor.attempted ? editorProblem(editor, names) : undefined;
+  if (!removed && targets.removed) setRemoved(true);
+  const problem = editor.attempted ? targets.problem : undefined;
   useEffect(() => () => closeMcpServerEditor(id), [id]);
 
   const update = (patch: Partial<McpServerDraft>) => updateMcpServerDraft(id, () => patch);
   const updateOauth = (patch: Partial<McpServerDraft["oauth"]>) =>
     updateMcpServerDraft(id, ({ oauth }) => ({ oauth: { ...oauth, ...patch } }));
 
+  const finish = (reached: ReadonlySet<EnvironmentId>) => {
+    const open = navigation.isFocused();
+    if (open) navigation.goBack();
+    if (mode.kind !== "edit") {
+      setTimeout(() => editor.onAdded(draft.name.trim(), [...reached]), open ? SHEET_CLOSE_MS : 0);
+    }
+  };
+  const finishLanded = useEffectEvent(() => {
+    // With a variable's page over the form, the user closes it from there with the check mark.
+    if (navigation.isFocused()) finish(targets.reached);
+  });
+  const landed = targets.complete && targets.landed;
+  // A save whose reply was lost completes when its environment reconnects and reports the server.
+  useEffect(() => {
+    if (landed) finishLanded();
+  }, [landed]);
+
   const submit = async () => {
     dismissKeyboard();
     if (saving || removed) return;
-    const found = editorProblem(editor, names);
-    if (found !== undefined) {
+    if (targets.complete) {
+      finish(targets.reached);
+      return;
+    }
+    const environmentSection = several ? "environments" : "server";
+    if (chosen.length === 0) {
       patchMcpServerEditor(id, { attempted: true });
-      setScrollTo({ key: draftProblemSection(found) });
+      setScrollTo({ key: environmentSection });
       return;
     }
-    patchMcpServerEditor(id, { attempted: true, saving: true });
-    setFailure(null);
-    const { name, config, result } = await saveMcpServerEditor(editor);
-    if (result?._tag === "Success") {
-      const open = navigation.isFocused();
-      if (open) navigation.goBack();
-      if (mode.kind !== "edit") {
-        setTimeout(() => editor.onAdded(name, config), open ? SHEET_CLOSE_MS : 0);
-      }
+    if (targets.problem !== undefined) {
+      patchMcpServerEditor(id, { attempted: true });
+      setScrollTo({ key: draftProblemSection(targets.problem) });
       return;
     }
-    patchMcpServerEditor(id, { saving: false });
-    if (result === null) setRemoved(true);
-    else setFailure(formatQueryError(result.cause, mNow));
-    setScrollTo({ key: "server" });
+    patchMcpServerEditor(id, {
+      attempted: true,
+      choice: startFormSave(choice, chosen),
+    });
+    const outcome = await saveMcpServerEditor(editor, chosen);
+    const next = settleFormSave(choice, draft, targets.reached, outcome, sameServerDraft);
+    if (outcome.failed.length === 0 && waiting.length === 0) {
+      finish(next.saved);
+      return;
+    }
+    patchMcpServerEditor(id, { choice: next });
+    setScrollTo({ key: environmentSection });
   };
 
   const http = draft.kind === "http";
@@ -116,7 +153,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
         }}
         confirm={{
           label: mode.kind === "edit" ? m(msg("Save")) : m(msg("Add server")),
-          disabled: removed,
+          disabled: removed || (chosen.length === 0 && waiting.length > 0),
           busyLabel: saving ? m(msg("Saving…")) : undefined,
           onPress: () => void submit(),
         }}
@@ -127,13 +164,13 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             <ChoiceRow
               title={m(msg("Command"))}
               selected={!http}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => update({ kind: "stdio" })}
             />
             <ChoiceRow
               title={m(msg("URL"))}
               selected={http}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => update({ kind: "http" })}
             />
           </GroupedSection>
@@ -144,12 +181,25 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           problem={
             removed
               ? m(msg("This MCP server no longer exists."))
-              : (problemIn("server") ?? failure ?? undefined)
+              : (problemIn("server") ?? (several ? undefined : environmentProblem))
           }
           footer={[
             mode.kind === "import"
               ? m(msg("Every agent gets it from T3 Code. The agent's own config stays as it is."))
-              : m(msg("Every agent in this environment gets it.")),
+              : several
+                ? m(msg("Every agent on the environments you choose gets it."))
+                : m(
+                    mode.kind === "edit" && mode.projectId ? PROJECT_AGENTS_NOTE : EVERY_AGENT_NOTE,
+                  ),
+            ...(mode.kind === "copy" && transportHasStoredSecrets(mode.transport)
+              ? [
+                  m(
+                    msg(
+                      "Secrets stay on the environment that has them, so enter them again for this one.",
+                    ),
+                  ),
+                ]
+              : []),
             ...(mode.kind === "import" && mode.server.dropped.length > 0
               ? [
                   m(
@@ -164,7 +214,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             defaultValue={draft.name}
             verbatim
             placeholder="my-server"
-            disabled={saving || mode.kind === "edit"}
+            disabled={fixed || mode.kind === "edit"}
             onChange={(name) => update({ name })}
           />
           {http ? (
@@ -173,7 +223,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               label={m(msg("URL"))}
               defaultValue={draft.url}
               verbatim
-              disabled={saving}
+              disabled={fixed}
               placeholder="https://"
               onChange={(url) => update({ url })}
             />
@@ -183,26 +233,49 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               label={m(msg("Command"))}
               defaultValue={draft.command}
               verbatim
-              disabled={saving}
+              disabled={fixed}
               placeholder="npx"
               onChange={(command) => update({ command })}
             />
           )}
         </GroupedSection>
-        {http ? null : (
+        {several ? (
           <GroupedSection
-            key="arguments"
-            title={m(msg("Arguments"))}
-            footer={m(msg("One per line"))}
+            key="environments"
+            title={m(msg("Environments"))}
+            separated
+            problem={environmentProblem}
+            {...(fixedNote === null ? {} : { footer: m(fixedNote) })}
           >
-            <FieldRow
-              defaultValue={draft.args}
-              verbatim
-              disabled={saving}
-              multiline
-              onChange={(args) => update({ args })}
-            />
+            {listed.map(({ environment: { environmentId, label }, picked, saved, blocked }) => (
+              <ChoiceRow
+                key={environmentId}
+                title={label}
+                {...(saved
+                  ? {
+                      description: m(msg({ context: "an environment a form was saved on" })`Saved`),
+                    }
+                  : blocked === null
+                    ? {}
+                    : { description: m(blocked), dimmed: true })}
+                selected={saved || picked}
+                disabled={saving || saved}
+                onPress={() =>
+                  patchMcpServerEditor(id, {
+                    choice: toggleFormEnvironment(choice, environmentId),
+                  })
+                }
+              />
+            ))}
           </GroupedSection>
+        ) : null}
+        {http ? null : (
+          <ArgumentsSection
+            key="arguments"
+            rows={draft.args}
+            locked={fixed}
+            onChange={(args) => update({ args })}
+          />
         )}
         <GroupedSection
           key="variables"
@@ -217,7 +290,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               title={entry.name.trim() || m(msg("Unnamed"))}
               detail={entry.sensitive ? m(msg("Secret")) : entry.value}
               chevron
-              disabled={saving}
+              disabled={fixed}
               {...(problem?.field === "variable" && problem.id === entry.id
                 ? { tint: theme.danger }
                 : {})}
@@ -227,7 +300,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           <ActionRow
             icon="plus"
             title={http ? m(msg("Add header")) : m(msg("Add variable"))}
-            disabled={saving}
+            disabled={fixed}
             onPress={() => {
               const added = newVariableDraft();
               updateMcpServerDraft(id, ({ variables }) => ({ variables: [...variables, added] }));
@@ -235,6 +308,16 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             }}
           />
         </GroupedSection>
+        {http ? null : (
+          <GroupedSection key="startup" footer={m(STARTUP_HINT)}>
+            <ToggleRow
+              title={m(STARTUP_LABEL)}
+              value={draft.eager}
+              disabled={fixed || !canSetStartup}
+              onChange={(eager) => update({ eager })}
+            />
+          </GroupedSection>
+        )}
         {http ? (
           <GroupedSection
             key="client"
@@ -265,13 +348,13 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             <ChoiceRow
               title={m(msg("Automatic"))}
               selected={!draft.oauth.manual}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => updateOauth({ manual: false })}
             />
             <ChoiceRow
               title={m(msg("Manual"))}
               selected={draft.oauth.manual}
-              disabled={saving}
+              disabled={fixed}
               onPress={() => updateOauth({ manual: true })}
             />
             {draft.oauth.manual
@@ -281,7 +364,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     label={m(msg("Client ID"))}
                     defaultValue={draft.oauth.clientId}
                     verbatim
-                    disabled={saving}
+                    disabled={fixed}
                     onChange={(clientId) => updateOauth({ clientId })}
                   />,
                   <FieldRow
@@ -289,9 +372,11 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     label={m(msg("Client secret"))}
                     secret
                     stored={draft.oauth.secretSaved}
-                    placeholder={m(msg("Only if the client has one"))}
+                    placeholder={
+                      draft.oauth.secretRequired ? "" : m(msg("Only if the client has one"))
+                    }
                     defaultValue={draft.oauth.clientSecret}
-                    disabled={saving}
+                    disabled={fixed}
                     onChange={(clientSecret) => updateOauth({ clientSecret })}
                   />,
                   <FieldRow
@@ -299,7 +384,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     label={m(msg("Issuer"))}
                     defaultValue={draft.oauth.issuer}
                     verbatim
-                    disabled={saving}
+                    disabled={fixed}
                     placeholder="https://"
                     onChange={(issuer) => updateOauth({ issuer })}
                   />,
@@ -308,7 +393,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                     label={m(msg("Token endpoint"))}
                     defaultValue={draft.oauth.tokenEndpoint}
                     verbatim
-                    disabled={saving}
+                    disabled={fixed}
                     placeholder="https://"
                     onChange={(tokenEndpoint) => updateOauth({ tokenEndpoint })}
                   />,
@@ -341,10 +426,20 @@ function VariableForm(props: { readonly editor: Editor; readonly variable: McpVa
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { editor, variable } = props;
-  const names = useServerNames(editor);
+  const targets = editorTargets(editor, useAllToolsEnvironments());
+  // The form's details can become fixed while this page is open.
+  const { fixed } = targets;
+  const note = environmentFormFixedNote(targets);
+  const fixedNote = !fixed
+    ? undefined
+    : note !== null
+      ? m(note)
+      : targets.complete
+        ? m(msg({ context: "an environment a form was saved on" })`Saved`)
+        : environmentFormProblem(targets, editor.attempted, m);
   const http = editor.draft.kind === "http";
   const saved = keepsSavedValue(variable);
-  const problem = editor.attempted ? editorProblem(editor, names) : undefined;
+  const problem = editor.attempted ? targets.problem : undefined;
   const editorId = editor.id;
   const variableId = variable.id;
   useEffect(() => () => dropBlankVariable(editorId, variableId), [editorId, variableId]);
@@ -369,12 +464,13 @@ function VariableForm(props: { readonly editor: Editor; readonly variable: McpVa
               ? m(draftProblemCopy(problem))
               : undefined
           }
-          footer={m(VARIABLE_REFERENCE_HINT)}
+          footer={fixedNote ?? m(VARIABLE_REFERENCE_HINT)}
         >
           <FieldRow
             label={m(msg("Name"))}
             defaultValue={variable.name}
             verbatim
+            disabled={fixed}
             // oxlint-disable-next-line t3code/no-untranslated-copy -- example names, which stay English
             placeholder={http ? "Authorization" : "API_KEY"}
             onChange={(name) => change({ name })}
@@ -384,6 +480,7 @@ function VariableForm(props: { readonly editor: Editor; readonly variable: McpVa
             defaultValue={variable.value}
             verbatim
             secret={variable.sensitive}
+            disabled={fixed}
             stored={saved}
             onChange={(value) => change({ value })}
           />
@@ -391,7 +488,7 @@ function VariableForm(props: { readonly editor: Editor; readonly variable: McpVa
             title={m(msg("Secret"))}
             value={variable.sensitive}
             // A saved secret becomes plain text only once its value is typed again.
-            disabled={saved}
+            disabled={saved || fixed}
             onChange={(sensitive) => change({ sensitive })}
           />
         </GroupedSection>
@@ -399,6 +496,7 @@ function VariableForm(props: { readonly editor: Editor; readonly variable: McpVa
           <ActionRow
             icon="trash"
             destructive
+            disabled={fixed}
             title={http ? m(msg("Remove header")) : m(msg("Remove variable"))}
             onPress={() => {
               navigation.goBack();
