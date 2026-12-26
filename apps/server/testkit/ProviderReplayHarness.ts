@@ -8,6 +8,7 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/
 import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Function from "effect/Function";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -206,6 +207,10 @@ export interface ProviderReplayLayerOptions {
   readonly wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape;
+  /** Lets a test hold a checkpoint capture open. */
+  readonly wrapCheckpointStore?: (
+    store: CheckpointStore.CheckpointStore["Service"],
+  ) => CheckpointStore.CheckpointStore["Service"];
   readonly managedPolicy?: ManagedPolicyDocument;
   readonly worktreeSetup?: {
     readonly pending: ThreadWorktreeRestore["Service"]["pendingSetup"];
@@ -418,7 +423,14 @@ export function layerWithRegistry<Error>(
   ).pipe(
     Layer.provideMerge(layerLeaves),
     Layer.provide(
-      CheckpointStore.layer.pipe(
+      Layer.effect(
+        CheckpointStore.CheckpointStore,
+        Effect.map(
+          CheckpointStore.CheckpointStore,
+          options.wrapCheckpointStore ?? Function.identity,
+        ),
+      ).pipe(
+        Layer.provide(CheckpointStore.layer),
         Layer.provide(VcsDriverRegistry.layer),
         Layer.provide(VcsProcess.layer),
       ),

@@ -51,6 +51,7 @@ export interface StoryOptions extends Pick<
   | "continueThreadsAfterServerUpdate"
   | "responseStreamingMode"
   | "wrapProjectionStore"
+  | "wrapCheckpointStore"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
@@ -451,6 +452,10 @@ const run = Effect.fn("Story.run")(function* (
       }
       case "Advance": {
         yield* TestClock.adjust(step.by);
+        return yield* settle;
+      }
+      case "Perform": {
+        yield* step.effect;
         return yield* settle;
       }
       case "Reconcile": {

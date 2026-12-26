@@ -25,7 +25,11 @@ import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { withTurnStartLease } from "../workspace/workspaceLease.ts";
+import {
+  withGitCheckoutLease,
+  withTurnStartLeases,
+  withWorkspaceLease,
+} from "../workspace/workspaceLease.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
@@ -368,19 +372,20 @@ it.effect(
     Effect.gen(function* () {
       const { fs, path, worktreePath, restore, thread } = yield* fixture;
       const entered = yield* Deferred.make<void>();
-      const started = yield* withTurnStartLease(
-        worktreePath,
-        Effect.gen(function* () {
-          const starting = yield* restore
-            .restore(thread)
-            .pipe(
-              Effect.ensuring(Deferred.succeed(entered, undefined)),
-              Effect.forkChild({ startImmediately: true }),
-            );
-          assert.isFalse(yield* Deferred.isDone(entered));
-          assert.isFalse(yield* fs.exists(worktreePath));
-          return starting;
-        }),
+      const started = yield* withTurnStartLeases([worktreePath], (exclusively) =>
+        exclusively(() =>
+          Effect.gen(function* () {
+            const starting = yield* restore
+              .restore(thread)
+              .pipe(
+                Effect.ensuring(Deferred.succeed(entered, undefined)),
+                Effect.forkChild({ startImmediately: true }),
+              );
+            assert.isFalse(yield* Deferred.isDone(entered));
+            assert.isFalse(yield* fs.exists(worktreePath));
+            return starting;
+          }),
+        ),
       );
       yield* Fiber.join(started);
       assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
@@ -391,6 +396,53 @@ it.effect(
         assert.isUndefined(yield* restore.pendingSetup(thread));
       }).pipe(Effect.provide(Layer.fresh(layerRestore)));
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("prepares a checkout one start at a time while others boot in it and cleanup waits", () =>
+  Effect.gen(function* () {
+    const { fs, path, worktreePath, restore, thread } = yield* fixture;
+    const events: string[] = [];
+    const record = (event: string) => Effect.sync(() => void events.push(event));
+    const boot = yield* Deferred.make<void>();
+    let preparing = 0;
+    let recreated = 0;
+    const prepare = Effect.gen(function* () {
+      assert.equal(preparing++, 0);
+      if (!(yield* fs.exists(worktreePath))) recreated++;
+      yield* restore.restoreLeased(thread);
+      assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+      preparing--;
+    });
+    const start = Effect.fnUntraced(function* () {
+      const booting = yield* Deferred.make<void>();
+      const fiber = yield* withTurnStartLeases([worktreePath], (exclusively) =>
+        exclusively((releaseCheckout) =>
+          prepare.pipe(
+            Effect.andThen(releaseCheckout),
+            Effect.andThen(Deferred.succeed(booting, undefined)),
+            Effect.andThen(Deferred.await(boot)),
+          ),
+        ).pipe(
+          // A start that settles a cut turn prepares the checkout again.
+          Effect.andThen(exclusively(() => prepare)),
+          Effect.andThen(record("started")),
+        ),
+      ).pipe(Effect.forkChild({ startImmediately: true }));
+      return { booting, fiber };
+    });
+    const starts = yield* Effect.all([start(), start()]);
+    yield* Effect.forEach(starts, ({ booting }) => Deferred.await(booting));
+    assert.equal(recreated, 1);
+
+    const cleanup = yield* withWorkspaceLease(worktreePath, record("cleanup")).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* withGitCheckoutLease(worktreePath, record("checkout"));
+    yield* Deferred.succeed(boot, undefined);
+    yield* Effect.forEach(starts, ({ fiber }) => Fiber.join(fiber));
+    yield* Fiber.join(cleanup);
+    assert.deepEqual(events, ["checkout", "started", "started", "cleanup"]);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.live("gives the next turn a whole checkout after a worktree removal is stopped", () =>

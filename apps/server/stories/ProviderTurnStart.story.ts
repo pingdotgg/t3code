@@ -6,10 +6,13 @@ import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { withGitActionLease, withGitCheckoutLease } from "../src/workspace/workspaceLease.ts";
+import { Provider, Story, type StoryOptions, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
   const story = Story.make({
@@ -267,6 +270,131 @@ describe("Spec: Provider turn startup", () => {
           Story.runs(second, ["running"]),
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  const processPerThread = {
+    scriptOpenSession: true,
+    capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+  } as const;
+
+  const recordStarts =
+    (events: Array<string>): NonNullable<StoryOptions["wrapProjectionStore"]> =>
+    (store) => ({
+      ...store,
+      getTurnStartContext: (threadId, runId) =>
+        Effect.suspend(() => {
+          events.push(threadId);
+          return store.getTurnStartContext(threadId, runId);
+        }),
+    });
+
+  it.effect("opens sessions in one checkout together, once each baseline is safe from Git", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-baseline-" });
+      const first = Thread.ref("first");
+      const second = Thread.ref("second");
+      const finishCapture = yield* Deferred.make<void>();
+      const events: string[] = [];
+      yield* Story.make({
+        name: "baseline-holds-checkout",
+        providers: { codex: processPerThread },
+        wrapProjectionStore: recordStarts(events),
+        wrapCheckpointStore: (store) => ({
+          ...store,
+          isGitRepository: (repository) =>
+            Quiescence.Quiescence.pipe(
+              Effect.flatMap(({ waiting }) => waiting(Deferred.await(finishCapture))),
+              Effect.andThen(store.isGitRepository(repository)),
+            ),
+        }),
+      })(
+        Story.when(Thread.create(first, { worktreePath: cwd })),
+        Story.when(Thread.create(second, { worktreePath: cwd })),
+        Story.when(Thread.send(first, "First request")),
+        Story.call(Provider.openSession, { threadId: first }),
+        Story.perform(
+          "a pull waits for the capture",
+          Effect.gen(function* () {
+            yield* withGitCheckoutLease(
+              cwd,
+              Effect.sync(() => void events.push("pull")),
+            ).pipe(Effect.forkScoped({ startImmediately: true }));
+            // Shares the pull's folder lookup but needs no turn start lease, so once it returns
+            // the pull has either run or queued.
+            yield* withGitActionLease(cwd, () => Effect.void);
+            assert.deepEqual(events, [first]);
+          }),
+        ),
+        Story.when(Thread.send(second, "Second request")),
+        Story.perform(
+          "the capture finishes",
+          Effect.suspend(() => {
+            assert.deepEqual(events, [first]);
+            return Deferred.succeed(finishCapture, undefined).pipe(Effect.asVoid);
+          }),
+        ),
+        // The first session is still opening.
+        Story.call(Provider.openSession, { threadId: second }),
+        Story.projection(first, () => {
+          assert.sameMembers(events, [first, "pull", second]);
+        }),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(first, "First request"),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(second, "Second request"),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("starts again after a lost turn once Git leaves, while another session opens", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-cut-" });
+      const cut = Thread.ref("cut");
+      const opening = Thread.ref("opening");
+      const pulling = yield* Deferred.make<void>();
+      const finishPull = yield* Deferred.make<void>();
+      const events: string[] = [];
+      // Asked after the start gave the checkout up and before it starts again.
+      const pullThenForgetTurn = Effect.gen(function* () {
+        const { waiting } = yield* Quiescence.Quiescence;
+        yield* withGitCheckoutLease(
+          cwd,
+          Deferred.succeed(pulling, undefined).pipe(
+            Effect.andThen(waiting(Deferred.await(finishPull))),
+            Effect.andThen(Effect.sync(() => void events.push("pulled"))),
+          ),
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(pulling);
+        return false;
+      });
+      yield* Story.make({
+        name: "cut-turn-shared-checkout",
+        providers: { codex: { ...processPerThread, nativeTurnKept: pullThenForgetTurn } },
+        wrapProjectionStore: recordStarts(events),
+      })(
+        Story.when(Thread.create(cut, { worktreePath: cwd })),
+        Story.when(Thread.create(opening, { worktreePath: cwd })),
+        Story.when(Thread.send(cut, "Lost request")),
+        Story.call(Provider.openSession, { threadId: cut }),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(cut, "Lost request"),
+        Story.emit(Provider.turnInterrupted(cut)),
+
+        Story.when(Thread.send(opening, "Other request")),
+        Story.call(Provider.openSession, { threadId: opening }),
+        Story.when(Thread.send(cut, "Continue")),
+        Story.perform("the pull finishes", Effect.asVoid(Deferred.succeed(finishPull, undefined))),
+        Story.projection(cut, ({ providerTurns }) => {
+          assert.isTrue(providerTurns[0]?.promptDropped);
+          assert.deepEqual(events, [cut, opening, cut, "pulled", cut]);
+        }),
+        Story.turnStarts(cut, /Lost request[\s\S]*Continue$/),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(opening, "Other request"),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 

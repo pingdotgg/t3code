@@ -9,6 +9,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type * as Scope from "effect/Scope";
 
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import type { CallMatcher, CallOutcome, Calls } from "./Calls.ts";
@@ -73,6 +74,11 @@ export type Step =
   | { readonly _tag: "ResumeQueuedRuns" }
   | { readonly _tag: "FailWrites"; readonly failing: boolean | "refused" }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
+  | {
+      readonly _tag: "Perform";
+      readonly label: string;
+      readonly effect: Effect.Effect<void, never, Scope.Scope>;
+    }
   | {
       readonly _tag: "Reconcile";
       readonly trigger: "startup" | "shutdown";
@@ -179,6 +185,13 @@ export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 export const failWrites = (failing: boolean | "refused"): Step => ({ _tag: "FailWrites", failing });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
+
+/** Runs work beside the server, such as a Git action. What it forks in its scope lasts the story. */
+export const perform = (label: string, effect: Effect.Effect<void, never, Scope.Scope>): Step => ({
+  _tag: "Perform",
+  label,
+  effect,
+});
 
 /** `abortInFlightCalls` models a process death: in-flight provider calls never return. */
 export const reconcile = (
