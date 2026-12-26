@@ -1,4 +1,5 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { isNetworkFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -483,7 +484,13 @@ function SidebarThreadTooltip({
             <div className="min-w-0 truncate">
               {thread.runtime.lastErrorClass === "usage_limit"
                 ? gt`Usage limit reached`
-                : gt`Error occurred`}
+                : isNetworkFailure({
+                      class: thread.runtime.lastErrorClass,
+                      code: thread.runtime.lastErrorCode,
+                      message: thread.runtime.lastError,
+                    })
+                  ? gt`Network error`
+                  : gt`Error occurred`}
             </div>
           </div>
         ) : null}

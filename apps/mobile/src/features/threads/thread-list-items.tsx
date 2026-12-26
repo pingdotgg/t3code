@@ -63,6 +63,7 @@ import {
   part,
   type Msg,
 } from "gt-react-native";
+import { isNetworkFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   memo,
   useCallback,
@@ -2495,6 +2496,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
+  const lastError = thread.runtime?.lastError ?? "";
+  const networkFailure = isNetworkFailure({
+    class: thread.runtime?.lastErrorClass,
+    code: thread.runtime?.lastErrorCode,
+    message: lastError,
+  });
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
@@ -2505,7 +2512,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       error={
         showsError
           ? {
-              text: thread.runtime?.lastError ?? "",
+              text: networkFailure ? gt`Network error` : lastError,
               className: selected
                 ? selectedThreadRowColors.mutedForegroundClassName
                 : status === "limited"

@@ -60,6 +60,7 @@ import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
+import { isNetworkFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
 import { sameProjects } from "@t3tools/client-runtime/state/project-grouping";
@@ -808,9 +809,19 @@ function threadCardError(
   status: ThreadListStatus,
   theme: Theme,
   tone: ThreadRowTone,
+  resolve: MessageResolver,
 ) {
   const rawStatus = resolveThreadListStatus(thread);
-  const text = thread.runtime?.lastError;
+  const lastError = thread.runtime?.lastError;
+  const text =
+    lastError &&
+    isNetworkFailure({
+      class: thread.runtime.lastErrorClass,
+      code: thread.runtime.lastErrorCode,
+      message: lastError,
+    })
+      ? resolve(msg("Network error"))
+      : lastError;
   return (rawStatus === "failed" || rawStatus === "limited") && text
     ? {
         text,
@@ -945,7 +956,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
           </>
         ) : undefined
       }
-      error={threadCardError(thread, card.status, theme, tone)}
+      error={threadCardError(thread, card.status, theme, tone, m)}
       belowTitle={
         context.searchMatch === undefined ? undefined : (
           <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
@@ -1037,7 +1048,7 @@ function defaultThreadCard(
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
-  const error = threadCardError(thread, card.status, theme, tone);
+  const error = threadCardError(thread, card.status, theme, tone, m);
   return (
     <>
       <View layout={TOP_ROW_LAYOUT}>

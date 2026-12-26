@@ -45,6 +45,46 @@ export function latestRootProviderFailureItem(
   return latest;
 }
 
+// Only text a client writes when the connection itself failed. "Connection error" alone is not
+// enough: gateways use it for their own upstream.
+// Muse's `transport` means no answer at all; its timeouts and cut-off replies have other codes.
+const CONNECTION_FAILURE =
+  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ENETDOWN|ENETUNREACH|EHOSTDOWN|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)\b|\berror sending request\b|\bTransport error: network error\b|\btransport error \[net-reset\]|\ball \[transport:net-reset\]|\bnetwork connection could not be opened\b|^Model request failed \(transport\)|^Connection reset by server$/u;
+// The provider or its gateway answered, whatever its body quotes. OpenCode drops the status.
+const HTTP_ANSWER = /(?:^|\b(?:HTTP|status|error:?) )[45]\d\d\b|\bupstream\b/iu;
+
+/** Whether the machine could not reach the provider, or lost it mid-turn. */
+export function isNetworkFailure(failure: {
+  readonly class?: OrchestrationV2ProviderFailure["class"] | null | undefined;
+  readonly code?: string | null | undefined;
+  readonly retryable?: boolean | null | undefined;
+  readonly message: string;
+}): boolean {
+  if (
+    failure.class === "usage_limit" ||
+    failure.class === "permission_error" ||
+    failure.class === "validation_error"
+  )
+    return false;
+  if (failure.code === "NETWORK_ERROR") return true;
+  // Codex distinguishes HTTP responses from lost connections at turn end. During retries
+  // it reports both as transport errors, so keep using the message for those.
+  if (
+    failure.code === "responseStreamDisconnected" ||
+    failure.code === "responseStreamConnectionFailed" ||
+    failure.code === "httpConnectionFailed"
+  ) {
+    if (failure.class === "provider_error") return false;
+    if (failure.class === "transport_error" && failure.retryable !== true)
+      return !HTTP_ANSWER.test(failure.message);
+  }
+  return (
+    CONNECTION_FAILURE.test(failure.message) &&
+    !HTTP_ANSWER.test(failure.message) &&
+    !failure.code?.startsWith("api_error_")
+  );
+}
+
 export function threadErrorSummary(
   failure: OrchestrationV2ProviderFailure | null,
   sessionError: string | null,

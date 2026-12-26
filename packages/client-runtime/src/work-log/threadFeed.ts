@@ -150,8 +150,8 @@ export interface ThreadFeedActivity {
   readonly workEntry: WorkLogPresentationEntry;
   readonly groupedToolDetail?: boolean;
   readonly live?: boolean;
-  /** Lone calls carry the group header's label and id until a second call joins. */
-  readonly groupStandIn?: { readonly groupId: string; readonly label: string };
+  /** Lone calls carry the group header's label and id until a second call joins; retries keep their own label. */
+  readonly groupStandIn?: { readonly groupId: string; readonly label?: string };
   readonly projectedItem: ThreadHistoryRow;
 }
 
@@ -3265,7 +3265,13 @@ function appendToolGroupRows(
       id,
       createdAt: singleActivity.createdAt,
       runId: singleActivity.runId,
-      activities: [{ ...singleActivity, live: shimmer, groupStandIn: { groupId, label: summary } }],
+      activities: [
+        {
+          ...singleActivity,
+          live: shimmer,
+          groupStandIn: isRetryActivity(singleActivity) ? { groupId } : { groupId, label: summary },
+        },
+      ],
       // No trailing margin lets Thinking or a growing group replace the row without shifting the feed.
       continuesWorkLog: true,
     });
@@ -3340,12 +3346,18 @@ function appendToolGroupRows(
   });
 }
 
+function isRetryActivity(activity: ThreadFeedActivity): boolean {
+  const item = activity.projectedItem.item;
+  return item.type === "error" && item.retry !== undefined;
+}
+
 function liveToolActivitySummary(
   activity: ThreadFeedActivity,
   presentTense: boolean,
   windowsHost: boolean,
   resolve: M,
 ): string {
+  if (isRetryActivity(activity)) return activity.summary;
   const status = liveActivityToolStatus(activity.lifecycleStatus, presentTense);
   if (activity.workEntry.itemType === "reasoning") {
     return compactWorkEntryText(
