@@ -26,12 +26,13 @@ import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
+import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -356,13 +357,39 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     });
   };
 
+  const updateDrag = (runId: RunId, index: number, translationX: number, translationY: number) => {
+    setDragState((current) => {
+      if (current === null || current.runId !== runId) return current;
+      const step = Math.round(translationY / current.draggedHeight);
+      const nextTarget = Math.max(0, Math.min(queuedRuns.length - 1, index + step));
+      if (current.targetIndex !== nextTarget) {
+        void Haptics.selectionAsync();
+      }
+      return {
+        ...current,
+        targetIndex: nextTarget,
+        translationX,
+        translationY,
+      };
+    });
+  };
+
+  const endDrag = (runId: RunId, index: number, translationY: number) => {
+    const step = Math.round(translationY / Math.max(44, rowHeight));
+    const finalTarget = Math.max(0, Math.min(queuedRuns.length - 1, index + step));
+    setDragState(null);
+    if (finalTarget !== index) {
+      void commitDragReorder(runId, finalTarget);
+    }
+  };
+
   const recordRowHeight = (height: number) => {
     if (height > 0 && Math.abs(height - rowHeight) > 1) setRowHeight(height);
   };
 
   const content = (
     <ScrollView
-      nestedScrollEnabled
+      scrollEnabled={dragState === null}
       className="flex-1"
       // UIKit must inset content beneath the floating translucent iOS header.
       contentInsetAdjustmentBehavior="automatic"
@@ -470,64 +497,20 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   index < dragState.startIndex
                 ? draggedHeight
                 : 0;
-        const panGesture = Gesture.Pan()
-          .enabled(canDragRow)
-          .activeOffsetY([-6, 6])
-          .runOnJS(true)
-          .onStart(() => startDrag(run.id, index))
-          .onUpdate((event) => {
-            setDragState((current) => {
-              if (current === null || current.runId !== run.id) return current;
-              const step = Math.round(event.translationY / current.draggedHeight);
-              const nextTarget = Math.max(0, Math.min(queuedRuns.length - 1, index + step));
-              if (current.targetIndex !== nextTarget) {
-                void Haptics.selectionAsync();
-              }
-              return {
-                ...current,
-                targetIndex: nextTarget,
-                translationX: event.translationX,
-                translationY: event.translationY,
-              };
-            });
-          })
-          .onEnd(() => {
-            const finalTarget = dragState?.targetIndex ?? index;
-            setDragState(null);
-            if (finalTarget !== index) {
-              void commitDragReorder(run.id, finalTarget);
-            }
-          })
-          .onFinalize(() => {
-            setDragState((current) => (current?.runId === run.id ? null : current));
-          });
         return (
-          <View
+          <QueueRowContainer
             key={run.id}
-            onLayout={(event) => recordRowHeight(event.nativeEvent.layout.height)}
-            style={
-              isDragged
-                ? {
-                    zIndex: 20,
-                    elevation: 6,
-                    opacity: 0.94,
-                    transform: [
-                      { translateX: dragState.translationX },
-                      { translateY: dragState.translationY },
-                    ],
-                  }
-                : displacedOffset !== 0
-                  ? { transform: [{ translateY: displacedOffset }] }
-                  : undefined
-            }
-            className="flex-row items-center bg-sheet"
+            lifted={isDragged}
+            offsetX={isDragged ? dragState.translationX : 0}
+            offsetY={isDragged ? dragState.translationY : displacedOffset}
+            onHeight={recordRowHeight}
           >
             <QueueRowSwipeable
-              enabled={busyRunId === null && controls.canDismiss && dragState === null}
+              enabled={busyRunId === null && controls.canDismiss}
               background={theme["--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
-              <View className="mx-5 flex-row items-center border-b border-border">
+              <View className="flex-row items-center">
                 <Menu
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
@@ -645,25 +628,24 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     </View>
                   </Pressable>
                 ) : null}
-                {canDragRow ? (
-                  <GestureDetector gesture={panGesture}>
-                    <View
-                      accessible
-                      accessibilityRole="adjustable"
-                      accessibilityLabel={gt`Reorder queued message`}
-                      className="shrink-0 items-center justify-center self-stretch pl-3 pr-1"
-                    >
-                      <SymbolView
-                        name="line.3.horizontal"
-                        size={16}
-                        tintColorClassName="accent-foreground-muted"
-                      />
-                    </View>
-                  </GestureDetector>
-                ) : null}
               </View>
             </QueueRowSwipeable>
-          </View>
+            {canDragRow ? (
+              <QueueDragHandle
+                onStart={() => startDrag(run.id, index)}
+                onMove={(translationX, translationY) =>
+                  updateDrag(run.id, index, translationX, translationY)
+                }
+                onEnd={(translationY, cancelled) => {
+                  if (cancelled) {
+                    setDragState((current) => (current?.runId === run.id ? null : current));
+                    return;
+                  }
+                  endDrag(run.id, index, translationY);
+                }}
+              />
+            ) : null}
+          </QueueRowContainer>
         );
       })}
     </ScrollView>
@@ -680,6 +662,82 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       </View>
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
     </GestureHandlerRootView>
+  );
+}
+
+function QueueRowContainer(props: {
+  readonly lifted: boolean;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly onHeight: (height: number) => void;
+  readonly children: React.ReactNode;
+}) {
+  const { lifted, offsetX, offsetY } = props;
+  const style = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateX: lifted
+          ? offsetX
+          : withTiming(0, { duration: 160, reduceMotion: ReduceMotion.System }),
+      },
+      {
+        translateY: lifted
+          ? offsetY
+          : withTiming(offsetY, { duration: 160, reduceMotion: ReduceMotion.System }),
+      },
+    ],
+    zIndex: lifted ? 20 : 0,
+    opacity: lifted ? 0.94 : 1,
+  }));
+  return (
+    <Reanimated.View
+      style={style}
+      onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
+      className="mx-5 flex-row items-center border-b border-border bg-sheet"
+    >
+      {props.children}
+    </Reanimated.View>
+  );
+}
+
+function QueueDragHandle(props: {
+  readonly onStart: () => void;
+  readonly onMove: (translationX: number, translationY: number) => void;
+  readonly onEnd: (translationY: number, cancelled: boolean) => void;
+}) {
+  const gt = useGT();
+  const onStart = useEffectEvent(() => props.onStart());
+  const onMove = useEffectEvent((translationX: number, translationY: number) =>
+    props.onMove(translationX, translationY),
+  );
+  const onEnd = useEffectEvent((translationY: number, cancelled: boolean) =>
+    props.onEnd(translationY, cancelled),
+  );
+  const [gesture] = useState(() =>
+    Gesture.Pan()
+      .minDistance(0)
+      .shouldCancelWhenOutside(false)
+      .runOnJS(true)
+      .onStart(() => onStart())
+      .onUpdate((event) => onMove(event.translationX, event.translationY))
+      .onFinalize((event, success) => onEnd(event.translationY, !success)),
+  );
+  return (
+    <GestureDetector gesture={gesture}>
+      <View
+        collapsable={false}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={gt`Reorder queued message`}
+        style={{ width: 44, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}
+      >
+        <SymbolView
+          name="line.3.horizontal"
+          size={18}
+          tintColorClassName="accent-foreground-muted"
+        />
+      </View>
+    </GestureDetector>
   );
 }
 
