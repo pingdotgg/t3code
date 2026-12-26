@@ -2002,12 +2002,26 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       yield* TestClock.adjust("3 seconds");
       assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
 
-      yield* TestClock.adjust("6 seconds");
+      yield* TestClock.adjust("45 seconds");
+      stepsBeforeReply2.push(tStep(4, "CHECKPOINT", undefined, { source: "SYSTEM" }));
+      yield* profile.writeTranscript(SESSION_ID, stepsBeforeReply2);
+      yield* agy.send(AGY_USAGE);
+      assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+      yield* TestClock.adjust("3 seconds");
+      assert.equal(
+        yield* Effect.raceFirst(
+          turn.awaitTerminal().pipe(Effect.map((event) => event.status)),
+          Queue.take(agy.scheduledFinalizes),
+        ),
+        "2 minutes",
+      );
+
+      yield* TestClock.adjust("2 seconds");
       yield* agy.send(u.msg("All 34 tests passed."));
       assert.equal((yield* Queue.takeAll(agy.scheduledFinalizes)).at(-1), "2 minutes");
       yield* profile.writeTranscript(SESSION_ID, [
         ...stepsBeforeReply2,
-        tStep(4, "PLANNER_RESPONSE", "All 34 tests passed."),
+        tStep(5, "PLANNER_RESPONSE", "All 34 tests passed."),
       ]);
       yield* agy.send(AGY_USAGE);
       assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
@@ -2021,7 +2035,11 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
   it.effect("ends the run when t3_background_wait releases a running command", () =>
     Effect.gen(function* () {
-      const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
+      const profile = yield* makeAgyProfile();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        { profileDirectory: profile.dir },
+      );
       const turn = yield* agy.thread.startTurn("chart");
       yield* agy.awaitPromptSettled();
       const original = agy.harness
@@ -2029,6 +2047,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId);
       assert.isDefined(original);
 
+      yield* profile.writeTranscript(SESSION_ID, [tStep(1, "GENERIC", "Released")]);
       const taskIds = [`${SESSION_ID}/task-2`];
       assert.deepEqual(
         (yield* agy.harness.session.awaitBackgroundTasks!({
@@ -2038,8 +2057,20 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         })).matched,
         taskIds,
       );
-      yield* TestClock.adjust("5 seconds");
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+      yield* TestClock.adjust("3 seconds");
+      const outcome = yield* Effect.raceFirst(
+        turn.awaitTerminal().pipe(Effect.map((event) => event.status)),
+        Queue.take(agy.scheduledFinalizes),
+      );
+      for (let tick = 0; tick < 13; tick++) {
+        yield* TestClock.adjust("10 seconds");
+        yield* agy.send(
+          u.tcu(agy.command.toolCallId, "in_progress", { rawOutput: { output: String(tick) } }),
+        );
+      }
+      assert.equal(outcome, "completed");
+      assert.equal(yield* Queue.size(agy.scheduledFinalizes), 0);
       assert.equal(agy.controller().cancels(), 0);
       assert.equal(
         agy.harness.turnItems(turn).find((i) => i.id === original!.id)?.status,
@@ -2188,15 +2219,32 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
   it.effect("steers a continuation run that keeps working after its wake", () =>
     Effect.gen(function* () {
+      const profile = yield* makeAgyProfile();
       const agy = yield* openRunningCommand(
         { IsDaemon: true, WaitMsBeforeAsync: 500 },
-        { agentVersion: "1.5.11", holdsFirstPrompt: false },
+        { agentVersion: "1.5.11", holdsFirstPrompt: false, profileDirectory: profile.dir },
       );
       yield* agy.thread.turn("chart");
+      yield* TestClock.setTime(100_000);
       yield* agy.send(u.cmdDone(agy.command));
       assert.lengthOf(agy.offers, 1);
+      yield* profile.writeTranscript(SESSION_ID, [
+        tStep(1, "GENERIC", "Done", { source: "MODEL", created_at: "1970-01-01T00:01:40Z" }),
+        tStep(2, "CHECKPOINT", undefined, { source: "SYSTEM" }),
+      ]);
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("1100 millis");
       yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
       const cont = yield* agy.thread.startTurn("chart", agy.continuation);
+      assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+      yield* TestClock.adjust("3 seconds");
+      assert.equal(
+        yield* Effect.raceFirst(
+          cont.awaitTerminal().pipe(Effect.map((event) => event.status)),
+          Queue.take(agy.scheduledFinalizes),
+        ),
+        "2 minutes",
+      );
       const followUp = {
         toolCallId: "call_build",
         kind: "execute",
@@ -3021,6 +3069,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.isString(parked?.childThreadId);
         assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
 
+        yield* profile.writeTranscript(SESSION_ID, [tStep(1, "GENERIC", "Old")]);
         const second = [...first, tStep(2, "PLANNER_RESPONSE", "Second.")];
         yield* profile.writeTranscript("worker-1", second);
         yield* profile.writeMembers("worker-1", "working");
