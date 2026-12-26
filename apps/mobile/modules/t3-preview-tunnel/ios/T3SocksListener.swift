@@ -146,7 +146,11 @@ private final class T3SocksConnection {
   private var closed = false
   // Plain HTTP only: the page names a stand-in host, the environment's servers expect the real one.
   private var toServer = T3HostSwap(T3Loopback.standIns.map { (from: $0.standIn, to: $0.host) })
-  private var toPage = T3HostSwap(T3Loopback.standIns.map { (from: $0.host, to: $0.standIn) })
+  // Replies also carry 127.0.0.1 as plain data, so that pair (the last) waits for a request
+  // that named its stand-in: the Host of a 127.0.0.1 page, or the Origin or Referer of its calls.
+  private var toPage = T3HostSwap(
+    T3Loopback.standIns.map { (from: $0.host, to: $0.standIn) }, skipsLast: true
+  )
 
   init(
     connection: NWConnection,
@@ -270,7 +274,10 @@ private final class T3SocksConnection {
       toServer.decide(plain)
       toPage.decide(plain)
     }
-    return toServer.isEnabled ? toServer.apply(data) : data
+    guard toServer.isEnabled else { return data }
+    let swapped = toServer.apply(data)
+    if toServer.swappedLast { toPage.skipsLast = false }
+    return swapped
   }
 
   // Each direction asks for the next chunk only after the previous one is written, so a slow
@@ -332,10 +339,15 @@ private final class T3SocksConnection {
 /// the Host header always arrives whole.
 struct T3HostSwap {
   private let pairs: [(from: [UInt8], to: [UInt8], isAddress: Bool)]
+  /// Leaves the last pair alone.
+  var skipsLast: Bool
+  /// Whether the last pair has been swapped in any chunk so far.
+  private(set) var swappedLast = false
   private(set) var isDecided = false
   private(set) var isEnabled = false
 
-  init(_ pairs: [(from: String, to: String)]) {
+  init(_ pairs: [(from: String, to: String)], skipsLast: Bool = false) {
+    self.skipsLast = skipsLast
     self.pairs = pairs.map { pair in
       let (from, to) = (Array(pair.from.utf8), Array(pair.to.utf8))
       precondition(!from.isEmpty && from.count == to.count, "a swap must keep message lengths")
@@ -348,11 +360,13 @@ struct T3HostSwap {
     isEnabled = enabled
   }
 
-  func apply(_ data: Data) -> Data {
+  mutating func apply(_ data: Data) -> Data {
     var bytes = [UInt8](data)
     var index = 0
+    let last = pairs.count - 1
     scan: while index < bytes.count {
-      for pair in pairs where bytes[index] == pair.from[0] {
+      for (number, pair) in pairs.enumerated() where bytes[index] == pair.from[0] {
+        if skipsLast, number == last { continue }
         let end = index + pair.from.count
         guard end <= bytes.count, bytes[index..<end].elementsEqual(pair.from) else { continue }
         // Inside a longer address or name (127.0.0.10, 127.0.0.1.nip.io) it is another host.
@@ -361,6 +375,7 @@ struct T3HostSwap {
             || (end < bytes.count && Self.isAddressByte(bytes[end]))
         { continue }
         bytes.replaceSubrange(index..<end, with: pair.to)
+        if number == last { swappedLast = true }
         index = end
         continue scan
       }
