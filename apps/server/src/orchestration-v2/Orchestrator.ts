@@ -20432,7 +20432,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
-    const committed = yield* eventSink
+    const commit = eventSink
       .commitCommand({
         commandId: command.commandId,
         threadId: commandThreadId(command),
@@ -20470,6 +20470,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+    // Clear during the original opt-out because a replay after re-enabling could erase a newer suggestion.
+    const optingOut =
+      command.type === "thread.metadata.update" && command.promptSuggestionsDisabled === true;
+    const committed = yield* optingOut
+      ? commit.pipe(
+          Effect.tap((result) =>
+            result.committed
+              ? providerSessions.clearPromptSuggestion(command.threadId)
+              : Effect.void,
+          ),
+          Effect.uninterruptible,
+        )
+      : commit;
+
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
@@ -20486,13 +20500,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         receiptThreadId: committed.receipt.threadId,
         commandThreadId: commandThreadId(command),
       });
-    }
-    if (
-      committed.committed &&
-      command.type === "thread.metadata.update" &&
-      command.promptSuggestionsDisabled === true
-    ) {
-      yield* providerSessions.clearPromptSuggestion(command.threadId);
     }
     // No run update follows a Stop that reaches a failed restart continuation before its retry
     // or a restart-cancelled run held open by a recovered question.
