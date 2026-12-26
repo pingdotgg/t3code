@@ -146,6 +146,22 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
   }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer))),
 );
 
+it.effect("doctor prints that there is no database as a plain message", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-empty-" });
+    yield* Command.runWith(doctorCommand, { version: "0.0.0" })([
+      "--dry-run",
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.flip);
+    assert.include(
+      (yield* TestConsole.errorLines).join("\n"),
+      "No existing T3 Code database was found in this data directory.",
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer, TestConsole.layer))),
+);
+
 it.effect("doctor distinguishes missing, unreadable and invalid settings files", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
