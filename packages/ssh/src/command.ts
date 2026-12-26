@@ -454,8 +454,17 @@ export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(functi
     username: requested.username,
     port: requested.port,
   };
-  return yield* runSshCommand(base, { preHostArgs: ["-G"] }).pipe(
-    Effect.map(({ stdout }) => parseSshResolveOutput(base, stdout)),
+  const inspect = (login: DesktopSshEnvironmentTarget) =>
+    runSshCommand(login, { preHostArgs: ["-G"] }).pipe(
+      Effect.map(({ stdout }) => parseSshResolveOutput(login, stdout)),
+    );
+  return yield* inspect(base).pipe(
+    // We connect and save the discovered user explicitly. A Match user block
+    // before Host may select a different host, port or set of forwards then.
+    Effect.filterOrElse(
+      (config) => base.username !== null || config.target.username === null,
+      (config) => inspect({ ...base, username: config.target.username }),
+    ),
     Effect.tap(({ target }) =>
       Effect.logDebug("ssh.target.resolve.succeeded", sshTargetLogFields(target)),
     ),
