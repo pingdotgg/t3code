@@ -270,12 +270,16 @@ const make = Effect.gen(function* () {
       if (notified.status >= 500) {
         return yield* new PeerGatewayError({ status: notified.status, toolRequestSent: false });
       }
+      if (notified.status === 202) {
+        yield* links.recordSessionOutcome(link, "working");
+      }
       return sessionId;
     },
     // Only the handshake is bounded: a forwarded tool call may wait for minutes.
-    (effect, { url }) =>
+    (effect, { url, link }) =>
       effect.pipe(
         Effect.timeout(PeerLinks.probeTimeout(url)),
+        Effect.tapErrorTag("TimeoutError", () => links.recordSessionOutcome(link, "timed-out")),
         Effect.catchTags({
           HttpClientError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
           TimeoutError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
@@ -373,6 +377,10 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      // A concurrent handshake may have timed out. Only a complete reply confirms recovery.
+      if (body.error !== undefined || body.result !== undefined) {
+        yield* links.recordSessionOutcome(resolved.link, "working");
+      }
       if (body.error !== undefined) {
         return Result.fail(
           new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),

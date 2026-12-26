@@ -2,6 +2,9 @@ import * as Schema from "effect/Schema";
 
 import { parseUrl } from "./url.ts";
 
+// This listing-only diagnostic shares lastError with stored failures. Pairing has its own endpoint.
+export const PEER_MCP_SESSION_TIMEOUT = "MCP session startup timed out.";
+
 const PAIRING_TOKEN_PARAM = "token";
 const HOSTED_PAIRING_HOST_PARAM = "host";
 const HOSTED_PAIRING_LABEL_PARAM = "label";

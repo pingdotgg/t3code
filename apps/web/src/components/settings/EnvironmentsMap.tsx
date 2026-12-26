@@ -179,7 +179,7 @@ function healthBorder(health: PeerLinkHealth): string {
   if (health.kind === "expired") return "border-dotted border-destructive/70";
   if (health.kind === "failing") return "border-destructive/70";
   if (health.kind === "unreachable") return "border-dashed border-foreground/35";
-  return health.expiresInDays === null ? "border-border" : "border-warning/70";
+  return linkNeedsAttention(health) ? "border-warning/70" : "border-border";
 }
 
 /** How each route state is drawn: the one in use stands out, the rest stay quiet. */
@@ -2088,7 +2088,7 @@ const FleetScene = memo(function FleetScene({
                   <span
                     className={cn(
                       "block truncate text-2xs leading-4",
-                      first.health.kind === "reachable" && first.health.expiresInDays === null
+                      !linkNeedsAttention(first.health)
                         ? "text-muted-foreground"
                         : healthTone(first.health),
                     )}
@@ -2104,7 +2104,7 @@ const FleetScene = memo(function FleetScene({
                             other: part`${n} links in`,
                           },
                         )}`
-                      : first.health.kind === "reachable" && first.health.expiresInDays === null
+                      : !linkNeedsAttention(first.health)
                         ? m(accessConfig[first.link.access].label)
                         : `${m(accessConfig[first.link.access].label)} · ${healthLabel(first.health, gt)}`}
                   </span>

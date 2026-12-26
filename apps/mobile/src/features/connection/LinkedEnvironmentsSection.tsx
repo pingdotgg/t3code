@@ -2,6 +2,7 @@ import { useGT, plural, part } from "gt-react-native";
 import { RegistryContext } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import { PEER_MCP_SESSION_TIMEOUT } from "@t3tools/shared/remote";
 import { useFocusEffect } from "@react-navigation/native";
 import { AuthAccessReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -68,6 +69,10 @@ export function LinkedEnvironmentsSection(props: {
       <SettingsSection title={gt`Linked from ${{ environment: props.environmentLabel }}`}>
         {links.data.links.map((link) => {
           const health = peerLinkHealth(link, now);
+          const warning = health.kind === "reachable" ? health.sessionWarning : undefined;
+          const hasSessionTimeout =
+            warning !== undefined ||
+            (health.kind === "failing" && health.detail.includes(PEER_MCP_SESSION_TIMEOUT));
           const status =
             health.kind === "expired"
               ? gt`Expired. Link it again with a new pairing code.`
@@ -89,13 +94,13 @@ export function LinkedEnvironmentsSection(props: {
               <Text className="text-base font-t3-bold text-foreground">{link.label}</Text>
               <Text
                 className={
-                  health.kind === "reachable" && health.expiresInDays === null
+                  health.kind === "reachable" && health.expiresInDays === null && !warning
                     ? "text-xs text-foreground-muted"
                     : "text-xs text-danger-foreground"
                 }
-                numberOfLines={2}
+                numberOfLines={hasSessionTimeout ? undefined : 2}
               >
-                {status}
+                {warning ? `${status} · ${warning}` : status}
               </Text>
             </View>
           );

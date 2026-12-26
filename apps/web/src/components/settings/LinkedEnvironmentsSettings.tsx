@@ -200,7 +200,7 @@ function LinkedEnvironmentRow({
               tooltipText={status}
               dotClassName={
                 health.kind === "reachable"
-                  ? health.expiresInDays === null
+                  ? health.expiresInDays === null && health.sessionWarning === undefined
                     ? "bg-success"
                     : "bg-warning"
                   : health.kind === "expired" || health.kind === "failing"
@@ -739,21 +739,25 @@ export function LinkEnvironmentDialog({
 
 /** What a link's health means for the user, in a sentence. */
 export function peerLinkStatusText(health: PeerLinkHealth, gt: ReturnType<typeof useGT>): string {
-  return health.kind === "expired"
-    ? gt`Expired. Link it again with a new pairing code.`
-    : health.kind === "unreachable"
-      ? (health.detail ?? gt`Not answering right now.`)
-      : health.kind === "failing"
-        ? health.detail
-        : health.expiresInDays !== null
-          ? gt`${plural(
-              { days: health.expiresInDays },
-              {
-                one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`,
-                other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.`,
-              },
-            )}`
-          : gt`Reachable`;
+  const status =
+    health.kind === "expired"
+      ? gt`Expired. Link it again with a new pairing code.`
+      : health.kind === "unreachable"
+        ? (health.detail ?? gt`Not answering right now.`)
+        : health.kind === "failing"
+          ? health.detail
+          : health.expiresInDays !== null
+            ? gt`${plural(
+                { days: health.expiresInDays },
+                {
+                  one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`,
+                  other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.`,
+                },
+              )}`
+            : gt`Reachable`;
+  return health.kind === "reachable" && health.sessionWarning
+    ? `${status} · ${health.sessionWarning}`
+    : status;
 }
 
 /** Forgets `link` from `environmentId` after the user confirms. */
