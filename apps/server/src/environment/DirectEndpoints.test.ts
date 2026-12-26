@@ -242,7 +242,7 @@ const layerConnect = (
     }),
   );
 
-const layerServeConfig = (host: string) =>
+const layerServeConfig = (host: string, tailscaleServePort = 443) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
@@ -250,7 +250,7 @@ const layerServeConfig = (host: string) =>
       host,
       port: 3773,
       tailscaleServeEnabled: true,
-      tailscaleServePort: 443,
+      tailscaleServePort,
     })),
   ).pipe(
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-direct-" })),
@@ -321,6 +321,42 @@ describe("DirectEndpoints Tailscale Serve", () => {
         yield* Deferred.succeed(finishRevalidation, undefined);
         expect(yield* Fiber.join(revalidating)).toEqual([bound]);
         expect(yield* service.resolveAvailable()).toEqual([bound]);
+      }),
+  );
+
+  effectIt.effect(
+    "drops the plain-HTTP tailnet address only while Serve answers on the server's own port",
+    () =>
+      Effect.gen(function* () {
+        const status = yield* Ref.make(502);
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("0.0.0.0", 3773),
+              layerConnect(),
+              NodeFileSystem.layer,
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+              layerTailscaleUp,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.map(Ref.get(status), (status) => serveProbeResponse(request, status)),
+                ),
+              ),
+            ),
+          ),
+        );
+        const lan = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
+        expect(yield* service.resolve()).toEqual([
+          lan,
+          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+        ]);
+        yield* Ref.set(status, 200);
+        expect(yield* service.resolve()).toEqual([
+          lan,
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
+        ]);
       }),
   );
 

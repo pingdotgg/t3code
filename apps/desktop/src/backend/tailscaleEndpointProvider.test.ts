@@ -137,4 +137,25 @@ describe("tailscale endpoint provider", () => {
       );
     }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
   );
+  it.effect("keeps the Tailscale IP while Serve is not seen answering on the backend port", () =>
+    Effect.gen(function* () {
+      const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
+        port: 3773,
+        serveEnabled: true,
+        servePort: 3773,
+        networkInterfaces: {
+          Tailscale: [{ address: "100.74.126.34", family: "IPv4", internal: false }],
+        },
+        statusJson: `{"Self":{"DNSName":"desktop.example.ts.net.","TailscaleIPs":["100.74.126.34"]}}`,
+        probe: () => Effect.succeed(false),
+      });
+
+      assert.deepEqual(
+        endpoints
+          .filter((endpoint) => endpoint.status === "available")
+          .map((endpoint) => endpoint.httpBaseUrl),
+        ["http://100.74.126.34:3773/"],
+      );
+    }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
+  );
 });

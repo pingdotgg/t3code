@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts/remoteAccess";
 import {
   buildTailscaleHttpsBaseUrl,
+  DEFAULT_TAILSCALE_SERVE_PORT,
   isTailscaleIpv4Address,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
@@ -193,9 +194,19 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
       ...(input.probe === undefined ? {} : { probe: input.probe }),
     });
 
+    // Serve answers the tailnet address on its port with TLS only, so once it is seen serving this
+    // backend on the backend's own port, plain HTTP to the Tailscale IP cannot work.
+    const serveHoldsBackendPort =
+      (input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT) === input.port &&
+      Option.isSome(magicDnsEndpoint) &&
+      magicDnsEndpoint.value.status === "available";
+    const reachableIpEndpoints = serveHoldsBackendPort
+      ? ipEndpoints.filter((endpoint) => !endpoint.id.startsWith("tailscale-ip:"))
+      : ipEndpoints;
+
     return Option.match(magicDnsEndpoint, {
-      onNone: () => ipEndpoints,
-      onSome: (endpoint) => [...ipEndpoints, endpoint],
+      onNone: () => reachableIpEndpoints,
+      onSome: (endpoint) => [...reachableIpEndpoints, endpoint],
     });
   },
 );

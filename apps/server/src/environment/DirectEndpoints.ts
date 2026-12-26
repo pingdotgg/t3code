@@ -271,9 +271,14 @@ export const make = Effect.gen(function* () {
       ? resolveConnectOnly
       : resolveBound(config.host);
     const servedUrl = yield* Ref.get(servedEndpoint);
-    return Option.isSome(servedUrl)
-      ? [...endpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
-      : endpoints;
+    if (Option.isNone(servedUrl)) return endpoints;
+    // Serve answers the tailnet address on its port with TLS only, so once it is seen serving this
+    // server on the server's own port, plain HTTP to the tailnet address cannot work.
+    const reachable =
+      config.tailscaleServePort === config.port
+        ? endpoints.filter((endpoint) => endpoint.kind !== "tailnet")
+        : endpoints;
+    return [...reachable, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }];
   });
 
   const resolve = Effect.gen(function* () {
