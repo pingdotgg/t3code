@@ -186,19 +186,24 @@ export function DiffFileTree({
       const collapsed = collapsedDirectoriesByExpansionKey.get(expansionKey);
       const toExpand: FileTreeDirectoryHandle[] = [];
       const toCollapse: FileTreeDirectoryHandle[] = [];
+      let hasExpandedCollapseTarget = false;
       for (const path of directoryPaths) {
-        if (shown.has(path)) continue;
         const directory = model.getItem(path);
         if (directory === null || !("expand" in directory)) continue;
-        const collapse = collapsed?.has(path) ?? false;
-        if (directory.isExpanded() !== collapse) continue;
-        (collapse ? toCollapse : toExpand).push(directory);
+        if (collapsed?.has(path)) {
+          toCollapse.push(directory);
+          if (directory.isExpanded()) hasExpandedCollapseTarget = true;
+        } else if (!shown.has(path) && !directory.isExpanded()) {
+          toExpand.push(directory);
+        }
       }
-      if (toExpand.length > 0 || toCollapse.length > 0) {
+      if (toExpand.length > 0 || hasExpandedCollapseTarget) {
         batchDirectoryChanges(model, () => {
           // Expanding a folder also opens its ancestors, so collapses come last.
           for (const directory of toExpand) directory.expand();
-          for (const directory of toCollapse) directory.collapse();
+          for (const directory of toCollapse) {
+            if (directory.isExpanded()) directory.collapse();
+          }
         });
       }
       appliedDirectories.current = { key: expansionKey, paths: new Set(directoryPaths) };

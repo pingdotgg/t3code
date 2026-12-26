@@ -215,8 +215,8 @@ export function LinkSeveralEnvironmentsDialog({
           <DialogDescription>
             <T>
               Agents here can then launch, message and wait on threads on each machine you pick.
-              Each appears under Authorized clients in that machine's Sharing & access, where it can
-              be revoked.
+              Each appears under Clients in that machine's Sharing & access, where it can be
+              revoked.
             </T>
           </DialogDescription>
         </DialogHeader>
