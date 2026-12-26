@@ -1,0 +1,104 @@
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type HostPressure,
+  hostPressureCulprit,
+  hostPressureRanking,
+  worstHostPressureLevel,
+} from "@t3tools/contracts/resourceTelemetry";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { formatBytes } from "@t3tools/shared/formatBytes";
+
+import type { EnvironmentConnectionPhase } from "./connection/presentation.ts";
+import { offersLinkedEnvironments } from "./linkRequest.ts";
+import type { InterruptThreadTurnInput, StartThreadTurnInput } from "./operations/index.ts";
+import type { EnvironmentThreadShell } from "./state/models.ts";
+import { threadCanBeAskedToMove } from "./state/peerLinks.ts";
+import type { AtomCommandResult } from "./state/runtime.ts";
+
+/**
+ * The message that asks a working thread's agent to pause and move off its strained machine, or
+ * null when it cannot help: no other machine has room, or the thread cannot act on it now. It is
+ * sent to the agent, so it stays English.
+ */
+export function hostPressureMoveRequest(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly thread: EnvironmentThreadShell | null;
+  readonly configs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "environment" | "managedPolicy">>;
+  readonly pressureOf: (environmentId: EnvironmentId) => HostPressure | undefined;
+  readonly connectionPhase: (
+    environmentId: EnvironmentId,
+  ) => EnvironmentConnectionPhase | undefined;
+}): string | null {
+  const { environmentId, thread, configs, pressureOf } = input;
+  if (thread === null || !threadCanBeAskedToMove(thread)) return null;
+  const strained = configs.get(environmentId);
+  const pressure = pressureOf(environmentId);
+  const agent = hostPressureCulprit(pressure, input.threadId);
+  if (strained === undefined || pressure === undefined || agent === null) return null;
+
+  const machines = [...configs].filter(([id, config]) => {
+    const there = pressureOf(id);
+    return (
+      id !== environmentId &&
+      input.connectionPhase(id) === "connected" &&
+      offersLinkedEnvironments(config) &&
+      // A calm machine reports no pressure; one without the capability never does.
+      config.environment.capabilities.hostPressure === true &&
+      (there === undefined || worstHostPressureLevel(there) === "none")
+    );
+  });
+  const [first] = machines;
+  if (first === undefined) return null;
+
+  const byMemory = hostPressureRanking(pressure) === "memory";
+  const problem = byMemory ? "low on memory" : "overloaded CPU";
+  const usage =
+    byMemory || agent.cpuCores === null
+      ? formatBytes(agent.memoryBytes)
+      : `${agent.cpuCores} CPU ${agent.cpuCores === 1 ? "core" : "cores"}`;
+  const names = machines.map(([, config]) => config.environment.label).join(", ");
+  const move =
+    machines.length === 1
+      ? `Start a move to ${first[1].environment.label} (${first[0]}) with what is left to do, including anything that was cut off, so work continues there, then end your turn.`
+      : `Start a move (machines with room: ${names}) so I can pick one in the card, include what is left to do and anything that was cut off so work continues there, then end your turn.`;
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
+  return `I stopped your turn because ${strained.environment.label} is struggling (${problem}) and this thread is using ${usage}. Do not restart work here, and stop any processes or background subagents you started that are still running. ${move}`;
+}
+
+type Command<Input, E> = (request: {
+  readonly environmentId: EnvironmentId;
+  readonly input: Input;
+}) => Promise<AtomCommandResult<unknown, E>>;
+
+/**
+ * Stops the thread, then sends it `request`. A message alone waits for the command the agent runs,
+ * which may be what strains the machine. The send also releases follow-ups that an earlier Stop
+ * held, which run first; clients cannot see those. Resolves to the first failed command's result,
+ * or the send's.
+ */
+export async function askThreadToMove<E>(input: {
+  readonly thread: Pick<
+    EnvironmentThreadShell,
+    "environmentId" | "id" | "runtimeMode" | "interactionMode"
+  >;
+  readonly request: string;
+  readonly messageId: MessageId;
+  readonly creationSource: NonNullable<StartThreadTurnInput["creationSource"]>;
+  readonly interruptTurn: Command<InterruptThreadTurnInput, E>;
+  readonly startTurn: Command<StartThreadTurnInput, E>;
+}): Promise<AtomCommandResult<unknown, E>> {
+  const { environmentId, id: threadId, runtimeMode, interactionMode } = input.thread;
+  const stopped = await input.interruptTurn({ environmentId, input: { threadId } });
+  if (stopped._tag === "Failure") return stopped;
+  return input.startTurn({
+    environmentId,
+    input: {
+      creationSource: input.creationSource,
+      threadId,
+      message: { messageId: input.messageId, role: "user", text: input.request, attachments: [] },
+      runtimeMode,
+      interactionMode,
+    },
+  });
+}

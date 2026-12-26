@@ -11,9 +11,18 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import {
+  askThreadToMove,
+  hostPressureMoveRequest,
+} from "@t3tools/client-runtime/host-pressure-relief";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { type EnvironmentId, MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
 import {
   HOST_PRESSURE_KINDS,
   hostPressureRanking,
@@ -31,11 +40,13 @@ import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { Toast } from "../../components/ui/Toast";
 import { useNowMinuteMs } from "../../lib/clock";
+import { uuidv4 } from "../../lib/uuid";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import { useCanMoveThreads } from "../../state/threadHandoff";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
 
@@ -311,11 +322,21 @@ function HostPressureAgentRow(props: {
     reportFailure: false,
   });
   const [stopping, setStopping] = useState(false);
-  const canMove =
-    useCanMoveThreads(props.environmentId) &&
-    props.canMove &&
-    thread !== null &&
-    threadCanMoveNow(thread);
+  const configs = useServerConfigs();
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const movesThreads = useCanMoveThreads(props.environmentId);
+  const canMove = movesThreads && props.canMove && thread !== null && threadCanMoveNow(thread);
+  const moveRequest =
+    movesThreads && threadId !== null
+      ? hostPressureMoveRequest({
+          environmentId: props.environmentId,
+          threadId,
+          thread,
+          configs,
+          pressureOf: (id) => configs.get(id)?.hostPressure,
+          connectionPhase: (id) => presentations.get(id)?.connection.phase,
+        })
+      : null;
   const name =
     thread?.title ??
     (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
@@ -332,66 +353,127 @@ function HostPressureAgentRow(props: {
     }
   };
   return (
-    <View className="flex-row items-center gap-3">
-      <Pressable
-        accessibilityRole={threadId === null ? undefined : "link"}
-        disabled={threadId === null}
-        onPress={() =>
-          threadId === null
-            ? undefined
-            : props.onOpenThread({ environmentId: props.environmentId, threadId })
-        }
-        className="min-h-[44px] min-w-0 flex-1 justify-center active:opacity-70"
-      >
-        <AppText textRole="footnote" numberOfLines={1} className="text-foreground">
-          {name}
+    <View>
+      <View className="flex-row items-center gap-3">
+        <Pressable
+          accessibilityRole={threadId === null ? undefined : "link"}
+          disabled={threadId === null}
+          onPress={() =>
+            threadId === null
+              ? undefined
+              : props.onOpenThread({ environmentId: props.environmentId, threadId })
+          }
+          className="min-h-[44px] min-w-0 flex-1 justify-center active:opacity-70"
+        >
+          <AppText textRole="footnote" numberOfLines={1} className="text-foreground">
+            {name}
+          </AppText>
+        </Pressable>
+        <AppText textRole="footnote" className="text-foreground-muted tabular-nums">
+          {usage}
         </AppText>
-      </Pressable>
-      <AppText textRole="footnote" className="text-foreground-muted tabular-nums">
-        {usage}
-      </AppText>
-      {threadId !== null && canMove ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Move ${{ name }} to another machine`}
-          onPress={() => {
-            collapseWarning();
-            navigation.navigate("ThreadHandoff", { environmentId: props.environmentId, threadId });
-          }}
-          className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-70"
-        >
-          <AppText textRole="footnote" className="font-t3-medium text-foreground">
-            {gt`Move`}
-          </AppText>
-        </Pressable>
-      ) : null}
-      {threadId !== null && props.canForceStop && permitted ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Force stop ${{ name }}`}
-          disabled={stopping}
-          onPress={() => {
-            // The server targets the active run, else the latest that started, and refuses a
-            // stale id as superseded. Binding it means a run started while the dialog was open
-            // is never the one stopped; a thread that never ran is stopped by thread alone.
-            const latestRun = thread?.latestRun ?? null;
-            const runId =
-              latestRun !== null && latestRun.status !== "queued" ? latestRun.runId : null;
-            Dialog.confirm({
-              title: gt`Force stop the agent?`,
-              message: gt`Force stop kills ${{ name }}'s processes and ends its turn.`,
-              confirmText: gt`Force stop`,
-              destructive: true,
-              onConfirm: () => void forceStop(threadId, runId),
-            });
-          }}
-          className={`min-h-[44px] justify-center active:opacity-70 ${stopping ? "opacity-50" : ""}`}
-        >
-          <AppText textRole="footnote" className="font-t3-medium text-danger-foreground">
-            {stopping ? gt`Stopping...` : gt`Force stop`}
-          </AppText>
-        </Pressable>
+        {threadId !== null && canMove ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Move ${{ name }} to another machine`}
+            onPress={() => {
+              collapseWarning();
+              navigation.navigate("ThreadHandoff", {
+                environmentId: props.environmentId,
+                threadId,
+              });
+            }}
+            className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-70"
+          >
+            <AppText textRole="footnote" className="font-t3-medium text-foreground">
+              {gt`Move`}
+            </AppText>
+          </Pressable>
+        ) : null}
+        {threadId !== null && props.canForceStop && permitted ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Force stop ${{ name }}`}
+            disabled={stopping}
+            onPress={() => {
+              // The server targets the active run, else the latest that started, and refuses a
+              // stale id as superseded. Binding it means a run started while the dialog was open
+              // is never the one stopped; a thread that never ran is stopped by thread alone.
+              const latestRun = thread?.latestRun ?? null;
+              const runId =
+                latestRun !== null && latestRun.status !== "queued" ? latestRun.runId : null;
+              Dialog.confirm({
+                title: gt`Force stop the agent?`,
+                message: gt`Force stop kills ${{ name }}'s processes and ends its turn.`,
+                confirmText: gt`Force stop`,
+                destructive: true,
+                onConfirm: () => void forceStop(threadId, runId),
+              });
+            }}
+            className={`min-h-[44px] justify-center active:opacity-70 ${stopping ? "opacity-50" : ""}`}
+          >
+            <AppText textRole="footnote" className="font-t3-medium text-danger-foreground">
+              {stopping ? gt`Stopping...` : gt`Force stop`}
+            </AppText>
+          </Pressable>
+        ) : null}
+      </View>
+      {thread !== null && moveRequest !== null ? (
+        <AskToMove
+          thread={thread}
+          request={moveRequest}
+          onAsked={() =>
+            props.onOpenThread({ environmentId: props.environmentId, threadId: thread.id })
+          }
+        />
       ) : null}
     </View>
+  );
+}
+
+/** For a thread mid-turn, which Move refuses. Opens the thread, where the move card appears. */
+function AskToMove(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly request: string;
+  readonly onAsked: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const [asking, setAsking] = useState(false);
+  const ask = async () => {
+    setAsking(true);
+    const result = await askThreadToMove({
+      thread: props.thread,
+      request: props.request,
+      messageId: MessageId.make(uuidv4()),
+      creationSource: "mobile",
+      interruptTurn,
+      startTurn,
+    });
+    setAsking(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      Dialog.alert(
+        gt`Could not ask the agent to move`,
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? undefined,
+      );
+      return;
+    }
+    props.onAsked();
+  };
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt`Ask ${{ name: props.thread.title }} to pause and move`}
+      disabled={asking}
+      onPress={() => void ask()}
+      className={`min-h-[44px] justify-center self-start active:opacity-70 ${asking ? "opacity-50" : ""}`}
+    >
+      <AppText textRole="footnote" className="font-t3-medium text-primary-text">
+        {gt`Ask to pause and move`}
+      </AppText>
+    </Pressable>
   );
 }

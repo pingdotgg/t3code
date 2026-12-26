@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  isListedThreadLineage,
   isMovedThreadId,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
@@ -310,6 +311,13 @@ export const hostReportsMoveBlockers = (
   config: Pick<ServerConfig, "environment"> | null | undefined,
 ): boolean => config?.environment.capabilities.threadHandoffBlocked === true;
 
+const threadMayLeave = (
+  thread: Pick<EnvironmentThreadShell, "handoff" | "source" | "archivedAt">,
+): boolean =>
+  thread.archivedAt === null &&
+  (thread.source.linkOrigin === undefined || !linkOriginIsFenced(thread.source.linkOrigin)) &&
+  threadCanStartHandoff(thread.handoff);
+
 /** Whether ThreadHandoff.start would accept a move the user starts now; mirror its refusals. */
 export const threadCanMoveNow = (
   thread: Pick<
@@ -317,12 +325,26 @@ export const threadCanMoveNow = (
     "handoff" | "runtime" | "source" | "archivedAt" | "pendingBackgroundTasks"
   >,
 ): boolean =>
-  thread.archivedAt === null &&
-  (thread.source.linkOrigin === undefined || !linkOriginIsFenced(thread.source.linkOrigin)) &&
-  threadCanStartHandoff(thread.handoff) &&
+  threadMayLeave(thread) &&
   !threadRuntimeIsActive(thread.runtime) &&
   thread.source.handoffBlocked !== true &&
   !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
+
+/**
+ * Whether a message can ask the working agent to move its own thread. Work another thread waits
+ * on stays with it, and a message now could dismiss a request that waits on the user. A queued run
+ * is a follow-up that would run first, or this same request, already sent.
+ */
+export const threadCanBeAskedToMove = (thread: EnvironmentThreadShell): boolean =>
+  threadMayLeave(thread) &&
+  thread.runtime?.status === "running" &&
+  thread.latestRun?.status !== "queued" &&
+  thread.source.latestRunStopRequested !== true &&
+  !thread.hasPendingApprovals &&
+  !thread.hasPendingUserInput &&
+  isListedThreadLineage(thread.lineage) &&
+  thread.delegatedFrom == null &&
+  thread.workflowRun == null;
 
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,

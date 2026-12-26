@@ -11,9 +11,19 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import {
+  askThreadToMove,
+  hostPressureMoveRequest,
+} from "@t3tools/client-runtime/host-pressure-relief";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
-import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { type EnvironmentId, MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
 import {
   HOST_PRESSURE_KINDS,
   hostPressureRanking,
@@ -41,7 +51,8 @@ import {
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { randomUUID } from "../../platform/native.ts";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
@@ -389,11 +400,21 @@ function HostPressureAgentRow(props: {
   const [stopping, setStopping] = useState(false);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const collapseWarning = use(CollapseWarning);
-  const canMove =
-    useCanMoveThreads(props.environmentId) &&
-    props.canMove &&
-    thread !== null &&
-    threadCanMoveNow(thread);
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const movesThreads = useCanMoveThreads(props.environmentId);
+  const canMove = movesThreads && props.canMove && thread !== null && threadCanMoveNow(thread);
+  const moveRequest =
+    movesThreads && threadId !== null
+      ? hostPressureMoveRequest({
+          environmentId: props.environmentId,
+          threadId,
+          thread,
+          configs,
+          pressureOf: (id) => configs.get(id)?.hostPressure,
+          connectionPhase: (id) => presentations.get(id)?.connection.phase,
+        })
+      : null;
   const name =
     thread?.title ??
     (threadId === null ? m(msg`${{ agent: props.agent.agent }} (shared)`) : props.agent.agent);
@@ -417,63 +438,129 @@ function HostPressureAgentRow(props: {
   };
 
   return (
-    <View layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-      <Pressable
-        onPress={() => {
-          if (threadId !== null) {
+    <View>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <Pressable
+          onPress={() => {
+            if (threadId !== null) {
+              props.onOpenThread({
+                environmentId: props.environmentId,
+                threadId,
+                title: name,
+              });
+            }
+          }}
+          layout={{ flex: 1, minWidth: 0, minHeight: 48, justifyContent: "center" }}
+        >
+          <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="label">
+            {name}
+          </Text>
+        </Pressable>
+        <Text fontSize={13} color={theme.muted}>
+          {usage}
+        </Text>
+        {threadId !== null && canMove ? (
+          <Pressable
+            layout={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
+            onPress={() => {
+              collapseWarning();
+              navigation.push("ThreadHandoff", { environmentId: props.environmentId, threadId });
+            }}
+          >
+            <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
+              {m(msg("Move"))}
+            </Text>
+          </Pressable>
+        ) : null}
+        {threadId !== null && props.canForceStop && permitted ? (
+          <Pressable
+            onPress={() => {
+              if (stopping) return;
+              const latestRun = thread?.latestRun ?? null;
+              const runId =
+                latestRun !== null && latestRun.status !== "queued" ? latestRun.runId : null;
+              void confirm({
+                title: m(msg("Force stop the agent?")),
+                message: m(msg`Force stop kills ${{ name }}'s processes and ends its turn.`),
+                confirmText: m(msg("Force stop")),
+                destructive: true,
+              }).then((confirmed) => {
+                if (confirmed) void forceStop(threadId, runId);
+              });
+            }}
+            layout={{ minHeight: 48, justifyContent: "center" }}
+            style={{ opacity: stopping ? 0.5 : 1 }}
+          >
+            <Text fontSize={13} fontWeight="medium" color={theme.danger}>
+              {stopping ? m(msg("Stopping...")) : m(msg("Force stop"))}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {thread !== null && moveRequest !== null ? (
+        <AskToMove
+          thread={thread}
+          request={moveRequest}
+          onAsked={() =>
             props.onOpenThread({
               environmentId: props.environmentId,
-              threadId,
-              title: name,
-            });
+              threadId: thread.id,
+              title: thread.title,
+            })
           }
-        }}
-        layout={{ flex: 1, minWidth: 0, minHeight: 48, justifyContent: "center" }}
-      >
-        <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="label">
-          {name}
-        </Text>
-      </Pressable>
-      <Text fontSize={13} color={theme.muted}>
-        {usage}
-      </Text>
-      {threadId !== null && canMove ? (
-        <Pressable
-          layout={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}
-          onPress={() => {
-            collapseWarning();
-            navigation.push("ThreadHandoff", { environmentId: props.environmentId, threadId });
-          }}
-        >
-          <Text fontSize={13} fontWeight="medium" color={theme.foreground}>
-            {m(msg("Move"))}
-          </Text>
-        </Pressable>
-      ) : null}
-      {threadId !== null && props.canForceStop && permitted ? (
-        <Pressable
-          onPress={() => {
-            if (stopping) return;
-            const latestRun = thread?.latestRun ?? null;
-            const runId =
-              latestRun !== null && latestRun.status !== "queued" ? latestRun.runId : null;
-            void confirm({
-              title: m(msg("Force stop the agent?")),
-              message: m(msg`Force stop kills ${{ name }}'s processes and ends its turn.`),
-              confirmText: m(msg("Force stop")),
-              destructive: true,
-            }).then((confirmed) => {
-              if (confirmed) void forceStop(threadId, runId);
-            });
-          }}
-          layout={{ minHeight: 48, justifyContent: "center" }}
-          style={{ opacity: stopping ? 0.5 : 1 }}
-        >
-          <Text fontSize={13} fontWeight="medium" color={theme.danger}>
-            {stopping ? m(msg("Stopping...")) : m(msg("Force stop"))}
-          </Text>
-        </Pressable>
+        />
       ) : null}
     </View>
+  );
+}
+
+/** For a thread mid-turn, which Move refuses. Opens the thread, where the move card appears. */
+function AskToMove(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly request: string;
+  readonly onAsked: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const [asking, setAsking] = useState(false);
+  const ask = async () => {
+    setAsking(true);
+    const result = await askThreadToMove({
+      thread: props.thread,
+      request: props.request,
+      messageId: MessageId.make(randomUUID()),
+      creationSource: "mobile",
+      interruptTurn: (target) =>
+        runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, target, {
+          reportFailure: false,
+        }),
+      startTurn: (target) =>
+        runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, target, {
+          reportFailure: false,
+        }),
+    });
+    setAsking(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return;
+      alert(
+        mNow(msg("Could not ask the agent to move")),
+        errorDisplayMessage(squashAtomCommandFailure(result), mNow) ?? "",
+      );
+      return;
+    }
+    props.onAsked();
+  };
+  return (
+    <Pressable
+      disabled={asking}
+      onPress={() => void ask()}
+      accessibilityTitle={m(msg`Ask ${{ name: props.thread.title }} to pause and move`)}
+      layout={{ minHeight: 48, justifyContent: "center", alignSelf: "flex-start" }}
+      style={{ opacity: asking ? 0.5 : 1 }}
+    >
+      <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+        {m(msg("Ask to pause and move"))}
+      </Text>
+    </Pressable>
   );
 }
