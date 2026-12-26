@@ -1628,7 +1628,7 @@ export function PullRequestDetailPanel({
     const scope = { pullRequestKey, environmentId: next };
     setActingScope(scope);
     const target = pickableEnvironments.find((entry) => entry.environmentId === next);
-    if (next === environmentId || target === undefined || !isPullRequestConflicting(detail)) return;
+    if (next === environmentId || target === undefined) return;
     // Read once: subscribing would poll the host for as long as the page stays open.
     void executeAtomQuery(
       appAtomRegistry,
@@ -1639,7 +1639,7 @@ export function PullRequestDetailPanel({
           allowStale: false,
         },
       }),
-      { reportFailure: false },
+      { refresh: true, reportFailure: false },
     ).then((result) => {
       if (result._tag !== "Success") return;
       const { pushHead } = result.value.viewerPermissions;
