@@ -6,7 +6,11 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { getReviewSectionIdForCheckpoint, type ReviewSectionItem } from "./reviewModel";
+import {
+  getReviewSectionIdForCheckpoint,
+  LATEST_TURN_SECTION_ID,
+  type ReviewSectionItem,
+} from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
 import {
@@ -75,6 +79,7 @@ import type { useHideTestFilesPreference } from "../pull-requests/usePullRequest
 function ReviewHeader(
   props: Parameters<typeof useReviewHeaderPresentation>[0] & {
     readonly sectionMenu: ReturnType<typeof buildReviewSectionMenu>;
+    readonly followsLatestTurn: boolean;
     readonly showSectionToolbar: boolean;
     readonly showChangedFilesToggle: boolean;
     readonly selectedRepositoryKey: string | null;
@@ -138,7 +143,11 @@ function ReviewHeader(
                         props.sectionMenu.workingTree,
                         gt({ context: "diff section: working tree" })`Uncommitted`,
                       ),
-                      sectionAction(props.sectionMenu.latestTurn, gt`Latest turn`),
+                      {
+                        ...sectionAction(props.sectionMenu.latestTurn, gt`Latest turn`),
+                        selected: props.sectionMenu.latestTurn !== null && props.followsLatestTurn,
+                        onPress: () => props.onSelectSection(LATEST_TURN_SECTION_ID),
+                      },
                     ],
                   },
                   {
@@ -517,6 +526,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     error,
     reviewSections,
     selectedSection,
+    followsLatestTurn,
     refreshSelectedSection,
     selectSection,
     isSelectedSectionPending,
@@ -536,8 +546,13 @@ export function ReviewSheet(props: ReviewSheetProps) {
     readonly key: string;
   } | null>(null);
   const repositoryGroups = selectedSection?.repositoryGroups;
+  // While following Latest turn, a repository pick outlives the turn it was made on.
+  const repositoryScopeId =
+    followsLatestTurn && selectedSection?.kind === "turn"
+      ? LATEST_TURN_SECTION_ID
+      : (selectedSection?.id ?? null);
   const selectedRepository =
-    repositorySelection !== null && repositorySelection.sectionId === selectedSection?.id
+    repositorySelection !== null && repositorySelection.sectionId === repositoryScopeId
       ? (repositoryGroups?.find((group) => group.key === repositorySelection.key) ?? null)
       : null;
   // A file link's Open diff names a file of one turn; it stays shown even as a hidden test file.
@@ -669,7 +684,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const handleSelectRepository = (key: string | null) => {
     commentSelection.clearSelection();
     setRepositorySelection(
-      key === null || !selectedSection ? null : { sectionId: selectedSection.id, key },
+      key === null || repositoryScopeId === null ? null : { sectionId: repositoryScopeId, key },
     );
   };
   const handleSelectFile = async (fileId: string | null) => {
@@ -847,6 +862,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
         androidSubtitle={androidHeaderSubtitle}
         selectedThreadCwd={selectedThreadCwd}
         sectionMenu={sectionMenu}
+        followsLatestTurn={followsLatestTurn}
         selectedSection={selectedSection}
         showSectionToolbar={showSectionToolbar}
         showChangedFilesToggle={showChangedFilesToggle}

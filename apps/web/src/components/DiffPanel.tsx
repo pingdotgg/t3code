@@ -462,13 +462,24 @@ export default function DiffPanel({
   const rememberedBaseRef = useDiffPanelStore((state) =>
     selectThreadBranchBaseRef(state, panelThreadRef),
   );
-  const diffSelection: DiffPanelSelection =
+  const followsLatestTurn =
     latestTurn !== undefined &&
     (storedDiffSelection.kind === "latest-turn" ||
       (turnDiffsOnly &&
         storedDiffSelection.kind !== "turn" &&
-        storedDiffSelection.kind !== "tool-call"))
-      ? { kind: "turn", turnId: latestTurn.runId, filePath: null, revealRequestId: 0 }
+        storedDiffSelection.kind !== "tool-call"));
+  const diffSelection: DiffPanelSelection =
+    followsLatestTurn && latestTurn !== undefined
+      ? {
+          kind: "turn",
+          turnId: latestTurn.runId,
+          filePath: null,
+          revealRequestId: 0,
+          ...(storedDiffSelection.kind === "latest-turn" &&
+          storedDiffSelection.repository !== undefined
+            ? { repository: storedDiffSelection.repository }
+            : {}),
+        }
       : storedDiffSelection.kind === "latest-turn"
         ? { kind: "branch", baseRef: rememberedBaseRef }
         : storedDiffSelection;
@@ -729,7 +740,7 @@ export default function DiffPanel({
       ? selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
         : selectedGitScopeLabel
-      : selectedTurn?.runId === latestTurn?.runId
+      : followsLatestTurn
         ? gt`Latest turn`
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
@@ -1306,14 +1317,17 @@ export default function DiffPanel({
     ? ""
     : selectedRunId === null
       ? selectedCommitValue || selectedGitScope
-      : selectedTurn?.runId === latestTurn?.runId
+      : followsLatestTurn
         ? "latest"
         : selectedTurnValue;
   const selectRepository = (key: string) => {
     if (!threadRef || !selectedTurn) return;
-    useDiffPanelStore
-      .getState()
-      .selectTurnRepository(threadRef, selectedTurn.runId, key === ALL_REPOSITORIES ? null : key);
+    const repository = key === ALL_REPOSITORIES ? null : key;
+    if (followsLatestTurn) {
+      useDiffPanelStore.getState().selectLatestTurn(threadRef, repository);
+      return;
+    }
+    useDiffPanelStore.getState().selectTurnRepository(threadRef, selectedTurn.runId, repository);
   };
   const selectScopeValue = (value: string) => {
     if (value === "unstaged" || value === "branch") {
@@ -1332,7 +1346,7 @@ export default function DiffPanel({
           );
       }
     } else if (value === "latest") {
-      if (latestTurn) selectTurn(latestTurn.runId);
+      if (panelThreadRef) useDiffPanelStore.getState().selectLatestTurn(panelThreadRef);
       useDiffPanelStore.getState().setDefaultScope("latest-turn");
     } else {
       const turn = orderedTurnDiffSummaries.find((summary) => `turn:${summary.runId}` === value);

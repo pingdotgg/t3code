@@ -192,6 +192,10 @@ describe("diffPanelStore", () => {
     expect(selection(other)).toEqual({ kind: "latest-turn" });
     store.selectDefaultScope(ref);
     expect(selection(ref)).toEqual({ kind: "latest-turn" });
+    store.selectLatestTurn(ref, "api");
+    expect(selection(ref)).toEqual({ kind: "latest-turn", repository: "api" });
+    store.selectLatestTurn(ref, null);
+    expect(selection(ref)).toEqual({ kind: "latest-turn" });
 
     store.setDefaultScope("unstaged");
     store.selectGitScope(other, "branch");

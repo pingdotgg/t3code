@@ -5,8 +5,10 @@ import {
   buildReviewParsedDiff,
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
+  LATEST_TURN_SECTION_ID,
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
+  reviewFollowsLatestTurn,
   type ReviewRenderableFile,
   type ReviewSectionItem,
 } from "./reviewModel";
@@ -40,6 +42,20 @@ describe("resolveReviewSelectedSectionId", () => {
     expect(resolveReviewSelectedSectionId(sections, null, "latest-turn")).toBe("turn:2");
     expect(resolveReviewSelectedSectionId([changes], null, "latest-turn")).toBe("git:branch-range");
     expect(resolveReviewSelectedSectionId(sections, "turn:1", "latest-turn")).toBe("turn:1");
+  });
+
+  it("follows new turns after Latest turn is picked, and keeps a turn picked by number", () => {
+    const newerTurn = makeSection("turn:3");
+    expect(reviewDefaultSectionFor([turn, changes], LATEST_TURN_SECTION_ID)).toBe("latest-turn");
+    expect(resolveReviewSelectedSectionId([turn, changes], LATEST_TURN_SECTION_ID)).toBe("turn:2");
+    expect(resolveReviewSelectedSectionId([newerTurn, turn, changes], LATEST_TURN_SECTION_ID)).toBe(
+      "turn:3",
+    );
+    expect(resolveReviewSelectedSectionId([newerTurn, turn, changes], "turn:2")).toBe("turn:2");
+    expect(reviewFollowsLatestTurn([turn, changes], LATEST_TURN_SECTION_ID)).toBe(true);
+    expect(reviewFollowsLatestTurn([turn, changes], null, "latest-turn")).toBe(true);
+    expect(reviewFollowsLatestTurn([turn, changes], "turn:2", "latest-turn")).toBe(false);
+    expect(reviewFollowsLatestTurn([turn, changes], null, "branch-range")).toBe(false);
   });
 });
 
