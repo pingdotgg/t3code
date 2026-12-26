@@ -44,6 +44,7 @@ import { msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import { queueComposerDraft } from "../features/thread/Composer.tsx";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
@@ -53,6 +54,7 @@ import {
   type DraftAttachment,
   draftAttachmentKeysAtom,
   draftImportsPending,
+  draftImportsPendingAtom,
   draftPastePending,
   moveDraftAttachments,
   moveDraftImports,
@@ -396,17 +398,19 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 const unsentDraftKeysAtom = Atom.make((get) => {
+  // Until saved drafts and comments are read, a destination that has some looks empty.
   if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
   const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
-  return [...keys];
+  // A move cancels work that edits the draft in place, so it waits for all of the draft's imports.
+  return [...keys].filter((key) => !get(draftImportsPendingAtom(key)));
 });
 
 /** Takes a thread's unsent draft, attachments and review comments along when it moves to another machine. */
 export function installMovedThreadDrafts(): () => void {
-  void waitForComposerDraftsLoaded();
+  void waitForComposerDraftsLoaded().catch(() => undefined);
   void waitForReviewCommentsLoaded();
   return subscribeMovedThreadDrafts({
     registry: appAtomRegistry,
@@ -426,14 +430,19 @@ export function installMovedThreadDrafts(): () => void {
       ) {
         return;
       }
+      // A send queued behind a dictation there was pressed without this draft in view. One queued
+      // while editing a queued message saves that edit, which the moved text does not enter.
+      if (composerDraftKey(to) === toKey) globalVoiceSession.cancelPendingSend(toKey);
       const source = readComposerDraft(fromKey);
+      const hasDraft = source.text !== "" || source.records.length > 0;
       Atom.batch(() => {
-        if (source.text !== "" || source.records.length > 0) {
-          moveComposerDraft(fromKey, toKey);
-        }
+        if (hasDraft) moveComposerDraft(fromKey, toKey);
         moveDraftAttachments(fromKey, toKey, to.environmentId);
         moveReviewComments(from, to);
       });
+      // An open composer holds its own text. "append" leaves a dictation under way there running.
+      // Read again: when that thread moved too, its draft has already gone on with it.
+      if (hasDraft) queueComposerDraft(to, readComposerDraft(toKey).text, "append");
     },
   });
 }

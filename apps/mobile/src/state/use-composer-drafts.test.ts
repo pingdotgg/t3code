@@ -215,6 +215,7 @@ import {
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
+  moveComposerDraftContent,
   releaseUnusedComposerAttachmentFiles,
   removeComposerDraftsForEnvironment,
   replaceComposerDraftAttachments,
@@ -229,6 +230,7 @@ import {
   waitForComposerDraftsLoaded,
   stickyComposerModelSelectionAtom,
   undoComposerDraftMergeState,
+  unsentComposerDraftKeysAtom,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
 
@@ -2021,4 +2023,19 @@ describe("mobile composer drafts", () => {
     });
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
   });
+});
+
+it("keeps a draft that moves away while its old machine is being removed", async () => {
+  await waitForComposerDraftsLoaded();
+  appAtomRegistry.set(composerDraftsAtom, { "old:thread": DRAFT, "old:other": DRAFT });
+  startComposerDraftOperation("old:thread");
+  const stop = appAtomRegistry.subscribe(unsentComposerDraftKeysAtom, (keys) => {
+    if (keys.includes("old:thread")) moveComposerDraftContent("old:thread", "new:thread");
+  });
+  onTestFinished(stop);
+
+  await clearComposerDraftsEnvironment(EnvironmentId.make("old"));
+
+  expect(Object.keys(appAtomRegistry.get(composerDraftsAtom))).toEqual(["new:thread"]);
+  expect(getComposerDraftSnapshot("new:thread").text).toBe("hello");
 });

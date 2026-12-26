@@ -1,8 +1,12 @@
+import * as Atom from "effect/reactivity/Atom";
+
 import {
   type AttachmentAddition,
   beginAttachmentAddition,
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
+
+import { appAtomRegistry } from "./atom-registry";
 
 interface ComposerDraftOperation {
   readonly controller: AbortController;
@@ -24,6 +28,19 @@ function removeOperation(operation: ComposerDraftOperation): void {
   if (operations?.delete(operation) && operations.size === 0) {
     operationsByDraftKey.delete(operation.draftKey);
   }
+}
+
+/** Drafts with work still writing into them; reactive mirror of the map above. */
+export const busyComposerDraftKeysAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:busy-composer-draft-keys"),
+);
+
+function publishBusyKeys(): void {
+  const published = appAtomRegistry.get(busyComposerDraftKeysAtom);
+  const keys = new Set(operationsByDraftKey.keys());
+  if (keys.size === published.size && [...keys].every((key) => published.has(key))) return;
+  appAtomRegistry.set(busyComposerDraftKeysAtom, keys);
 }
 
 export function hasComposerDraftOperations(draftKey: string): boolean {
@@ -52,11 +69,13 @@ export function startComposerDraftOperation(draftKey: string): {
     importsAttachments: false,
   };
   addOperation(operation);
+  publishBusyKeys();
   return {
     signal: operation.controller.signal,
     finish: () => {
       endAttachmentAddition(addition);
       removeOperation(operation);
+      publishBusyKeys();
     },
     addition,
     draftKey: () => operation.draftKey,
@@ -80,12 +99,15 @@ export function moveComposerAttachmentImports(from: string, to: string): void {
     operation.draftKey = to;
     addOperation(operation);
   }
+  // Once, after every import has moved: a key that looked idle halfway would let its draft move.
+  publishBusyKeys();
 }
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
   if (!operations) return;
   operationsByDraftKey.delete(draftKey);
+  publishBusyKeys();
   for (const { controller } of operations) controller.abort();
 }
 

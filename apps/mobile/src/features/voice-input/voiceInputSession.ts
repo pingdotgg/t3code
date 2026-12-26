@@ -222,6 +222,13 @@ export class VoiceInputSession {
     });
   }
 
+  /** Drops a send the user queued on `ownerKey`; its dictation keeps going into the draft. */
+  cancelPendingSend(ownerKey: string): void {
+    if (this.pendingSend?.ownerKey !== ownerKey) return;
+    this.pendingSend = null;
+    this.publish({ ...this.snapshot, pendingSendOwnerKey: null });
+  }
+
   cancel(ownerKey: string | null): void {
     if (ownerKey !== null && this.ownerKey === ownerKey) this.controller.cancel();
   }

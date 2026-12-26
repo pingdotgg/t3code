@@ -49,6 +49,7 @@ import {
   moveComposerDraft,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
+  whenComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readNewChatSeed } from "./newThreadProject.ts";
@@ -187,11 +188,18 @@ export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number]
 
 /** Gives each unsent new chat back the model, permissions and files it was saved with. */
 export async function restoreUnsentNewChats(): Promise<void> {
-  const [outboxReady] = await Promise.all([
+  const [outboxReady, draftsReady] = await Promise.all([
     startThreadOutbox(),
-    waitForComposerDraftsLoaded(),
+    waitForComposerDraftsLoaded().then(
+      () => true,
+      () => false,
+    ),
     waitForReviewCommentsLoaded(),
   ]);
+  if (!draftsReady) {
+    whenComposerDraftsLoaded(() => void restoreUnsentNewChats());
+    return;
+  }
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
   for (const [key, { text, newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {

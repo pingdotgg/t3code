@@ -14,12 +14,15 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
-const { writeCacheFile, removeCacheFiles, environmentClears, unreadableDraft } = vi.hoisted(() => ({
-  unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
-  removeCacheFiles: vi.fn(async (_path: string) => {}),
-  writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
-  environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
-}));
+const { disk, writeCacheFile, removeCacheFiles, environmentClears, unreadableDraft } = vi.hoisted(
+  () => ({
+    disk: { failing: false },
+    unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
+    removeCacheFiles: vi.fn(async (_path: string) => {}),
+    writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
+    environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
+  }),
+);
 
 vi.mock("../connection/environmentOwnedData.ts", () => ({
   clearWhenEnvironmentRemoved: (clear: (environmentId: string) => Promise<void> | void) =>
@@ -29,8 +32,9 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
-    readCacheFile: async () =>
-      JSON.stringify({
+    readCacheFile: async () => {
+      if (disk.failing) throw new Error("unreadable");
+      return JSON.stringify({
         version: 1,
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
@@ -46,8 +50,11 @@ vi.mock("../platform/native.ts", () => ({
           "env:typing": { text: "Unsent draft" },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
+          "gone:thread": { text: "From a removed environment" },
+          "gone:unread": unreadableDraft,
         },
-      }),
+      });
+    },
     writeCacheFile,
     removeCacheFiles,
   }),
@@ -79,6 +86,7 @@ const {
   addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
+  composerDraftsReadyAtom,
   flushComposerDrafts,
   keepUnsentMessage,
   readComposerDraft,
@@ -86,7 +94,37 @@ const {
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
+  whenComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
+const { appAtomRegistry } = await import("./registry.ts");
+
+it("never overwrites saved drafts it could not read, and reads them on the next try", async () => {
+  disk.failing = true;
+  setComposerDraftText("env:early", "Typed early");
+  await flushComposerDrafts();
+  await expect(waitForComposerDraftsLoaded()).rejects.toThrow("unreadable");
+  expect(writeCacheFile).not.toHaveBeenCalled();
+  expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(false);
+  const whenLoaded = vi.fn(() =>
+    setComposerDraftText("env:typing", `${readComposerDraft("env:typing").text}, then answers`),
+  );
+  whenComposerDraftsLoaded(whenLoaded);
+  for (const clear of environmentClears) await clear("gone");
+  await flushComposerDrafts();
+  expect(whenLoaded).not.toHaveBeenCalled();
+
+  disk.failing = false;
+  await flushComposerDrafts();
+  expect(appAtomRegistry.get(composerDraftsReadyAtom)).toBe(true);
+  expect(whenLoaded).toHaveBeenCalledOnce();
+  expect(readComposerDraft("gone:thread").text).toBe("");
+  const written = writeCacheFile.mock.lastCall?.[1];
+  expect(written).toContain("Unsent draft, then answers");
+  expect(written).toContain("Typed early");
+  expect(written).not.toContain("From a removed environment");
+  expect(written).not.toContain("gone:unread");
+  setComposerDraftText("env:typing", "Unsent draft");
+});
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
@@ -215,7 +253,13 @@ it("drops a removed environment's unsent new chat, picks and files included", as
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/thread/Composer.tsx", () => ({
+  queueComposerDraft: (to: typeof ref, text: string) =>
+    setComposerDraftText(`${to.environmentId}:${to.threadId}`, text),
+}));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: vi.fn(), cancelPendingSend: vi.fn() },
+}));
 vi.mock("../i18n/messages.ts", () => ({}));
 vi.mock("./environments.ts", () => ({
   environmentCatalog: {
@@ -228,13 +272,15 @@ vi.mock("./composerAttachments.ts", () => ({
   draftImportsPending: () => false,
   draftPastePending: () => false,
   moveDraftAttachments: vi.fn(),
+  draftImportsPendingAtom: () => noImports,
   moveDraftImports: vi.fn(),
   readDraftAttachments: () => [],
 }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
-    threadRefsAtom: Atom.make([ref]),
-    quietThreadShellAtom: () => shell,
+    threadRefsAtom: Atom.make([ref, between]),
+    quietThreadShellAtom: ({ threadId }: typeof ref) =>
+      threadId === between.threadId ? betweenShell : shell,
   },
   threadEnvironment: { snapshotAtom: () => Atom.make(null) },
   environmentThreadDetails: {
@@ -248,8 +294,19 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
   Atom.keepAlive,
 );
 
+const noImports = Atom.make(false);
+
+const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
+  handoff: null,
+}).pipe(Atom.keepAlive);
+const between = {
+  environmentId: EnvironmentId.make("destination"),
+  threadId: ThreadId.make("between"),
+};
+const last = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("last") };
+const betweenShell = Atom.make({ handoff: { state: "departed", ...last } });
+
 // Loading these inside a test would count their whole module graph against its timeout.
-const { appAtomRegistry } = await import("./registry.ts");
 const { beginQueuedRunEdit, composerDraftKey, installMovedThreadDrafts } =
   await import("./threadRun.ts");
 const {
@@ -280,10 +337,6 @@ it("keeps a queued message's existing mention when the run starts during the edi
   expect(composerDraftKey(target)).toBe(threadKey);
   expect(readComposerDraft(threadKey).text).toBe(revised);
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
-});
-
-const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
-  handoff: null,
 });
 
 it("moves the unsent review note with the draft to the other machine", async () => {
@@ -321,6 +374,20 @@ it("moves the unsent review note with the draft to the other machine", async () 
     expect(message.context?.records).toEqual([note!.record]);
     expect(message.text).toContain(note!.reference);
     message.commit();
+  } finally {
+    stop();
+  }
+});
+
+it("leaves no copy behind when a draft moves on through a second machine", async () => {
+  appAtomRegistry.set(shell, { handoff: null });
+  const stop = installMovedThreadDrafts();
+  try {
+    setComposerDraftText("env:thread", "Follow the thread");
+    appAtomRegistry.set(shell, { handoff: { state: "departed", ...between } });
+    expect(readComposerDraft("destination:last").text).toBe("Follow the thread");
+    expect(readComposerDraft("destination:between").text).toBe("");
+    expect(readComposerDraft("env:thread").text).toBe("");
   } finally {
     stop();
   }

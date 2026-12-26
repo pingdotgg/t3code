@@ -90,6 +90,7 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   abortComposerDraftOperationsWhere,
+  busyComposerDraftKeysAtom,
   hasComposerAttachmentImports,
   moveComposerAttachmentImports,
 } from "./composerDraftOperations";
@@ -1986,38 +1987,45 @@ export function subscribeComposerDraftModelReconciliation(input: {
 }
 
 /** Drafts holding something the user wrote, which a thread's move takes along. */
-export const unsentComposerDraftKeysAtom = Atom.map(composerDraftsAtom, (drafts) =>
-  Object.entries(drafts).flatMap(([key, draft]) =>
-    draft.text.length > 0 || draft.attachments.length > 0 ? [key] : [],
-  ),
-);
+export const unsentComposerDraftKeysAtom = Atom.make((get) => {
+  // Until the saved drafts are read, a destination that has one looks empty.
+  if (!get(composerDraftsLoadedAtom)) return [];
+  // A picker still copying files writes to the draft's old key, so the move waits for it.
+  const busy = get(busyComposerDraftKeysAtom);
+  return Object.entries(get(composerDraftsAtom)).flatMap(([key, draft]) =>
+    !busy.has(key) && (draft.text.length > 0 || draft.attachments.length > 0) ? [key] : [],
+  );
+});
 
 /**
  * Moves `from`'s unsent text, attachments and context to `to`, unless `to` has its own. An
  * attachment uploaded to `from`'s machine uploads again when sent from `to`.
  */
-export function moveComposerDraftContent(from: string, to: string): void {
+export function moveComposerDraftContent(from: string, to: string): boolean {
   const existing = getComposerDraftSnapshot(to);
   if (
     existing.text.length > 0 ||
     existing.attachments.length > 0 ||
     hasComposerAttachmentImports(to)
   ) {
-    return;
+    return false;
   }
+  let moved = false;
   updateComposerDrafts((current) => {
     const source = current[from];
     const destination = normalizeDraft(current[to]);
     if (!source) return current;
-    const moved = withComposerDraft(current, to, {
+    moved = true;
+    const next = withComposerDraft(current, to, {
       ...destination,
       text: source.text,
       attachments: source.attachments,
       ...(source.context === undefined ? {} : { context: source.context }),
     });
-    return clearComposerDraftContentState(moved, from);
+    return clearComposerDraftContentState(next, from);
   });
   moveComposerAttachmentImports(from, to);
+  return moved;
 }
 
 export function clearComposerDraftContentState(
@@ -2452,10 +2460,18 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
     await loadPromise;
   }
 
-  const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = removeComposerDraftsForEnvironment(current, environmentId);
+  const beforeAbort = appAtomRegistry.get(composerDraftsAtom);
+  const kept = removeComposerDraftsForEnvironment(beforeAbort, environmentId);
   // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
   const environmentPrefix = `${environmentId}:`;
+  abortComposerDraftOperationsWhere(
+    (draftKey) =>
+      draftKey.startsWith(environmentPrefix) ||
+      (beforeAbort[draftKey] !== undefined && kept[draftKey] === undefined),
+  );
+  // A moved thread's draft waits for its picks, so stopping them can send it to its new machine.
+  const current = appAtomRegistry.get(composerDraftsAtom);
+  const next = removeComposerDraftsForEnvironment(current, environmentId);
   const removedAttachments = [
     ...Object.entries(current)
       .filter(([draftKey]) => next[draftKey] === undefined)
@@ -2467,11 +2483,6 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
           environmentId,
     ),
   ];
-  abortComposerDraftOperationsWhere(
-    (draftKey) =>
-      draftKey.startsWith(environmentPrefix) ||
-      (current[draftKey] !== undefined && next[draftKey] === undefined),
-  );
 
   if (persistTimer !== null) {
     clearTimeout(persistTimer);

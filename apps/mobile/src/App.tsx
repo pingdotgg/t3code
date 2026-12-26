@@ -111,6 +111,7 @@ import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordin
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
+import { voiceInputAtom } from "./features/voice-input/VoiceInputProvider";
 import {
   launchSplashHomeRowsPending,
   settleLaunchSplashHomeRows,
@@ -283,7 +284,12 @@ const appServiceDisposers = [
     threadShellAtom: environmentThreadShells.quietThreadShellAtom,
     threadRefsAtom: environmentThreadShells.threadRefsAtom,
     catalogValueAtom: environmentCatalog.catalogValueAtom,
-    move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
+    move: (from, to) => {
+      const toKey = scopedThreadKey(to);
+      if (!moveComposerDraftContent(scopedThreadKey(from), toKey)) return;
+      // A send queued behind a dictation there was pressed without the moved text in view.
+      appAtomRegistry.get(voiceInputAtom).session.cancelPendingSend(toKey);
+    },
   }),
   installAppearanceRuntime(),
   installAgentThreadRowLayout(),

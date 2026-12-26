@@ -126,6 +126,21 @@ let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let saveFailed = false;
+/** Environments removed while the saved drafts could not be read; the next read drops theirs. */
+const removedUnread = new Set<string>();
+
+function dropUnreadableDrafts(
+  drafts: ReadonlyArray<UnreadableSavedDraft>,
+  matches: (key: string) => boolean,
+): ReadonlyArray<UnreadableSavedDraft> {
+  return drafts.filter(({ key, draft }) => {
+    if (!matches(key)) return true;
+    const files = decodeUnreadableFiles(draft);
+    if (Option.isSome(files)) discardAttachmentFiles(files.value.newChatPicks.attachments);
+    return false;
+  });
+}
 
 function mergeNewChatPicks(
   existing: ComposerDraft["newChatPicks"],
@@ -139,17 +154,27 @@ function mergeNewChatPicks(
   };
 }
 
+/** A failed read rejects and the next load retries, so the saved file is never overwritten unread. */
 function load() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
-    .catch(() => undefined)
+    .catch((cause) => {
+      loading = undefined;
+      throw cause;
+    })
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
-        unreadableDrafts = read.unreadableDrafts;
+        const removed = (key: string) =>
+          [...removedUnread].some((environmentId) => key.startsWith(`${environmentId}:`));
+        unreadableDrafts = dropUnreadableDrafts(read.unreadableDrafts, removed);
         for (const [key, draft] of read.drafts) {
+          if (removed(key)) {
+            if (draft.newChatPicks) discardAttachmentFiles(draft.newChatPicks.attachments);
+            continue;
+          }
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
@@ -181,6 +206,7 @@ function load() {
         );
         if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
+      removedUnread.clear();
       appAtomRegistry.set(state, { drafts, ready: true });
     });
   return loading;
@@ -230,8 +256,15 @@ function save() {
         }),
       );
     })
-    // A failed write leaves the draft in memory; the next edit writes again.
-    .catch(() => undefined);
+    // A failed read or write leaves the draft in memory; the next edit or flush writes again.
+    .then(
+      () => {
+        saveFailed = false;
+      },
+      () => {
+        saveFailed = true;
+      },
+    );
 }
 
 function scheduleSave() {
@@ -242,9 +275,9 @@ function scheduleSave() {
   }, SAVE_DELAY_MS);
 }
 
-/** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
+/** Writes a pending or failed save now, before the OS can suspend the app ahead of its timer. */
 export function flushComposerDrafts(): Promise<void> {
-  if (timer !== undefined) {
+  if (timer !== undefined || saveFailed) {
     clearTimeout(timer);
     timer = undefined;
     save();
@@ -253,7 +286,7 @@ export function flushComposerDrafts(): Promise<void> {
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
-  void load();
+  void load().catch(() => undefined);
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -266,15 +299,32 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Resolves once the saved drafts file has been read into memory. */
+/** Resolves once the saved drafts file has been read into memory; rejects when it could not be. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
   return load();
 }
 
+/**
+ * Runs `run` once the saved drafts have been read, at once if they have. After a failed read it
+ * waits for one that works, so text added to a draft never hides the saved text it goes after.
+ */
+export function whenComposerDraftsLoaded(run: () => void): void {
+  if (appAtomRegistry.get(composerDraftsReadyAtom)) {
+    run();
+    return;
+  }
+  const stop = appAtomRegistry.subscribe(composerDraftsReadyAtom, (ready) => {
+    if (!ready) return;
+    stop();
+    run();
+  });
+  void load().catch(() => undefined);
+}
+
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
-  void load();
-  return useAtomValue(state, (value) => value.ready);
+  void load().catch(() => undefined);
+  return useAtomValue(composerDraftsReadyAtom);
 }
 
 export function setNewChatTarget(
@@ -353,7 +403,7 @@ export function moveComposerDraft(from: string, to: string): void {
 
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
-  await load();
+  await load().catch(() => removedUnread.add(environmentId));
   for (const message of unsentMessages) {
     if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);
   }
@@ -365,12 +415,9 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
     if (draft.newChatPicks) discardAttachmentFiles(draft.newChatPicks.attachments);
     delete drafts[key];
   }
-  unreadableDrafts = unreadableDrafts.filter(({ key, draft }) => {
-    if (!key.startsWith(`${environmentId}:`)) return true;
-    const files = decodeUnreadableFiles(draft);
-    if (Option.isSome(files)) discardAttachmentFiles(files.value.newChatPicks.attachments);
-    return false;
-  });
+  unreadableDrafts = dropUnreadableDrafts(unreadableDrafts, (key) =>
+    key.startsWith(`${environmentId}:`),
+  );
   appAtomRegistry.set(state, { ...current, drafts });
   scheduleSave();
 });
