@@ -9,7 +9,12 @@ import {
   secretRequestReasonParts,
   secretRequestReference,
   configuredSecretSources,
+  clearSecretRequestDraft,
+  readSecretRequestDraft,
+  secretRequestDraftKey,
   secretRequestValue,
+  writeSecretRequestDraft,
+  type SecretRequestDraft,
   type SecretRequestInput,
   type SecretRequestItem,
   type SecretRequestReply,
@@ -59,6 +64,12 @@ export function SecretRequestCard(props: {
   const { item } = props;
   const messages = useMessages();
   const display = secretRequestDisplay(item, props.visibility, messages);
+  const draftKey = secretRequestDraftKey(props.environmentId, item);
+  const answered = display.kind === "answered";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the in-memory draft once the request is answered, declined or ended anywhere
+  useEffect(() => {
+    if (answered) clearSecretRequestDraft(draftKey);
+  }, [answered, draftKey]);
   if (display.kind === "answered" || display.kind === "pending-elsewhere") {
     const Icon =
       display.kind === "pending-elsewhere"
@@ -162,10 +173,23 @@ function PendingSecretRequestForm(props: {
   // A reference answers one value, so a card with fields is always typed.
   const configuredSources = useSecretRequestSources(props.environmentId);
   const sources = multiple ? NO_SOURCES : configuredSources;
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
+  // Typed values outlive the card, which unmounts when another thread is opened.
+  const draftKey = secretRequestDraftKey(props.environmentId, item);
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>(
+    () => readSecretRequestDraft(draftKey).sourceId,
+  );
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
-  const [values, setValues] = useState<Readonly<Record<string, string>>>({});
-  const [reference, setReference] = useState("");
+  const [values, setValues] = useState<Readonly<Record<string, string>>>(
+    () => readSecretRequestDraft(draftKey).values,
+  );
+  const [reference, setReference] = useState(() => readSecretRequestDraft(draftKey).reference);
+  const remember = (next: Partial<SecretRequestDraft>) =>
+    writeSecretRequestDraft(draftKey, { values, reference, sourceId, ...next });
+  const typeValue = (key: string, value: string) => {
+    const next = { ...values, [key]: value };
+    setValues(next);
+    remember({ values: next });
+  };
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
@@ -188,7 +212,7 @@ function PendingSecretRequestForm(props: {
     if (!input) return false;
     flushSync(() => {
       setError(null);
-      setValues((current) => ({ ...current, [input.key]: value }));
+      typeValue(input.key, value);
     });
     formRef.current?.ownerDocument.getElementById(inputId(index))?.focus();
     return true;
@@ -221,6 +245,7 @@ function PendingSecretRequestForm(props: {
     });
     if (result._tag === "Success") {
       setReference("");
+      clearSecretRequestDraft(draftKey);
       return;
     }
     setValues(typed);
@@ -260,7 +285,7 @@ function PendingSecretRequestForm(props: {
       disabled={submitting}
       invalid={error !== null}
       describedBy={describedBy}
-      onChange={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
+      onChange={(value) => typeValue(input.key, value)}
     />
   );
 
@@ -352,6 +377,7 @@ function PendingSecretRequestForm(props: {
               disabled={submitting}
               onValueChange={(next) => {
                 setSourceId(next);
+                remember({ sourceId: next });
                 setError(null);
               }}
             />
@@ -377,6 +403,7 @@ function PendingSecretRequestForm(props: {
                     aria-describedby={describedBy}
                     onChange={(event) => {
                       setReference(event.currentTarget.value);
+                      remember({ reference: event.currentTarget.value });
                       setError(null);
                     }}
                   />
