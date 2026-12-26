@@ -4191,9 +4191,11 @@ function AttachmentRow(
       .class(TILE_BUTTON)
       .on("click", message)
       .children(LucideIcon(h, X, { size: 12 }));
-  // apps/web's remove on an image tile: always shown, dark over the image.
+  // apps/web's remove on an image tile: always shown, dark over the image. Its touch target would
+  // cover a small tile, so a tap there opens the picture instead.
   const removeMedia = (label: string, message: ComposerMessage) =>
     Button(h, { variant: "media-close", size: "icon-xs", onPress: message })
+      .class("pointer-events-auto pointer-coarse:after:hidden")
       .attr("aria-label", label)
       .children(LucideIcon(h, X, { size: 14 }));
   const fileRow = (
@@ -4259,7 +4261,7 @@ function AttachmentRow(
                 .on("click", open)
                 .children(h.img.attr("src", src).attr("alt", name).class("size-full object-cover")),
         ...overlay,
-        h.span.class("absolute right-1 top-1 flex").children(removeButton),
+        h.span.class("pointer-events-none absolute right-1 top-1 flex").children(removeButton),
       );
   // apps/web's video tile: the first frame under a play button, which opens the player.
   const videoTile = (
@@ -4338,7 +4340,7 @@ function AttachmentRow(
         }),
         h.span
           .class(
-            "absolute right-1 top-1 flex rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100",
+            "pointer-events-none absolute right-1 top-1 flex rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100",
           )
           .children(removeButton),
       );
