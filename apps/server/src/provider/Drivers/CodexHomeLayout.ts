@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { CodexSettings } from "@t3tools/contracts/settings";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -69,12 +70,20 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
   const home = yield* HostProcess.HomeDirectory;
   const sharedHomePath = resolveHomePath(path, home, config.homePath);
   const shadowHomePath = config.shadowHomePath.trim();
+  const launchArgs = config.launchArgs.trim();
+  // A resumed Codex thread keeps its recorded model provider, and launch args can select another.
+  let continuationKey = `codex:home:${sharedHomePath}`;
+  if (launchArgs.length > 0) {
+    const digest = yield* Effect.service(Digest.Digest).pipe(Effect.provide(Digest.layerWebCrypto));
+    const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(launchArgs));
+    continuationKey = `codex:launch-args:${hash}:home:${sharedHomePath}`;
+  }
   if (shadowHomePath.length === 0) {
     return {
       mode: "direct",
       sharedHomePath,
       effectiveHomePath: config.homePath.trim().length > 0 ? sharedHomePath : undefined,
-      continuationKey: `codex:home:${sharedHomePath}`,
+      continuationKey,
     };
   }
 
@@ -83,7 +92,7 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
     mode: "authOverlay",
     sharedHomePath,
     effectiveHomePath,
-    continuationKey: `codex:home:${sharedHomePath}`,
+    continuationKey,
   };
 });
 
