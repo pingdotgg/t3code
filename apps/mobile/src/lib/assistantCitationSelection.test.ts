@@ -1,5 +1,11 @@
 import { expect, it } from "vite-plus/test";
+import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { collectMobileAssistantTextSelectors } from "./assistantCitationSelection";
+import { markdownForNativeRendering } from "./markdownDocument";
+import {
+  parseEnrichedMarkdown,
+  type EnrichedMarkdownAstNode,
+} from "./parseEnrichedMarkdown.test-support";
 import {
   findAssistantCitationText,
   serializeAssistantCitation,
@@ -81,4 +87,19 @@ it("offers distinct source choices within a block and maps recursive folds witho
       });
     }
   }
+});
+
+it.each([
+  ["inline code", "See the plan (`C:\\projects\\app\\plan.md`) before you start."],
+  ["prose", String.raw`See the plan (C:\projects\app\plan.md) before you start.`],
+])("cites rendered text that crosses a Windows path chip: %s", async (_name, reply) => {
+  const rendered = (node: EnrichedMarkdownAstNode): string =>
+    `${node.content ?? ""}${(node.children ?? []).map(rendered).join("")}`;
+  const text = rendered(
+    await parseEnrichedMarkdown(
+      markdownForNativeRendering(reply, inlineCodeFileLinkRegexFor(true)),
+      { preserveWindowsPaths: true },
+    ),
+  );
+  expect(collectMobileAssistantTextSelectors(reply, "0:0", text)).toHaveLength(1);
 });
