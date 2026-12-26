@@ -4,6 +4,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   type LimitPool,
+  paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
@@ -213,6 +214,7 @@ export function UsageLimitsPooled({
               {account.windows.map((window) => {
                 const remaining = remainingPercent(window);
                 const reset = formatResetsIn(window, now, m);
+                const evenPace = paceRemainingPercent(window, now);
                 return (
                   <div
                     key={window.id}
@@ -227,11 +229,14 @@ export function UsageLimitsPooled({
                         {reset ? ` · ${reset}` : ""}
                       </span>
                     </div>
-                    <span
-                      aria-hidden
-                      className="relative h-5 overflow-hidden rounded-md bg-muted md:h-8"
-                    >
-                      <UsageMeter fill={usageLimitDisplayPercent(remaining, showUsed)} track />
+                    <span aria-hidden className="relative h-2.5 rounded-xs">
+                      <UsageMeter
+                        fill={usageLimitDisplayPercent(remaining, showUsed)}
+                        mark={
+                          evenPace === null ? null : usageLimitDisplayPercent(evenPace, showUsed)
+                        }
+                        track
+                      />
                     </span>
                   </div>
                 );

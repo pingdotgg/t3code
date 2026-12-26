@@ -4,6 +4,7 @@ import {
   displayLimitWindows,
   type LimitPool,
   type LimitPoolWindow,
+  paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
@@ -198,6 +199,7 @@ function AccountMeters({
         }
         const remaining = remainingPercent(column.window);
         const reset = window.resets.find((entry) => entry.member === column);
+        const evenPace = paceRemainingPercent(column.window, now);
         return (
           <LimitTrigger
             key={`${window.kind}:${window.id}`}
@@ -231,7 +233,11 @@ function AccountMeters({
               </span>
             </span>
             <span className="relative h-2.5 rounded-xs" style={{ color }}>
-              <UsageMeter fill={usageLimitDisplayPercent(remaining, showUsed)} track />
+              <UsageMeter
+                fill={usageLimitDisplayPercent(remaining, showUsed)}
+                mark={evenPace === null ? null : usageLimitDisplayPercent(evenPace, showUsed)}
+                track
+              />
             </span>
           </LimitTrigger>
         );

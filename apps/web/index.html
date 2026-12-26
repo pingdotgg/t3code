@@ -768,8 +768,33 @@
   <body>
     <div id="root">
       <div id="boot-shell">
-        <div id="boot-shell-card" aria-label="T3 Code splash screen">
-          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="T3 Code" />
+        <div id="boot-shell-card" aria-label="Better T3 splash screen">
+          <!-- The same drawing as src/components/BetterT3Mark.tsx, inline so it is there at once. -->
+          <svg id="boot-shell-logo" viewBox="0 0 128 128" role="img" aria-label="Better T3">
+            <rect width="128" height="128" rx="29" fill="#18191b" />
+            <rect
+              x=".75"
+              y=".75"
+              width="126.5"
+              height="126.5"
+              rx="28.25"
+              fill="none"
+              stroke="#fff"
+              stroke-opacity=".12"
+              stroke-width="1.5"
+            />
+            <g fill="#f5f5f4">
+              <rect x="29" y="29" width="21" height="21" rx="4" />
+              <rect x="53.5" y="29" width="21" height="21" rx="4" />
+              <rect x="78" y="29" width="21" height="21" rx="4" />
+              <rect x="29" y="53.5" width="21" height="21" rx="4" />
+              <rect x="53.5" y="53.5" width="21" height="21" rx="4" />
+              <rect x="78" y="53.5" width="21" height="21" rx="4" />
+              <rect x="29" y="78" width="21" height="21" rx="4" />
+              <rect x="53.5" y="78" width="21" height="21" rx="4" />
+              <rect x="78" y="78" width="21" height="21" rx="4" />
+            </g>
+          </svg>
           <div id="boot-shell-progress" hidden>
             <p id="boot-shell-progress-title">Finishing update</p>
             <div id="boot-shell-progress-track" aria-hidden="true">

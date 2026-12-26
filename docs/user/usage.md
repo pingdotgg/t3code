@@ -62,7 +62,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
-- **Simple or Detailed** (web/desktop): **Simple** says whether each provider lasts at your current pace, beside what every account has left. **Detailed** adds charts of past and expected use, and the menu then also sets the limit, the burn rate and the future usage they assume.
+- **Simple or Detailed** (web/desktop): **Simple** says whether each provider lasts at your current pace, beside what every account has left. The small line on each bar marks where you would be at an even pace. **Detailed** adds charts of past and expected use, and the menu then also sets the limit, the burn rate and the future usage they assume.
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
 - **Provider notes**:

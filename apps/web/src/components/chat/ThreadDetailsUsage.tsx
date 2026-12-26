@@ -31,7 +31,7 @@ import {
   TrendingUpIcon,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -621,9 +621,6 @@ function LimitRow({
   );
 }
 
-/** Keeps the whole mark on the bar at both ends. */
-const tickLeft = (tick: number) => `clamp(2px, ${tick}%, calc(100% - 2px))`;
-
 /**
  * One reading as a row: icon, label, an optional bar, and the value. The whole row opens the
  * details tooltip; with `opensUsage` it links to the usage page.
@@ -695,57 +692,8 @@ export function UsageRow({
           {labelAddon}
         </span>
         {fill === null ? null : (
-          <span
-            dir={opensUsage ? "ltr" : undefined}
-            className={cn(
-              "relative",
-              opensUsage
-                ? cn("h-2 rounded-xs", limitValueColor(tone))
-                : "h-1 rounded-full bg-foreground/10 forced-colors:outline",
-            )}
-          >
-            {opensUsage ? (
-              // Without a tick the mask's position is unset, so nothing is cut.
-              <span
-                className="usage-notched rounded-[inherit]"
-                style={
-                  tick === null ? undefined : ({ "--usage-tick": tickLeft(tick) } as CSSProperties)
-                }
-              >
-                <UsageMeter fill={fill} track />
-              </span>
-            ) : fill > 0 ? (
-              <span
-                className={cn(
-                  "absolute inset-y-0 start-0 rounded-full forced-colors:bg-[Highlight]",
-                  tone === "error"
-                    ? "bg-error"
-                    : tone === "warning"
-                      ? "bg-warning"
-                      : "bg-foreground/70",
-                )}
-                style={{ width: `max(${fill}%, 4px)` }}
-              />
-            ) : null}
-            {tick === null ? null : opensUsage ? (
-              (["-top-px", "-bottom-px"] as const).map((edge) => (
-                <span
-                  key={edge}
-                  aria-hidden
-                  className={cn(
-                    "absolute h-[3px] w-0.5 -translate-x-1/2 rounded-full bg-foreground/70",
-                    edge,
-                  )}
-                  style={{ left: tickLeft(tick) }}
-                />
-              ))
-            ) : (
-              <span
-                aria-hidden
-                className="absolute -top-0.5 h-2 w-px bg-foreground/40"
-                style={{ insetInlineStart: `min(${tick}%, calc(100% - 1px))` }}
-              />
-            )}
+          <span dir="ltr" className={cn("relative h-2 rounded-xs", limitValueColor(tone))}>
+            <UsageMeter fill={fill} mark={tick} track />
           </span>
         )}
         <span className="flex items-center justify-end gap-1 whitespace-nowrap tabular-nums">

@@ -17,7 +17,7 @@ export interface DitherSeries {
   readonly base?: (x: number, columns: number) => number;
   /** 0 to 1. Dims a series without redrawing its shape. */
   readonly strength?: number;
-  /** Draws a dashed line along the top, at full strength. */
+  /** Dashes the line along the top, and draws it at full strength. */
   readonly dashed?: boolean;
 }
 
@@ -26,13 +26,20 @@ export interface DitherPlotOptions {
 }
 
 const CELL = DITHER_CELL;
-const SOLID = 0.88;
 /** The least height a fill fades over, as a share of the plot. */
 const SHORTEST_REACH = 0.3;
 /** In cells. */
 const DASH = 3;
 const DASH_GAP = 2;
 const JUMP = 4;
+/** How strong dithered cells are under the line along their top. */
+const UNDER_LINE = 0.68;
+/** A smooth fill's opacity at its top and its base, light enough for the line along the top to show. */
+const SMOOTH = { top: 0.68, base: 0.43 } as const;
+/** In CSS pixels. */
+const LINE = 1.75;
+/** How far to each side a smooth fade evens out its edge. In cells. */
+const EVEN = 64;
 
 interface Shape {
   readonly color: string;
@@ -48,8 +55,29 @@ const DIM_DURATION = 160;
 const easeOut = (progress: number) => 1 - (1 - progress) ** 3;
 
 /**
- * Fills shapes and moves between them: with dithered cells, one canvas pixel each, or solid at the
- * display's own resolution.
+ * The edge a smooth fade hangs from. Every bump of the real one would crease the fade below it all
+ * the way down. Jumps and straight slopes stay as they are.
+ */
+function evenOut(edge: readonly number[]) {
+  const evened: number[] = [];
+  for (let start = 0; start < edge.length;) {
+    let end = start + 1;
+    while (end < edge.length && Math.abs(edge[end]! - edge[end - 1]!) <= JUMP * CELL) end++;
+    for (let index = start; index < end; index++) {
+      const reach = Math.min(EVEN, index - start, end - 1 - index);
+      let sum = 0;
+      for (let step = -reach; step <= reach; step++)
+        sum += edge[index + step]! * (reach + 1 - Math.abs(step));
+      evened.push(sum / (reach + 1) ** 2);
+    }
+    start = end;
+  }
+  return evened;
+}
+
+/**
+ * Fills shapes and moves between them: with dithered cells, one canvas pixel each, or with a
+ * gentle fade at the display's own resolution.
  */
 export function createDitherPlot(
   canvas: HTMLCanvasElement,
@@ -58,6 +86,8 @@ export function createDitherPlot(
   const view = canvas.ownerDocument.defaultView;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   const reducedMotion = view?.matchMedia("(prefers-reduced-motion: reduce)");
+  const fadeCanvas = canvas.ownerDocument.createElement("canvas");
+  const fadeContext = dither ? null : fadeCanvas.getContext("2d", { willReadFrequently: true });
   const colors = new Map<string, readonly [number, number, number]>();
   let series: readonly DitherSeries[] = [];
   let version: string | null = null;
@@ -105,9 +135,11 @@ export function createDitherPlot(
       };
       let edge: number | null = null;
       let walked = 0;
-      const dash = (column: number, row: number) => {
-        if (walked++ % (DASH + DASH_GAP) < DASH) paint(column, row, 1);
+      const line = (column: number, row: number) => {
+        if (!shape.dashed) paint(column, row, shape.strength);
+        else if (walked++ % (DASH + DASH_GAP) < DASH) paint(column, row, 1);
       };
+      let floor = 0;
       for (let column = 0; column < columns; column++) {
         const from = shape.base[column] ?? 0;
         const to = shape.top[column] ?? 0;
@@ -121,23 +153,27 @@ export function createDitherPlot(
         // A short fill is the end of a tall one, so small amounts stay solid.
         const reach = Math.max(top - base, rows * SHORTEST_REACH);
         for (let row = base; row < top; row++) {
-          paint(column, row, cellAlpha(top - 1 - row, reach, column, row) * shape.strength);
+          paint(
+            column,
+            row,
+            cellAlpha(top - 1 - row, reach, column, row) * shape.strength * UNDER_LINE,
+          );
         }
-        if (!shape.dashed) continue;
         // A drop is drawn on the taller column, so the line never leaves the fill.
         if (edge !== null) {
-          for (let row = edge - 1; row >= top; row--) dash(column - 1, row);
-          for (let row = edge; row < top - 1; row++) dash(column, row);
+          for (let row = edge - 1; row >= Math.max(top, floor); row--) line(column - 1, row);
+          for (let row = Math.max(edge, base); row < top - 1; row++) line(column, row);
         }
-        dash(column, top - 1);
+        line(column, top - 1);
         edge = top - 1;
+        floor = base;
       }
     });
     context.putImageData(image, 0, 0);
   };
 
-  const drawSolid = (shapes: readonly Shape[]) => {
-    if (!context) return;
+  const drawSmooth = (shapes: readonly Shape[]) => {
+    if (!context || !fadeContext) return;
     const width = columns * CELL;
     const height = rows * CELL;
     // Read each time: moving to another display changes the ratio without a resize.
@@ -148,6 +184,10 @@ export function createDitherPlot(
     ) {
       canvas.width = width * ratio;
       canvas.height = height * ratio;
+    }
+    if (fadeCanvas.width !== columns || fadeCanvas.height !== rows) {
+      fadeCanvas.width = columns;
+      fadeCanvas.height = rows;
     }
     const palette = shapes.map((shape) => resolveColor(shape.color));
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -169,15 +209,15 @@ export function createDitherPlot(
       }
     };
     shapes.forEach((shape, index) => {
-      context.fillStyle = `rgb(${palette[index]!.join(" ")})`;
+      const [red, green, blue] = palette[index]!;
+      const runs: { readonly start: number; readonly end: number }[] = [];
       const filled = (column: number) =>
         column < columns && (shape.top[column] ?? 0) > (shape.base[column] ?? 0);
+      context.beginPath();
       for (let start = 0; start < columns; start++) {
         if (!filled(start)) continue;
         let end = start;
         while (filled(end + 1)) end++;
-        context.globalAlpha = shape.strength * SOLID;
-        context.beginPath();
         context.moveTo(start * CELL, baseY(shape, start));
         context.lineTo(start * CELL, topY(shape, start));
         traceTop(shape, start, end);
@@ -186,25 +226,72 @@ export function createDitherPlot(
         for (let column = end; column >= start; column--)
           context.lineTo((column + 0.5) * CELL, baseY(shape, column));
         context.closePath();
-        context.fill();
-        if (shape.dashed) {
-          context.globalAlpha = 1;
-          context.strokeStyle = context.fillStyle;
-          context.lineWidth = CELL;
-          context.lineJoin = "round";
-          context.setLineDash([DASH * CELL, DASH_GAP * CELL]);
+        runs.push({ start, end });
+        start = end;
+      }
+      if (runs.length === 0) return;
+
+      // The fade is soft, so a pixel a cell is enough. It runs past the edge, which the clip cuts.
+      const image = fadeContext.createImageData(columns, rows);
+      const { data } = image;
+      for (const { start, end } of runs) {
+        const run = Array.from({ length: end - start + 1 }, (_, offset) => start + offset);
+        const tops = evenOut(run.map((column) => topY(shape, column)));
+        const bases = evenOut(run.map((column) => baseY(shape, column)));
+        run.forEach((column, offset) => {
+          const top = tops[offset]!;
+          const reach = Math.max(bases[offset]! - top, height * SHORTEST_REACH);
+          for (let row = 0; row < rows; row++) {
+            const near = Math.min(1, Math.max(0, 1 - ((row + 0.5) * CELL - top) / reach));
+            const pixel = (row * columns + column) * 4;
+            data[pixel] = red;
+            data[pixel + 1] = green;
+            data[pixel + 2] = blue;
+            data[pixel + 3] = 255 * (SMOOTH.base + (SMOOTH.top - SMOOTH.base) * near);
+          }
+        });
+      }
+      fadeContext.putImageData(image, 0, 0);
+      context.save();
+      context.clip();
+      context.globalAlpha = shape.strength;
+      // One run at a time: stretching the whole image would blur the gaps into their sides.
+      for (const { start, end } of runs) {
+        const count = end - start + 1;
+        context.drawImage(fadeCanvas, start, 0, count, rows, start * CELL, 0, count * CELL, height);
+      }
+      context.strokeStyle = `rgb(${red} ${green} ${blue})`;
+      context.lineJoin = "round";
+      if (!shape.dashed) {
+        // The clip keeps the lower half, so the line never covers the neighbor above.
+        context.lineWidth = LINE * 2;
+        for (const { start, end } of runs) {
           context.beginPath();
-          traceTop(shape, start, end, CELL / 2);
+          context.moveTo(start * CELL, topY(shape, start));
+          traceTop(shape, start, end);
+          context.lineTo((end + 1) * CELL, topY(shape, end));
           context.stroke();
         }
-        start = end;
+      }
+      context.restore();
+
+      if (!shape.dashed) return;
+      context.globalAlpha = 1;
+      context.strokeStyle = `rgb(${red} ${green} ${blue})`;
+      context.lineWidth = CELL;
+      context.lineJoin = "round";
+      context.setLineDash([DASH * CELL, DASH_GAP * CELL]);
+      for (const { start, end } of runs) {
+        context.beginPath();
+        traceTop(shape, start, end, CELL / 2);
+        context.stroke();
       }
     });
   };
 
   const draw = () => {
     if (columns === 0 || rows === 0) return;
-    (dither ? drawCells : drawSolid)([...current.values()]);
+    (dither ? drawCells : drawSmooth)([...current.values()]);
   };
 
   const sample = () => {
