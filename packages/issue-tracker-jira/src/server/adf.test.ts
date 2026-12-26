@@ -83,6 +83,22 @@ describe("adf", () => {
           ],
         },
         { type: "mediaSingle", content: [{ type: "media", attrs: { id: "m" } }] },
+        {
+          type: "decisionList",
+          content: [
+            {
+              type: "decisionItem",
+              attrs: { state: "DECIDED" },
+              content: [
+                text("Ship "),
+                { ...text("today"), marks: [{ type: "strong" }] },
+                text(" with "),
+                { ...text("flags"), marks: [{ type: "code" }] },
+              ],
+            },
+            { type: "decisionItem", attrs: { state: "DECIDED" }, content: [text("- no rollback")] },
+          ],
+        },
       ],
     };
     expect(adfToMarkdown(document)).toBe(
@@ -90,6 +106,8 @@ describe("adf", () => {
         "@Theo see https://acme.atlassian.net/browse/ENG-1 is In Progress 🎉 today",
         "| Both |  |\n| --- | --- |\n| 1 | 2 |",
         "_(attachment, open in Jira to view)_",
+        "Ship **today** with `flags`",
+        "\\- no rollback",
       ].join("\n\n"),
     );
     // Each of these alone is something a rewrite from markdown would drop or flatten.
