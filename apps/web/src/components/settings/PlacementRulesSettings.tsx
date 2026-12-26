@@ -217,6 +217,14 @@ function AccountRule({
           onCommit={(minWeeklyPercent) => onChange({ minWeeklyPercent })}
         />
       ) : null}
+      {account.hasCredit ? (
+        <MinimumField
+          label={gt`Credit minimum`}
+          accountName={account.name}
+          value={account.rule?.minCreditPercent ?? 0}
+          onCommit={(minCreditPercent) => onChange({ minCreditPercent })}
+        />
+      ) : null}
       {account.bankedResets === null ? null : (
         <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
           {gt`Schedule banked reset`}

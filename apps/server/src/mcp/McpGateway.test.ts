@@ -852,6 +852,58 @@ it.effect("limits cold starts to Claude's stdio probe and fallback despite HTTP 
   }),
 );
 
+it.effect("starts a slow server again when it refuses initialize after a dropped probe", () =>
+  Effect.gen(function* () {
+    // A server of both protocols uses the one its first request asked for.
+    for (const dual of [true, false]) {
+      let starts = 0;
+      let closes = 0;
+      const probing = Promise.withResolvers<void>();
+      const route = yield* makeStdioRoute(
+        {
+          name: "files",
+          transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+        },
+        () => {
+          starts++;
+          let modern = false;
+          return {
+            closed: false,
+            close() {
+              closes++;
+            },
+            send() {},
+            initialize: async () => ({}),
+            ask: async ({ method }) => {
+              if (method !== "server/discover")
+                return modern
+                  ? { error: { code: -32022, message: "initialize is not accepted" } }
+                  : { result: { capabilities: {} } };
+              modern = dual;
+              probing.resolve();
+              return new Promise<never>(() => {});
+            },
+          };
+        },
+        undefined,
+        () => "session",
+        Effect.void,
+      );
+      const post = (method: string) =>
+        route.handle("POST", undefined, new TextEncoder().encode(rpc(method)));
+      const probe = yield* post("server/discover").pipe(Effect.forkChild);
+      yield* Effect.promise(() => probing.promise);
+      yield* Fiber.interrupt(probe);
+      const response = HttpServerResponse.toWeb(yield* post("initialize"));
+      assert.strictEqual(response.status, 200);
+      assert.include(yield* Effect.promise(() => response.text()), '"result"');
+      assert.strictEqual(starts, dual ? 2 : 1);
+      assert.strictEqual(closes, dual ? 1 : 0);
+      route.close();
+    }
+  }),
+);
+
 it.effect("replaces empty and partial tool lists when the server finishes loading", () =>
   Effect.gen(function* () {
     for (const initial of [[], [{ name: "early" }]]) {

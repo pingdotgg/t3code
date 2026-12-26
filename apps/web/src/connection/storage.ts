@@ -93,7 +93,7 @@ const isStoredQuery = Schema.is(
 );
 /**
  * A saved thread whose text is gzipped. `head` repeats the start of that text, up to the
- * projection, so a save can compare sequences inside its transaction.
+ * projection, so a save can compare cursors inside its transaction.
  */
 const isPackedThread = Schema.is(
   Schema.Struct({ head: Schema.String, gzip: Schema.instanceOf(Uint8Array<ArrayBuffer>) }),
@@ -1158,10 +1158,7 @@ export const layer = Layer.effectContext(
               encoded.value,
               (stored) =>
                 wanted() &&
-                storedThreadIsOlderThan(
-                  isPackedThread(stored) ? stored.head : stored,
-                  snapshot.snapshotSequence,
-                ),
+                storedThreadIsOlderThan(isPackedThread(stored) ? stored.head : stored, snapshot),
             ),
           );
         },

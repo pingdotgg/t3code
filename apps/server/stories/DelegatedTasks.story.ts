@@ -275,6 +275,41 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect.each([
+    { action: "interrupting a later turn keeps", stop: false, rows: ["running"] },
+    { action: "Stop on a later turn ends", stop: true, rows: ["interrupted"] },
+  ])("[#64706] $action the row of a task an earlier turn delegated", ({ stop, rows }) => {
+    const parent = Thread.ref(`interrupt-later-parent-${stop}`);
+    const child = Thread.ref(`interrupt-later-child-${stop}`);
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /review diff/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(parent, "something else")),
+      Story.turnStarts(parent, "something else"),
+
+      Story.when(Thread.interrupt(parent, { holdQueue: stop })),
+      Story.turnInterrupts(parent),
+      ...(stop ? [Story.turnInterrupts(child)] : []),
+      Story.runs(parent, ["completed", "interrupted"]),
+      Story.projection(parent, (p) => {
+        assert.deepEqual(
+          p.turnItems.flatMap((item) => (item.type === "subagent" ? [item.status] : [])),
+          rows,
+        );
+      }),
+      ...(stop
+        ? []
+        : [
+            Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+            Story.emit(Provider.turnCompleted(child)),
+            Story.turnStarts(parent, /DIFF_REVIEWED/),
+            Story.emit(Provider.turnCompleted(parent)),
+          ]),
+    );
+  });
+
   it.effect("waits for a child's self-queued run before settling and waking the parent", () => {
     const parent = Thread.ref("self-queued-parent");
     const child = Thread.ref("self-queued-child");
@@ -384,6 +419,58 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
             p.subagents.map((task) => task.result),
             ["READY", null, "NOTED"],
           );
+        }),
+        Story.emit(Provider.assistantMessage(child, "FINAL")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /FINAL/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
+  it.effect.each([
+    { asked: "only the first follow-up", first: { required: ["built"] }, second: undefined },
+    { asked: "only the second follow-up", first: undefined, second: { required: ["note"] } },
+  ])(
+    "[#65222] a cut command's rerun owes its own follow-up's result when $asked asked for one",
+    ({ first, second }) => {
+      const parent = Thread.ref("cut-schema-parent");
+      const child = Thread.ref("cut-schema-child");
+      return autoContinueStory(
+        Story.runningTurn(parent, "delegate the build"),
+        Story.when(Thread.delegate(parent, "get ready", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /get ready/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "READY")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /READY/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(
+          Thread.send(child, "build and wait", first === undefined ? {} : { outputSchema: first }),
+        ),
+        Story.turnStarts(child, /build and wait/),
+        Story.emit(
+          Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+        ),
+        Story.emit(Provider.assistantMessage(child, "INTERIM")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.when(
+          Thread.send(child, "one more note", second === undefined ? {} : { outputSchema: second }),
+        ),
+        Story.turnStarts(child, /one more note/),
+        Story.emit(Provider.assistantMessage(child, "NOTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /NOTED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.reconcile("startup"),
+        Story.turnStarts(child, /build/),
+        Story.projection(child, (p) => {
+          const rerun = p.runs.find((run) => run.restartContinuationOfRunId !== undefined);
+          assert.isDefined(rerun);
+          assert.deepEqual(rerun.outputSchema, first);
         }),
         Story.emit(Provider.assistantMessage(child, "FINAL")),
         Story.emit(Provider.turnCompleted(child)),

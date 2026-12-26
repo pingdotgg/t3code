@@ -405,6 +405,32 @@ describe("CLIProxyAPI built-in management API", () => {
   );
 
   it.effect.each([
+    { covers: true, id: "api_credit", label: "Credit · $4.00 of $5.00" },
+    {
+      covers: false,
+      id: "api_credit_without_claude_code",
+      label: "Credit · $4.00 of $5.00 · not for Claude Code",
+    },
+  ])("shows a Claude API key's credit as $label", ({ covers, id, label }) =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [{ id: "claude-api-one", auth_index: "k", provider: "claude-api" }],
+        upstream: () => ({
+          status: 200,
+          body: { amount: 400, granted_amount: 500, currency: "USD", covers_claude_code: covers },
+        }),
+      });
+      const {
+        accounts: [account],
+      } = yield* (yield* test.api).readAccounts(config);
+      expect(account).toMatchObject({ driver: "claudeAgent" });
+      expect(account?.usageLimits.windows).toMatchObject([
+        { id, kind: "other", label, usedPercent: 20 },
+      ]);
+    }),
+  );
+
+  it.effect.each([
     { name: "a refused xAI call", provider: "xai", status: 403, body: { error: "denied" } },
     { name: "a malformed xAI answer", provider: "xai", status: 200, body: { config: "x" } },
   ])("reports $name as unreadable", ({ provider, status, body }) =>

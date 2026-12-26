@@ -145,7 +145,7 @@ function hexToRgb(value: string): VsCodeRgb {
 // An unmatched subtype such as `keyword.import` inherits its parent's style.
 const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["comment", "comment"],
-  ["string", "string"],
+  ["string", "string.quoted"],
   ["string.escape", "constant.character.escape"],
   ["string.regex", "string.regexp"],
   ["number", "constant.numeric"],
@@ -170,8 +170,8 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["emphasis.strong", "markup.bold"],
   ["link_uri", "markup.underline.link"],
   ["text.literal", "markup.inline.raw"],
-  ["diff.plus", "markup.inserted"],
-  ["diff.minus", "markup.deleted"],
+  ["diff.plus", "markup.inserted.diff"],
+  ["diff.minus", "markup.deleted.diff"],
 ];
 
 function parseTokenColors(
