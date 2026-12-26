@@ -119,6 +119,7 @@ describe("startDesktopUpdateLaunchNotice", () => {
           description: expect.objectContaining({
             props: expect.objectContaining({ children: "Slow: candidate-exited:1" }),
           }),
+          data: expect.objectContaining({ copyText: "Slow: candidate-exited:1" }),
         }),
       );
     } finally {
