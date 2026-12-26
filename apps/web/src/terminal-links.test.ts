@@ -41,6 +41,8 @@ describe("extractTerminalLinks", () => {
     ["app/a/b/(..)(..)photo/page.tsx:3:5", ["app/a/b/(..)(..)photo/page.tsx:3:5"]],
     ["(.)[id]/page.tsx:3:5", ["(.)[id]/page.tsx:3:5", "/page.tsx:3:5"]],
     ["routes/$id.tsx", ["routes/$id.tsx"]],
+    ['  File "R&D/main.py", line 2, in run', ["R&D/main.py:2", "D/main.py:2"]],
+    ["open 'src/hello!.py'", ["src/hello!.py", "src/hello"]],
     ["گزارش‌ها/界.md", ["گزارش‌ها/界.md"]],
     [String.raw`C:\repo\a.ts:3`, [String.raw`C:\repo\a.ts:3`]],
   ])("finds the paths in %j", (line, paths) => {
@@ -76,12 +78,16 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);
   });
 
-  it.each(["// a comment", "s3://bucket/key.txt", "Node.js is fast", "at 12:30:45", "README"])(
-    "finds no link in %j",
-    (line) => {
-      expect(extractTerminalLinks(line)).toEqual([]);
-    },
-  );
+  it.each([
+    "// a comment",
+    "s3://bucket/key.txt",
+    '"s3://bucket/key?a=1&b=2"',
+    "Node.js is fast",
+    "at 12:30:45",
+    "README",
+  ])("finds no link in %j", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
