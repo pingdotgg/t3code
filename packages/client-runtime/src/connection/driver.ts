@@ -73,6 +73,9 @@ export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
 );
 
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
+// One answer can take 3 to 6 seconds on a weak cellular link, so giving up on it can repeat
+// forever. A connect moves on after the usual time, but still uses an answer that comes this late.
+const LATE_ANSWER_TIMEOUT_MS = 10_000;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades beside the live session.
@@ -112,7 +115,7 @@ export class ConnectionDriver extends Context.Service<
 
 const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
-  checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
+  checkRoute: (route: ConnectionRoute, askAgain: () => boolean) => Effect.Effect<RouteCheck>,
   connectRoute: (
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
@@ -129,6 +132,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
+  // The host answered in the usual time, T3 Connect answered, or a route connected, so the link is
+  // not what keeps a route silent. A late answer shows the opposite: other routes can follow.
+  let heardBack = false;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
@@ -147,11 +153,42 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
         relayRefused ??= result.failure;
       else blocked ??= result.failure;
+      if (route.target._tag === "RelayConnectionTarget") {
+        const { _tag, traceId, httpStatus } = result.failure;
+        // Only an answer carries a trace or a status; a timeout can blame the tunnel without one.
+        heardBack ||=
+          _tag === "ConnectionBlockedError" || traceId !== undefined || httpStatus !== undefined;
+      }
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
+    } else {
+      heardBack = true;
     }
     return result;
   });
+
+  interface SilentRoute {
+    readonly route: ConnectionRoute;
+    readonly index: number;
+    readonly check: Fiber.Fiber<RouteCheck>;
+  }
+  // Direct routes that missed their head start and were not tried since. Their checks still run.
+  const listening = new Set<SilentRoute>();
+  const lateRoute = Effect.suspend(() =>
+    listening.size === 0
+      ? Effect.fail("silent" as const)
+      : Effect.raceAll(
+          [...listening].map((late) =>
+            Fiber.join(late.check).pipe(
+              Effect.filterOrFail(
+                (check) => check === "answered",
+                () => "silent" as const,
+              ),
+              Effect.as(late),
+            ),
+          ),
+        ),
+  ).pipe(Effect.tap((late) => Effect.sync(() => listening.delete(late))));
 
   const tryTier = Effect.fnUntraced(function* (
     routes: ReadonlyArray<ConnectionRoute>,
@@ -163,22 +200,71 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       attempt(route).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
-            if (result._tag === "Failure" && result.failure._tag === "ConnectionTransientError") {
+            // A late answer can bring in a route of another tier.
+            if (
+              routes.includes(route) &&
+              result._tag === "Failure" &&
+              result.failure._tag === "ConnectionTransientError"
+            ) {
               tierHasTransient = true;
             }
           }),
         ),
       );
+    // T3 Connect can hang on a weak link, and so can a dead route. A direct route that answers late
+    // takes over, and this one gets its turn again only if that route fails. T3 Connect first gets
+    // the usual time, or a late answer would cut off a sign-in that is nearly done. Nothing
+    // interrupts a route that has answered: the host's other routes answer soon after it.
+    const attemptUntilAnswer = Effect.fnUntraced(function* (
+      route: ConnectionRoute,
+      ownCheck?: Fiber.Fiber<RouteCheck>,
+    ) {
+      const takeover = (
+        ownCheck === undefined
+          ? Effect.sleep(ROUTE_CHECK_TIMEOUT_MS).pipe(Effect.andThen(lateRoute))
+          : Effect.raceFirst(
+              Fiber.join(ownCheck).pipe(
+                Effect.filterOrElse(
+                  (check) => check === "answered",
+                  () => Effect.never,
+                ),
+                Effect.andThen(Effect.fail("answered" as const)),
+              ),
+              lateRoute,
+            )
+      ).pipe(Effect.catch(() => Effect.never));
+      for (;;) {
+        const first = yield* Effect.raceFirst(attemptInTier(route), takeover);
+        if (!("route" in first)) return first;
+        const result = yield* attemptInTier(first.route);
+        if (result._tag === "Success" || result.failure.reason === "unsupported") return result;
+      }
+    });
     if (
       routes.length === 1 &&
       ((blocked ?? relayRefused) === undefined || transient !== undefined)
     ) {
-      const result = yield* attemptInTier(routes[0]!);
+      const result = yield* attemptUntilAnswer(routes[0]!);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
     }
-    const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+    const usualTime = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_TIMEOUT_MS));
+    const checks = yield* Effect.forEach(routes, (route) =>
+      // The first request after a wake can hang on a pooled connection that died. Only the route
+      // used last can have one, and only the first attempt still knows it.
+      checkRoute(
+        route,
+        () => !heardBack && connectionRouteId(route.target) === options?.prioritizedRouteId,
+      ).pipe(
+        Effect.tap((check) =>
+          Effect.sync(() => {
+            if (check === "answered" && usualTime.pollUnsafe() === undefined) heardBack = true;
+          }),
+        ),
+        Effect.forkChild,
+      ),
+    );
     const headStart =
       routeOrder === "responsive"
         ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
@@ -202,7 +288,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
             Effect.raceFirst(Fiber.join(headStart)),
             Effect.forkChild,
           );
-    const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
+    const silent: Array<SilentRoute> = [];
     const stillSilent: typeof silent = [];
     for (let start = 0; start < routes.length;) {
       const kind = connectionRouteKind(routes[start]!);
@@ -219,13 +305,18 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (end - start === 1) {
         const route = routes[start]!;
         const checked = Fiber.join(checks[start]!);
-        const check = yield* patience === undefined
-          ? checked
-          : Effect.raceFirst(checked, Fiber.join(patience).pipe(Effect.as<RouteCheck>("silent")));
+        const check = yield* Effect.raceFirst(
+          checked,
+          Fiber.join(patience ?? usualTime).pipe(Effect.as<RouteCheck>("silent")),
+        );
         if (check === "silent") {
-          (headStart === undefined ? stillSilent : silent).push({ route, index: start });
+          const missed = { route, index: start, check: checks[start]! };
+          (headStart === undefined ? stillSilent : silent).push(missed);
+          listening.add(missed);
         } else {
-          const result = yield* attemptInTier(route);
+          const result = yield* check === "unchecked"
+            ? attemptUntilAnswer(route)
+            : attemptInTier(route);
           if (result._tag === "Success") {
             return { ...result.success, refusedRouteIds };
           }
@@ -238,11 +329,12 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         const pending = Array.from({ length: end - start }, (_, offset) => ({
           route: routes[start + offset]!,
           index: start + offset,
+          check: checks[start + offset]!,
         }));
         while (pending.length > 0) {
           const raced = yield* Effect.raceAllFirst([
             ...pending.map((candidate, position) =>
-              Fiber.join(checks[candidate.index]!).pipe(
+              Fiber.join(candidate.check).pipe(
                 Effect.map((check) => ({ _tag: "Checked" as const, candidate, position, check })),
               ),
             ),
@@ -250,6 +342,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           ]);
           if (raced._tag === "HeadStartExpired") {
             silent.push(...pending);
+            for (const missed of pending) listening.add(missed);
             break;
           }
           pending.splice(raced.position, 1);
@@ -267,14 +360,19 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       start = end;
     }
     while (silent.length > 0) {
-      const { candidate, position, check } = yield* Effect.raceAllFirst(
-        silent.map((candidate, position) =>
-          Fiber.join(checks[candidate.index]!).pipe(
-            Effect.map((check) => ({ candidate, position, check })),
-          ),
+      const answer = yield* Effect.raceAllFirst([
+        ...silent.map((candidate, position) =>
+          Fiber.join(candidate.check).pipe(Effect.map((check) => ({ candidate, position, check }))),
         ),
-      );
+        Fiber.join(usualTime).pipe(Effect.as(undefined)),
+      ]);
+      if (answer === undefined) {
+        stillSilent.push(...silent);
+        break;
+      }
+      const { candidate, position, check } = answer;
       silent.splice(position, 1);
+      listening.delete(candidate);
       if (check === "silent") {
         stillSilent.push(candidate);
         continue;
@@ -290,13 +388,15 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         : 0;
     const orderedSilent =
       offset === 0 ? stillSilent : [...stillSilent.slice(offset), ...stillSilent.slice(0, offset)];
-    for (const { route } of orderedSilent) {
+    for (const candidate of orderedSilent) {
       // A route still silent after its whole check can hold the attempt open far
       // longer than the check did. Once another route in this tier failed in a way
       // that retries, the retry reaches the next rotated silent route sooner than waiting here.
       if (tierHasTransient) break;
       const hadTransientBefore = transient !== undefined;
-      const result = yield* attemptInTier(route);
+      // Its own late answer must not restart an attempt that may be nearly done.
+      listening.delete(candidate);
+      const result = yield* attemptUntilAnswer(candidate.route, candidate.check);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       // A route that never answered cannot explain why a host that answered refused,
@@ -327,6 +427,20 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   for (const tier of tiers) {
     const connected = yield* tryTier(tier);
     if (connected !== undefined) return connected;
+  }
+  // On a link that works, this only takes the answers that are already there.
+  for (;;) {
+    const late = heardBack
+      ? [...listening].find(({ check }) => {
+          const exit = check.pollUnsafe();
+          return exit !== undefined && Exit.isSuccess(exit) && exit.value === "answered";
+        })
+      : yield* lateRoute.pipe(Effect.orElseSucceed(() => undefined));
+    if (late === undefined) break;
+    listening.delete(late);
+    const result = yield* attempt(late.route);
+    if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+    if (result.failure.reason === "unsupported") return yield* result.failure;
   }
 
   return yield* (
@@ -372,12 +486,17 @@ export const make = Effect.gen(function* () {
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
-  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
+  const checkDescriptor = (
+    httpBaseUrl: string,
+    environmentId: string,
+    keepsItsHost: boolean,
+    askAgain?: () => boolean,
+  ) =>
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
-      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
-      // Probe timeout is 2.5s while hedging waits 2s; a second request would only run for 500ms.
-      hedge: false,
+      timeoutMs: askAgain === undefined ? ROUTE_CHECK_TIMEOUT_MS : LATE_ANSWER_TIMEOUT_MS,
+      // Hedging sends its second request after 2s, which leaves it no time in a short check.
+      hedge: askAgain ?? false,
     }).pipe(
       Effect.option,
       // The connect this check leads to skips its own read. Every answer, even a
@@ -395,10 +514,19 @@ export const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
 
-  const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
+  const checkRoute = (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+    askAgain?: () => boolean,
+  ) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
+    return checkDescriptor(
+      httpBaseUrl,
+      entry.target.environmentId,
+      routeKeepsItsHost(route),
+      askAgain,
+    ).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),
@@ -462,7 +590,7 @@ export const make = Effect.gen(function* () {
     yield* reportProgress({ stage: "preparing" });
     return yield* connectOverRoutes(
       entry,
-      (route) => checkRoute(entry, route),
+      (route, askAgain) => checkRoute(entry, route, askAgain),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
         const prepared = yield* resolver.prepare(routeEntry(entry, route));

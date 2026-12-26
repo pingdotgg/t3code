@@ -347,6 +347,58 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("connects over a direct route that answers slowly while T3 Connect hangs", () => {
+    const box = Story.Host.define("env-weak-link", {
+      label: "Weak Link Box",
+      httpBaseUrl: "http://100.64.1.20:3773",
+      aliasOrigins: ["http://192.168.1.50:3773", "https://tunnel-weak-link.example.test"],
+    });
+    return Story.make({
+      name: "weak-link-direct-route-beside-hanging-relay",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.Relay.linkHost(box, { httpBaseUrl: "https://tunnel-weak-link.example.test" }),
+      Auth.setRelay(box, { gate: "hold" }),
+      Connection.setEndpoint(box, { origin: "http://192.168.1.50:3773", httpSilent: true }),
+      Connection.setEndpoint(box, { origin: "http://100.64.1.20:3773", httpDelay: "4 seconds" }),
+      Story.Client.registerBearer(box, {
+        httpBaseUrl: "http://192.168.1.50:3773",
+        connectionId: "bearer:weak-link-lan",
+      }),
+      Story.Client.registerBearer(box, {
+        httpBaseUrl: "http://100.64.1.20:3773",
+        connectionId: "bearer:weak-link-tailnet",
+      }),
+      Story.Client.registerRelay(box),
+      Story.Client.restart(),
+      Story.advance("5 seconds"),
+      Story.advance("5 seconds"),
+      Story.advance("5 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.expectState(box, { prepared: { targetTag: "BearerConnectionTarget" } }),
+    );
+  });
+
+  it.effect("finishes a slow route that has answered although another one answers too", () => {
+    const [first, second] = ["http://100.64.1.20:3773", "http://100.64.1.21:3773"];
+    const box = Story.Host.define("env-two-slow-routes", {
+      label: "Two Slow Routes Box",
+      httpBaseUrl: first,
+      aliasOrigins: [second],
+    });
+    return Story.make({ name: "two-slow-direct-routes", hosts: [box] })(
+      Connection.setEndpoint(box, { origin: first, httpDelay: "4 seconds" }),
+      Connection.setEndpoint(box, { origin: second, httpDelay: "5 seconds" }),
+      Story.Client.registerBearer(box, { httpBaseUrl: second, connectionId: "bearer:second" }),
+      Story.Client.registerBearer(box, { httpBaseUrl: first, connectionId: "bearer:first" }),
+      Story.Client.restart(),
+      ...Array.from({ length: 15 }, () => Story.advance("1 second")),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.expectState(box, { prepared: { httpBaseUrl: first } }),
+    );
+  });
+
   it.effect(
     "honors routeOrder: saved across restarts instead of racing to relay after 500ms",
     () => {
