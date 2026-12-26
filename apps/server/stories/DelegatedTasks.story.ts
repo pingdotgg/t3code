@@ -629,6 +629,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(first)),
         Story.emit(Provider.turnFailed(second, usageLimit)),
         Story.runs(parent, ["failed", "queued:held"]),
+        Story.shell(parent, (shell) => assert.deepEqual(shell.pendingBackgroundTasks ?? [], [])),
 
         Story.advance("61 minutes"),
         ...(release === "resume at reset"
