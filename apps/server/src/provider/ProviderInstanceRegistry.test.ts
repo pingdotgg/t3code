@@ -586,6 +586,17 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const probeStatePath = path.join(fixtures.claudeHomePath, "probe-state.json");
       const probeLogPath = path.join(fixtures.claudeHomePath, "probes.log");
       const fakeClaudePath = path.join(fixtures.claudeHomePath, "claude-probe-recovery.mjs");
+      const scopedLimits = [
+        {
+          kind: "weekly_scoped",
+          percent: 41,
+          resets_at: "2026-07-20T14:39:00Z",
+          scope: { model: { display_name: "Fable" } },
+        },
+      ];
+      const modelScoped = [
+        { display_name: "Fable", utilization: 41, resets_at: "2026-07-20T14:39:00Z" },
+      ];
       yield* fs.writeFileString(
         accountConfigPath,
         JSON.stringify({
@@ -600,7 +611,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             utilization: {
               five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" },
               seven_day: null,
-              limits: [],
+              limits: scopedLimits,
             },
           },
         }),
@@ -630,9 +641,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           "    return;",
           "  }",
           '  if (subtype === "get_usage") {',
-          '    const { recentUsage } = JSON.parse(fs.readFileSync(statePath, "utf8"));',
-          '    const usage = { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" }, seven_day: null };',
-          "    if (recentUsage) Object.assign(usage, { limits: [], model_scoped: [] });",
+          '    const { usageExtras } = JSON.parse(fs.readFileSync(statePath, "utf8"));',
+          '    const usage = { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" }, seven_day: null, ...usageExtras };',
           '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: usage } } }) + "\\n");',
           "    return;",
           "  }",
@@ -647,7 +657,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       );
       yield* fs.chmod(fakeClaudePath, 0o755);
       const setProbeState = (state: {
-        readonly recentUsage?: boolean;
+        readonly usageExtras?: object;
         readonly fail: boolean;
         readonly command: string;
         readonly email: string;
@@ -656,8 +666,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         Effect.map((content) => content.trim().split("\n").filter(Boolean).length),
         Effect.orElseSucceed(() => 0),
       );
-      const accountA = { fail: false, command: "last-good", email: "account-a@example.com" };
-      yield* setProbeState({ ...accountA, recentUsage: true });
+      // Claude Code fills model_scoped from its saved limits, also on a fallback that drops limits.
+      const accountA = {
+        fail: false,
+        command: "last-good",
+        email: "account-a@example.com",
+        usageExtras: { model_scoped: modelScoped },
+      };
+      const recentUsage = { limits: scopedLimits, model_scoped: modelScoped };
+      yield* setProbeState({ ...accountA, usageExtras: recentUsage });
       yield* TestClock.adjust("2 seconds");
       const claudeId = ProviderInstanceId.make("claude_probe_recovery");
 
@@ -704,13 +721,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* claude!.snapshot.refreshUsage!();
       expect(yield* readProbeCount).toBeGreaterThan(agedProbeCount);
       expect((yield* claude!.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(99);
-      yield* setProbeState({ ...accountA, recentUsage: true });
+      yield* setProbeState({ ...accountA, usageExtras: recentUsage });
       yield* claude!.snapshot.refreshUsage!();
       const unchanged = (yield* claude!.snapshot.getSnapshot).usageLimits;
       expect(unchanged?.checkedAt).toBe("1970-01-01T00:02:03.000Z");
       expect(unchanged?.windows[0]?.usedPercent).toBe(12);
 
       // Without usage access the saved copy stays unread, so a repeated answer keeps its first time.
+      yield* setProbeState({ ...accountA, usageExtras: {} });
       const noAccessClaude = yield* makeClaude({});
       const noAccess = noAccessClaude!.snapshot;
       const usedPercent = noAccess.getSnapshot.pipe(
@@ -725,13 +743,13 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         windows: [{ ...initial.usageLimits!.windows[0]!, usedPercent: 99 }],
       });
       yield* TestClock.adjust("2 minutes");
-      yield* setProbeState(accountA);
       yield* noAccess.refreshUsage!();
       expect(yield* usedPercent).toBe(99);
       yield* noAccessClaude!.invalidateCaches ?? Effect.void;
       yield* noAccess.refresh;
       expect(yield* usedPercent).toBe(99);
-      yield* setProbeState({ ...accountA, recentUsage: true });
+      // An empty model_scoped means the endpoint itself answered, even without limits.
+      yield* setProbeState({ ...accountA, usageExtras: { model_scoped: [] } });
       yield* noAccess.refreshUsage!();
       expect(yield* usedPercent).toBe(12);
 

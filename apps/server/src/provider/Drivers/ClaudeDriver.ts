@@ -92,25 +92,7 @@ const decodeCachedUsage = Schema.decodeUnknownOption(
 
 const CACHED_USAGE_ANSWER_MAX_AGE_MS = 90_000;
 
-function matchesCachedUsage(
-  saved: Readonly<Record<string, unknown>>,
-  reported: object,
-  savedAgeMs: number,
-) {
-  // Claude Code drops limits on a fallback read.
-  const { limits, ...rest } = saved;
-  if (Array.isArray(limits) && NodeUtil.isDeepStrictEqual(reported, rest)) return true;
-  // An answer with limits is the saved one only while Claude Code still answers from it, about a
-  // minute. It saves a new answer after returning it, so unchanged numbers match an older file too.
-  if ("limits" in reported && savedAgeMs > CACHED_USAGE_ANSWER_MAX_AGE_MS) return false;
-  return (
-    NodeUtil.isDeepStrictEqual(reported, saved) ||
-    // For a recent cache hit it can add an empty model_scoped array.
-    (Array.isArray(limits) &&
-      saved.model_scoped == null &&
-      NodeUtil.isDeepStrictEqual(reported, { ...saved, model_scoped: [] }))
-  );
-}
+type UsageAnswer = { readonly limits?: unknown; readonly model_scoped?: unknown };
 
 type UsageReading = {
   readonly email: string;
@@ -118,20 +100,21 @@ type UsageReading = {
   readonly checkedAt: string;
 };
 
-// Without the saved copy, a repeat of the last answer is the only sign of a saved reading.
-function repeatsLastUsage(last: object, reported: object, lastAgeMs: number) {
-  const hasLimits = "limits" in reported;
-  if (hasLimits && lastAgeMs > CACHED_USAGE_ANSWER_MAX_AGE_MS) return false;
-  const hasScopes =
-    "model_scoped" in reported &&
-    Array.isArray(reported.model_scoped) &&
-    reported.model_scoped.length > 0;
-  // A fallback read drops limits, and the model scopes with them.
-  const comparable = (usage: { readonly limits?: unknown; readonly model_scoped?: unknown }) => {
-    const { limits, model_scoped, ...rest } = usage;
-    return { ...rest, ...(hasLimits ? { limits } : {}), ...(hasScopes ? { model_scoped } : {}) };
-  };
-  return NodeUtil.isDeepStrictEqual(comparable(reported), comparable(last));
+const isEmptyArray = (value: unknown) => Array.isArray(value) && value.length === 0;
+
+function repeatsUsage(earlier: UsageAnswer, reported: UsageAnswer, earlierAgeMs: number) {
+  const { limits, model_scoped: scopes, ...windows } = reported;
+  const { limits: earlierLimits, model_scoped: earlierScopes, ...earlierWindows } = earlier;
+  // A fallback read drops limits and never has an empty model_scoped. Any other answer is a saved
+  // one for about a minute only; after that, unchanged numbers are a new reading.
+  const answered = limits !== undefined || isEmptyArray(scopes);
+  if (answered && earlierAgeMs > CACHED_USAGE_ANSWER_MAX_AGE_MS) return false;
+  return (
+    NodeUtil.isDeepStrictEqual(windows, earlierWindows) &&
+    (limits === undefined || NodeUtil.isDeepStrictEqual(limits, earlierLimits)) &&
+    // Claude Code derives model_scoped from limits, so the saved copy or a fallback can lack it.
+    (scopes == null || earlierScopes == null || NodeUtil.isDeepStrictEqual(scopes, earlierScopes))
+  );
 }
 
 const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilitiesProbe => {
@@ -329,7 +312,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               const checkedAtMs = Date.parse(usageCheckedAt);
               if (!account?.emailAddress) {
                 return last?.email === email &&
-                  repeatsLastUsage(last.limits, limits, checkedAtMs - Date.parse(last.checkedAt))
+                  repeatsUsage(last.limits, limits, checkedAtMs - Date.parse(last.checkedAt))
                   ? [{ ...result, usageCheckedAt: last.checkedAt }, last]
                   : [result, { email, limits, checkedAt: usageCheckedAt }];
               }
@@ -340,7 +323,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 account.emailAddress === email &&
                 saved.accountUuid === account.accountUuid &&
                 savedAgeMs > 0 &&
-                matchesCachedUsage(saved.utilization, limits, savedAgeMs)
+                repeatsUsage(saved.utilization, limits, savedAgeMs)
                   ? DateTime.formatIso(DateTime.makeUnsafe(saved.fetchedAtMs))
                   : usageCheckedAt;
               return [
