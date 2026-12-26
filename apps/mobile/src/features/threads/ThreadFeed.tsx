@@ -135,6 +135,7 @@ import {
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { isQuotableAssistantMessage } from "@t3tools/shared/assistantCitations";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
@@ -2270,7 +2271,9 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             markdown={shownMarkdown}
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: message.id }}
-            onCiteAssistantText={props.onCiteAssistantText}
+            {...(isQuotableAssistantMessage(message.projectedItem?.item.nativeItemRef)
+              ? { onCiteAssistantText: props.onCiteAssistantText }
+              : {})}
             markdownStyles={props.markdownStyles}
             linkHandlers={props.markdownLinkHandlers}
             reply={message.projectedItem}
