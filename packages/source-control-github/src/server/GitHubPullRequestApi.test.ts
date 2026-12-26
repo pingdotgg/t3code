@@ -3421,6 +3421,30 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect.each([
+    { state: "PENDING", error: "pending review" },
+    { state: "SUBMITTED", error: null },
+    { state: null, error: "before retrying" },
+  ])("reports the publication status of a $state review reply", ({ state, error }) =>
+    Effect.gen(function* () {
+      const comment = state === null ? null : { id: "PRRC_reply", state };
+      route(["AddReviewThreadReply", { data: { addPullRequestReviewThreadReply: { comment } } }]);
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const reply = api.replyToReviewThread({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        threadId: "PRRT_1",
+        threadVerified: true,
+        body: "Addressed in the latest commit.",
+      });
+      if (error === null) yield* reply;
+      else assert.include((yield* Effect.flip(reply)).message, error);
+      assert.lengthOf(mockedExecute.mock.calls, 1);
+    }),
+  );
+
   // regression: #41735 a thread id from another pull request is refused before any write
   it.effect.each([
     { mutation: "AddReviewThreadReply", body: "hello" },
