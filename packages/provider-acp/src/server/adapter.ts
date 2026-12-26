@@ -92,6 +92,8 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
+  classifyToolActivity,
+  collectToolFilePaths,
   commandDescription,
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -1755,6 +1757,22 @@ function pathFromToolCall(toolCall: AcpToolCallState): string | undefined {
   return resolvedPathInfo(toolCall)?.path.trim();
 }
 
+/** The agent's title for a `read` without a file or an `execute` without a command. */
+function targetlessToolTitle(toolCall: AcpToolCallState): string | undefined {
+  const targetless =
+    toolCall.kind === "read"
+      ? pathFromToolCall(toolCall) === undefined && collectToolFilePaths(toolCall.data).length === 0
+      : toolCall.kind === "execute" && !toolCall.command;
+  const title = toolCall.data.title;
+  if (!targetless || typeof title !== "string") return undefined;
+  // Agents title a call "Terminal" or "Read File" until its input arrives; that says no more than the kind.
+  const namesOnlyTheKind =
+    title.toLowerCase() === "tool call" ||
+    classifyToolActivity({ data: { toolName: title } }) ===
+      (toolCall.kind === "read" ? "read" : "command");
+  return namesOnlyTheKind ? undefined : title;
+}
+
 function acpBackendWebSearch(
   rawInput: Record<string, unknown> | undefined,
   rawOutput: unknown,
@@ -2425,12 +2443,14 @@ function buildAcpStandardToolTurnItem(input: {
   switch (toolCall.kind) {
     case "read": {
       const readPath = resolvedPathInfo(toolCall)?.path;
+      const ownTitle = targetlessToolTitle(toolCall);
       const viewedImagePath = viewedImagePreviewPath(path);
       return {
         ...base,
-        title: path ? formatReadToolLabel(path) : (title ?? "Read file"),
+        title: path ? formatReadToolLabel(path) : (ownTitle ?? title ?? "Read file"),
         type: "dynamic_tool",
-        toolName: "Read",
+        // Clients label a pathless "Read" as "Read file" whatever its title.
+        toolName: ownTitle ?? "Read",
         ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
         input:
           readPath === undefined ||
@@ -2493,10 +2513,12 @@ function buildAcpStandardToolTurnItem(input: {
     case "execute": {
       const exitCode = acpProjectedCommandExitCode(status, rawOutput);
       const output = textFromUnknown(rawOutput) || textFromUnknown(toolCall.data.content);
+      const command = toolCall.command ?? monitorCommand;
       return {
         ...base,
+        title: command ? title : (targetlessToolTitle(toolCall) ?? title),
         type: "command_execution",
-        input: toolCall.command ?? monitorCommand,
+        input: command,
         ...commandDescription(rawInputRecord),
         ...(output === undefined ? {} : { output }),
         ...(exitCode === undefined ? {} : { exitCode }),
@@ -5076,6 +5098,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : embeddedTerminalCommands(rootSessionId, toolCall.toolCallId)),
             ],
           });
+          const title = targetlessToolTitle(merged) ?? merged.title ?? merged.kind ?? "Tool";
           const now = yield* DateTime.now;
           const status = projectedStatus ?? toolStatus(merged.status);
           const startedAt = context.toolStartedAt.get(key) ?? now;
@@ -5095,7 +5118,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               parentItemId: null,
               ordinal,
               status,
-              title: merged.title ?? merged.kind ?? "Tool",
+              title,
               startedAt,
               completedAt: completedAtForStatus(status, now),
               updatedAt: now,
@@ -5113,9 +5136,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     )?.source,
                   })),
               toolName:
-                mcpIdentity === undefined
-                  ? (merged.title ?? merged.kind ?? "Tool")
-                  : `${mcpIdentity.server}.${mcpIdentity.tool}`,
+                mcpIdentity === undefined ? title : `${mcpIdentity.server}.${mcpIdentity.tool}`,
               input: merged.data.rawInput ?? null,
               output: merged.data.rawOutput ?? merged.data.content ?? null,
             },
