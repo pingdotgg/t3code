@@ -548,21 +548,24 @@ export function AppView(
   const shownPoppedOut = shownThread !== null && poppedOut(shownThread);
   // The shown thread first, then the recent ones App keeps bound.
   // A thread the tag filter hides is never mounted, shown or kept.
-  const threadViewRefs: ReadonlyArray<ScopedThreadRef> = [
-    ...(shownThread === null ||
-    unreachable ||
-    loadFailure !== null ||
-    shownPoppedOut ||
-    tagFilterRoute(model, shownThread) !== "open"
-      ? []
-      : [shownThread]),
-    ...model.keptThreadViews.filter(
-      (ref) =>
-        (shownThread === null || !sameThreadRef(ref, shownThread)) &&
-        !poppedOut(ref) &&
-        (model.tagFilter === null || tagFilterRoute(model, ref) === "open"),
-    ),
-  ];
+  // Until the environments load, a primary thread would bind as a remote one, then remount.
+  const threadViewRefs: ReadonlyArray<ScopedThreadRef> = !model.environmentsReady
+    ? []
+    : [
+        ...(shownThread === null ||
+        unreachable ||
+        loadFailure !== null ||
+        shownPoppedOut ||
+        tagFilterRoute(model, shownThread) !== "open"
+          ? []
+          : [shownThread]),
+        ...model.keptThreadViews.filter(
+          (ref) =>
+            (shownThread === null || !sameThreadRef(ref, shownThread)) &&
+            !poppedOut(ref) &&
+            (model.tagFilter === null || tagFilterRoute(model, ref) === "open"),
+        ),
+      ];
   const request = model.request;
   const listFind = (page: "PullRequests" | "Issues") =>
     request?.ask._tag === "FindInList" && request.ask.page === page ? request.seq : null;
