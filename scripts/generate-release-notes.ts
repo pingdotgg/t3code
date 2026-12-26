@@ -27,6 +27,7 @@ const PULL_REQUEST_NUMBER = /\(#(\d+)\)$/;
 const PULL_REQUEST_BODY_LIMIT = 300;
 const PULL_REQUEST_BATCH_SIZE = 40;
 const PULL_REQUEST_BATCH_CONCURRENCY = 3;
+const PULL_REQUEST_FETCH_BUDGET = "3 minutes";
 const COMMAND_TIMEOUT = "30 seconds";
 const MULTI_PR_BATCH_RETRIES = 1;
 const SINGLE_PR_RETRIES = 2;
@@ -338,44 +339,52 @@ function classifyPullRequestBatchResponse(
   const decoded = decodePullRequestQueryResponse(result.stdout);
   if (Option.isSome(decoded)) {
     const repository = decoded.value.data?.repository ?? undefined;
-    if (repository) {
-      for (const [alias, pullRequest] of Object.entries(repository)) {
-        if (pullRequest) pullRequests.set(Number(alias.slice(2)), pullRequest);
-      }
-    }
     const errors = decoded.value.errors ?? [];
-    for (const error of errors) {
-      const type = error.type ?? "";
-      const message = error.message ?? "";
-      if (type === "RATE_LIMITED" || RATE_LIMIT_PATTERN.test(message)) {
-        return { _tag: "global", rateLimited: true, reason: message || type };
+    if (repository !== undefined || errors.length > 0) {
+      if (repository) {
+        for (const [alias, pullRequest] of Object.entries(repository)) {
+          if (pullRequest) pullRequests.set(Number(alias.slice(2)), pullRequest);
+        }
       }
-      if (GLOBAL_GRAPHQL_ERROR_TYPES.has(type) || AUTH_ERROR_PATTERN.test(message)) {
-        return { _tag: "global", rateLimited: false, reason: message || type };
+      for (const error of errors) {
+        const type = error.type ?? "";
+        const message = error.message ?? "";
+        if (type === "RATE_LIMITED" || RATE_LIMIT_PATTERN.test(message)) {
+          return { _tag: "global", rateLimited: true, reason: message || type };
+        }
+        if (GLOBAL_GRAPHQL_ERROR_TYPES.has(type) || AUTH_ERROR_PATTERN.test(message)) {
+          return { _tag: "global", rateLimited: false, reason: message || type };
+        }
       }
-    }
 
-    const notFoundIds = new Set<number>();
-    const transientErrors: Array<string> = [];
-    for (const error of errors) {
-      if (error.type === "NOT_FOUND") {
-        const id = aliasNumberFromPath(error.path);
-        if (id !== undefined) notFoundIds.add(id);
-        continue;
+      const notFoundIds = new Set<number>();
+      const transientErrors: Array<string> = [];
+      for (const error of errors) {
+        if (error.type === "NOT_FOUND") {
+          const id = aliasNumberFromPath(error.path);
+          if (id !== undefined) {
+            notFoundIds.add(id);
+            continue;
+          }
+          if (repository === undefined) {
+            return { _tag: "global", rateLimited: false, reason: error.message ?? "NOT_FOUND" };
+          }
+          continue;
+        }
+        transientErrors.push(error.message ?? error.type ?? "GraphQL error");
       }
-      transientErrors.push(error.message ?? error.type ?? "GraphQL error");
-    }
 
-    if (transientErrors.length === 0 && repository !== undefined) {
-      return { _tag: "done" };
+      if (transientErrors.length === 0 && repository !== undefined) {
+        return { _tag: "done" };
+      }
+      const remaining = batch.filter((id) => !pullRequests.has(id) && !notFoundIds.has(id));
+      if (remaining.length === 0) return { _tag: "done" };
+      return {
+        _tag: "retry",
+        remaining,
+        reason: transientErrors.join("; ") || "missing GraphQL repository data",
+      };
     }
-    const remaining = batch.filter((id) => !pullRequests.has(id) && !notFoundIds.has(id));
-    if (remaining.length === 0) return { _tag: "done" };
-    return {
-      _tag: "retry",
-      remaining,
-      reason: transientErrors.join("; ") || "missing GraphQL repository data",
-    };
   }
 
   const combined = `${result.stderr}\n${result.stdout.slice(0, STDERR_SNIPPET_LIMIT)}`;
@@ -491,7 +500,7 @@ const collectPullRequestBatch = Effect.fn("generateReleaseNotes.collectPullReque
   },
 );
 
-export const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests")(function* (
+const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests")(function* (
   repository: string,
   numbers: ReadonlyArray<number>,
 ) {
@@ -502,11 +511,16 @@ export const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests
     batches.push(numbers.slice(start, start + PULL_REQUEST_BATCH_SIZE));
   }
   const state = { aborted: false };
-  yield* Effect.forEach(
+  const completed = yield* Effect.forEach(
     batches,
     (batch) => collectPullRequestBatch(owner, name, batch, pullRequests, state),
     { concurrency: PULL_REQUEST_BATCH_CONCURRENCY, discard: true },
-  );
+  ).pipe(Effect.timeoutOption(PULL_REQUEST_FETCH_BUDGET));
+  if (Option.isNone(completed)) {
+    yield* Effect.logWarning(
+      `pull request metadata fetch exceeded ${PULL_REQUEST_FETCH_BUDGET} after loading ${String(pullRequests.size)}/${String(numbers.length)} PRs; continuing with commit subjects for the rest`,
+    );
+  }
   return pullRequests;
 });
 
