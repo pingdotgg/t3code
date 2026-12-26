@@ -2796,6 +2796,57 @@ it.layer(
     }),
   );
 
+  it.effect("a second viewer sees a full-screen program painted before the replayed tail", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5_000);
+      const paint = "\u001b[2J\u001b[24;1Hauto mode on";
+      const input = { ...openInput(), maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES };
+      yield* manager.attachStream(input, () => Effect.void, undefined, "first");
+      const process = ptyAdapter.processes[0]!;
+      const recordResize = process.resize.bind(process);
+      // Like Claude Code and OpenCode, repaint everything only when the grid changes.
+      process.resize = (cols, rows) => {
+        recordResize(cols, rows);
+        process.emitData(paint);
+      };
+      const emitAndSettle = Effect.fnUntraced(function* (data: string, marker: string) {
+        const published = yield* Deferred.make<void>();
+        const unsubscribe = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data.includes(marker)
+            ? Deferred.succeed(published, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data + marker);
+        yield* Deferred.await(published);
+        unsubscribe();
+      });
+      const update = "\u001b[1;1H*";
+      yield* emitAndSettle(
+        paint + update.repeat(Math.ceil(DEFAULT_MAX_TERMINAL_BUFFER_BYTES / update.length)),
+        "\u001b[1;1H1",
+      );
+
+      let received = "";
+      yield* manager.attachStream(
+        input,
+        (event) =>
+          Effect.sync(() => {
+            if (event.type === "snapshot") received = event.snapshot.history;
+            if (event.type === "output") received += event.data;
+          }),
+        undefined,
+        "second",
+      );
+      yield* manager.resize(
+        { threadId: input.threadId, terminalId: DEFAULT_TERMINAL_ID, cols: 100, rows: 24 },
+        "second",
+      );
+      yield* emitAndSettle("", "\u001b[1;1H2");
+
+      expect(received.includes("auto mode on")).toBe(true);
+    }),
+  );
+
   it.effect("observes terminal history and live output without changing the process", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
