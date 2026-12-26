@@ -466,6 +466,7 @@ export function HtmlRenderTimelineRow({
           key={row.htmlRender.attachmentId}
           environmentId={ctx.activeThreadEnvironmentId}
           htmlRender={row.htmlRender}
+          messageId={row.id}
           threadRef={ctx.threadRef ?? undefined}
           onFullscreenChange={onFullscreenChange}
         />

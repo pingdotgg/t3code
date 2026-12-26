@@ -12,6 +12,7 @@ import { useClosedViewStore } from "./closedViewStore";
 import { createTabMergedStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { readHtmlRenderReference, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import {
   decodeLinkedThreadSurface,
   linkedThreadSurface,
@@ -34,6 +35,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "html-render",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -123,7 +125,28 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
+    }
+  /** An inline `html_render` visual card pinned into the right panel. */
+  | {
+      id: `html-render:${string}`;
+      kind: "html-render";
+      htmlRender: HtmlRenderReference;
+      messageId?: string;
     };
+
+export type HtmlRenderSurface = Extract<RightPanelSurface, { kind: "html-render" }>;
+
+export function htmlRenderSurface(
+  htmlRender: HtmlRenderReference,
+  messageId?: string,
+): HtmlRenderSurface {
+  return {
+    id: `html-render:${htmlRender.attachmentId}`,
+    kind: "html-render",
+    htmlRender,
+    ...(typeof messageId === "string" && messageId.length > 0 ? { messageId } : {}),
+  };
+}
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -214,8 +237,20 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "html-render"
     >,
+  ) => void;
+  openHtmlRender: (
+    ref: ScopedThreadRef,
+    htmlRender: HtmlRenderReference,
+    messageId?: string,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -351,6 +386,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "html-render"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -927,6 +963,19 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "html-render") {
+                      const htmlRender = readHtmlRenderReference(surface.htmlRender);
+                      if (htmlRender === undefined) return [];
+                      const messageId =
+                        typeof surface.messageId === "string" && surface.messageId.length > 0
+                          ? surface.messageId
+                          : undefined;
+                      const migrated = htmlRenderSurface(htmlRender, messageId);
+                      if (migrated.id !== surface.id)
+                        renamedSurfaceIds.set(surface.id, migrated.id);
+                      savedIdOf.set(migrated, surface.id);
+                      return [migrated];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -1184,6 +1233,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return upsertSurface(current, existing ?? browserSurface(null));
             }
             return upsertSurface(current, singletonSurface(kind));
+          }),
+        ),
+      openHtmlRender: (ref, htmlRender, messageId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface = htmlRenderSurface(htmlRender, messageId);
+            const next = upsertSurface(current, surface);
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) =>
+                entry.id === surface.id && entry.kind === "html-render"
+                  ? htmlRenderSurface(htmlRender, surface.messageId ?? entry.messageId)
+                  : entry,
+              ),
+            };
           }),
         ),
       openDevice: (ref, target, automatic = false) =>

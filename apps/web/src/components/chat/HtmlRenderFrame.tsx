@@ -12,12 +12,13 @@ import {
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
-import { Maximize2Icon } from "lucide-react";
+import { Maximize2Icon, PanelRightIcon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
+import { useRightPanelStore } from "~/rightPanelStore";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -29,7 +30,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
 
-function previewSrc(url: string, fullscreen: boolean) {
+export function htmlRenderPreviewSrc(url: string, fullscreen: boolean) {
   const src = new URL(url, window.location.href);
   src.searchParams.set(HTML_RENDER_SELECTION_PARAM, "");
   if (fullscreen) src.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
@@ -37,7 +38,7 @@ function previewSrc(url: string, fullscreen: boolean) {
 }
 
 /** The full-screen page. One that a dropped connection left unfinished loads again afterwards. */
-function ExpandedHtmlRender(
+export function ExpandedHtmlRender(
   props: Omit<ComponentProps<typeof HtmlRenderDialog>, "onComplete"> & {
     readonly environmentId: EnvironmentId;
     readonly resource: AssetResource;
@@ -48,7 +49,7 @@ function ExpandedHtmlRender(
   const [page, setPage] = useState({ src: props.src, reconnects });
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
-    setPage({ src: previewSrc(assetUrl.url, true), reconnects });
+    setPage({ src: htmlRenderPreviewSrc(assetUrl.url, true), reconnects });
   }
   return (
     <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
@@ -60,6 +61,7 @@ export function HtmlRenderFrame(props: {
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
+  readonly messageId?: string | undefined;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -111,7 +113,7 @@ export function HtmlRenderFrame(props: {
       {src !== null ? (
         <>
           <HtmlRenderDocument
-            src={previewSrc(src, false)}
+            src={htmlRenderPreviewSrc(src, false)}
             title={title}
             threadRef={props.threadRef}
             onAskInSideChat={props.onAskInSideChat}
@@ -132,6 +134,32 @@ export function HtmlRenderFrame(props: {
             onFullscreenChange={onFullscreenChange}
           />
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
+            {props.threadRef !== undefined ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    aria-label={gt`Open in right panel`}
+                    size="icon-xs"
+                    variant="glass"
+                    onClick={() => {
+                      if (props.threadRef) {
+                        useRightPanelStore
+                          .getState()
+                          .openHtmlRender(props.threadRef, props.htmlRender, props.messageId);
+                      }
+                    }}
+                  />
+                }
+                label={
+                  <>
+                    <T>Open in right panel</T>
+                  </>
+                }
+                side="bottom"
+              >
+                <PanelRightIcon className="size-3.5" />
+              </SharedTooltipTrigger>
+            ) : null}
             <SharedTooltipTrigger
               render={
                 <Button
@@ -144,7 +172,7 @@ export function HtmlRenderFrame(props: {
                         ? src
                         : await refresh().catch(() => null);
                     if (url !== null) {
-                      setExpandedSrc(previewSrc(url, true));
+                      setExpandedSrc(htmlRenderPreviewSrc(url, true));
                     } else
                       toastManager.add({
                         type: "error",
@@ -159,7 +187,7 @@ export function HtmlRenderFrame(props: {
                   <T>Open full screen</T>
                 </>
               }
-              side="left"
+              side="bottom"
             >
               <Maximize2Icon className="size-3.5" />
             </SharedTooltipTrigger>
@@ -170,6 +198,7 @@ export function HtmlRenderFrame(props: {
               resource={resource}
               src={expandedSrc}
               htmlRender={props.htmlRender}
+              messageId={props.messageId}
               threadRef={props.threadRef}
               onAskInSideChat={props.onAskInSideChat}
               onCite={props.onCite}
