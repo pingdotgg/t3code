@@ -3342,7 +3342,14 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
                     const detail = userFacingDispatchErrorMessage(cause);
-                    const code = dispatchErrorCode(detail);
+                    const code = dispatchErrorCode(
+                      detail,
+                      "threadId" in command
+                        ? command.threadId
+                        : "sourceThreadId" in command
+                          ? command.sourceThreadId
+                          : undefined,
+                    );
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,
                       commandType: command.type,

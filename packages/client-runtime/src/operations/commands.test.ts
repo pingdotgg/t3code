@@ -13,7 +13,9 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  ORCHESTRATION_V2_THREAD_NOT_FOUND_CODE,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ThreadLaunchInput,
@@ -50,6 +52,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
+import { errorDisplayMessage } from "../errors/translatable.ts";
 import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -847,7 +850,10 @@ describe("V2 environment commands", () => {
   ] as const;
 
   const sendFailingFirstAttempt = Effect.fn("TestEnvironmentCommands.sendFailingFirstAttempt")(
-    function* (turnSend: (typeof turnSends)[number], failure: Effect.Effect<never, Refused>) {
+    function* (
+      turnSend: (typeof turnSends)[number],
+      failure: Effect.Effect<never, Refused | OrchestrationV2DispatchCommandError>,
+    ) {
       const supervisor = yield* makeSupervisor({ commands: [], projects: [], launches: [] });
       const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
       const attempts: string[] = [];
@@ -910,6 +916,29 @@ describe("V2 environment commands", () => {
       expect(attempts).toEqual(["command-turn-send"]);
       assert(Exit.isFailure(exit));
       expect(isLostTransportCause(exit.cause)).toBe(false);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("explains a missing thread and still reports the send as rejected", () =>
+    Effect.gen(function* () {
+      const cause = new Error("No orchestration projection exists for thread thread-1.");
+      cause.name = "OrchestratorProjectionError";
+      const { exit } = yield* sendFailingFirstAttempt(
+        turnSends[1],
+        Effect.fail(
+          new OrchestrationV2DispatchCommandError({
+            commandId: CommandId.make("command-turn-send"),
+            commandType: "message.dispatch",
+            message: cause.message,
+            code: ORCHESTRATION_V2_THREAD_NOT_FOUND_CODE,
+            cause,
+          }),
+        ),
+      );
+
+      assert(Exit.isFailure(exit));
+      expect(errorDisplayMessage(Cause.squash(exit.cause))).toBe("This thread no longer exists.");
+      expect(isAtomCommandOutcomeUnknown(AsyncResult.failure(exit.cause))).toBe(false);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
