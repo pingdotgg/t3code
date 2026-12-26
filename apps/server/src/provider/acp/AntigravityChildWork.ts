@@ -1944,7 +1944,7 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
       if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId, true);
       if (lastStep === undefined) return false;
-      if (lastStep.compacted && lastStep.type === "GENERIC") {
+      if (lastStep.compacted && !NON_TOOL_RESULT_STEP_TYPES.has(lastStep.type)) {
         return lastStep.status === "DONE" || lastStep.status === "ERROR" || isRunningStep(lastStep);
       }
       if (lastStep.type !== "SYSTEM_MESSAGE") return false;

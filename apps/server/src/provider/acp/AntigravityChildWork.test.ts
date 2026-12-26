@@ -895,6 +895,10 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(yield* pending()).toBe(false);
         yield* transcript({ ...result, status: "ERROR" }, checkpoint);
         expect(yield* pending()).toBe(true);
+        yield* transcript({ ...result, type: "VIEW_FILE" }, checkpoint);
+        expect(yield* pending()).toBe(true);
+        yield* transcript({ ...result, type: "USER_INPUT" }, checkpoint);
+        expect(yield* pending()).toBe(false);
         yield* transcript(result);
         expect(yield* pending()).toBe(false);
         yield* transcript(result, checkpoint);
