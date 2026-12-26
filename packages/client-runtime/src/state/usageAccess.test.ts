@@ -1,4 +1,4 @@
-import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
@@ -26,6 +26,23 @@ describe("resolveUsageAccess", () => {
       error: null,
     });
   });
+
+  it.each(["offline", "reconnecting"] as const)(
+    "does not read usage through a cached session while %s",
+    (connectionPhase) => {
+      expect(
+        resolveUsageAccess({
+          connectionPhase,
+          session: {
+            authenticated: true,
+            scopes: [AuthDiagnosticsReadScope],
+            auth: { serverUpdateScope: "environment:maintain" },
+          },
+          hasSessionError: false,
+        }).canReadDiagnostics,
+      ).toBe(false);
+    },
+  );
 
   it("distinguishes a failed check from a resolved grant without diagnostics access", () => {
     const denied = resolveUsageAccess({
