@@ -535,7 +535,7 @@ export function NewTaskFlowProvider(
       option.providerDriver,
       option.capabilities,
     );
-    rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+    rememberModelOptions(selection);
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
   };
@@ -543,13 +543,13 @@ export function NewTaskFlowProvider(
     if (!selectedModel || !selectedProjectDraftKey) {
       return;
     }
-    rememberModelOptions(selectedModel.instanceId, selectedModel.model, options ?? []);
     const nextSelection: ModelSelection = options
       ? { ...selectedModel, options }
       : {
           instanceId: selectedModel.instanceId,
           model: selectedModel.model,
         };
+    rememberModelOptions(nextSelection);
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: nextSelection,
     });
