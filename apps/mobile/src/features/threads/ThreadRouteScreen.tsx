@@ -37,7 +37,7 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -134,7 +134,11 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
-import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
+import {
+  sideChatRowExpandedAtom,
+  threadErrorText,
+  type ThreadSyncError,
+} from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -1168,7 +1172,7 @@ function ThreadRouteContent(
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         if (isBackgroundWorkRefusal(error)) {
-          setActivity({ thread: routeThreadIdentity, kind: "background" });
+          setBackgroundThread(routeThreadIdentity);
         }
         Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
       }
@@ -1561,17 +1565,13 @@ function ThreadRouteContent(
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
-  const [activity, setActivity] = useState<{
-    thread: string | null;
-    kind: "side-chats" | "background";
-  } | null>(null);
-  if (
-    activity &&
-    (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
-  ) {
-    setActivity(null);
-  }
+  const [sideChatsExpanded, setSideChatsExpanded] = useAtom(
+    sideChatRowExpandedAtom(selectedThreadDetailRef),
+  );
+  const [backgroundThread, setBackgroundThread] = useState<string | null>(null);
+  const showBackground =
+    backgroundThread !== null && backgroundThread === routeThreadIdentity && canShowBackground;
+  if (backgroundThread !== null && !showBackground) setBackgroundThread(null);
   // A refused message says to press Stop, which only the background line has.
   const composerError = useAtomValue(threadComposerErrorsAtom)[routeThreadIdentity ?? ""];
   const refusal = !canShowBackground
@@ -1582,13 +1582,10 @@ function ThreadRouteContent(
   const [seenRefusal, setSeenRefusal] = useState<string | null>(null);
   if (refusal !== seenRefusal) {
     setSeenRefusal(refusal);
-    if (refusal !== null) setActivity({ thread: routeThreadIdentity, kind: "background" });
+    if (refusal !== null) setBackgroundThread(routeThreadIdentity);
   }
-  const hideActivity = () => setActivity(null);
-  const toggleActivity = (kind: "side-chats" | "background") =>
-    setActivity((current) =>
-      current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
-    );
+  const showSideChats =
+    canShowActivity && sideChats.length > 0 && sideChatsExpanded && !showBackground;
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
@@ -1601,13 +1598,16 @@ function ThreadRouteContent(
       onPress: handleOpenAgentsInspector,
     });
   }
-  if (canShowSideChats) {
+  if (canShowSideChats || showSideChats) {
     activityItems.push({
       id: "thread-side-chats",
       title: m(msg("Side chats")),
       icon: "bubble.left.and.bubble.right",
-      selected: activity?.kind === "side-chats",
-      onPress: () => toggleActivity("side-chats"),
+      selected: showSideChats,
+      onPress: () => {
+        setBackgroundThread(null);
+        setSideChatsExpanded(!showSideChats);
+      },
     });
   }
   if (canShowBackground) {
@@ -1615,8 +1615,8 @@ function ThreadRouteContent(
       id: "thread-background-work",
       title: gt`Background work`,
       icon: "terminal",
-      selected: activity?.kind === "background",
-      onPress: () => toggleActivity("background"),
+      selected: showBackground,
+      onPress: () => setBackgroundThread(showBackground ? null : routeThreadIdentity),
     });
   }
   const activityMenu: AppBarMenu | null = activityItems.length
@@ -1688,9 +1688,9 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
-        sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
-        onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
-        onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
+        sideChats={showSideChats ? sideChats : pendingSideChats}
+        onCloseSideChats={showSideChats ? () => setSideChatsExpanded(false) : undefined}
+        onCloseBackground={showBackground ? () => setBackgroundThread(null) : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
         syncing={syncingMessages}

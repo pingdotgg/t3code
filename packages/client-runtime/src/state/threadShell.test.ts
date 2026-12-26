@@ -31,6 +31,7 @@ import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
   quietThreadShellList,
+  sideChatRowExpandedAtom,
 } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -95,6 +96,36 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
 }
 
 describe("v2 thread shell lists", () => {
+  it("remembers an expanded side chat row only for its parent across screen unmounts", () => {
+    const tasks = new Set<() => void>();
+    const registry = AtomRegistry.make({
+      scheduleTask: (task) => {
+        tasks.add(task);
+        return () => tasks.delete(task);
+      },
+    });
+    const parent = { environmentId, threadId: ThreadId.make("parent") };
+    const row = sideChatRowExpandedAtom(parent);
+    const leave = registry.mount(row);
+    expect(registry.get(row)).toBe(false);
+    registry.set(row, true);
+    leave();
+    for (const task of tasks) {
+      tasks.delete(task);
+      task();
+    }
+    expect(
+      registry.get(sideChatRowExpandedAtom({ ...parent, environmentId: remoteEnvironmentId })),
+    ).toBe(false);
+    expect(
+      registry.get(sideChatRowExpandedAtom({ ...parent, threadId: ThreadId.make("other") })),
+    ).toBe(false);
+    expect(registry.get(sideChatRowExpandedAtom({ ...parent }))).toBe(true);
+    registry.set(row, false);
+    expect(registry.get(row)).toBe(false);
+    registry.dispose();
+  });
+
   it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
     const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([
       environmentId,
