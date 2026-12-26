@@ -1445,11 +1445,14 @@ const decodeUtf8OrLegacy = (
   try {
     return decodeStrictUtf8(bytes, truncated);
   } catch {
-    const fallback =
-      legacy === "euc-kr"
-        ? new TextDecoder("euc-kr", { ignoreBOM: true }).decode(bytes)
-        : gb18030Decoder.decode(bytes);
-    return fallback.includes("\uFFFD") ? lenientUtf8Decoder.decode(bytes) : fallback;
+    // Check for invalid bytes before flushing a character split by the output cap.
+    const decoder =
+      legacy === "gb18030" && !truncated
+        ? gb18030Decoder
+        : new TextDecoder(legacy, { ignoreBOM: true });
+    const fallback = decoder.decode(bytes, { stream: truncated });
+    if (fallback.includes("\uFFFD")) return lenientUtf8Decoder.decode(bytes);
+    return truncated ? fallback + decoder.decode() : fallback;
   }
 };
 
