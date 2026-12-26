@@ -3240,6 +3240,81 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.each([
+      {
+        label: "a full disk",
+        stderr: "fatal: could not write to '$destination/.git': No space left on device",
+        detail:
+          "Git ran out of disk space. Free space on the filesystem containing the worktree destination or the repository, then retry.",
+      },
+      {
+        label: "a disk that fills during checkout",
+        stderr: [
+          "error: unable to write file big.bin",
+          "fatal: Could not reset index file to revision 'HEAD'.",
+        ].join("\n"),
+        detail:
+          "Git could not write the worktree files. Check free space and write permissions on the worktree destination, then retry.",
+      },
+      {
+        label: "a permission error",
+        stderr: "error: unable to create file $destination/file: Permission denied",
+        detail:
+          "Git could not write the worktree. Check write permissions on the worktree destination and the repository, then retry.",
+      },
+      {
+        label: "a prefixed hook failure",
+        stderr: "error: post-checkout: $destination: No space left on device",
+        detail: "git worktree add failed",
+      },
+      {
+        label: "an SSH refusal alongside a filesystem diagnostic",
+        stderr: [
+          "git@example.invalid: Permission denied (publickey).",
+          "fatal: Could not read from remote repository.",
+          "fatal: cannot create directory at '$destination': No space left on device",
+        ].join("\n"),
+        detail: "git worktree add failed",
+        reason: "authentication_failed",
+      },
+    ])(
+      "reports a worktree add failure for $label with redacted diagnostics",
+      ({ stderr, detail, reason }) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const path = yield* Path.Path;
+          const destination = path.join(cwd, "private-worktree-destination");
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const spawner = ChildProcessSpawner.make((command) =>
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("worktree") &&
+            command.args.includes(destination)
+              ? Effect.succeed(makeFailedHandle(stderr.replace("$destination", destination)))
+              : delegate.spawn(command),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+
+          const error = yield* driver
+            .createWorktree({
+              cwd,
+              refName: initialBranch,
+              newRefName: "t3/new-thread",
+              path: destination,
+            })
+            .pipe(Effect.flip);
+
+          assert.deepInclude(error, { operation: "GitVcsDriver.createWorktree", detail });
+          assert.equal(error.reason, reason);
+          assert.include(error.message, detail);
+          assert.notInclude(error.message, destination);
+          assert.notInclude(yield* encodeGitCommandError(error), destination);
+          assert.notProperty(error, "stderr");
+        }),
+    );
+
     it.effect("lets a slow remote branch checkout finish without blocking config writes", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
