@@ -2920,8 +2920,8 @@ const make = Effect.gen(function* () {
                           }),
                     ),
                     Effect.mapError(toPullRequestError("runAction")),
-                    observeRead,
-                    Effect.map(({ value, observedAt }) => ({
+                    // Stamped once done, so a read that raced the action cannot outrank its reply.
+                    Effect.zipWith(Clock.currentTimeMillis, (value, observedAt) => ({
                       repository:
                         project.repositoryKey !== null
                           ? input.repository.trim()
