@@ -327,12 +327,13 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
           ) : null}
           {[...shown]
             .sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status])
-            .map((check) => {
+            .map((check, index) => {
               const status = checkStatus(check, m);
               const url = check.url;
               return (
                 <CardRow
-                  key={`${check.name}:${url}`}
+                  // oxlint-disable-next-line react/no-array-index-key -- Check names and URLs can repeat; these rows have no local state.
+                  key={`${index}:${check.name}:${url}`}
                   indent
                   title={check.name}
                   icon={status.icon}

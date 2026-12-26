@@ -78,6 +78,7 @@ fragment CheckContextBase on StatusCheckRollupContext {
     completedAt
     detailsUrl
     checkSuite {
+      id
       workflowRun {
         event
         runNumber
