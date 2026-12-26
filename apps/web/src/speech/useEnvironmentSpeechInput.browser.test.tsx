@@ -29,6 +29,8 @@ import {
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
 
 const mocks = vi.hoisted(() => ({
+  prewarm: vi.fn(),
+  local: false,
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
   settings: {} as Record<string, unknown>,
   connected: new Set<string>(),
@@ -79,7 +81,9 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
-vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
+vi.mock("../state/clientHostEnvironment", () => ({
+  useIsClientHostEnvironment: () => mocks.local,
+}));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
 }));
@@ -142,6 +146,7 @@ vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromi
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
+  prewarmEnvironmentSpeech: mocks.prewarm,
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
     Effect.sync(() => {
       mocks.statusRequests.push(prepared.environmentId);
@@ -152,6 +157,8 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
         modelId: mocks.statusModelId,
         model: "Test",
         size: 1,
+        supportsConcurrentPreparation: true,
+        modelLoadState: "unloaded",
         supportsStreaming: false,
         supportsTranslation: false,
         acceleration: "auto",
@@ -247,6 +254,8 @@ function mockPlatform(
 const THREAD_ENV = "thread-env";
 
 function setup(options: { readonly destination?: string | null } = {}) {
+  mocks.local = false;
+  mocks.prewarm.mockClear();
   mocks.settings = {};
   setDestination(options.destination ?? null);
   if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
@@ -293,12 +302,15 @@ function Probe(props: {
   readonly projectName?: string;
   readonly cleanup?: boolean;
   readonly showWizard?: boolean;
+  readonly composer?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
+    allowDraftEdits: props.composer === true,
+    presented: props.composer,
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
     cleanup: props.cleanup,
@@ -344,6 +356,19 @@ function expectNoAudioSent() {
   expect(mocks.transcribeCalls).toEqual([]);
   expect(mocks.statusRequests).toEqual([]);
 }
+
+it("warms a consented local composer once without opening the microphone", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe composer />);
+  expect(mocks.prewarm).not.toHaveBeenCalled();
+  mocks.local = true;
+  await screen.rerender(<Probe composer ownerKey="second" />);
+  expect(mocks.prewarm).toHaveBeenCalledOnce();
+  await screen.rerender(<Probe composer ownerKey="third" />);
+  expect(mocks.prewarm).toHaveBeenCalledOnce();
+  expect(mocks.microphoneRequests).toEqual([]);
+  expect(mocks.transcribeCalls).toEqual([]);
+});
 
 it.each([["nothing is configured", {}]])(
   "opens destination setup without sending audio when %s",

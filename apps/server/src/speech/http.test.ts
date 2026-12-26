@@ -679,6 +679,7 @@ effectIt.effect(
           Layer.succeed(
             SpeechCleanupTagger.SpeechCleanupTagger,
             SpeechCleanupTagger.SpeechCleanupTagger.of({
+              prepare: Effect.void,
               clean: () => Effect.undefined,
               release: Effect.void,
             }),

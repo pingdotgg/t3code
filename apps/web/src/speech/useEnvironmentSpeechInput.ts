@@ -218,6 +218,9 @@ export function useVoiceTranscriptionDestination() {
   };
 }
 
+// One warm-up per local connection. Switching chats must not reset the model's idle timer.
+const warmedComposers = new WeakSet<PreparedConnection>();
+
 const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
 const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
 
@@ -351,6 +354,26 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     };
   }, [prepared, cloudProvider, rawAudio]);
   const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
+  const warmLocalComposer =
+    input.allowDraftEdits &&
+    input.presented &&
+    !input.disabled &&
+    destination.clientHost &&
+    !rawAudio &&
+    !cloudProvider &&
+    currentStatus?.supported &&
+    currentStatus.state === "ready" &&
+    currentStatus.modelLoadState === "unloaded" &&
+    currentStatus.supportsConcurrentPreparation &&
+    currentStatus.modelUnloadTimeout !== "immediately";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start loading installed weights when the local composer becomes usable
+  useEffect(() => {
+    if (!warmLocalComposer || !prepared || !grantId || warmedComposers.has(prepared)) return;
+    warmedComposers.add(prepared);
+    prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));
+  }, [warmLocalComposer, prepared, grantId]);
+
   const setupModelId = setup.model?.id;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls download progress while setup owns an active model download

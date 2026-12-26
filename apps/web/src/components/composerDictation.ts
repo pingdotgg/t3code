@@ -1,0 +1,136 @@
+import type { SpeechStreamText } from "@t3tools/contracts";
+import { Extension, type Editor } from "@tiptap/core";
+import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+
+type Preview = { anchor: number; text: SpeechStreamText };
+const key = new PluginKey<Preview | null>("composer-dictation");
+const NOTHING: SpeechStreamText = { committed: "", tentative: "" };
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// A widget follows edits without entering the saved draft, clipboard or undo history.
+// The voice controller alone commits the final transcript.
+export const ComposerDictation = Extension.create({
+  name: "composer-dictation",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<Preview | null>({
+        key,
+        state: {
+          init: () => null,
+          apply(tr, previous, _, state) {
+            const text: SpeechStreamText | null | undefined = tr.getMeta(key);
+            if (text === null || (!previous && text === undefined)) return null;
+            if (previous && !tr.docChanged && text === undefined) return previous;
+            const { doc, selection } = state;
+            const anchor = previous
+              ? tr.mapping.map(previous.anchor)
+              : selection.from <= Selection.atStart(doc).from &&
+                  selection.to >= Selection.atEnd(doc).to
+                ? Selection.atEnd(doc).to
+                : selection.to;
+            return { anchor, text: text ?? previous?.text ?? NOTHING };
+          },
+        },
+        props: {
+          decorations(state) {
+            const preview = key.getState(state);
+            if (!preview?.text.committed && !preview?.text.tentative) return null;
+            const {
+              anchor,
+              text: { committed, tentative },
+            } = preview;
+            const before = state.doc.textBetween(Math.max(anchor - 1, 0), anchor);
+            const after = state.doc.textBetween(
+              anchor,
+              Math.min(anchor + 1, state.doc.content.size),
+            );
+            return DecorationSet.create(state.doc, [
+              Decoration.widget(
+                anchor,
+                (view) => {
+                  const span = view.dom.ownerDocument.createElement("span");
+                  span.dataset.dictationPreview = "true";
+                  span.className = "pointer-events-none select-none";
+                  span.dir = "auto";
+                  // Words still being worked out stay translucent, so a change there is expected.
+                  const moving = view.dom.ownerDocument.createElement("span");
+                  moving.className = "opacity-50";
+                  moving.textContent = tentative;
+                  span.append(
+                    (/\S/.test(before) ? " " : "") + committed,
+                    moving,
+                    /\S/.test(after) ? " " : "",
+                  );
+                  return span;
+                },
+                // Put the native insertion caret after the preview, even across line wraps.
+                {
+                  side: -1,
+                  ignoreSelection: true,
+                  key: JSON.stringify([before, committed, tentative, after]),
+                },
+              ),
+            ]);
+          },
+        },
+      }),
+    ];
+  },
+});
+
+export function syncDictation(editor: Editor | null, next: SpeechStreamText | null) {
+  if (!editor || editor.isDestroyed) return;
+  const { state, view } = editor;
+  const shown = key.getState(state)?.text ?? null;
+  if (shown?.committed === next?.committed && shown?.tentative === next?.tentative) return;
+  view.dispatch(state.tr.setMeta(key, next).setMeta("addToHistory", false));
+  const previous = shown && shown.committed + shown.tentative;
+  const text = next && next.committed + next.tentative;
+  const preview = view.dom.querySelector<HTMLElement>("[data-dictation-preview]");
+  if (!preview || !next || !text) return;
+  const follow = () => {
+    if (view.dom.scrollHeight > view.dom.clientHeight) {
+      view.dom.scrollTop = Math.max(
+        0,
+        preview.offsetTop + preview.offsetHeight - view.dom.clientHeight,
+      );
+    }
+  };
+
+  // Only reveal a short, newly appended suffix. Corrections and catch-up bursts are instant.
+  // A new widget replaces this one on every update, so an old frame can never queue more text.
+  const win = preview.ownerDocument.defaultView;
+  const moving = preview.querySelector("span");
+  if (
+    !win ||
+    !moving ||
+    previous === null ||
+    !text.startsWith(previous) ||
+    text.length - previous.length > Math.min(20, next.tentative.length) ||
+    win.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return follow();
+  }
+  const suffix = text.slice(previous.length);
+  const letters = Array.from(graphemes.segment(suffix), (part) => part.segment);
+  if (letters.length < 2 || /^\p{Mark}/u.test(suffix)) return follow();
+  const rendered = next.tentative;
+  const prefix = rendered.slice(0, rendered.length - suffix.length);
+  const began = win.performance.now();
+  const duration = Math.min(84, letters.length * 14);
+  const reveal = (now: number) => {
+    if (!preview.isConnected) return;
+    const progress = Math.max(0, (now - began) / duration);
+    const count = 1 + Math.floor(progress * letters.length);
+    if (count >= letters.length) {
+      moving.textContent = rendered;
+      follow();
+      return;
+    }
+    moving.textContent = prefix + letters.slice(0, count).join("");
+    win.requestAnimationFrame(reveal);
+  };
+  reveal(began);
+  follow();
+}

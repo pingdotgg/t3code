@@ -263,3 +263,36 @@ it("uses bounded offline chunks for a native streaming model without opening a s
     await model.dispose();
   }
 });
+
+it.each([
+  { deviceType: "gpu", live: true },
+  { deviceType: "cpu", live: false },
+])(
+  "hears Cohere live by repeating the phrase only on a $deviceType",
+  async ({ deviceType, live }) => {
+    const moduleUrl = `data:text/javascript,${encodeURIComponent(`
+    export const TranscribeModel = { load: async () => ({
+      arch: "cohere_v2", device: { deviceType: "${deviceType}" },
+      capabilities: { supportsStreaming: false, maxAudioMs: 0 },
+      supports: () => false,
+      createSession: () => ({
+        dispose() {},
+        run: async (pcm, { timestamps }) => timestamps === "word"
+          ? { words: [{ text: "hello", t0Ms: 0, t1Ms: 400 }, { text: "world", t0Ms: 400, t1Ms: 900 }] }
+          : { text: "whole recording" },
+      }),
+    }) };
+  `)}`;
+    const model = await loadNativeSpeechModel("asr.gguf", new AbortController().signal, moduleUrl);
+    try {
+      expect(model.supportsStreaming).toBe(live);
+      expect(model.rehears).toBe(live);
+      await model.begin({ timestamps: "none" }, false);
+      const { text } = await model.feed(new Float32Array(16_000).fill(0.5));
+      expect(text).toEqual(live ? { committed: "", tentative: "hello world" } : null);
+      expect(await model.finish()).toBe(live ? "hello world" : "whole recording");
+    } finally {
+      await model.dispose();
+    }
+  },
+);

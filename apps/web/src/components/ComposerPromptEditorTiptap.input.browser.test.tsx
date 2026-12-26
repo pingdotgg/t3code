@@ -76,6 +76,7 @@ function Composer({
   literalText = false,
   disabled = false,
   editorRef = createRef<ComposerPromptEditorHandle>(),
+  dictationPreview = null,
   placeholder = "",
   placeholderSuffix,
 }: {
@@ -88,6 +89,7 @@ function Composer({
   literalText?: boolean;
   disabled?: boolean;
   editorRef?: ComposerPromptEditorProps["editorRef"];
+  dictationPreview?: ComposerPromptEditorProps["dictationPreview"];
   placeholder?: string;
   placeholderSuffix?: ComposerPromptEditorProps["placeholderSuffix"];
 }) {
@@ -101,6 +103,7 @@ function Composer({
       contextRecords={new Map()}
       skills={skills}
       disabled={disabled}
+      dictationPreview={dictationPreview}
       placeholder={placeholder}
       placeholderSuffix={placeholderSuffix}
       onChange={(...args) => {
@@ -154,6 +157,42 @@ async function mountEditor(...props: Parameters<typeof composer>) {
     },
   });
 }
+
+it("replaces partial dictation in place without saving it over typed text or undo history", async () => {
+  const renderDraft = (committed: string | null, tentative = "") => (
+    <Composer
+      value=""
+      richTextEnabled
+      skills={[]}
+      placeholder="Message"
+      dictationPreview={committed === null ? null : { committed, tentative }}
+    />
+  );
+  await using screen = await render(renderDraft(""));
+  const editor = editorIn(screen.container);
+  editor.view.focus();
+  await screen.rerender(renderDraft("Send the report ", "to Alice"));
+  await expect.element(page.getByText("Send the report to Alice")).toBeVisible();
+  const preview = editor.view.dom.querySelector("[data-dictation-preview]")!;
+  const caret = editor.view.dom.ownerDocument.getSelection()!.getRangeAt(0);
+  expect(caret.collapsed).toBe(true);
+  expect(caret.comparePoint(preview, 0)).toBe(-1);
+  expect(screen.container.textContent).not.toContain("Message");
+  expect(editor.getText()).toBe("");
+  expect(editor.can().undo()).toBe(false);
+  await act(() => {
+    editor.commands.insertContent("Please");
+  });
+  await screen.rerender(renderDraft("Send the report ", "to Bob"));
+  expect(editor.view.dom.textContent).toBe("Please Send the report to Bob");
+  expect(editor.getText()).toBe("Please");
+  await screen.rerender(renderDraft(null));
+  expect(editor.view.dom.textContent).toBe("Please");
+  await act(() => {
+    editor.commands.undo();
+  });
+  expect(editor.getText()).toBe("");
+});
 
 async function replaceDomText(editor: Editor, text: string, isComposing = false) {
   await act(async () => {

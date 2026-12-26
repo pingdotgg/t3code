@@ -17,6 +17,7 @@ import type { Asr } from "./config.ts";
 import { parseConfig } from "./config.ts";
 import {
   type CleanupTagger,
+  FINAL_BUDGET_MS,
   LOADING_BUDGET_MS,
   loadCleanupTagger,
   MODEL,
@@ -64,7 +65,11 @@ export class SpeechCleanupTagger extends Context.Service<
       readonly text: string;
       readonly asr: Asr;
       readonly terms: ReadonlyArray<string>;
+      /** Answer only from a model that is already loaded. */
+      readonly live?: boolean;
     }) => Effect.Effect<string | undefined>;
+    /** Begin warming an installed model without waiting for inference or starting a download. */
+    readonly prepare: Effect.Effect<void>;
     /** Frees the loaded model; the next clean loads it again. */
     readonly release: Effect.Effect<void>;
   }
@@ -260,7 +265,11 @@ const make = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => release);
 
   const clean: SpeechCleanupTagger["Service"]["clean"] = Effect.fn("SpeechCleanupTagger.clean")(
-    function* ({ text, asr, terms }) {
+    function* ({ text, asr, terms, live }) {
+      if (live && !loaded) {
+        yield* prepare;
+        return undefined;
+      }
       if (!(yield* isInstalled)) {
         yield* startInstall;
         return undefined;
@@ -274,6 +283,7 @@ const make = Effect.gen(function* () {
             tagger.clean(text, {
               asr,
               terms,
+              live: live === true,
               ...(warm ? {} : { deadline: started + LOADING_BUDGET_MS }),
             }),
           )
@@ -281,13 +291,18 @@ const make = Effect.gen(function* () {
       ).pipe(
         // A model still loading gets the load and its answer within one second; a warm one
         // enforces its own per-window deadline. The load keeps going for the next dictation.
-        Effect.timeoutOption(LOADING_BUDGET_MS),
+        Effect.timeoutOption(warm && !live ? FINAL_BUDGET_MS : LOADING_BUDGET_MS),
         Effect.map((result) => (result._tag === "Some" ? result.value : undefined)),
       );
     },
   );
 
-  return SpeechCleanupTagger.of({ clean, release });
+  const prepare = Effect.gen(function* () {
+    // A final clean joins this same promise. acquire handles rejection and release owns cancellation.
+    if (!loading && now() >= retryAt && (yield* isInstalled)) void acquire();
+  });
+
+  return SpeechCleanupTagger.of({ prepare, clean, release });
 });
 
 export const layer = Layer.effect(SpeechCleanupTagger, make);

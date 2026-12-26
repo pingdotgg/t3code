@@ -33,6 +33,7 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     backend: "Vulkan0",
     supportsStreaming: true,
     supportsLongForm: false,
+    rehears: false,
     supportsTranslation: true,
     supportsVocabulary: false,
     languages: ["en", "fr"] as string[],
@@ -74,6 +75,7 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
   const cleanupTagger = Layer.succeed(
     SpeechCleanupTagger.SpeechCleanupTagger,
     SpeechCleanupTagger.SpeechCleanupTagger.of({
+      prepare: Effect.void,
       clean: () => Effect.undefined,
       release: Effect.void,
     }),
@@ -491,6 +493,38 @@ it.effect("honors exact aliases and phrase boundaries in batch and streamed text
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
+it.effect.each([
+  [
+    "Is it ready? I said no, no, no.",
+    " Send it to Alice, sorry, to Bob.",
+    "Is it ready? I said no, no, no. Send it to Bob.",
+  ],
+  [
+    "I am ready at 3:13:22 p.m.",
+    " I am, I am sure.",
+    "I am ready at 3:13:22 p.m. I am, I am sure.",
+  ],
+  ["Send the report to Alice", " sorry to Bob", "Send the report to Bob"],
+  ["Use the red box,", " delete the last two words, blue box", "Use the blue box"],
+  ["Keep this. Cancel it,", " scratch that, send it", "Keep this. send it"],
+  ["Can you delete the last word", " in this file?", "Can you delete the last word in this file?"],
+  ["Do not deploy,", " scratch that, deploy", "Do not deploy, scratch that, deploy"],
+] as const)(
+  "updates partial dictation across a decoder boundary: %s",
+  ([committed, tentative, expected]) => {
+    const { layer, native } = makeHarness();
+    return Effect.gen(function* () {
+      const speech = yield* SpeechService.SpeechService;
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      native.feed.mockResolvedValueOnce({ revision: 1, text: { committed, tentative } });
+      const { text } = yield* stream.feed(pcm());
+      expect(text!.committed + text!.tentative).toBe(expected);
+      native.finish.mockResolvedValueOnce(committed + tentative);
+      expect(yield* stream.finish).toBe(expected);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
 it.effect("decodes negotiated PCM16 and leaves out partial text the client declined", () => {
   const { native, layer } = makeHarness();
   return Effect.gen(function* () {
@@ -533,6 +567,55 @@ it.effect("a streamed dictation honors dictionary terms the streaming decoder ig
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
+it.effect("a filler removed from the start of a sentence leaves its capital behind", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.finish.mockResolvedValueOnce(
+      "I would say. Uh, um, we can go blue, Uh, though I waited. Um, iPhone first.",
+    );
+    const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    yield* stream.feed(pcm());
+    expect(yield* stream.finish).toBe(
+      "I would say. We can go blue, though I waited. iPhone first.",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("the pronoun I is a capital however the recognizer wrote it", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.finish.mockResolvedValueOnce(
+      "It can do less i would have loved it, i'm sure, i. An i7, i.e. a chip, in wi-fi mode i",
+    );
+    const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    yield* stream.feed(pcm());
+    expect(yield* stream.finish).toBe(
+      "It can do less I would have loved it, I'm sure, I. An i7, i.e. a chip, in wi-fi mode I",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("live rehearing corrects listed spellings and leaves words that only sound alike", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.rehears = true;
+    native.finish.mockResolvedValueOnce("I like how Stranny just put it on a list.");
+    const stream = yield* speech.startStream({
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechCustomWords: [
+        { term: "lakh", aliases: [] },
+        { term: "poteto", aliases: [] },
+        { term: "Stani", aliases: ["Stranny"] },
+      ],
+    });
+    yield* stream.feed(pcm());
+    expect(yield* stream.finish).toBe("I like how Stani just put it on a list.");
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
 it.effect("a streamed dictation keeps its text when the dictionary pass fails", () => {
   const { native, layer } = makeHarness();
   return Effect.gen(function* () {
@@ -552,7 +635,40 @@ it.effect("a streamed dictation keeps its text when the dictionary pass fails", 
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
-it.effect("a streamed dictation without dictionary terms is decoded once", () => {
+it.effect.each([
+  { batch: "ID one two three no two two four zero", expected: "two two four zero" },
+  { batch: "ID one two three no nine two four zero", expected: "two four zero" },
+  { batch: "ID six five nine no two two four zero", expected: "two four zero" },
+])(
+  "only restore a repeated digit in the same spoken ID correction: $batch",
+  ({ batch, expected }) => {
+    const { native, layer } = makeHarness();
+    return Effect.gen(function* () {
+      const speech = yield* SpeechService.SpeechService;
+      native.finish.mockResolvedValueOnce("Check ID one two three no two four zero for errors.");
+      native.transcribe.mockResolvedValueOnce({ text: batch });
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      yield* stream.feed(pcm());
+      expect(yield* stream.finish).toBe("Check ID " + expected + " for errors.");
+      expect(native.transcribe).toHaveBeenCalledOnce();
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
+it.effect("a long stream never rechecks just the tail of an ID correction", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.finish.mockResolvedValueOnce("Check ID one two three no two four zero.");
+    const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    const second = new Uint8Array(16_000 * Float32Array.BYTES_PER_ELEMENT);
+    for (let i = 0; i < 21; i++) yield* stream.feed(second);
+    expect(yield* stream.finish).toBe("Check ID two four zero.");
+    expect(native.transcribe).not.toHaveBeenCalled();
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("an ordinary streamed dictation without dictionary terms is decoded once", () => {
   const { native, layer } = makeHarness();
   return Effect.gen(function* () {
     const speech = yield* SpeechService.SpeechService;
@@ -605,6 +721,72 @@ it.effect("unloads after the chosen idle period and reloads on the next recordin
 });
 
 it.effect.each([
+  {
+    cue: undefined,
+    remove: true,
+    text: "Review it March 4th. Sorry, March 5th. Visit example.org slash notes.",
+    expected: "Review it March 5th. Visit example.org/notes.",
+  },
+  {
+    cue: undefined,
+    remove: true,
+    text: "Invoice number two one zero five, no, two one five zero.",
+    expected: "Invoice number two one five zero.",
+  },
+  {
+    cue: undefined,
+    remove: true,
+    text: "The number one two three no four five six errors were reported.",
+    expected: "The number one two three no four five six errors were reported.",
+  },
+  {
+    cue: undefined,
+    remove: true,
+    text: "Allow 60 requests a minute make that 20 per IP.",
+    expected: "Allow 20 requests a minute per IP.",
+  },
+  {
+    cue: undefined,
+    remove: true,
+    text: "Schedule it at 9 a.m. Sorry, nine thirty.",
+    expected: "Schedule it at 9:30 a.m.",
+  },
+  {
+    cue: undefined,
+    remove: true,
+    text: "Use Python 3.10, sorry, Python 3.11 for the worker.",
+    expected: "Use Python 3.11 for the worker.",
+  },
+  {
+    cue: undefined,
+    remove: true,
+    text: "Get commit history for the branch.",
+    expected: "Get commit history for the branch.",
+  },
+  {
+    cue: undefined,
+    remove: true,
+    text: "Send the report to Alice sorry uh to Bob before lunch",
+    expected: "Send the report to Bob before lunch",
+  },
+  {
+    cue: "sorry",
+    remove: true,
+    text: "Send it to Alice sorry to Bob",
+    expected: "Send it to Alice sorry to Bob",
+  },
+  {
+    cue: undefined,
+    remove: false,
+    text: "Change the port to 80, no, 81.",
+    expected: "Change the port to 80, no, 81.",
+  },
+  {
+    cue: undefined,
+    remove: true,
+    text: "It returned 404, no 500 errors were reported.",
+    expected: "It returned 404, no 500 errors were reported.",
+  },
   {
     cue: undefined,
     remove: true,

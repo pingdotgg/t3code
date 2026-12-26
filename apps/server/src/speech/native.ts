@@ -4,10 +4,12 @@ import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
 import type { SpeechStreamText } from "@t3tools/contracts";
 import { createSpeechAudio } from "./audio.ts";
+import { createLiveTranscript } from "./liveTranscript.ts";
 import { rawAsset } from "../rawAsset.ts";
 
 const entry =
   `const createSpeechAudio = ${createSpeechAudio.toString()};\n` +
+  `const createLiveTranscript = ${createLiveTranscript.toString()};\n` +
   rawAsset("speech/dictation.raw.mjs");
 
 type Reply = {
@@ -17,6 +19,7 @@ type Reply = {
   readonly error?: string;
   readonly supportsStreaming?: boolean;
   readonly supportsLongForm?: boolean;
+  readonly rehears?: boolean;
   readonly supportsTranslation?: boolean;
   readonly supportsVocabulary?: boolean;
   readonly backend?: string;
@@ -228,6 +231,8 @@ async function loadNativeSpeechModelOnce(
       : [],
     supportsStreaming: loaded.supportsStreaming === true,
     supportsLongForm: loaded.supportsLongForm === true,
+    /** Live text already comes from full passes that use the vocabulary. */
+    rehears: loaded.rehears === true,
     supportsTranslation: loaded.supportsTranslation === true,
     supportsVocabulary: loaded.supportsVocabulary === true,
     begin: async (options: NativeSpeechOptions, filterSilence: boolean, vadPath?: string) => {

@@ -49,6 +49,8 @@ export type CleanupTagger = {
       readonly asr: Asr;
       readonly terms: ReadonlyArray<string>;
       readonly deadline?: number;
+      /** Give up at once when a window is still running, instead of waiting for it. */
+      readonly live?: boolean;
     },
   ) => Promise<string | undefined>;
   readonly dispose: () => Promise<void>;
@@ -58,6 +60,8 @@ export type CleanupTagger = {
 const warmBudgetMs = (windows: number) =>
   Math.min(WARM_MS + PER_WINDOW_MS * Math.max(windows - 1, 0), MAX_WAIT_MS);
 export const LOADING_BUDGET_MS = MAX_WAIT_MS;
+/** The final text is cleaned once, so on a busy machine it may wait longer than a live update. */
+export const FINAL_BUDGET_MS = 2_500;
 
 const isFiniteHead = (head: Head, length: number, width: number) =>
   head.dims.length === 3 &&
@@ -219,7 +223,11 @@ export async function loadCleanupTagger(
   }
 
   return {
-    clean: async (text, { asr, terms, deadline }) => {
+    clean: async (text, { asr, terms, deadline, live }) => {
+      // The final text waits for a live window that outlived its own deadline; the caller
+      // bounds the wait, and `run` still stops a worker that is stuck.
+      if (!live && Date.now() - busySince < STALLED_MS)
+        await Promise.allSettled([...pending.values()].map((request) => request.promise));
       const started = Date.now();
       if (deadline !== undefined && started >= deadline) return undefined;
       const lines = text.split("\n");
@@ -229,7 +237,7 @@ export async function loadCleanupTagger(
       try {
         const windows = atomsByLine.map((atoms) => encodeLine(modelWords(atoms), prefix));
         const count = windows.reduce((total, line) => total + line.length, 0);
-        const until = deadline ?? started + warmBudgetMs(count);
+        const until = deadline ?? started + (live ? warmBudgetMs(count) : FINAL_BUDGET_MS);
         if (Date.now() >= until) return undefined;
         const protectedTerms = new ProtectedTerms(terms);
         const cleaned: string[] = [];

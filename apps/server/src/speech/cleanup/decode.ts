@@ -327,6 +327,7 @@ function render(
       caseEdit = winner(logits[start]!.case, decode.minCaseEditProb);
       const preservesLower = preservesLowercaseSentenceStart(core, nextCore);
       if ((!prevEndedSentence || preservesLower) && caseEdit === 1) caseEdit = 0;
+      if (caseEdit === 2 && /^I(?:['’]\p{L}+)?$/u.test(core)) caseEdit = 0;
       const deletedFrom = prevSurvivorEnd === undefined ? 0 : prevSurvivorEnd + 1;
       if (
         prevEndedProseSentence &&

@@ -9,7 +9,8 @@ let stream;
 let audio;
 let options;
 let nativeStreaming;
-let lowLatency;
+let rehears;
+let live;
 let useVad;
 let scored;
 let revision;
@@ -19,11 +20,13 @@ const warnVad = () =>
   console.warn(
     "Silero silence filtering unavailable; preserving raw recording and using bounded ASR chunks.",
   );
+// Rehearing gives live text even to a model that has no stream of its own.
+const streams = () => rehears !== undefined || model.capabilities.supportsStreaming;
 const resetAsr = () => {
   if (stream) stream.reset();
   if (session) session.dispose();
   if (offlineSession) offlineSession.dispose();
-  stream = session = offlineSession = undefined;
+  stream = session = offlineSession = live = undefined;
 };
 const newAudio = (filterSilence) =>
   createSpeechAudio({
@@ -34,9 +37,15 @@ const newAudio = (filterSilence) =>
     maxAudioMs: model.capabilities.maxAudioMs,
   });
 const openAsr = async () => {
-  if (nativeStreaming) {
+  if (nativeStreaming && rehears) {
+    // The library allows one run or open stream per model, so live text comes from repeated runs.
+    session = model.createSession(rehears);
+    live = createLiveTranscript(
+      async (pcm) => (await session.run(pcm, { ...options, timestamps: "word" })).words,
+    );
+  } else if (nativeStreaming) {
     session = model.createSession(threads);
-    stream = await session.stream(lowLatency ? { ...options, family: lowLatency } : options);
+    stream = await session.stream(options);
   }
 };
 const disposeVad = () => {
@@ -54,7 +63,7 @@ const loadVad = async (vadPath) => {
 const begin = async (message, live) => {
   resetAsr();
   options = message.options;
-  nativeStreaming = live && model.capabilities.supportsStreaming;
+  nativeStreaming = live && streams();
   texts = [];
   scored = revision = 0;
   heardAudio = false;
@@ -113,25 +122,33 @@ const decode = async (final) => {
   }
   return preview;
 };
+// A detector that fails or is switched off counts everything as speech.
+const score = (firstFrame, probs) => {
+  audio.score(firstFrame, probs);
+  live?.score(probs);
+};
 const feed = async (pcm, final = false) => {
-  if (pcm) audio.append(pcm);
+  if (pcm) {
+    audio.append(pcm);
+    live?.append(pcm);
+  }
   try {
     if (useVad) {
       if (pcm) {
         const result = await vad.streamFeed(pcm);
-        audio.score(result.firstFrame, result.probs);
+        score(result.firstFrame, result.probs);
         if (result.firstFrame + result.probs.length !== Math.floor(audio.samples() / 512))
           throw new Error("Incomplete Silero frames.");
       }
       if (final) {
         const result = await vad.streamFlush();
-        audio.score(result.firstFrame, result.probs);
+        score(result.firstFrame, result.probs);
         if (result.firstFrame + result.probs.length !== Math.ceil(audio.samples() / 512))
           throw new Error("Incomplete Silero tail.");
       }
     } else {
       const count = final ? Math.ceil(audio.samples() / 512) : Math.floor(audio.samples() / 512);
-      audio.score(scored, new Array(count - scored).fill(1));
+      score(scored, new Array(count - scored).fill(1));
       scored = count;
     }
   } catch {
@@ -145,9 +162,11 @@ const feed = async (pcm, final = false) => {
     audio = newAudio(false);
     audio.append(raw);
     scored = final ? Math.ceil(raw.length / 512) : Math.floor(raw.length / 512);
-    audio.score(0, new Array(scored).fill(1));
     await openAsr();
+    live?.append(raw);
+    score(0, new Array(scored).fill(1));
   }
+  if (live) return final ? null : await live.preview();
   return await decode(final);
 };
 process.on("message", async (message) => {
@@ -170,15 +189,26 @@ process.on("message", async (message) => {
         device ? { device } : { backend: message.acceleration },
       );
       threads = { nThreads: message.nThreads };
-      // A smaller window finalizes sooner but costs several times the compute, which only a
-      // dedicated GPU absorbs; CPUs and integrated GPUs keep the model's own window.
-      const buffered = { kind: "parakeet_buffered", chunkMs: 560, rightMs: 560 };
-      lowLatency =
+      // Hearing the phrase again on every update needs a dedicated GPU, word times and a model
+      // fast enough to repeat itself; anything else keeps its own stream or waits for a pause.
+      // The GPU does the work, so a few threads are as fast as many and leave cores for agents.
+      rehears =
         model.device?.deviceType === "gpu" &&
-        model.capabilities.supportsStreaming &&
-        model.accepts?.(buffered)
-          ? buffered
+        ((model.capabilities.supportsStreaming && model.accepts?.({ kind: "parakeet_buffered" })) ||
+          model.arch === "cohere_v2")
+          ? { nThreads: Math.min(4, message.nThreads) }
           : undefined;
+      if (rehears) {
+        // The driver compiles its pipelines on the first run of each size class, for up to 20
+        // seconds each until it has cached them. These lengths reach every class a live pass can
+        // use: 32, 64 and 128 frames (2.54, 5.1 and 10.2 s) have their own.
+        const warm = model.createSession(rehears);
+        for (const seconds of [0.4, 2, 2.54, 4, 5.1, 8, 10.2])
+          await warm
+            .run(new Float32Array(Math.round(seconds * 16000)), { timestamps: "word" })
+            .catch(() => undefined);
+        warm.dispose();
+      }
       // Loading Silero with the model keeps the first recording from waiting on it.
       if (message.vadPath) await loadVad(message.vadPath).catch(disposeVad);
       process.send({
@@ -186,8 +216,9 @@ process.on("message", async (message) => {
         ok: true,
         backend: model.backend,
         languages: model.capabilities.languages,
-        supportsStreaming: model.capabilities.supportsStreaming,
+        supportsStreaming: streams(),
         supportsLongForm: model.supports("long_form"),
+        rehears: rehears !== undefined,
         supportsTranslation: model.capabilities.supportsTranslate,
         supportsVocabulary: model.supports("vocabulary"),
       });
@@ -199,8 +230,14 @@ process.on("message", async (message) => {
       process.send({ type: "t3-speech-reply", ok: true, revision: ++revision, preview });
     } else if (message.kind === "finish") {
       await feed(undefined, true);
-      if (nativeStreaming && heardAudio) await stream.finalize();
-      const text = nativeStreaming ? (heardAudio ? stream.text.full : "") : texts.join(" ").trim();
+      if (stream && heardAudio) await stream.finalize();
+      const text = live
+        ? await live.finish()
+        : nativeStreaming
+          ? heardAudio
+            ? stream.text.full
+            : ""
+          : texts.join(" ").trim();
       resetAsr();
       audio = undefined;
       process.send({ type: "t3-speech-reply", ok: true, text });

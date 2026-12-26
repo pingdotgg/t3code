@@ -740,6 +740,8 @@ function createComposerCitationVoiceDraft(input: {
   };
 }
 
+const NO_DICTATION_YET = { committed: "", tentative: "" };
+
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
   const m = useMessages();
@@ -2414,7 +2416,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     allowDraftEdits: true,
-    readsActivity: false,
+    readsActivity: true,
     offerSetup: false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
@@ -5313,6 +5315,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             activeComposerMenuItem.id,
                           )
                         : undefined
+                    }
+                    dictationPreview={
+                      dictationLevelFloats && !speechInput.rawAudio
+                        ? (speechInput.preview ?? NO_DICTATION_YET)
+                        : null
                     }
                     editorRef={composerEditorRef}
                     richTextEnabled={settings.composerRichTextEnabled}
