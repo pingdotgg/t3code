@@ -56,7 +56,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { openUrl, t3Platform } from "../../platform/native.ts";
+import { copyText, openUrl, t3Platform } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -250,6 +250,7 @@ export function ProviderAccount(props: {
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [values, setValues] = useState<{
@@ -293,6 +294,8 @@ export function ProviderAccount(props: {
     (interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl) ?? null;
+  const linkId = `${state?.flowId ?? ""}:${url ?? ""}`;
+  const copied = copiedLink === linkId;
   const showCallback =
     url !== null &&
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
@@ -340,10 +343,10 @@ export function ProviderAccount(props: {
       setError(m(msg("Could not open the sign-in page.")));
     }
   };
-  const openSignInPage = async (page: string) => {
+  const withSignInConsent = async (use: () => void | Promise<void>) => {
     const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
     if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
-    await openPage(page);
+    await use();
   };
   const start = (methodId?: string) => {
     setRequestedMethod(methodId ?? null);
@@ -666,7 +669,21 @@ export function ProviderAccount(props: {
           icon="globe"
           title={m(msg("Open sign-in page"))}
           disabled={disabled}
-          onPress={() => void openSignInPage(url)}
+          onPress={() => void withSignInConsent(() => openPage(url))}
+        />
+      )}
+      {url === null ? null : (
+        <ActionRow
+          key="copy"
+          icon={copied ? "checkmark" : "doc.on.doc"}
+          title={copied ? m(msg("Copied")) : m(msg("Copy link"))}
+          disabled={disabled}
+          onPress={() =>
+            void withSignInConsent(() => {
+              copyText(url);
+              setCopiedLink(linkId);
+            })
+          }
         />
       )}
       {interaction?.type === "deviceCode" ? (
