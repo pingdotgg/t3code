@@ -34,7 +34,10 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  /** Follows redirects by hand so the token reaches only its server, not object storage. */
+  /**
+   * Follows redirects by hand so the token reaches only its server, not object storage.
+   * Untraced because the `fetchMedia` span already covers it.
+   */
   const fetchWithToken = Effect.fnUntraced(function* (
     request: SourceControlMediaRequest,
     token: Redacted.Redacted<string>,
