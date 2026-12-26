@@ -117,6 +117,8 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
     let scrollView = webView.scrollView
     let atTop = scrollView.contentOffset.y <= -scrollView.contentInset.top + 1
     scrollView.contentInset.top = topInset
+    // The scroll inset alone leaves fixed elements laid out for the full height, below the screen.
+    if #available(iOS 26.0, *) { webView.obscuredContentInsets.top = topInset }
     applyIndicatorInsets(to: webView)
     if atTop { scrollView.contentOffset.y = -topInset }
   }
